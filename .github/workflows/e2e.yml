@@ -1,14 +1,27 @@
 name: E2E
 
+# The merge gate runs only the @sanity flows. This sweep runs every browser spec
+# on the default branch each night so a spec that the gate does not select cannot
+# rot unnoticed. Manual dispatch remains available for a pre-release `ci:full` check.
 on:
+  schedule:
+    # 02:23 UTC daily; off the hour to avoid the usual top-of-hour runner queue.
+    - cron: "23 2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   e2e:
-    if: github.actor == 'niradler' && github.triggering_actor == 'niradler' && github.repository == 'niradler/orc'
+    if: >
+      github.repository == 'niradler/orc' &&
+      (github.event_name == 'schedule' ||
+      (github.actor == 'niradler' && github.triggering_actor == 'niradler'))
     runs-on: homelab
     timeout-minutes: 60
     env:
@@ -38,3 +51,12 @@ jobs:
 
       - name: Browser suite
         run: bun packages/web/scripts/run-e2e.ts
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-failure-${{ github.run_id }}
+          path: packages/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
