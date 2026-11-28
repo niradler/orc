@@ -14,6 +14,9 @@ the rule exists.
 | 2026-11-28 | app-wide motion | `transition-all` and decorative pulse had already been cleared before this pass; re-auditing settled signs wastes a cycle. | this skill, "Already settled" | adopted |
 | 2026-11-28 | jobs, terminals, dashboard | A bare "No X" line states a fact and stops. The empty state owes the user the next action. | `DESIGN.md` Feedback and motion (principle) | open |
 | 2026-11-28 | review process | A polish pass spread over several surface groups cannot be judged from screenshots. One group per commit. | this skill, Method | adopted |
+| 2026-11-28 | surfaces | Effects that exist to announce "designed" — gradients, glow, glass — read as filler; hierarchy comes from surface steps and hairlines. | this skill, audit.md | adopted |
+| 2026-11-28 | visuals | AI-default imagery describes a category, not the product. A real product state or one concrete object says what the product does. | this skill, audit.md | adopted |
+| 2026-11-28 | copy | Greeting headlines, hype words and bare deltas state nothing. Name the page, the action and the baseline. | this skill, audit.md | adopted |
 
 `open` means observed in an audit and awaiting approval. Do not describe an open
 row as a rule.

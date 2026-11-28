@@ -47,6 +47,9 @@ Audit is read-only. No edits between step 3 and step 6, even obvious ones.
   `DESIGN.md`. Never introduce a second palette or an inline one-off value.
 - **Content over chrome.** If a change adds a border, shadow, fill, badge or divider,
   justify what it separates. Two quiet elements do not need three boundaries.
+- **Show the product, not an abstraction.** A visual earns its place by showing a real
+  state or one concrete object from the work. No decorative gradients, gradient text,
+  glow, glass or "AI" imagery; generated images need explicit approval and real alt text.
 - **Hierarchy survives grayscale.** Check the screenshot in black and white; if the
   primary action and the page title read the same weight, hierarchy is wrong.
 - **Calm by subtraction.** Remove the second emphasis before adding a new one. One
@@ -91,7 +94,7 @@ Out-of-scope discoveries go into the findings list as follow-ups instead.
 
 ## References
 
-- `audit.md` — the sign catalogue, finding format, and per-surface checklists.
+- `audit.md` — sign catalogue (surfaces, type, icons, spacing, copy, components, data, motion, visuals, RTL), finding format, and per-surface checklists.
 - `lessons.md` — what previous passes taught us, with the rule each lesson produced.
 - `../orc-ui/SKILL.md` — building UI, shared primitives, tests and the screenshot gate.
 - `../../../DESIGN.md` — the contract.
