@@ -166,6 +166,7 @@ async function runExit(
     env,
     stdout: "inherit",
     stderr: "inherit",
+    windowsHide: process.platform === "win32",
   });
   commands.add(proc);
   const timeout = setTimeout(() => void stopOwnedProcess(proc), timeoutMs);
@@ -254,6 +255,7 @@ try {
       stdout: "inherit",
       stderr: "inherit",
       stdin: "ignore",
+      windowsHide: process.platform === "win32",
     });
   }
   await withRunningApis(
