@@ -33,6 +33,7 @@ ORC is a calm, precise daily coding-agent workspace. Content and current work ca
 - [patterns.md](patterns.md) — shared ORC components, forms, chat/session list exceptions, mobile rules, and unit/E2E test structure
 - [screenshot-gate.md](screenshot-gate.md) — demo-data capture recipe, self-inspection checklist, and Nir's visual approval workflow
 - `scripts/attach-screenshots.sh` — validates local screenshots are untracked and uploads them to a PR via `gh pr comment --attach` with the standard demo-data and signoff header
+- `../orc-design/SKILL.md` — evidence-based design audit and polish method, plus the lesson ledger
 
 ## Keep this skill true
 

@@ -25,6 +25,7 @@ bun.lockb
 !.agents/skills/orc-ui/
 !.agents/skills/orc-code-review/
 !.agents/skills/orc-maintenance/
+!.agents/skills/orc-design/
 .cursor
 .vscode
 .demo
