@@ -41,6 +41,8 @@ extra agents, production changes, publication, or imply hook enforcement.
   [docs/development/build-and-test.md](docs/development/build-and-test.md).
 - PRs that change UI include screenshots of the changed states (desktop and phone) linked in
   the PR; use `bun run ci:changed` for a fast CI pass while iterating — `ci:pr` stays the gate.
+- Run gates and anything that spawns shells, daemons or browsers without opening a console
+  window: use a hidden console on Windows and pass `windowsHide: true` to spawns that need none.
 - Never force-push, not even `--force-with-lease`, and do not rewrite a pushed branch
   (no rebase of commits already on the remote). Keep master up to date by merging
   `origin/master` into the branch and pushing normally.
