@@ -11,6 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { hideConsoleWindows } from "./test-windows-hide";
+
+// This module is the shared test preload, so hiding child consoles here covers
+// every package's `bun test` run, not just the gate.
+hideConsoleWindows();
 
 /**
  * Direct `bun test` runs (outside ci:changed/ci:pr) inherit the real HOME and

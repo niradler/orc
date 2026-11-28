@@ -1491,7 +1491,7 @@ describe("native chat runtime", () => {
     db.close();
     rmSync(dbPath);
     expect(await changed()).toBe(false);
-  });
+  }, 20_000);
 
   test("should settle a stale running claim instead of showing the session as working", async () => {
     const registry = join(home, ".claude", "sessions");

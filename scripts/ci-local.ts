@@ -22,6 +22,11 @@ import {
 } from "./ci-domains.js";
 import { packageTestSteps, type Step, typecheckSteps } from "./ci-plan.js";
 import { gateEnv } from "./gate-env.js";
+import { hideConsoleWindows } from "./test-windows-hide";
+
+// The gate is often run by an agent from a process without a console; without
+// this every shell, daemon and browser child opens its own window.
+hideConsoleWindows();
 
 const args = process.argv.slice(2);
 const changedFlag = args.indexOf("--changed");

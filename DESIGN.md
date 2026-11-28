@@ -364,6 +364,10 @@ Repeated semibold labels and large headings make a tool feel unnecessarily loud.
 - Page titles: 22px / 500. Section headings: 16px / 500.
 - UI content: 14px / 400. Controls and navigation: 13px / 500.
 - Supporting metadata: 12px / 400, used sparingly and with readable contrast.
+- Two fixed-geometry exceptions keep their smaller sizes because the glyphs are part
+  of a diagram or badge: FlowGraph SVG node text (10–11px) and the notification
+  unread count badge (10px). Do not apply these sizes to other metadata, and do not
+  enlarge them past their compact role.
 - Document and conversation reading: 16px with generous 1.65 line height and a
   comfortable measure around 65–78 characters.
 - Code/editor defaults: 13px IBM Plex Mono; allow users to enlarge text. Use mono
@@ -516,7 +520,8 @@ Use a small, consistent vocabulary: 4px tags, 6px controls, 8px necessary panels
 12px dialogs. Rounded corners communicate a boundary; they are not decoration.
 Do not turn every filter into a pill or place rounded cards inside rounded cards.
 Icons share a restrained stroke weight and use the same foreground hierarchy as
-text. Decorative icons should not add color to otherwise neutral controls.
+text. Use 14px icons inline with text and 16px icons for standalone actions and
+controls. Decorative icons should not add color to otherwise neutral controls.
 
 ## Components
 
@@ -570,6 +575,11 @@ Commands live in one registry shared by the Ctrl+K palette and the keymap. Show 
 bound key beside each command in the palette, menus and `ActionHelp`. Shortcuts are
 scoped (global, chat, terminal), never fire while typing unless scoped there, avoid
 browser/OS reserved keys, and are remappable.
+
+The header Search control carries the shared keycap: a 16px Search icon, the
+visible **Search** label when space allows, and a compact `⌘/Ctrl K` chip with a
+4px outline-variant boundary, surface-high fill and mono 12px text. Hide the keycap
+on coarse pointers and narrow widths; keep the icon and accessible name.
 
 ### Inputs and filters
 
@@ -684,9 +694,12 @@ Loading skeletons should resemble content without dominating the page. Empty
 states explain the next useful action. Errors remain readable, actionable and
 distinct from empty results. Inline feedback should stay near its cause.
 
-Use short, user-triggered transitions around 120–180ms. Honor reduced motion.
-Selective Magic UI interactions must support orientation; theme switching does
-not need a decorative reveal to feel polished.
+Use short, user-triggered transitions around 120–180ms. Animate named properties
+only: `transition-colors`, `transition-transform`, `transition-opacity`, or a
+specific property such as `transition-[height]`. Never use `transition-all`; it
+animates layout and unintended properties. Honor reduced motion. Selective Magic UI
+interactions must support orientation; theme switching does not need a decorative
+reveal to feel polished.
 
 Notify about work the user is not looking at, at two levels. **Needs you**
 (question, approval, failure) is active: a toast that stays until acted on or
