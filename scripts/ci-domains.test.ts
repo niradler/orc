@@ -222,7 +222,7 @@ test("should keep fork pull requests off the homelab runner until isolation is i
       jobs: Record<string, { if?: string }>;
     };
     expect(Object.keys(workflow.on)).toEqual(
-      name === "ci.yml" ? ["pull_request", "workflow_dispatch"] : ["schedule", "workflow_dispatch"],
+      name === "ci.yml" ? ["pull_request", "workflow_dispatch"] : ["workflow_dispatch"],
     );
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(source).not.toContain("secrets.");
@@ -251,7 +251,6 @@ test("should restrict every workflow job and rerun to Nir", () => {
   const yaml = redoclyRequire("js-yaml") as { load: (source: string) => unknown };
   const allowedTriggers: Record<string, string[]> = {
     "ci.yml": ["pull_request", "workflow_dispatch"],
-    "e2e.yml": ["schedule", "workflow_dispatch"],
     "release-desktop.yml": ["push"],
   };
   for (const name of readdirSync(join(root, ".github/workflows"))) {
@@ -261,28 +260,16 @@ test("should restrict every workflow job and rerun to Nir", () => {
       on: Record<string, unknown>;
       jobs: Record<string, { if?: string }>;
     };
-    const triggers = Object.keys(workflow.on);
-    const scheduled = triggers.includes("schedule");
-    expect(triggers).toEqual(allowedTriggers[name] ?? ["workflow_dispatch"]);
+    expect(Object.keys(workflow.on)).toEqual(allowedTriggers[name] ?? ["workflow_dispatch"]);
     expect(source).not.toContain("pull_request_target");
     for (const job of Object.values(workflow.jobs)) {
-      expect(job.if).toContain("github.actor == 'niradler'");
-      expect(job.if).toContain("github.triggering_actor == 'niradler'");
-      expect(job.if).toContain("github.repository == 'niradler/orc'");
-      if (scheduled) {
-        // A nightly full sweep may run trusted default-branch code without an
-        // actor, but never on a pull request or fork.
-        expect(job.if).toContain("github.event_name == 'schedule'");
-        expect(triggers).not.toContain("pull_request");
-        continue;
-      }
       const conditions = job.if?.split(/\s*&&\s*/);
       expect(conditions).toContain("github.actor == 'niradler'");
       expect(conditions).toContain("github.triggering_actor == 'niradler'");
       expect(conditions).toContain("github.repository == 'niradler/orc'");
       // Only the pull request gate may branch on the event name, and only
       // together with the same-repository head guard asserted above.
-      if (!triggers.includes("pull_request")) expect(job.if).not.toContain("||");
+      if (!Object.keys(workflow.on).includes("pull_request")) expect(job.if).not.toContain("||");
     }
   }
 });

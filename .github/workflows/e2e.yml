@@ -1,27 +1,17 @@
 name: E2E
 
-# The merge gate runs only the @sanity flows. This sweep runs every browser spec
-# on the default branch each night so a spec that the gate does not select cannot
-# rot unnoticed. Manual dispatch remains available for a pre-release `ci:full` check.
+# Pre-release sweep. Pull requests run the relevant package tests plus the
+# @sanity browser flows through CI; this workflow runs every browser spec, and is
+# dispatched by the owner before a release or when a full pass is needed.
 on:
-  schedule:
-    # 02:23 UTC daily; off the hour to avoid the usual top-of-hour runner queue.
-    - cron: "23 2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: e2e-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   e2e:
-    if: >
-      github.repository == 'niradler/orc' &&
-      (github.event_name == 'schedule' ||
-      (github.actor == 'niradler' && github.triggering_actor == 'niradler'))
+    if: github.actor == 'niradler' && github.triggering_actor == 'niradler' && github.repository == 'niradler/orc'
     runs-on: homelab
     timeout-minutes: 60
     env:
