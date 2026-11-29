@@ -222,13 +222,14 @@ MIME type and host-local path. File bytes are never served as same-origin web as
 | `a2a`        | `http`       | An endpoint per session — nothing local.                                |
 | `claude-cli` | `cli`        | The `claude` binary. The pre-SDK implementation.                        |
 | `codex-cli`  | `cli`        | The `codex` binary, driven natively.                                    |
-| `cursor`     | `cli`        | Cursor Agent CLI (`cursor-agent acp`) and acpx on the execution host. Chat can inject ORC HTTP MCP through a private ACPX config file. |
+| `cursor`     | `cli`        | Cursor Agent CLI (`cursor-agent acp`) on the execution host. Chat injects ORC HTTP MCP on the ACP session. `agent_loop.acp_commands.cursor` overrides the command and routes new chats through the generic `acp` backend. |
 
 Cursor ACP chats and native terminal CLI conversations use separate stores. New
-Cursor chats in ORC continue through ACPX; a discovered native Cursor CLI session
-must resume through Terminal. ORC explains this limitation instead of submitting
-a terminal session ID to ACP or silently starting another conversation. Cursor IDE
-history also remains distinct from CLI sessions.
+Cursor chats use the direct ACP `cursor` backend. Conversations saved on ACPX
+keep resuming there. A discovered native Cursor CLI session must resume through
+Terminal. ORC explains this limitation instead of submitting a terminal session
+ID to ACP or silently starting another conversation. Cursor IDE history also
+remains distinct from CLI sessions.
 
 Two rules that are easy to get wrong:
 

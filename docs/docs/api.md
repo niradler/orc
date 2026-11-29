@@ -590,7 +590,7 @@ surfaces in the inbox. A request that is no longer pending returns
 
 `POST /chat/runs/{id}/cancel` stops the running turn and returns `{ ok: true }`; a run
 that already finished returns `409`. On interrupt-capable backends (Pi, Codex,
-OpenCode/direct ACP) it sends the native interrupt and keeps the session resumable, so
+OpenCode and Cursor over direct ACP) it sends the native interrupt and keeps the session resumable, so
 the next send continues the same conversation; on Claude and ACPX it closes the agent
 process. Pending approvals and questions are cancelled either way.
 

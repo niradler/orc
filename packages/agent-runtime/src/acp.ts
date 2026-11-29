@@ -6,6 +6,7 @@ import {
   client,
   type ForkSessionRequest,
   type ForkSessionResponse,
+  type InitializeResponse,
   type ListSessionsResponse,
   type LoadSessionResponse,
   type NewSessionRequest,
@@ -31,7 +32,7 @@ import { type HostProcess, hostBinary, hostIsDirectory, hostSpawn } from "@orc/c
 import { ulid } from "@orc/core/ids";
 import type { AgentCapabilities } from "@orc/core/types";
 import { createAcpxParser } from "./acpx.js";
-import { ACP_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";
+import { ACP_CAPABILITIES, CURSOR_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";
 import { acpElicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
 import { endStdin, stderrTail, writeToStdin } from "./io.js";
@@ -269,6 +270,7 @@ export class AcpSession implements AgentSession {
     private readonly command: readonly string[],
     initial: AgentCapabilities = ACP_CAPABILITIES,
     private readonly guardNativeQuestions = false,
+    private readonly formQuestions = true,
   ) {
     this.capabilities = { ...initial };
     this.runtimeId = opts.runtimeSessionId;
@@ -739,7 +741,7 @@ export class AcpSession implements AgentSession {
         // `session/fork` is unstable in ACP, so only trust the negotiated handshake.
         fork: native?.sessionCapabilities?.fork != null,
         // Form elicitation is a client capability. The agent may use it after this handshake.
-        questions: clientCapabilities.elicitation?.form !== undefined,
+        questions: this.formQuestions && clientCapabilities.elicitation?.form !== undefined,
         // ACP has no steering field. The backend's declaration survives the
         // handshake; steer() downgrades it if the agent rejects a mid-turn prompt.
       };
@@ -1170,6 +1172,7 @@ type BuiltinAcpAgent = {
   capabilities: AgentCapabilities;
   requires: string;
   missing: string;
+  formQuestions?: boolean;
 };
 
 export const OPENCODE_BUILTIN: BuiltinAcpAgent = {
@@ -1180,6 +1183,17 @@ export const OPENCODE_BUILTIN: BuiltinAcpAgent = {
     "OpenCode with ACP support on the execution host, or an agent_loop.acp_commands.opencode override",
   missing:
     "OpenCode is not installed on the selected execution host. Install it (npm install -g opencode-ai, see https://opencode.ai) or point agent_loop.acp_commands.opencode at an installed ACP command.",
+};
+
+export const CURSOR_BUILTIN: BuiltinAcpAgent = {
+  name: "cursor",
+  command: ["cursor-agent", "acp"],
+  capabilities: CURSOR_CAPABILITIES,
+  requires:
+    "Cursor Agent CLI with ACP support on the execution host, or an agent_loop.acp_commands.cursor override",
+  missing:
+    "Cursor Agent CLI is not installed on the selected execution host. Install it (curl https://cursor.com/install -fsS | bash, then cursor-agent login) or point agent_loop.acp_commands.cursor at an installed ACP command.",
+  formQuestions: false,
 };
 
 function acpCommand(opts: SessionOpts, builtin?: BuiltinAcpAgent): string[] {
@@ -1193,25 +1207,23 @@ function acpCommand(opts: SessionOpts, builtin?: BuiltinAcpAgent): string[] {
   );
 }
 
-/**
- * Effort levels for a chat that has not started: a metadata-only ACP handshake
- * (initialize + session/new), deleting the probe session afterwards so it never
- * reaches the session list. Null when the agent cannot clean up after itself,
- * exposes no effort option, or does not answer in time.
- */
-export async function probeOpenCodeEffortChoices(opts: {
+type AcpProbeOptions = {
   cwd: string;
   executionHost?: string | null | undefined;
   providerExecutable?: string | undefined;
   env?: Record<string, string> | undefined;
-}): Promise<AcpEffortChoice[] | null> {
-  const host = sessionExecHost(opts);
-  const command = acpCommand({ ...opts, acpAgent: "opencode" }, OPENCODE_BUILTIN);
+};
+
+async function withAcpProbe<T>(
+  opts: AcpProbeOptions,
+  command: readonly string[],
+  read: (agent: ClientConnection["agent"], initialized: InitializeResponse) => Promise<T>,
+): Promise<T> {
   let child: HostProcess | undefined;
   let connection: ClientConnection | undefined;
   const deadline = setTimeout(() => child?.kill(), 15_000);
   try {
-    child = await hostSpawn(host, command, {
+    child = await hostSpawn(sessionExecHost(opts), command, {
       cwd: opts.cwd,
       stdin: "pipe",
       stdout: "pipe",
@@ -1219,7 +1231,8 @@ export async function probeOpenCodeEffortChoices(opts: {
       env: { ...process.env, ...opts.env },
       passEnv: Object.keys(opts.env ?? {}),
     });
-    if (!child.proc.stdout || typeof child.proc.stdout === "number") return null;
+    if (!child.proc.stdout || typeof child.proc.stdout === "number")
+      throw new Error("ACP agent has no protocol output.");
     const proc = child;
     const output = new WritableStream<Uint8Array>({
       write: (data) => writeToStdin(proc.proc.stdin, data),
@@ -1228,23 +1241,12 @@ export async function probeOpenCodeEffortChoices(opts: {
     connection = client({ name: "orc-probe" }).connect(
       ndJsonStream(output, boundedOutput(child.proc.stdout)),
     );
-    const agent = connection.agent;
-    const initialized = await agent.request("initialize", {
+    const initialized = await connection.agent.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       clientInfo: { name: "orc", version: "1" },
       clientCapabilities: { elicitation: { form: {} } },
     });
-    // Without session/delete the probe would leave a junk session behind.
-    if (initialized.agentCapabilities?.sessionCapabilities?.delete == null) return null;
-    const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
-      cwd: opts.cwd,
-      mcpServers: [],
-    });
-    const choices = effortChoicesOf(thoughtLevelOption(created.configOptions ?? [])) ?? null;
-    await agent.request("session/delete", { sessionId: created.sessionId }).catch(() => {});
-    return choices;
-  } catch {
-    return null;
+    return await read(connection.agent, initialized);
   } finally {
     clearTimeout(deadline);
     connection?.close();
@@ -1257,6 +1259,79 @@ export async function probeOpenCodeEffortChoices(opts: {
     }
   }
 }
+
+/**
+ * Effort levels for a chat that has not started: a metadata-only ACP handshake
+ * (initialize + session/new), deleting the probe session afterwards so it never
+ * reaches the session list. Null when the agent cannot clean up after itself,
+ * exposes no effort option, or does not answer in time.
+ */
+export async function probeOpenCodeEffortChoices(
+  opts: AcpProbeOptions,
+): Promise<AcpEffortChoice[] | null> {
+  try {
+    return await withAcpProbe(
+      opts,
+      acpCommand({ ...opts, acpAgent: "opencode" }, OPENCODE_BUILTIN),
+      async (agent, initialized) => {
+        // Without session/delete the probe would leave a junk session behind.
+        if (initialized.agentCapabilities?.sessionCapabilities?.delete == null) return null;
+        const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
+          cwd: opts.cwd,
+          mcpServers: [],
+        });
+        const choices = effortChoicesOf(thoughtLevelOption(created.configOptions ?? [])) ?? null;
+        await agent.request("session/delete", { sessionId: created.sessionId }).catch(() => {});
+        return choices;
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+export type AcpModelChoice = { id: string; name: string };
+
+type CursorSessionModels = {
+  models?: { availableModels?: { modelId?: unknown; name?: unknown }[] | null } | null;
+};
+
+export function probeCursorModels(
+  opts: AcpProbeOptions,
+): Promise<{ sessionId: string; models: AcpModelChoice[] }> {
+  return withAcpProbe(
+    opts,
+    acpCommand({ ...opts, acpAgent: "cursor" }, CURSOR_BUILTIN),
+    async (agent) => {
+      const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
+        cwd: opts.cwd,
+        mcpServers: [],
+      });
+      const advertised = (created as CursorSessionModels).models?.availableModels;
+      const select = (created.configOptions ?? []).find(
+        (option) => option.category === "model" && option.type === "select",
+      );
+      const models = Array.isArray(advertised)
+        ? advertised.flatMap((entry) =>
+            typeof entry?.modelId === "string" && entry.modelId
+              ? [
+                  {
+                    id: entry.modelId,
+                    name: typeof entry.name === "string" ? entry.name : entry.modelId,
+                  },
+                ]
+              : [],
+          )
+        : select?.type === "select"
+          ? select.options
+              .flatMap((entry) => ("group" in entry ? entry.options : [entry]))
+              .map((entry) => ({ id: entry.value, name: entry.name || entry.value }))
+          : [];
+      return { sessionId: created.sessionId, models };
+    },
+  );
+}
+
 function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
   const open = async (opts: SessionOpts) => {
     if (opts.toolAllowlist !== undefined || opts.ruleGuard)
@@ -1270,6 +1345,7 @@ function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
       acpCommand(opts, builtin),
       builtin?.capabilities,
       builtin?.name === "opencode" || opts.acpAgent === "opencode",
+      builtin?.formQuestions !== false,
     );
     await session.initialize();
     return session;
@@ -1314,3 +1390,4 @@ function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
 }
 registerBackend("acp", createAcpBackend);
 registerBackend("opencode", () => createAcpBackend(OPENCODE_BUILTIN));
+registerBackend("cursor", () => createAcpBackend(CURSOR_BUILTIN));

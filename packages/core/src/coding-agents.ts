@@ -28,10 +28,16 @@ export function supportsManualCompaction(agent: string): boolean {
  * Agents whose model catalog ORC can discover without starting a conversation turn.
  */
 export function supportsModelDiscovery(agent: string): boolean {
-  return agent === "claude" || agent === "codex" || agent === "pi" || agent === "opencode";
+  return (
+    agent === "claude" ||
+    agent === "codex" ||
+    agent === "pi" ||
+    agent === "opencode" ||
+    agent === "cursor"
+  );
 }
 
-export type ChatRuntime = "claude" | "codex-cli" | "acpx" | "opencode" | "pi";
+export type ChatRuntime = "claude" | "codex-cli" | "acpx" | "opencode" | "cursor" | "pi";
 
 export type CodingAgent = {
   id: string;
@@ -77,7 +83,7 @@ export const CODING_AGENTS: readonly CodingAgent[] = [
     id: "cursor",
     label: "Cursor",
     binaries: ["cursor-agent", "agent"],
-    chatRuntime: "acpx",
+    chatRuntime: "cursor",
     sessionBackends: ["cursor-agent"],
     resumeArgs: (id) => ["--resume", id],
   },
@@ -175,6 +181,11 @@ export function agentForSessionBackend(backend: string): CodingAgent | undefined
 
 export function chatRuntimeFor(agent: string): ChatRuntime {
   return codingAgent(agent)?.chatRuntime ?? "acpx";
+}
+
+export function usesDirectAcp(agent: string): boolean {
+  const runtime = chatRuntimeFor(agent);
+  return runtime === "opencode" || runtime === "cursor";
 }
 
 export function enabledAgents(configured: readonly string[] | undefined): string[] {

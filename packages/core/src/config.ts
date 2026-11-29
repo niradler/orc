@@ -293,7 +293,6 @@ export const OrcConfigSchema = z.object({
                   "acpx",
                   "claude-cli",
                   "codex-cli",
-                  "cursor",
                   "agentapi",
                   "a2a",
                 ].includes(id),

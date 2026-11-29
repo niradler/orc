@@ -2,9 +2,9 @@ import { ChatAgentOptionsSchema, chatRuntime } from "@orc/core/chat-options";
 import {
   agentLabel,
   CODING_AGENTS,
-  chatRuntimeFor,
   supportsManualCompaction,
   supportsModelDiscovery,
+  usesDirectAcp,
 } from "@orc/core/coding-agents";
 import { ulid } from "@orc/core/ids";
 import {
@@ -28,6 +28,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CHAT_PREFERENCES_KEY } from "@/hooks/chat-contract";
 import { PROVIDER_SETTINGS_KEY, useProviders, WORKSPACE_PREFERENCES_KEY } from "@/hooks/useAgents";
+
+function nativeConfigAgent(agent: string): boolean {
+  return agent === "opencode" || agent === "cursor";
+}
 
 function optionsText(profile: ProviderProfile): string {
   return JSON.stringify(
@@ -243,7 +247,10 @@ export function AgentSettings() {
       const raw = JSON.parse(value);
       const runtime = chatRuntime(profile.agent);
       const options = ChatAgentOptionsSchema.parse(
-        runtime === "claude-sdk" || runtime === "pi" || runtime === "opencode"
+        runtime === "claude-sdk" ||
+          runtime === "pi" ||
+          runtime === "opencode" ||
+          runtime === "cursor"
           ? { runtime, options: raw }
           : { runtime, args: raw },
       );
@@ -421,7 +428,7 @@ export function AgentSettings() {
                   <span className="text-xs text-muted-foreground">
                     {supportsManualCompaction(profile.agent)
                       ? "native"
-                      : chatRuntimeFor(profile.agent) === "opencode"
+                      : usesDirectAcp(profile.agent)
                         ? "acp"
                         : "acpx"}
                   </span>
@@ -518,7 +525,7 @@ export function AgentSettings() {
                 </p>
               </div>
             )}
-            {["claude", "codex", "opencode", "pi"].includes(profile.agent) && (
+            {["claude", "codex", "opencode", "cursor", "pi"].includes(profile.agent) && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1">
@@ -715,32 +722,36 @@ export function AgentSettings() {
               </div>
               <div className="space-y-2 border-t border-border pt-3">
                 <div className="flex items-center gap-1">
-                  <Label htmlFor={profile.agent === "opencode" ? undefined : "provider-options"}>
-                    {profile.agent === "opencode"
-                      ? "OpenCode configuration"
+                  <Label
+                    htmlFor={nativeConfigAgent(profile.agent) ? undefined : "provider-options"}
+                  >
+                    {nativeConfigAgent(profile.agent)
+                      ? `${agentLabel(profile.agent)} configuration`
                       : "Chat launch options (JSON)"}
                   </Label>
                   <HelpPopover
                     label={
-                      profile.agent === "opencode"
-                        ? "OpenCode configuration"
+                      nativeConfigAgent(profile.agent)
+                        ? `${agentLabel(profile.agent)} configuration`
                         : "Chat launch options"
                     }
                     testId="provider-options-help"
                   >
-                    {profile.agent === "opencode"
-                      ? "Configure providers and models in OpenCode on the host. Default model above overrides provider/model; env overrides apply to ACP and model discovery."
-                      : chatRuntime(profile.agent) === "claude-sdk"
-                        ? 'Claude SDK options, for example {"effort":"high","maxTurns":20}.'
-                        : chatRuntime(profile.agent) === "pi"
-                          ? 'Example: {"thinkingLevel":"high","autoCompaction":true}. Queue, retry and compaction live in Pi\'s host settings; thinking level is session-only.'
-                          : chatRuntime(profile.agent) === "codex"
-                            ? 'Codex arguments, for example ["-c","model_reasoning_effort=\\"high\\""].'
-                            : 'ACPX arguments, for example ["--timeout","120"].'}{" "}
+                    {profile.agent === "cursor"
+                      ? "Cursor takes no ORC launch options: effort, context window and fast mode are part of the exact model id above, and the chat permission mode picks Agent or Plan. Environment rows apply to ACP and model discovery."
+                      : profile.agent === "opencode"
+                        ? "Configure providers and models in OpenCode on the host. Default model above overrides provider/model; env overrides apply to ACP and model discovery."
+                        : chatRuntime(profile.agent) === "claude-sdk"
+                          ? 'Claude SDK options, for example {"effort":"high","maxTurns":20}.'
+                          : chatRuntime(profile.agent) === "pi"
+                            ? 'Example: {"thinkingLevel":"high","autoCompaction":true}. Queue, retry and compaction live in Pi\'s host settings; thinking level is session-only.'
+                            : chatRuntime(profile.agent) === "codex"
+                              ? 'Codex arguments, for example ["-c","model_reasoning_effort=\\"high\\""].'
+                              : 'ACPX arguments, for example ["--timeout","120"].'}{" "}
                     Session options override these defaults, for chat only — not terminal launches.
                   </HelpPopover>
                 </div>
-                {profile.agent !== "opencode" && (
+                {!nativeConfigAgent(profile.agent) && (
                   <Textarea
                     id="provider-options"
                     data-testid="provider-options"
@@ -907,7 +918,7 @@ export function AgentSettings() {
                     {item.label}
                     {supportsManualCompaction(item.id)
                       ? ""
-                      : chatRuntimeFor(item.id) === "opencode"
+                      : usesDirectAcp(item.id)
                         ? " (acp)"
                         : " (acpx)"}
                   </option>

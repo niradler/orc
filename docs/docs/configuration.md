@@ -5,7 +5,7 @@
 Open **Settings → Agents → Providers**. Choose **New provider**, name it (for example,
 **Claude LiteLLM**), select a coding-agent adapter, and configure its connection.
 You can create several providers using the same adapter. Claude Code and Codex
-use native integrations; Pi uses its native RPC interface, OpenCode uses direct ACP, and other coding agents use acpx.
+use native integrations; Pi uses its native RPC interface, OpenCode and Cursor use direct ACP, and other coding agents use acpx.
 Field guidance and examples live behind info icons: hover, focus or tap to read them.
 
 Choose an enabled **Default provider** for new chats. Each provider has a default
@@ -27,7 +27,7 @@ Conversations saved before profiles existed remain pinned to their original nati
 [Phone layout](/screens/settings-providers-phone.png) ·
 [Compact context action](/screens/provider-compaction-phone.png)
 
-For Claude, Codex, OpenCode and Pi, **Executable path** overrides the local binary for native
+For Claude, Codex, OpenCode, Cursor and Pi, **Executable path** overrides the local binary for native
 chat, model discovery and provider terminal launches. Enter a path without
 arguments, or leave it blank for the default installation. Paths with spaces and
 `~/` work. SSH uses the remote installation. Changes apply at the next launch;
@@ -48,7 +48,9 @@ ORC does not restart running processes.
   Transport and ORC connection variables are managed by ORC.
 - **Chat launch options (JSON)** accept validated adapter options: Claude SDK
   options such as `{"effort":"high","maxTurns":20}`, or supported Codex/acpx
-  argument arrays. ORC owns session, transport and working-folder arguments.
+  argument arrays. OpenCode and Cursor do not take that JSON: OpenCode is
+  configured on the host, and Cursor encodes effort, context window and fast
+  mode in the exact model id. ORC owns session, transport and working-folder arguments.
   Explicit session options take precedence over provider defaults. Native terminal
   launches use provider environment and, for Claude/Codex, model; chat JSON options
   are for the chat adapter. Package setups keep their own launch configuration.
@@ -824,9 +826,11 @@ For exposing ORC beyond localhost, see [Self-hosting](./self-hosted.md).
 
 `agent_loop.acp_commands` optionally maps agent IDs to `{ "command": "executable",
 "args": ["literal", "arguments"] }`. Add the ID to `preferences.agents` to select it
-in chat. The `opencode` agent already ships a built-in direct ACP command
-(`opencode acp`); an `acp_commands.opencode` entry overrides it, for example to pin a
-specific installation. ORC-managed OpenCode sessions also receive the session-scoped
+in chat. The `opencode` and `cursor` agents already ship built-in direct ACP commands
+(`opencode acp`, `cursor-agent acp`). An `acp_commands` entry for that id overrides
+the built-in command, for example to pin a specific installation, and new chats
+then use the generic ACP backend. Cursor conversations saved on ACPX keep
+resuming there. ORC-managed OpenCode sessions also receive the session-scoped
 plugin and permission baseline described in [Agent rules](./agent-rules.md#opencode-session-permissions);
 no global `opencode.json` edit is needed. Commands run on the chosen execution host; authenticate using that agent's
 own login or existing secure environment configuration. Arguments are not shell

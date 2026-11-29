@@ -1,6 +1,17 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
 import { supportsModelDiscovery } from "@orc/core/coding-agents";
-import { type ExecHost, hostBinary, hostExec, hostSpawn } from "@orc/core/exec-host";
+import { loadConfig } from "@orc/core/config";
+import {
+  type ExecHost,
+  hostBinary,
+  hostExec,
+  hostMakeDirectory,
+  hostSpawn,
+  remoteTempPath,
+} from "@orc/core/exec-host";
 import {
   providerExecutable,
   providerForAgent,
@@ -8,7 +19,12 @@ import {
   resolveProviderEnvironment,
 } from "@orc/core/provider-service";
 import { z } from "zod";
-import { type AcpEffortChoice, probeOpenCodeEffortChoices } from "./acp.js";
+import {
+  type AcpEffortChoice,
+  type AcpModelChoice,
+  probeCursorModels,
+  probeOpenCodeEffortChoices,
+} from "./acp.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { resolveCodexLaunch } from "./codex.js";
 import { endStdin, writeToStdin } from "./io.js";
@@ -36,6 +52,93 @@ export async function discoverOpenCodeEffortChoices(
     ...(executable ? { providerExecutable: executable } : {}),
     env: resolveProviderEnvironment(profile).env,
   });
+}
+
+export function cursorModelCatalog(choices: readonly AcpModelChoice[]): AgentModel[] {
+  const counts = new Map<string, number>();
+  for (const choice of choices) counts.set(choice.name, (counts.get(choice.name) ?? 0) + 1);
+  return parseAgentModels(
+    choices.map((choice) => ({
+      id: choice.id,
+      displayName: (counts.get(choice.name) ?? 0) > 1 ? choice.id : choice.name,
+    })),
+    "cursor",
+  );
+}
+
+const cursorCatalogs = new Map<string, AgentModel[]>();
+
+export async function discoverCursorModels(
+  host: ExecHost,
+  profile: ReturnType<typeof providerForAgent>,
+): Promise<AgentModel[]> {
+  const executable = providerExecutable(profile);
+  const env = resolveProviderEnvironment(profile).env;
+  const version = await hostExec(host, [executable ?? "cursor-agent", "--version"], {
+    env,
+    passEnv: Object.keys(env),
+    timeoutMs: 10_000,
+  })
+    .then((result) => (result.code === 0 ? result.stdout.trim() : ""))
+    .catch(() => "");
+  const key = JSON.stringify([
+    host.kind === "ssh" ? host.alias : null,
+    executable ?? null,
+    loadConfig().agent_loop.acp_commands?.cursor ?? null,
+    version,
+    env,
+  ]);
+  const cached = version ? cursorCatalogs.get(key) : undefined;
+  if (cached) return cached;
+  const local = host.kind === "local";
+  const cwd = local
+    ? realpathSync(mkdtempSync(join(tmpdir(), "orc-cursor-models-")))
+    : remoteTempPath("-cursor-models");
+  if (!local) await hostMakeDirectory(host, cwd);
+  let sessionId: string | undefined;
+  try {
+    const probe = await probeCursorModels({
+      cwd,
+      executionHost: host.kind === "ssh" ? host.alias : null,
+      ...(executable ? { providerExecutable: executable } : {}),
+      env,
+    });
+    sessionId = probe.sessionId;
+    const models = cursorModelCatalog(probe.models);
+    if (version && models.length) {
+      if (cursorCatalogs.size >= 16) cursorCatalogs.clear();
+      cursorCatalogs.set(key, models);
+    }
+    return models;
+  } finally {
+    const probeSession =
+      sessionId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId) ? sessionId : undefined;
+    if (local) {
+      rmSync(cwd, { recursive: true, force: true });
+      const merged = { ...process.env, ...env };
+      const config =
+        merged.CURSOR_CONFIG_DIR?.trim() ||
+        (merged.XDG_CONFIG_HOME?.trim()
+          ? join(merged.XDG_CONFIG_HOME, "cursor")
+          : join(homedir(), ".cursor"));
+      if (probeSession)
+        rmSync(join(config, "acp-sessions", probeSession), { recursive: true, force: true });
+    } else {
+      await hostExec(host, ["rm", "-rf", "--", cwd], { login: false }).catch(() => undefined);
+      if (probeSession)
+        await hostExec(
+          host,
+          [
+            "sh",
+            "-c",
+            'd="$CURSOR_CONFIG_DIR"; [ -n "$d" ] || { [ -n "$XDG_CONFIG_HOME" ] && d="$XDG_CONFIG_HOME/cursor" || d="$HOME/.cursor"; }; rm -rf -- "$d/acp-sessions/$1"',
+            "sh",
+            probeSession,
+          ],
+          { env, passEnv: Object.keys(env) },
+        ).catch(() => undefined);
+    }
+  }
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -210,6 +313,7 @@ export async function discoverAgentModels(
 ): Promise<AgentModel[]> {
   if (!supportsModelDiscovery(agent)) return [];
   const profile = providerForAgent(agent, providerId, true);
+  if (agent === "cursor") return discoverCursorModels(host, profile);
   if (agent === "pi") {
     const environment = resolveProviderEnvironment(profile).env;
     const executable = providerExecutable(profile);

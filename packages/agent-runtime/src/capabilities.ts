@@ -78,6 +78,15 @@ export const OPENCODE_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapab
   subagents: true,
 });
 
+export const CURSOR_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabilities>({
+  ...ACP_CAPABILITIES,
+  permissionModes: ["default", "plan"],
+  resume: true,
+  modelSelection: true,
+  images: true,
+  mcp: true,
+});
+
 export function chatBackendFor(agent: string): string {
   return loadConfig().agent_loop.acp_commands?.[agent] ? "acp" : chatRuntimeFor(agent);
 }
