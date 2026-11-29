@@ -12,6 +12,7 @@ test.afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 declare global {
   interface Window {
     __terminalSockets: WebSocket[];
+    __terminalDelivered: number[];
   }
 }
 
@@ -28,11 +29,18 @@ async function openTerminal(page: Page, request: Parameters<typeof apiPost>[0]) 
   });
   await page.addInitScript(() => {
     window.__terminalSockets = [];
+    window.__terminalDelivered = [];
     const Native = window.WebSocket;
     window.WebSocket = class extends Native {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
-        if (String(url).includes("/terminals/")) window.__terminalSockets.push(this);
+        if (!String(url).includes("/terminals/")) return;
+        const index = window.__terminalSockets.push(this) - 1;
+        window.__terminalDelivered[index] = 0;
+        this.addEventListener("message", (event) => {
+          if (event.data instanceof ArrayBuffer)
+            window.__terminalDelivered[index] += event.data.byteLength;
+        });
       }
     };
   });
@@ -80,8 +88,9 @@ test("@sanity a dropped socket resumes from its revision without losing, duplica
     "T5",
   );
   const before = connections.length;
-  await page.evaluate(() => {
+  const delivered = await page.evaluate(() => {
     for (const socket of window.__terminalSockets) socket.close();
+    return window.__terminalDelivered.at(-1) ?? 0;
   });
   await page.keyboard.type("echo QUEUED_''INPUT");
   await page.keyboard.press("Enter");
@@ -93,7 +102,7 @@ test("@sanity a dropped socket resumes from its revision without losing, duplica
   const droppedStart = JSON.parse(dropped.text[0] ?? "{}").start as number;
   const resumed = JSON.parse(connections[before]?.text[0] ?? "{}");
   expect(resumed).toMatchObject({ type: "replay", reset: false });
-  expect(resumed.start).toBe(droppedStart + dropped.bytes);
+  expect(resumed.start).toBe(droppedStart + delivered);
 
   const mac = await page.evaluate(isMacPlatform);
   await page.keyboard.press(mac ? "Meta+KeyA" : "Control+Shift+KeyA");
