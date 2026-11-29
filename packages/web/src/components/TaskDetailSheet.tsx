@@ -356,7 +356,8 @@ export function TaskDetailSheet({
                                     linkId: link.id,
                                   })
                                 }
-                                className="text-outline hover:text-error transition-colors p-0.5"
+                                disabled={deleteLink.isPending}
+                                className="text-outline hover:text-error transition-colors p-0.5 disabled:opacity-50"
                               >
                                 <Trash2 size={10} />
                               </button>

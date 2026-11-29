@@ -369,6 +369,7 @@ function DesktopHosts() {
   const [draft, setDraft] = useState<DesktopServerDraft | null>(null);
   const [deleting, setDeleting] = useState<DesktopServer | null>(null);
   const [pending, setPending] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [tested, setTested] = useState("");
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -544,9 +545,12 @@ function DesktopHosts() {
             data-testid={`desktop-host-use-${key}`}
             className="min-h-11 md:min-h-8"
             disabled={pending}
-            onClick={() => void run(() => bridge.use(id))}
+            onClick={() => {
+              setSwitching(key);
+              void run(() => bridge.use(id)).finally(() => setSwitching(null));
+            }}
           >
-            {isActive ? "Open" : "Use"}
+            {switching === key ? "Switching…" : isActive ? "Open" : "Use"}
           </Button>
         )}
         {server && (

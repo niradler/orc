@@ -1,5 +1,5 @@
 import { nativeChatAgent } from "@orc/core/chat";
-import { MessageSquare } from "lucide-react";
+import { LoaderCircle, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
@@ -54,8 +54,12 @@ export function ContinueInChat({
         onClick={() => void open()}
         className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2 text-sm text-on-surface-variant hover:bg-surface disabled:opacity-40"
       >
-        <MessageSquare size={17} />
-        {showLabel && "Resume"}
+        {pending ? (
+          <LoaderCircle size={17} aria-hidden className="motion-safe:animate-spin" />
+        ) : (
+          <MessageSquare size={17} />
+        )}
+        {showLabel && (pending ? "Resuming…" : "Resume")}
       </button>
       {error && (
         <p

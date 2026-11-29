@@ -56,6 +56,19 @@
   --tracking-widest: 0.06em;
 
   --animate-bell-jump: bell-jump 0.9s ease-in-out 1 both;
+  --animate-orc-pulse: orc-pulse 1.6s ease-in-out infinite;
+
+  @keyframes orc-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.6;
+      transform: scale(0.92);
+    }
+  }
 
   /* A few quick hops and rings, then rest; one burst plays it once. */
   @keyframes bell-jump {

@@ -317,7 +317,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                   }
                 >
                   <Play />
-                  Run
+                  {triggerJob.isPending && triggerJob.variables === job.id ? "Starting…" : "Run"}
                 </Button>
                 <Button
                   data-testid="job-delete"
@@ -454,7 +454,10 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                         }
                         className="font-label text-sm min-h-8 px-3 bg-transparent text-on-surface border border-border hover:bg-surface-high"
                       >
-                        <Play size={10} className="mr-1" /> Run
+                        <Play size={10} className="mr-1" />
+                        {triggerJob.isPending && triggerJob.variables === job.id
+                          ? "Starting…"
+                          : "Run"}
                       </Button>
                       <Button
                         type="button"
