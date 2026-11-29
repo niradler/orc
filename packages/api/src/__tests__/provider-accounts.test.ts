@@ -6,6 +6,7 @@ import type { ProviderAccount, ProviderProfile } from "@orc/core/providers";
 import {
   readClaudeIdentity,
   readCodexIdentity,
+  readCursorIdentity,
   readPiIdentity,
   signInCommand,
   withDuplicates,
@@ -157,6 +158,31 @@ describe("provider account identity", () => {
     expect(reads).toEqual([join(workHome, "auth.json"), join(home, ".pi", "agent", "auth.json")]);
   });
 
+  test("reads the Cursor account per CURSOR_CONFIG_DIR without reading credentials", async () => {
+    const workHome = join(home, "accounts", "cursor-work");
+    const { deps, reads } = dependencies({
+      [join(workHome, "cli-config.json")]: {
+        authInfo: { email: "work@example.com", displayName: "Work", teamName: "Acme" },
+        model: { modelId: "private-model" },
+      },
+    });
+    const work = await readCursorIdentity(claudeProfile({ agent: "cursor", home: workHome }), deps);
+    expect(work).toMatchObject({
+      status: "signed_in",
+      label: "work@example.com",
+      organization: "Acme",
+    });
+    const personal = await readCursorIdentity(claudeProfile({ agent: "cursor" }), deps);
+    expect(personal.status).toBe("signed_out");
+    expect(reads).toEqual([
+      join(workHome, "cli-config.json"),
+      join(home, ".cursor", "cli-config.json"),
+    ]);
+    const xdg = dependencies({}, { XDG_CONFIG_HOME: join(home, "xdg") });
+    await readCursorIdentity(claudeProfile({ agent: "cursor" }), xdg.deps);
+    expect(xdg.reads).toEqual([join(home, "xdg", "cursor", "cli-config.json")]);
+  });
+
   test("offers a sign-in command only for a configured directory", () => {
     expect(signInCommand(claudeProfile({ home: accountHome }), accountHome, "linux")).toBe(
       `CLAUDE_CONFIG_DIR='${accountHome}' claude`,
@@ -168,6 +194,9 @@ describe("provider account identity", () => {
     expect(
       signInCommand(claudeProfile({ agent: "pi", home: accountHome }), accountHome, "linux"),
     ).toBe(`PI_CODING_AGENT_DIR='${accountHome}' pi`);
+    expect(
+      signInCommand(claudeProfile({ agent: "cursor", home: accountHome }), accountHome, "linux"),
+    ).toBe(`CURSOR_CONFIG_DIR='${accountHome}' cursor-agent login`);
   });
 
   test("sign-in commands quote the directory as a shell literal", () => {

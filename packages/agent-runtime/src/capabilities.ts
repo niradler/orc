@@ -84,7 +84,9 @@ export const CURSOR_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabil
   resume: true,
   modelSelection: true,
   images: true,
+  questions: true,
   mcp: true,
+  subagents: true,
 });
 
 export function chatBackendFor(agent: string): string {
