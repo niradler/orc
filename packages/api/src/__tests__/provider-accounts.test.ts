@@ -6,6 +6,7 @@ import type { ProviderAccount, ProviderProfile } from "@orc/core/providers";
 import {
   readClaudeIdentity,
   readCodexIdentity,
+  readPiIdentity,
   signInCommand,
   withDuplicates,
 } from "../provider-accounts.js";
@@ -140,6 +141,22 @@ describe("provider account identity", () => {
     expect(missing.status).toBe("signed_out");
   });
 
+  test("reads Pi logins per PI_CODING_AGENT_DIR without exposing credentials", async () => {
+    const workHome = join(home, "accounts", "pi-work");
+    const { deps, reads } = dependencies({
+      [join(workHome, "auth.json")]: {
+        anthropic: { type: "oauth", access: "private-pi-access" },
+        openai: { type: "api_key", key: "private-pi-key" },
+      },
+    });
+    const work = await readPiIdentity(claudeProfile({ agent: "pi", home: workHome }), deps);
+    expect(work).toMatchObject({ status: "signed_in", label: null, plan: "anthropic, openai" });
+    expect(JSON.stringify(work)).not.toContain("private-pi");
+    const personal = await readPiIdentity(claudeProfile({ agent: "pi" }), deps);
+    expect(personal.status).toBe("signed_out");
+    expect(reads).toEqual([join(workHome, "auth.json"), join(home, ".pi", "agent", "auth.json")]);
+  });
+
   test("offers a sign-in command only for a configured directory", () => {
     expect(signInCommand(claudeProfile({ home: accountHome }), accountHome, "linux")).toBe(
       `CLAUDE_CONFIG_DIR='${accountHome}' claude`,
@@ -148,6 +165,9 @@ describe("provider account identity", () => {
       `$env:CLAUDE_CONFIG_DIR='${accountHome}'; claude`,
     );
     expect(signInCommand(claudeProfile(), accountHome, "linux")).toBeNull();
+    expect(
+      signInCommand(claudeProfile({ agent: "pi", home: accountHome }), accountHome, "linux"),
+    ).toBe(`PI_CODING_AGENT_DIR='${accountHome}' pi`);
   });
 
   test("sign-in commands quote the directory as a shell literal", () => {

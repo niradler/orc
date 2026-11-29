@@ -84,6 +84,7 @@ describe("probeBackends", () => {
     const probes = await probeBackends();
     expect(probes.find((p) => p.name === "claude")?.toolAllowlist).toBe(true);
     expect(probes.find((p) => p.name === "claude-cli")?.toolAllowlist).toBe(true);
+    expect(probes.find((p) => p.name === "pi")?.toolAllowlist).toBe(true);
     for (const name of ["acpx", "codex-cli", "opencode", "a2a"])
       expect(probes.find((p) => p.name === name)?.toolAllowlist, name).toBe(false);
     // An unregistered backend still reports, with no capabilities claimed.

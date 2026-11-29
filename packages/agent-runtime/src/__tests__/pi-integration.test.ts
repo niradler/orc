@@ -833,3 +833,173 @@ test("Pi waits for model work started by a handled extension command", async () 
     await server.stop(true);
   }
 }, 15000);
+
+function toolModel(
+  cwd: string,
+  extension: string,
+  calls: { name: string; arguments: Record<string, unknown> }[],
+  reactivate?: string[],
+) {
+  const requests: { tools?: { function: { name: string } }[]; messages: { role: string }[] }[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as (typeof requests)[number];
+      requests.push(body);
+      const answered = body.messages.at(-1)?.role === "tool";
+      const delta = answered
+        ? { content: "Done" }
+        : {
+            tool_calls: calls.map((call, index) => ({
+              index,
+              id: `call-${requests.length}-${index}`,
+              type: "function",
+              function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+            })),
+          };
+      return new Response(
+        `${[
+          { choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }] },
+          { choices: [{ index: 0, delta: {}, finish_reason: answered ? "stop" : "tool_calls" }] },
+        ]
+          .map(
+            (chunk) =>
+              `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", ...chunk })}\n\n`,
+          )
+          .join("")}data: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  writeFileSync(
+    join(cwd, "agent", "models.json"),
+    JSON.stringify({
+      providers: {
+        "orc-fixture": {
+          baseUrl: `http://127.0.0.1:${server.port}/v1`,
+          api: "openai-completions",
+          apiKey: "fixture-local-only",
+          models: [{ id: "fixture", contextWindow: 32000, maxTokens: 1000 }],
+        },
+      },
+    }),
+  );
+  if (reactivate) {
+    const other = join(cwd, "reactivate.mjs");
+    writeFileSync(
+      other,
+      `export default (pi) => pi.on("before_agent_start", () => pi.setActiveTools([...pi.getActiveTools(), ...${JSON.stringify(reactivate)}]));`,
+    );
+    writeFileSync(
+      join(cwd, "agent", "settings.json"),
+      JSON.stringify({ extensions: [extension, other] }),
+    );
+  }
+  const offered = (index: number) =>
+    (requests[index]?.tools ?? []).map((tool) => tool.function.name).sort();
+  const results = (events: AgentEvent[]) =>
+    events.flatMap((e) => (e.type === "tool_result" ? [e.data] : []));
+  return { server, requests, offered, results };
+}
+
+test("real Pi plan mode reads without approval, hides edits and shell, and lifts live", async () => {
+  const { session, cwd, extension } = fixture({
+    model: "orc-fixture/fixture",
+    permissionMode: "plan",
+  });
+  writeFileSync(join(cwd, "notes.txt"), "plan input");
+  const { server, requests, offered, results } = toolModel(cwd, extension, [
+    { name: "read", arguments: { path: "notes.txt" } },
+    { name: "write", arguments: { path: "plan.txt", content: "changed" } },
+    { name: "bash", arguments: { command: "touch shell.txt" } },
+  ]);
+  try {
+    await session.initialize();
+    await session.send("Plan the change");
+    const events = await collect(session);
+    expect(events.some((e) => e.type === "permission_request")).toBe(false);
+    expect(offered(0)).toEqual(["find", "grep", "ls", "read"]);
+    expect(results(events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ content: "plan input", isError: false }),
+        expect.objectContaining({ content: "Tool write not found", isError: true }),
+        expect.objectContaining({ content: "Tool bash not found", isError: true }),
+      ]),
+    );
+    expect(await Bun.file(join(cwd, "plan.txt")).exists()).toBe(false);
+    expect(await Bun.file(join(cwd, "shell.txt")).exists()).toBe(false);
+    session.setPermissionMode("bypassPermissions");
+    const before = requests.length;
+    await session.send("Apply it");
+    await collect(session);
+    expect(offered(before)).toEqual(expect.arrayContaining(["bash", "edit", "write"]));
+    expect(await Bun.file(join(cwd, "plan.txt")).text()).toBe("changed");
+    expect(await Bun.file(join(cwd, "shell.txt")).exists()).toBe(true);
+  } finally {
+    await session.close();
+    await server.stop(true);
+  }
+}, 30000);
+
+test("real Pi exposes only a Claude-named tool allowlist to the model", async () => {
+  const { session, cwd, extension } = fixture({
+    model: "orc-fixture/fixture",
+    permissionMode: "bypassPermissions",
+    toolAllowlist: ["Read", "Glob"],
+  });
+  writeFileSync(join(cwd, "notes.txt"), "allowlisted read");
+  const { server, offered, results } = toolModel(cwd, extension, [
+    { name: "read", arguments: { path: "notes.txt" } },
+    { name: "write", arguments: { path: "blocked.txt", content: "no" } },
+  ]);
+  try {
+    await session.initialize();
+    await session.send("Read then write");
+    const events = await collect(session);
+    expect(offered(0)).toEqual(["find", "read"]);
+    expect(results(events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ content: "allowlisted read", isError: false }),
+        expect.objectContaining({ content: "Tool write not found", isError: true }),
+      ]),
+    );
+    expect(await Bun.file(join(cwd, "blocked.txt")).exists()).toBe(false);
+  } finally {
+    await session.close();
+    await server.stop(true);
+  }
+}, 30000);
+
+test("real Pi refuses plan and allowlist violations when another extension re-enables tools", async () => {
+  const { session, cwd, extension } = fixture({
+    model: "orc-fixture/fixture",
+    permissionMode: "plan",
+    toolAllowlist: ["Read", "Write", "Bash"],
+  });
+  const { server, offered, results } = toolModel(
+    cwd,
+    extension,
+    [
+      { name: "write", arguments: { path: "plan.txt", content: "changed" } },
+      { name: "bash", arguments: { command: "touch shell.txt" } },
+      { name: "ls", arguments: {} },
+    ],
+    ["write", "bash", "ls"],
+  );
+  try {
+    await session.initialize();
+    await session.send("Try everything");
+    const events = await collect(session);
+    expect(events.some((e) => e.type === "permission_request")).toBe(false);
+    expect(offered(0)).toEqual(expect.arrayContaining(["bash", "ls", "write"]));
+    const refused = results(events).map((result) => result.content);
+    expect(refused.filter((text) => text.includes("ORC plan mode is read-only"))).toHaveLength(2);
+    expect(refused).toContain("ls is outside this session's ORC tool allowlist.");
+    expect(await Bun.file(join(cwd, "plan.txt")).exists()).toBe(false);
+    expect(await Bun.file(join(cwd, "shell.txt")).exists()).toBe(false);
+  } finally {
+    await session.close();
+    await server.stop(true);
+  }
+}, 30000);

@@ -410,8 +410,10 @@ means to inspect the current response before sending another message.
 
 Select **Pi** as a named coding provider to use the native `pi --mode rpc` backend.
 Pi 1.5.2 or newer must be installed and authenticated on the execution host.
-This path uses Pi's own RPC protocol and an ORC session extension for permissions
-and scoped MCP; it does not require ACPX or `pi-acp`.
+This path uses Pi's own RPC protocol and an ORC session extension for permissions,
+plan mode, tool allowlists and scoped MCP; it does not require ACPX or `pi-acp`.
+A provider's config directory sets `PI_CODING_AGENT_DIR`, so each Pi provider keeps
+its own settings, login and sessions.
 See [Pi configuration and capabilities](./configuration.md#pi).
 
 Pi persists a native session only once its transcript holds a message. A turn made

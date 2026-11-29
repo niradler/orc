@@ -49,7 +49,7 @@ function accountSlug(value: string): string {
   );
 }
 function homeFor(agent: string, value: string): string | null {
-  if (agent !== "claude" && agent !== "codex") return null;
+  if (agent !== "claude" && agent !== "codex" && agent !== "pi") return null;
   return `~/.orc/agents/${agent}/${accountSlug(value)}`;
 }
 export function AgentSettings() {
@@ -135,9 +135,16 @@ export function AgentSettings() {
       ? "CLAUDE_CONFIG_DIR"
       : profile?.agent === "codex"
         ? "CODEX_HOME"
-        : null;
+        : profile?.agent === "pi"
+          ? "PI_CODING_AGENT_DIR"
+          : null;
   const suggestedHome = profile ? homeFor(profile.agent, profile.name) : null;
-  const defaultHome = profile?.agent === "claude" ? "~/.claude" : "~/.codex";
+  const defaultHome =
+    profile?.agent === "claude"
+      ? "~/.claude"
+      : profile?.agent === "pi"
+        ? "~/.pi/agent"
+        : "~/.codex";
   const identity =
     account?.status === "signed_in"
       ? [account.label ?? "Signed in", account.plan, account.organization]
@@ -920,7 +927,7 @@ export function AgentSettings() {
                 />
               </div>
             )}
-            {["claude", "codex"].includes(agent) && (
+            {["claude", "codex", "pi"].includes(agent) && (
               <div className="space-y-1">
                 <label className="flex min-h-11 items-center gap-2 text-sm">
                   <input

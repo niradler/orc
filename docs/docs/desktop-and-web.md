@@ -475,7 +475,7 @@ Notion Markdown export. Notion databases are not imported.
 Each knowledge base can have a digest agent that maintains it on a schedule, which makes
 the KB an active personal or company brain: personal brains are project KBs, company
 brains are global KBs every agent can read. The digest asks for a tool whitelist;
-`claude` and `claude-cli` enforce it, while another backend runs the digest without it
+`claude`, `claude-cli` and `pi` enforce it, while another backend runs the digest without it
 (the picker marks those and the run warns). Scratchpads remain a separate object in
 their own tab after Memories; their list and reader grammar is handled separately.
 

@@ -148,10 +148,21 @@ test("should discover configured Pi roots without reading secret environment val
             { name: "PI_CODING_AGENT_DIR", value: "encrypted-must-not-be-a-path", secret: true },
           ],
         },
+        {
+          id: "pi-work",
+          name: "Pi Work",
+          agent: "pi",
+          enabled: true,
+          executable: "",
+          home: "~/accounts/pi-work",
+          model: "",
+          environment: [],
+        },
       ],
     };
     const roots = await piSessionRoots(runtime);
     expect(roots).toContain(join(custom, "sessions"));
+    expect(roots).toContain(join(home, "accounts", "pi-work", "sessions"));
     expect(roots.join(" ")).not.toContain("encrypted-must-not-be-a-path");
     expect(roots).toContain(join(home, ".pi", "agent", "sessions"));
   } finally {
