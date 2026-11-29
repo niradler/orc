@@ -8,14 +8,17 @@ export function piExtension(
     tools?: string[];
     plan: boolean;
   },
+  readOnlyShell: (command: string) => boolean,
 ): void {
   if (config.server)
     pi.registerMcpServer(config.serverName, { ...config.server, exposure: "direct" });
   let plan = config.plan;
   let base: string[] = [];
-  const refusal = (name: string) =>
-    plan && ["edit", "write", "bash", "powershell"].includes(name)
-      ? `ORC plan mode is read-only, so ${name} is blocked. Use read, grep, find or ls and present the plan instead of changing files.`
+  const refusal = (name: string, command?: unknown) =>
+    plan &&
+    (["edit", "write", "powershell"].includes(name) ||
+      (name === "bash" && command !== undefined && !readOnlyShell(String(command))))
+      ? `ORC plan mode is read-only, so ${name === "bash" ? "this bash command" : name} is blocked. Use read, grep, find, ls or a read-only shell command such as git status, git log, git diff or rg, and present the plan instead of changing files.`
       : config.tools &&
           !config.tools.includes(name) &&
           !(config.server && name.startsWith(`mcp__${config.serverName}__`))
@@ -74,9 +77,12 @@ export function piExtension(
   pi.on("session_before_fork", blockReplacement);
   pi.on("session_before_tree", blockReplacement);
   pi.on("tool_call", async (event, ctx) => {
-    const reason = refusal(event.toolName);
+    const reason = refusal(
+      event.toolName,
+      event.toolName === "bash" ? (event.input.command ?? "") : undefined,
+    );
     if (reason) return { block: true, reason };
-    if (plan && ["read", "grep", "find", "ls"].includes(event.toolName)) return undefined;
+    if (plan && ["read", "grep", "find", "ls", "bash"].includes(event.toolName)) return undefined;
     const approved = await ctx.ui.confirm(
       "ORC tool approval",
       JSON.stringify({ tool: event.toolName, input: event.input }),
