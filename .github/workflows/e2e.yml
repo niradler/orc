@@ -1,5 +1,8 @@
 name: E2E
 
+# Pre-release sweep. Pull requests run the relevant package tests plus the
+# @sanity browser flows through CI; this workflow runs every browser spec, and is
+# dispatched by the owner before a release or when a full pass is needed.
 on:
   workflow_dispatch:
 
@@ -38,3 +41,12 @@ jobs:
 
       - name: Browser suite
         run: bun packages/web/scripts/run-e2e.ts
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-failure-${{ github.run_id }}
+          path: packages/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
