@@ -688,6 +688,11 @@ describe("control frame parsing", () => {
       rows: 30,
     });
     expect(parseControl('{"type":"stop"}')).toEqual({ type: "stop" });
+    expect(parseControl('{"type":"ping"}')).toEqual({ type: "ping" });
+    expect(parseControl('{"type":"reply","data":"\\u001b[1;1R"}')).toEqual({
+      type: "reply",
+      data: "\x1b[1;1R",
+    });
   });
 
   test.each([
@@ -701,6 +706,11 @@ describe("control frame parsing", () => {
     '{"type":"resize","cols":100,"rows":30,"x":1}',
     '{"type":"stop","force":true}',
     '{"type":"other"}',
+    '{"type":"ping","x":1}',
+    '{"type":"reply"}',
+    '{"type":"reply","data":""}',
+    '{"type":"reply","data":1}',
+    `{"type":"reply","data":"${"x".repeat(4097)}"}`,
   ])("is not a control frame: %s", (text) => {
     expect(parseControl(text)).toBeNull();
   });
@@ -862,6 +872,34 @@ describe("terminal WebSocket", () => {
     expect(two.binary.join("")).toBe("missed");
     expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay", start: 5, reset: false });
     two.ws.close();
+    manager.remove(info.id);
+  });
+
+  test("one viewer answers terminal queries until it detaches, and a ping gets a pong", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const one = connect(info.id, manager.mintTicket(info.id).ticket);
+    const two = connect(info.id, manager.mintTicket(info.id).ticket);
+    expect(await one.opened).toBe(true);
+    expect(await two.opened).toBe(true);
+    await until(() => one.text.length === 2 && two.text.length === 2);
+    const reply = (ws: WebSocket, data: string) => ws.send(JSON.stringify({ type: "reply", data }));
+    reply(two.ws, "two-first");
+    reply(one.ws, "one-ignored");
+    reply(two.ws, "two-again");
+    await until(() => pty.written.length === 2);
+    two.ws.close();
+    await two.closed;
+    await new Promise((r) => setTimeout(r, 30));
+    reply(one.ws, "one-now");
+    await until(() => pty.written.length === 3);
+    expect(pty.written).toEqual(["two-first", "two-again", "one-now"]);
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
+    one.ws.close();
     manager.remove(info.id);
   });
 

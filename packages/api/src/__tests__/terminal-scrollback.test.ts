@@ -10,8 +10,13 @@ describe("Scrollback", () => {
     log.append(enc("hello "));
     log.append(enc("world"));
     expect(log.end).toBe(11);
-    expect(log.since(3)).toEqual({ start: 3, reset: false, chunks: [enc("lo "), enc("world")] });
-    expect(log.since(11)).toEqual({ start: 11, reset: false, chunks: [] });
+    expect(log.since(3)).toEqual({
+      start: 3,
+      reset: false,
+      modes: "",
+      chunks: [enc("lo "), enc("world")],
+    });
+    expect(log.since(11)).toEqual({ start: 11, reset: false, modes: "", chunks: [] });
     expect(dec(log.since(null).chunks)).toBe("hello world");
     expect(log.since(null)).toMatchObject({ start: 0, reset: true });
   });
@@ -19,9 +24,9 @@ describe("Scrollback", () => {
   test("a revision that is no longer retained, or ahead of the log, resets", () => {
     const log = new Scrollback(10);
     for (const word of ["aaaaaa", "bbbbbb", "cccccc"]) log.append(enc(word));
-    expect(log.since(2)).toEqual({ start: 12, reset: true, chunks: [enc("cccccc")] });
+    expect(log.since(2)).toEqual({ start: 12, reset: true, modes: "", chunks: [enc("cccccc")] });
     expect(log.since(99)).toMatchObject({ start: 12, reset: true });
-    expect(log.since(14)).toEqual({ start: 14, reset: false, chunks: [enc("cccc")] });
+    expect(log.since(14)).toEqual({ start: 14, reset: false, modes: "", chunks: [enc("cccc")] });
   });
 
   test("trimming never starts the replay inside an escape sequence", () => {
@@ -41,6 +46,18 @@ describe("Scrollback", () => {
     const replay = log.since(null);
     expect(dec(replay.chunks)).toBe("visible");
     expect(replay.start).toBe(log.end - 7);
+  });
+
+  test("a reset replay restores the input and screen modes set by trimmed output", () => {
+    const log = new Scrollback(16);
+    log.append(enc("\x1b[?1049h\x1b[?2004;1000;9999h\x1b[?25l"));
+    log.append(enc("\x1b[?1000l\x1b[3"));
+    log.append(enc("1m\x1b[?1006h"));
+    log.append(enc("x".repeat(16)));
+    const replay = log.since(null);
+    expect(dec(replay.chunks)).toBe("x".repeat(16));
+    expect(replay.modes).toBe("\x1b[?1049h\x1b[?2004h\x1b[?25l\x1b[?1000l\x1b[?1006h");
+    expect(log.since(replay.start).modes).toBe("");
   });
 
   test("safeStart skips escape tails and UTF-8 continuation bytes", () => {

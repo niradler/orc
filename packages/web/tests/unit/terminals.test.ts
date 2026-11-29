@@ -15,7 +15,9 @@ import {
   createWheelSteps,
   cursorMoveKeys,
   isPlainClick,
-  wheelReport,
+  MouseButton,
+  mouseButton,
+  mouseReport,
   wheelTarget,
 } from "../../src/lib/terminal-mouse";
 
@@ -280,11 +282,26 @@ describe("terminal mouse", () => {
     expect(wheelTarget({ ...state, mouseTracking: true })).toBe("report");
   });
 
-  test("wheelReport encodes SGR and X10 reports at one-based cells", () => {
-    expect(wheelReport(true, { col: 4, row: 9 }, true)).toBe("\x1b[<64;5;10M");
-    expect(wheelReport(false, { col: 0, row: 0 }, true)).toBe("\x1b[<65;1;1M");
-    expect(wheelReport(true, { col: 4, row: 9 }, false)).toBe("\x1b[M`%*");
-    expect(wheelReport(false, { col: 223, row: 0 }, false)).toBe("");
+  test("mouseReport encodes SGR and X10 reports at one-based cells", () => {
+    expect(mouseReport(MouseButton.WheelUp, { col: 4, row: 9 }, true)).toBe("\x1b[<64;5;10M");
+    expect(mouseReport(MouseButton.WheelDown, { col: 0, row: 0 }, true)).toBe("\x1b[<65;1;1M");
+    expect(mouseReport(MouseButton.WheelUp, { col: 4, row: 9 }, false)).toBe("\x1b[M`%*");
+    expect(mouseReport(MouseButton.WheelDown, { col: 223, row: 0 }, false)).toBe("");
+    expect(mouseReport(MouseButton.Left, { col: 2, row: 1 }, true)).toBe("\x1b[<0;3;2M");
+    expect(mouseReport(MouseButton.Left, { col: 2, row: 1 }, true, true)).toBe("\x1b[<0;3;2m");
+    expect(mouseReport(MouseButton.Right, { col: 0, row: 0 }, false)).toBe('\x1b[M"!!');
+    expect(mouseReport(MouseButton.Right, { col: 0, row: 0 }, false, true)).toBe("\x1b[M#!!");
+  });
+
+  test("mouseButton adds the motion and modifier bits", () => {
+    const keys = { altKey: false, metaKey: false, ctrlKey: false };
+    expect(mouseButton(MouseButton.Left, false, keys)).toBe(0);
+    expect(mouseButton(MouseButton.Left, true, keys)).toBe(32);
+    expect(mouseButton(MouseButton.None, true, keys)).toBe(35);
+    expect(mouseButton(MouseButton.Middle, false, { ...keys, altKey: true, ctrlKey: true })).toBe(
+      25,
+    );
+    expect(mouseButton(MouseButton.Right, false, { ...keys, metaKey: true })).toBe(10);
   });
 
   test("wheel steps carry slow swipe remainders and drop them on reversal", () => {

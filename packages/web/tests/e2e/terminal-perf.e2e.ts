@@ -17,6 +17,7 @@ interface PerfProbe {
   sent: Map<string, number>;
   painting: Map<string, number>;
   recording: boolean;
+  textSyncs: number;
 }
 
 declare global {
@@ -51,8 +52,14 @@ async function instrument(page: Page): Promise<void> {
       sent: new Map(),
       painting: new Map(),
       recording: false,
+      textSyncs: 0,
     };
     window.__perf = probe;
+    const replaceChildren = Element.prototype.replaceChildren;
+    Element.prototype.replaceChildren = function (...nodes) {
+      if ((this as HTMLElement).dataset?.testid === "terminal-text-layer") probe.textSyncs++;
+      replaceChildren.apply(this, nodes);
+    };
     const fillText = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
       for (const [marker, start] of probe.painting) {
@@ -189,6 +196,7 @@ test("terminal echo latency, 2 MB burst and frame time", async ({ page, request 
     echoPaintMs: summary(idle.paint),
     burst: { bytes: burstBytes, ms: Math.round(burstMs), echoDuringBurstMs: summary(burstEcho) },
     tuiFrameMs: { ...summary(frames), over50: frames.filter((f) => f > 50).length },
+    textLayerSyncs: await page.evaluate(() => window.__perf.textSyncs),
   };
   console.log(`TERMINAL_PERF ${JSON.stringify(result)}`);
   expect(burstBytes).toBeGreaterThan(2_000_000);
