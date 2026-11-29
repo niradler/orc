@@ -12,6 +12,8 @@ Use Terminals to keep shells and coding agents beside Files and Git views. Split
 
 Names survive browser reloads for the lifetime of the running API's in-memory terminal. Closing a pane preserves its terminal; closing the terminal stops it.
 
+A dropped connection reconnects on its own and receives only the output it missed, so the screen and scrollback stay in place. Keys typed while it reconnects (up to 64 KiB) are sent once it is back. When the missed output has already left the server's scrollback (`terminals.scrollback_bytes`, 512 KiB by default), or a slow connection falls more than 4 MiB behind, the terminal redraws from the retained scrollback instead.
+
 Copy the selected text with **Cmd+C** on macOS, or **Ctrl+Shift+C** or **Ctrl+Insert** on Windows and Linux; copying keeps the selection. **Ctrl+C** always interrupts the running command, even when text is selected — it never copies. Select all with **Cmd+A** (macOS) or **Ctrl+Shift+A** (Windows and Linux). Other Ctrl+letter combinations, such as Ctrl+A and Ctrl+X, reach the shell.
 
 ## Files and Git

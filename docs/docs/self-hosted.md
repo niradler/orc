@@ -124,7 +124,7 @@ Give laptops and agents an access token instead of the secret. Rotating the secr
 ORC serves plain HTTP. Terminate TLS in a reverse proxy. The proxy must:
 
 - preserve the `Host` header and send `X-Forwarded-Proto: https`. ORC builds handoff, session-sync and download links from them; the session cookie is marked `Secure` on HTTPS.
-- pass WebSocket upgrades. Terminals use `/api/terminals/{id}/ws`.
+- pass WebSocket upgrades. Terminals use `/api/terminals/{id}/ws`; the server pings a socket that has been idle for close to 30 seconds.
 - not buffer Server-Sent Events, and allow idle reads of at least 255 seconds. The dashboard's live updates and chat streams use SSE.
 - accept request bodies of at least 64 MiB. Session handoff and archive uploads go up to that size.
 

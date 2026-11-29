@@ -12,9 +12,10 @@ interface PerfProbe {
   received: string;
   bytes: number;
   echoSocket: number[];
-  echoFrame: number[];
+  echoPaint: number[];
   frames: number[];
   sent: Map<string, number>;
+  painting: Map<string, number>;
   recording: boolean;
 }
 
@@ -45,12 +46,22 @@ async function instrument(page: Page): Promise<void> {
       received: "",
       bytes: 0,
       echoSocket: [],
-      echoFrame: [],
+      echoPaint: [],
       frames: [],
       sent: new Map(),
+      painting: new Map(),
       recording: false,
     };
     window.__perf = probe;
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      for (const [marker, start] of probe.painting) {
+        if (!text.includes(marker)) continue;
+        probe.painting.delete(marker);
+        probe.echoPaint.push(performance.now() - start);
+      }
+      fillText.call(this, text, x, y, maxWidth);
+    };
     const decoder = new TextDecoder();
     const Native = window.WebSocket;
     window.WebSocket = class extends Native {
@@ -62,14 +73,11 @@ async function instrument(page: Page): Promise<void> {
           const text = decoder.decode(event.data as ArrayBuffer);
           probe.bytes += (event.data as ArrayBuffer).byteLength;
           probe.received = (probe.received + text).slice(-65536);
-          const now = performance.now();
           for (const [marker, start] of probe.sent) {
             if (!text.includes(marker)) continue;
             probe.sent.delete(marker);
-            probe.echoSocket.push(now - start);
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => probe.echoFrame.push(performance.now() - start)),
-            );
+            probe.echoSocket.push(performance.now() - start);
+            probe.painting.set(marker, start);
           }
         });
       }
@@ -114,9 +122,11 @@ async function run(page: Page, command: string, marker: string, timeout = 30_000
 }
 
 async function probeEcho(page: Page, key: string): Promise<void> {
-  const before = await page.evaluate(() => window.__perf.echoSocket.length);
+  const before = await page.evaluate(() => window.__perf.echoPaint.length);
   await page.keyboard.press(key);
-  await expect.poll(() => page.evaluate(() => window.__perf.echoSocket.length)).toBe(before + 1);
+  await expect.poll(() => page.evaluate(() => window.__perf.echoPaint.length)).toBe(before + 1);
+  await page.keyboard.press("Control+KeyU");
+  await page.waitForTimeout(50);
 }
 
 test.skip(
@@ -130,9 +140,10 @@ test("terminal echo latency, 2 MB burst and frame time", async ({ page, request 
   await openShell(page, request);
   await run(page, "echo READY_''ECHO; command cat", "READY_ECHO");
   for (let i = 0; i < 60; i++) await probeEcho(page, i % 2 ? "@" : "%");
-  const idleSocket = await page.evaluate(() => window.__perf.echoSocket.splice(0));
-  await page.waitForTimeout(100);
-  const idleFrame = await page.evaluate(() => window.__perf.echoFrame.splice(0));
+  const idle = await page.evaluate(() => ({
+    socket: window.__perf.echoSocket.splice(0),
+    paint: window.__perf.echoPaint.splice(0),
+  }));
   await page.keyboard.press("Control+KeyC");
 
   const burstStart = await page.evaluate(() => {
@@ -174,8 +185,8 @@ test("terminal echo latency, 2 MB burst and frame time", async ({ page, request 
   });
 
   const result = {
-    echoSocketMs: summary(idleSocket),
-    echoFrameMs: summary(idleFrame),
+    echoSocketMs: summary(idle.socket),
+    echoPaintMs: summary(idle.paint),
     burst: { bytes: burstBytes, ms: Math.round(burstMs), echoDuringBurstMs: summary(burstEcho) },
     tuiFrameMs: { ...summary(frames), over50: frames.filter((f) => f > 50).length },
   };
