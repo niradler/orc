@@ -50,7 +50,7 @@ export function readOnlyShell(command: string): boolean {
     tail: {},
     test: {},
     tr: {},
-    tree: { letters: "o" },
+    tree: { letters: "oR" },
     true: {},
     type: {},
     uname: {},

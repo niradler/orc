@@ -115,6 +115,7 @@ const blocked = [
   "rg --pre=cat foo",
   "rg --hostname-bin=./x foo",
   "tree -o out",
+  "tree -R -H . -L 1",
   "date -s 2020-01-01",
   "file -C -m magic",
   "xargs rm",
