@@ -23,7 +23,10 @@ import {
 } from "@agentclientprotocol/sdk";
 import {
   AGENT_COMMAND_PATTERN,
+  CHAT_QUESTION_DISMISS_ANSWER,
   CHAT_SUBAGENT_MAX_ITEMS,
+  type ChatQuestion,
+  ChatQuestionSchema,
   type ChatSubagentActivity,
   type ChatSubagentPayload,
 } from "@orc/core/chat";
@@ -31,6 +34,7 @@ import { loadConfig } from "@orc/core/config";
 import { type HostProcess, hostBinary, hostIsDirectory, hostSpawn } from "@orc/core/exec-host";
 import { ulid } from "@orc/core/ids";
 import type { AgentCapabilities } from "@orc/core/types";
+import { z } from "zod";
 import { createAcpxParser } from "./acpx.js";
 import { ACP_CAPABILITIES, CURSOR_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";
 import { acpElicitationForm } from "./elicitation.js";
@@ -85,6 +89,59 @@ function thoughtLevelOption(
 }
 
 type ChildSessionMeta = { id: string; title?: string; parentId?: string };
+
+const CursorQuestionSchema = z.object({
+  title: z.string().optional(),
+  questions: z
+    .array(
+      z.object({
+        id: z.string(),
+        prompt: z.string(),
+        options: z.array(z.object({ id: z.string(), label: z.string() })),
+        allowMultiple: z.boolean().optional(),
+      }),
+    )
+    .min(1),
+});
+type CursorQuestion = z.infer<typeof CursorQuestionSchema>;
+type CursorQuestionResponse = {
+  outcome:
+    | { outcome: "answered"; answers: { questionId: string; selectedOptionIds: string[] }[] }
+    | { outcome: "skipped"; reason: string }
+    | { outcome: "cancelled" };
+};
+const CursorPlanSchema = z.object({ plan: z.string() });
+const CursorTodosSchema = z.object({
+  todos: z.array(z.object({ id: z.string(), content: z.string(), status: z.string() })),
+  merge: z.boolean().optional(),
+});
+
+function cursorAnswer(
+  question: CursorQuestion,
+  answers: Record<string, string[]>,
+): CursorQuestionResponse {
+  const typed: string[] = [];
+  const chosen = question.questions.flatMap((entry) => {
+    const ids = (answers[entry.id] ?? [])
+      .filter((value) => value !== CHAT_QUESTION_DISMISS_ANSWER)
+      .flatMap((value) => {
+        const option = entry.options.find((item) => item.label === value);
+        if (!option) typed.push(`${entry.prompt}: ${value}`);
+        return option ? [option.id] : [];
+      });
+    return ids.length ? [{ questionId: entry.id, selectedOptionIds: ids }] : [];
+  });
+  if (typed.length)
+    return {
+      outcome: {
+        outcome: "skipped",
+        reason: `The user answered in their own words. ${typed.join("; ")}`,
+      },
+    };
+  if (!chosen.length)
+    return { outcome: { outcome: "skipped", reason: CHAT_QUESTION_DISMISS_ANSWER } };
+  return { outcome: { outcome: "answered", answers: chosen } };
+}
 
 /**
  * OpenCode's native question tool blocks the turn until its form is answered.
@@ -257,11 +314,9 @@ export class AcpSession implements AgentSession {
   >();
   private readonly questions = new Map<
     string,
-    {
-      form: ReturnType<typeof acpElicitationForm>;
-      resolve: (value: CreateElicitationResponse) => void;
-    }
+    { answer: (answers: Record<string, string[]>) => void; cancel: () => void }
   >();
+  private readonly todos = new Map<string, { id: string; content: string; status: string }>();
   /** Pending OpenCode `question` tool calls awaiting their elicitation, by tool-call id. */
   private readonly questionSurfaceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -270,7 +325,6 @@ export class AcpSession implements AgentSession {
     private readonly command: readonly string[],
     initial: AgentCapabilities = ACP_CAPABILITIES,
     private readonly guardNativeQuestions = false,
-    private readonly formQuestions = true,
   ) {
     this.capabilities = { ...initial };
     this.runtimeId = opts.runtimeSessionId;
@@ -308,7 +362,7 @@ export class AcpSession implements AgentSession {
   }
 
   private cancelQuestions(): void {
-    for (const question of [...this.questions.values()]) question.resolve({ action: "cancel" });
+    for (const question of [...this.questions.values()]) question.cancel();
     this.questions.clear();
   }
 
@@ -489,22 +543,79 @@ export class AcpSession implements AgentSession {
       });
       return Promise.resolve({ action: "decline" });
     }
-    return new Promise<CreateElicitationResponse>((resolve) => {
-      const finish = (value: CreateElicitationResponse) => {
+    return this.ask(
+      form.question,
+      signal,
+      (answers): CreateElicitationResponse => {
+        const content = form.content(answers);
+        return content ? { action: "accept", content } : { action: "decline" };
+      },
+      { action: "cancel" },
+    );
+  }
+
+  private ask<T>(
+    question: ChatQuestion,
+    signal: AbortSignal,
+    answer: (answers: Record<string, string[]>) => T,
+    cancelled: T,
+  ): Promise<T> {
+    return new Promise<T>((resolve) => {
+      const finish = (value: T) => {
         signal.removeEventListener("abort", abort);
-        if (this.questions.delete(id))
-          this.push({ type: "request_resolved", data: { requestId: id } });
+        if (this.questions.delete(question.requestId))
+          this.push({ type: "request_resolved", data: { requestId: question.requestId } });
         resolve(value);
       };
-      const abort = () => finish({ action: "cancel" });
-      this.questions.set(id, { form, resolve: finish });
+      const abort = () => finish(cancelled);
+      this.questions.set(question.requestId, {
+        answer: (answers) => finish(answer(answers)),
+        cancel: abort,
+      });
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) {
         abort();
         return;
       }
-      this.push({ type: "question_request", data: form.question });
+      this.push({ type: "question_request", data: question });
     });
+  }
+
+  private cursorQuestion(
+    params: CursorQuestion,
+    signal: AbortSignal,
+  ): Promise<CursorQuestionResponse> {
+    const cancelled: CursorQuestionResponse = { outcome: { outcome: "cancelled" } };
+    if (this.replaying || this.closed || this.failure || !this.busy || this.done || this.cancelling)
+      return Promise.resolve(cancelled);
+    const question = ChatQuestionSchema.safeParse({
+      requestId: ulid(),
+      questions: params.questions.map((entry) => ({
+        id: entry.id,
+        header: (params.title ?? "").slice(0, 500),
+        question: entry.prompt,
+        multiSelect: entry.allowMultiple === true,
+        options: entry.options.map((option) => ({ label: option.label, description: "" })),
+      })),
+    });
+    if (!question.success) {
+      this.push({
+        type: "system_status",
+        data: "Cursor asked a question ORC cannot show; it continues without an answer.",
+      });
+      return Promise.resolve({
+        outcome: { outcome: "skipped", reason: "The client could not display this question." },
+      });
+    }
+    return this.ask(question.data, signal, (answers) => cursorAnswer(params, answers), cancelled);
+  }
+
+  private cursorTodos(params: z.infer<typeof CursorTodosSchema>): void {
+    if (this.replaying || this.closed || this.done) return;
+    if (!params.merge) this.todos.clear();
+    for (const todo of params.todos) this.todos.set(todo.id, todo);
+    const plan = planEvent("todos", [...this.todos.values()]);
+    if (plan) this.push(plan);
   }
 
   /**
@@ -573,9 +684,13 @@ export class AcpSession implements AgentSession {
   }): void {
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
     if (!update.toolCallId) return;
-    const input = (update.rawInput ?? {}) as { subagent_type?: unknown; description?: unknown };
+    const input = (update.rawInput ?? {}) as {
+      subagent_type?: unknown;
+      description?: unknown;
+      _toolName?: unknown;
+    };
     const known = this.tasks.get(update.toolCallId);
-    if (!known && typeof input.subagent_type !== "string") return;
+    if (!known && typeof input.subagent_type !== "string" && input._toolName !== "task") return;
     if ([...this.children.values()].some((child) => child.nodeId === update.toolCallId)) return;
     const startedAt = known?.startedAt ?? Date.now();
     const status: ChatSubagentPayload["status"] =
@@ -699,6 +814,28 @@ export class AcpSession implements AgentSession {
               data: `Agent returned ${params.update.content.type} content; view it in the native agent.`,
             });
         })
+        .onRequest(
+          "cursor/ask_question",
+          (params) => CursorQuestionSchema.parse(params),
+          ({ params, signal }) => this.cursorQuestion(params, signal),
+        )
+        .onRequest(
+          "cursor/create_plan",
+          (params) => CursorPlanSchema.parse(params),
+          ({ params }) => {
+            if (!this.replaying && !this.closed && !this.done && params.plan.trim())
+              this.push({ type: "text", data: `\n\n${params.plan.trim()}\n` });
+            return { outcome: { outcome: "accepted" } };
+          },
+        )
+        .onRequest(
+          "cursor/update_todos",
+          (params) => CursorTodosSchema.parse(params),
+          ({ params }) => {
+            this.cursorTodos(params);
+            return {};
+          },
+        )
         .connect(ndJsonStream(output, boundedOutput(child.proc.stdout)));
       void this.connection.closed.then(async () => {
         await this.stderr.settled();
@@ -741,7 +878,7 @@ export class AcpSession implements AgentSession {
         // `session/fork` is unstable in ACP, so only trust the negotiated handshake.
         fork: native?.sessionCapabilities?.fork != null,
         // Form elicitation is a client capability. The agent may use it after this handshake.
-        questions: this.formQuestions && clientCapabilities.elicitation?.form !== undefined,
+        questions: true,
         // ACP has no steering field. The backend's declaration survives the
         // handshake; steer() downgrades it if the agent rejects a mid-turn prompt.
       };
@@ -923,6 +1060,7 @@ export class AcpSession implements AgentSession {
     this.parse = createAcpxParser();
     this.children.clear();
     this.tasks.clear();
+    this.todos.clear();
     this.clearQuestionSurfaceTimers();
     this.push({ type: "capabilities", data: this.capabilities });
     for (const note of this.setupNotes.splice(0)) this.push({ type: "system_status", data: note });
@@ -1089,10 +1227,7 @@ export class AcpSession implements AgentSession {
   respondQuestion(id: string, answers: Record<string, string[]>): void {
     const pending = this.questions.get(id);
     if (!pending) throw new Error("This question is no longer pending.");
-    const content = pending.form.content(answers);
-    this.questions.delete(id);
-    pending.resolve(content ? { action: "accept", content } : { action: "decline" });
-    this.push({ type: "request_resolved", data: { requestId: id } });
+    pending.answer(answers);
   }
 
   respondPermission(id: string, result: PermissionResult, feedback?: string): void {
@@ -1172,7 +1307,6 @@ type BuiltinAcpAgent = {
   capabilities: AgentCapabilities;
   requires: string;
   missing: string;
-  formQuestions?: boolean;
 };
 
 export const OPENCODE_BUILTIN: BuiltinAcpAgent = {
@@ -1193,7 +1327,6 @@ export const CURSOR_BUILTIN: BuiltinAcpAgent = {
     "Cursor Agent CLI with ACP support on the execution host, or an agent_loop.acp_commands.cursor override",
   missing:
     "Cursor Agent CLI is not installed on the selected execution host. Install it (curl https://cursor.com/install -fsS | bash, then cursor-agent login) or point agent_loop.acp_commands.cursor at an installed ACP command.",
-  formQuestions: false,
 };
 
 function acpCommand(opts: SessionOpts, builtin?: BuiltinAcpAgent): string[] {
@@ -1345,7 +1478,6 @@ function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
       acpCommand(opts, builtin),
       builtin?.capabilities,
       builtin?.name === "opencode" || opts.acpAgent === "opencode",
-      builtin?.formQuestions !== false,
     );
     await session.initialize();
     return session;

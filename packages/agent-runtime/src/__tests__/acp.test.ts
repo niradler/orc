@@ -91,6 +91,15 @@ for await (const line of createInterface({input:process.stdin})) {
    update(session,{sessionUpdate:'tool_call',toolCallId:'ses_inner:t1',title:'Read',kind:'read',status:'pending',rawInput:{path:'b'},_meta:{'opencode/child-session':inner}});
    emit({id:promptId,result:{stopReason:'end_turn'}});
   }
+  else if(mode==='cursor-question') emit({id:'cq',method:'cursor/ask_question',params:{toolCallId:'ask-1',title:'Setup',questions:[{id:'lang',prompt:'Which language?',options:[{id:'py',label:'Python'},{id:'go',label:'Go'}]},{id:'extras',prompt:'Which extras?',allowMultiple:true,options:[{id:'tests',label:'Tests'},{id:'ci',label:'CI'}]}]}});
+  else if(mode==='cursor-plan') {
+   update(session,{sessionUpdate:'tool_call',toolCallId:'task-c',title:'Task: List files',kind:'other',status:'pending',rawInput:{_toolName:'task',description:'List files'}});
+   emit({id:'u1',method:'cursor/update_todos',params:{toolCallId:'todo-1',todos:[{id:'1',content:'write a.txt',status:'in_progress'},{id:'2',content:'write b.txt',status:'pending'}],merge:false}});
+   emit({id:'u2',method:'cursor/update_todos',params:{toolCallId:'todo-2',todos:[{id:'1',content:'write a.txt',status:'completed'}],merge:true}});
+   update(session,{sessionUpdate:'tool_call_update',toolCallId:'task-c',status:'completed',rawOutput:{}});
+   emit({id:'cp',method:'cursor/create_plan',params:{toolCallId:'plan-1',name:'Hello',overview:'Add hello',plan:'# Hello plan',todos:[]}});
+  }
+  else if(mode==='unknown-request') emit({id:'unk',method:'cursor/brand_new_extension',params:{}});
   else if(mode==='child-permission') {emit({id:'child-permission',method:'session/request_permission',params:{sessionId:session,toolCall:{toolCallId:'ses_child:run-1',title:'Run a command',kind:'execute',_meta:{'opencode/child-session':{id:'ses_child',parentID:session,depth:1,title:'Explore the codebase'}}},options:[{optionId:'native-allow',name:'Yes',kind:'allow_once'},{optionId:'native-deny',name:'No',kind:'reject_once'}]}});}
   else {
    update('other-session',{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'WRONG SESSION'}});
@@ -102,6 +111,7 @@ for await (const line of createInterface({input:process.stdin})) {
  } else if(m.id==='p1'||m.id==='p2') {if(++answered===2)emit({id:promptId,result:{stopReason:'end_turn'}});
  } else if(m.id==='c1') {update(session,{sessionUpdate:'tool_call_update',toolCallId:'late',status:'failed'});update(session,{sessionUpdate:'tool_call',toolCallId:'next-1',title:'Next step',kind:'read',status:'pending'});
  } else if(mode==='deny-continue'&&m.method==='_session/steering') {emit({id:m.id,result:{outcome:'injected'}});update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'STEERED '+m.params.prompt[0].text}});emit({id:promptId,result:{stopReason:'end_turn'}});
+ } else if(m.id==='cq'||m.id==='cp'||m.id==='unk') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result??m.error)}});emit({id:promptId,result:{stopReason:'end_turn'}});
  } else if(m.id==='permission') {
   update(session,{sessionUpdate:'tool_call_update',toolCallId:'read-1',status:'completed',rawOutput:'file contents'});
   update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result)}});
@@ -811,4 +821,118 @@ test("ACP names the subagent on a child session's permission request", async () 
     }
   }
   expect(events.some((e) => e.type === "result")).toBe(true);
+});
+
+test("Cursor's ask_question extension becomes an ORC question and returns the chosen option ids", async () => {
+  const { session } = fixture({}, "cursor-question");
+  await session.initialize();
+  expect(session.capabilities.questions).toBe(true);
+  await session.send("Ask me");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) {
+    events.push(event);
+    if (event.type === "question_request") {
+      expect(event.data.questions).toEqual([
+        {
+          id: "lang",
+          header: "Setup",
+          question: "Which language?",
+          multiSelect: false,
+          options: [
+            { label: "Python", description: "" },
+            { label: "Go", description: "" },
+          ],
+        },
+        {
+          id: "extras",
+          header: "Setup",
+          question: "Which extras?",
+          multiSelect: true,
+          options: [
+            { label: "Tests", description: "" },
+            { label: "CI", description: "" },
+          ],
+        },
+      ]);
+      expect(session.waitingForHuman()).toBe(true);
+      session.respondQuestion(event.data.requestId, { lang: ["Go"], extras: ["Tests", "CI"] });
+    }
+  }
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(JSON.parse(text)).toEqual({
+    outcome: {
+      outcome: "answered",
+      answers: [
+        { questionId: "lang", selectedOptionIds: ["go"] },
+        { questionId: "extras", selectedOptionIds: ["tests", "ci"] },
+      ],
+    },
+  });
+  expect(events.some((event) => event.type === "request_resolved")).toBe(true);
+});
+
+test("Cursor's ask_question passes a typed answer back as the user's own words", async () => {
+  const { session } = fixture({}, "cursor-question");
+  await session.initialize();
+  await session.send("Ask me");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) {
+    events.push(event);
+    if (event.type === "question_request")
+      session.respondQuestion(event.data.requestId, { lang: ["Zig"] });
+  }
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(JSON.parse(text)).toEqual({
+    outcome: {
+      outcome: "skipped",
+      reason: "The user answered in their own words. Which language?: Zig",
+    },
+  });
+});
+
+test("Stopping a turn cancels a pending Cursor question instead of leaving it open", async () => {
+  const { session } = fixture({}, "cursor-question");
+  await session.initialize();
+  await session.send("Ask me");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) {
+    events.push(event);
+    if (event.type === "question_request") await session.interrupt();
+  }
+  expect(session.waitingForHuman()).toBe(false);
+  expect(events.some((event) => event.type === "request_resolved")).toBe(true);
+});
+
+test("Cursor todos, tasks and plans map to ORC plan, subagent and transcript events", async () => {
+  const { session } = fixture({}, "cursor-plan");
+  await session.initialize();
+  await session.send("Plan it");
+  const events = await run(session);
+  const plans = events.flatMap((event) =>
+    event.type === "plan" && event.data.id === "todos" ? [event.data.entries] : [],
+  );
+  expect(plans.at(-1)).toEqual([
+    { id: "1", status: "completed", content: "write a.txt" },
+    { id: "2", status: "pending", content: "write b.txt" },
+  ]);
+  const task = events.findLast((event) => event.type === "subagent" && event.data.id === "task-c");
+  expect(task?.type === "subagent" && [task.data.title, task.data.status]).toEqual([
+    "List files",
+    "completed",
+  ]);
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(text).toContain("# Hello plan");
+  expect(text).toContain(JSON.stringify({ outcome: { outcome: "accepted" } }));
+});
+
+test("An unknown agent extension request is refused at once so the turn never stalls", async () => {
+  const { session } = fixture({}, "unknown-request");
+  await session.initialize();
+  const started = Date.now();
+  await session.send("Go");
+  const events = await run(session);
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(JSON.parse(text)).toMatchObject({ code: -32601 });
+  expect(events.some((event) => event.type === "result")).toBe(true);
+  expect(Date.now() - started).toBeLessThan(5000);
 });

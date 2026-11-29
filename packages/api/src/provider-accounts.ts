@@ -153,6 +153,39 @@ export async function readPiIdentity(
   };
 }
 
+export async function readCursorIdentity(
+  profile: ProviderProfile,
+  dependencies: Dependencies,
+): Promise<Identity> {
+  const home =
+    providerConfiguredHome(profile) ??
+    expandAgentHome(dependencies.env.CURSOR_CONFIG_DIR) ??
+    (dependencies.env.XDG_CONFIG_HOME
+      ? join(dependencies.env.XDG_CONFIG_HOME, "cursor")
+      : join(dependencies.home, ".cursor"));
+  let config: Record<string, unknown>;
+  try {
+    config = JSON.parse(await dependencies.read(join(home, "cli-config.json"))) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return signedOut("No readable Cursor login in this config directory.");
+  }
+  const auth =
+    config.authInfo && typeof config.authInfo === "object"
+      ? (config.authInfo as Record<string, unknown>)
+      : null;
+  if (!auth) return signedOut("Cursor has no stored account here yet.");
+  return {
+    status: "signed_in",
+    label: text(auth.email) ?? text(auth.displayName),
+    organization: text(auth.teamName),
+    plan: null,
+    message: null,
+  };
+}
+
 /** Single-quoted shell literal: neither POSIX sh nor PowerShell expands anything inside. */
 function shellLiteral(value: string, platform: NodeJS.Platform): string {
   return platform === "win32"
@@ -167,7 +200,7 @@ export function signInCommand(
 ): string | null {
   const variable = agentHomeVariable(profile.agent);
   if (!variable || !providerConfiguredHome(profile)) return null;
-  const command = profile.agent;
+  const command = profile.agent === "cursor" ? "cursor-agent login" : profile.agent;
   const quoted = shellLiteral(home, platform);
   return platform === "win32"
     ? `$env:${variable}=${quoted}; ${command}`
@@ -186,7 +219,9 @@ export function readProviderAccounts(dependencies: Dependencies = defaultDepende
             ? await readCodexIdentity(profile, dependencies)
             : profile.agent === "pi"
               ? await readPiIdentity(profile, dependencies)
-              : signedOut("Account identity is not available for this adapter.");
+              : profile.agent === "cursor"
+                ? await readCursorIdentity(profile, dependencies)
+                : signedOut("Account identity is not available for this adapter.");
       return {
         provider_id: profile.id,
         name: profile.name,

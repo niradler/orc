@@ -383,3 +383,31 @@ test("normalizes backend aliases and reports actionable provider mismatch diagno
   );
   expect(providerForAgent("codex-cli", "codex", true)?.agent).toBe("codex");
 });
+
+test("should isolate Cursor accounts by CURSOR_CONFIG_DIR", () => {
+  const initial = readProviderSettings();
+  const cursor = { enabled: true, executable: "", model: "", environment: [] };
+  saveProviderSettings({
+    ...initial,
+    providers: [
+      ...initial.providers,
+      {
+        ...cursor,
+        id: "cursor-work",
+        name: "Cursor Work",
+        agent: "cursor",
+        home: "~/accounts/cursor-work",
+      },
+      { ...cursor, id: "cursor-home", name: "Cursor Home", agent: "cursor" },
+    ],
+  });
+  const work = providerForAgent("cursor", "cursor-work");
+  const personal = providerForAgent("cursor", "cursor-home");
+  if (!work || !personal) throw new Error("Fixture Cursor providers are missing");
+  expect(agentHomeVariable("cursor")).toBe("CURSOR_CONFIG_DIR");
+  expect(resolveProviderEnvironment(work).env.CURSOR_CONFIG_DIR).toBe(
+    join(home, "accounts", "cursor-work"),
+  );
+  expect(resolveProviderEnvironment(personal).env.CURSOR_CONFIG_DIR).toBeUndefined();
+  expect(providerEffectiveHome(personal)).toBe(agentDefaultHome("cursor"));
+});

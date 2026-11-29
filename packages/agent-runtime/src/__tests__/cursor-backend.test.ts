@@ -185,7 +185,7 @@ test("an acp_commands.cursor override routes new chats through the generic ACP b
   }
 });
 
-test("the cursor handshake confirms resume, images, MCP and plan, and claims nothing unproven", async () => {
+test("the cursor handshake confirms resume, images, MCP, plan, questions and subagents, and claims nothing unproven", async () => {
   const cwd = workspace("orc-cursor-negotiate-");
   const { argvFile, wireFile, session } = await startCursor(cwd);
   try {
@@ -199,15 +199,15 @@ test("the cursor handshake confirms resume, images, MCP and plan, and claims not
       approvals: true,
       interrupt: true,
       permissionModes: ["default", "plan"],
+      questions: true,
+      subagents: true,
     });
     expect(session.capabilities).toMatchObject({
       fork: false,
       steering: false,
       livePermissions: false,
       rollback: false,
-      questions: false,
     });
-    expect(session.capabilities?.subagents ?? false).toBe(false);
     expect(
       wire(wireFile).some(
         (frame) =>

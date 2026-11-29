@@ -222,6 +222,7 @@ export function agentHomeVariable(agent: string): string | undefined {
   if (agent === "claude") return "CLAUDE_CONFIG_DIR";
   if (agent === "codex") return "CODEX_HOME";
   if (agent === "pi") return "PI_CODING_AGENT_DIR";
+  if (agent === "cursor") return "CURSOR_CONFIG_DIR";
   return undefined;
 }
 export function expandAgentHome(value: string | undefined): string | undefined {
@@ -233,10 +234,11 @@ export function expandAgentHome(value: string | undefined): string | undefined {
 export function agentDefaultHome(agent: string): string | undefined {
   const variable = agentHomeVariable(agent);
   if (!variable) return undefined;
-  return expandAgentHome(
-    process.env[variable] ||
-      (agent === "pi" ? join(userHome(), ".pi", "agent") : join(userHome(), `.${agent}`)),
-  );
+  if (process.env[variable]) return expandAgentHome(process.env[variable]);
+  if (agent === "pi") return join(userHome(), ".pi", "agent");
+  if (agent === "cursor" && process.env.XDG_CONFIG_HOME)
+    return join(process.env.XDG_CONFIG_HOME, "cursor");
+  return join(userHome(), `.${agent}`);
 }
 /**
  * The home a profile explicitly configures, before falling back to the host default.

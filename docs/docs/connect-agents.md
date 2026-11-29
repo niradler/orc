@@ -283,6 +283,27 @@ versions, a steering message delivered but not yet answered when Stop lands is
 cancelled and does not run. Steering and interrupt require the SDK path; when Claude
 falls back to ACPX, the conservative ACPX capabilities apply.
 
+What each built-in chat agent supports in ORC:
+
+| Capability                    | Claude | Codex | OpenCode | Cursor | Pi  |
+| ----------------------------- | ------ | ----- | -------- | ------ | --- |
+| Resume                        | Yes    | Yes   | Yes      | Yes    | Yes |
+| Approvals                     | Yes    | Yes   | Yes      | Yes ¹  | Yes |
+| Questions                     | Yes    | Yes   | Yes      | Yes ²  | Yes |
+| Plan mode                     | Yes    | Yes   | Yes      | Yes    | Yes |
+| Live permission change        | Yes    | Yes   | No       | No     | Yes |
+| Steering while it works       | Yes    | Yes   | Yes      | No ³   | Yes |
+| Stop keeps the session        | Yes    | Yes   | Yes      | Yes    | Yes |
+| Native fork                   | Yes    | Yes   | If advertised | No | Yes |
+| Plan checklist and subagents  | Yes    | Yes   | Yes      | Yes    | No  |
+| Agent-profile tool allowlist  | Yes    | No    | No       | No     | Yes |
+| Workspace rules enforced      | Yes    | No    | Yes      | No     | With `@orc/pi` |
+| Separate account directory    | Yes    | Yes   | No       | Yes    | Yes |
+
+¹ Only for actions Cursor's own approval mode does not already allow.
+² Through `cursor/ask_question`; Cursor 2026.11.22 asks in its reply text over ACP.
+³ Cursor cancels the running turn on a second prompt, so ORC queues the message.
+
 ACPX remains the compatibility path for other coding agents. It streams text,
 reasoning and tool results and keeps named sessions. Its CLI permissions are chosen
 through launch flags; ORC cannot answer individual live ACPX permission requests and
@@ -366,15 +387,31 @@ session from Cursor's `acp-sessions` store, and is reused until the Cursor
 version, executable or provider environment changes.
 
 Verified against cursor-agent 2026.11.22: resume, image prompts, HTTP MCP,
-per-request approvals (once, always, reject) and Agent/Plan modes. Cursor does
-not advertise session fork or delete, a live permission-mode switch, or form
-questions. It asks through its own extension, which stays in the agent. A second
-prompt during a turn cancels the running turn instead of steering it, so ORC
-queues it. Forking a Cursor chat replays a bounded, tool-aware transcript into a
-new session, since ACP offers no native fork. `.cursor/hooks.json` rules do not
-fire for `cursor-agent acp` sessions, so ORC rule hooks do not guard Cursor
-chats. Discovered Cursor CLI and IDE histories stay in their own stores and still
-resume through Terminal.
+per-request approvals (once, always, reject), Agent/Plan modes, and Cursor's own
+ACP extensions:
+
+- `cursor/ask_question` opens ORC's question form, with single and multiple
+  choice. The chosen options go back to Cursor; a typed answer reaches the model
+  as the user's own words. Stop cancels a pending question. Cursor 2026.11.22
+  does not offer its AskQuestion tool to ACP sessions, so Cursor currently asks
+  in its reply text and the next message answers it.
+- `cursor/create_plan` adds the plan document to the reply, so plan mode ends in
+  ORC's plan review (**Approve** switches to Agent and implements it).
+- `cursor/update_todos` drives the chat's plan checklist, and Cursor's Task tool
+  calls show as subagent cards.
+- Any other agent request ORC does not handle is refused at once with
+  "method not found", so a turn never waits on it.
+
+Cursor asks for approval only for actions its own approval mode does not allow:
+with `approvalMode` `unrestricted` in `cli-config.json` it runs everything
+without asking, and in `allowlist` mode it still reads and edits workspace files
+without asking. For that reason ORC cannot enforce an agent profile's tool
+allowlist or workspace rules for Cursor, and `.cursor/hooks.json` hooks do not
+fire for `cursor-agent acp` sessions. A second prompt during a turn cancels the
+running turn instead of steering it, so ORC queues messages sent while Cursor
+works. Cursor does not advertise session fork or delete; forking a Cursor chat
+replays a bounded, tool-aware transcript into a new session. Discovered Cursor
+CLI and IDE histories stay in their own stores and still resume through Terminal.
 
 For an installed agent that speaks ACP directly, configure a separate agent ID in
 `~/.orc/config.json`:

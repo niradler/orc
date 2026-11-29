@@ -55,10 +55,10 @@ ORC does not restart running processes.
   launches use provider environment and, for Claude/Codex, model; chat JSON options
   are for the chat adapter. Package setups keep their own launch configuration.
 
-### Separate Claude, Codex and Pi accounts
+### Separate Claude, Codex, Cursor and Pi accounts
 
 Create another provider with the same adapter to work with more than one Claude
-Code, Codex or Pi login. While creating the provider, enable **Use a separate
+Code, Codex, Cursor or Pi login. While creating the provider, enable **Use a separate
 account**, or open an existing provider and set **Config directory**:
 
 | Adapter     | Variable              | Default       |
@@ -66,17 +66,24 @@ account**, or open an existing provider and set **Config directory**:
 | Claude Code | `CLAUDE_CONFIG_DIR`   | `~/.claude`   |
 | Codex       | `CODEX_HOME`          | `~/.codex`    |
 | Pi          | `PI_CODING_AGENT_DIR` | `~/.pi/agent` |
+| Cursor      | `CURSOR_CONFIG_DIR`   | `~/.cursor`, or `$XDG_CONFIG_HOME/cursor` when set |
 
 Each directory holds that account's CLI login, session history and state. The
 provider passes it to native chat, model discovery and terminal launches for
-Claude, Codex and Pi profiles; other adapters ignore the field. `~/` expands on the API
+Claude, Codex, Cursor and Pi profiles; other adapters ignore the field. `~/` expands on the API
 host, so use an absolute path for an SSH execution host. Leave it blank to use
 the host default. An explicit `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
 `PI_CODING_AGENT_DIR` environment row still wins. For Pi the directory holds
-`settings.json`, `auth.json`, `models.json` and `sessions/`.
+`settings.json`, `auth.json`, `models.json` and `sessions/`. For Cursor it holds
+`cli-config.json` (model, approval mode, permissions and the account) and the
+`acp-sessions/` store that resume reads. On macOS the Cursor CLI keeps its login
+token in the login keychain, which every config directory shares; set
+`CURSOR_API_KEY` in a provider's environment to run it as a different account.
 
 The provider card reads the account label, plan and organization from the CLI's
-own files on the API host and shows a copyable sign-in command. For Pi it lists
+own files on the API host and shows a copyable sign-in command. For Cursor it
+reads the account and team from `cli-config.json`, which Cursor writes on its
+first run in that directory. For Pi it lists
 the model providers stored in `auth.json`; credentials Pi reads from the
 environment, such as AWS profiles for Bedrock, are not shown. Run that command
 once in a terminal, sign in, then select the provider in the chat picker. ORC
