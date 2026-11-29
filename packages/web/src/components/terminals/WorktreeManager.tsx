@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, GitBranch, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, GitBranch, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   ApiError,
@@ -75,6 +75,7 @@ export function WorktreeManager({
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
   const client = useQueryClient();
   const registry = useQuery({
     queryKey: ["worktrees", "registry"],
@@ -140,7 +141,12 @@ export function WorktreeManager({
 
   const openHere = async (kind: TerminalKind, tree: Worktree) => {
     setError(null);
-    if (await onCreate({ ...launchRequest(kind, tree.path, false), host })) setOpen(false);
+    setOpening(`${tree.path}:${kind}`);
+    try {
+      if (await onCreate({ ...launchRequest(kind, tree.path, false), host })) setOpen(false);
+    } finally {
+      setOpening(null);
+    }
   };
 
   const toggle = (cwd: string, path: string, on: boolean) =>
@@ -365,12 +371,21 @@ export function WorktreeManager({
                                     key={kind}
                                     type="button"
                                     data-testid={`worktree-open-${kind}`}
+                                    disabled={opening !== null}
                                     onClick={() => void openHere(kind, tree)}
                                     title={`Open ${label} here`}
                                     aria-label={`Open ${label} in ${tree.path}`}
-                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-high hover:text-on-surface sm:min-h-8 sm:min-w-8"
+                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-high hover:text-on-surface disabled:opacity-50 sm:min-h-8 sm:min-w-8"
                                   >
-                                    <Icon size={14} />
+                                    {opening === `${tree.path}:${kind}` ? (
+                                      <LoaderCircle
+                                        size={14}
+                                        aria-hidden
+                                        className="motion-safe:animate-spin"
+                                      />
+                                    ) : (
+                                      <Icon size={14} />
+                                    )}
                                   </button>
                                 );
                               })}

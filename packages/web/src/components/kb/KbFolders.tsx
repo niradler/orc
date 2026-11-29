@@ -60,6 +60,7 @@ export function KbFolders({ kb, compact = false }: { kb: KnowledgeBase; compact?
   const [root, setRoot] = useState("");
   const [pattern, setPattern] = useState("**/*.md");
   const [result, setResult] = useState<string | null>(null);
+  const [scanning, setScanning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<KbSource | null>(null);
   const [adding, setAdding] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -181,13 +182,18 @@ export function KbFolders({ kb, compact = false }: { kb: KnowledgeBase; compact?
                   data-testid="kb-source-scan"
                   disabled={action.pending}
                   onClick={async () => {
-                    const scan = await action.run(() => api.kb.scanSource(s.id));
-                    if (scan) setResult(scanSummary(scan));
-                    await invalidate();
+                    setScanning(s.id);
+                    try {
+                      const scan = await action.run(() => api.kb.scanSource(s.id));
+                      if (scan) setResult(scanSummary(scan));
+                      await invalidate();
+                    } finally {
+                      setScanning(null);
+                    }
                   }}
                 >
                   <FolderSync size={14} />
-                  Scan now
+                  {scanning === s.id ? "Scanning…" : "Scan now"}
                 </Button>
                 <Button
                   variant="ghost"
@@ -265,7 +271,7 @@ export function KbFolders({ kb, compact = false }: { kb: KnowledgeBase; compact?
                 data-testid="kb-source-add"
                 disabled={!root.trim() || action.pending}
               >
-                Add folder
+                {action.pending ? "Adding…" : "Add folder"}
               </Button>
               <Button
                 type="button"

@@ -77,7 +77,9 @@ export function SkillHistoryPanel({
             disabled={!reason.trim() || revert.isPending}
             onClick={() => revert.mutate(change.id)}
           >
-            Restore instructions before this change
+            {revert.isPending && revert.variables === change.id
+              ? "Restoring…"
+              : "Restore instructions before this change"}
           </Button>
         </details>
       ))}

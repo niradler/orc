@@ -234,7 +234,7 @@ function GithubCard({
           disabled={!taskId || action.isPending}
           onClick={() => action.mutate(false)}
         >
-          Link task
+          {action.isPending && action.variables === false ? "Linking…" : "Link task"}
         </Button>
         {!item.task_ids.length && (
           <Button
@@ -246,7 +246,7 @@ function GithubCard({
             onClick={() => action.mutate(true)}
             className="text-primary"
           >
-            Create task
+            {action.isPending && action.variables ? "Creating…" : "Create task"}
           </Button>
         )}
       </div>

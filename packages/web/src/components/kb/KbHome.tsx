@@ -86,6 +86,7 @@ export function KbHome({
   const [sort, setSort] = useState<Sort>({ key: "updated", desc: true });
   const [view, setView] = useState<"list" | "table">("list");
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const agentsEdit = kb.editable_by.includes("mcp");
@@ -142,6 +143,7 @@ export function KbHome({
 
   async function exportBundle() {
     setBusy(true);
+    setExporting(true);
     setBulkError(null);
     try {
       saveFile(await api.kb.exportOkf(kb.id), `${kb.name.replace(/[^\w.-]+/g, "-")}-okf.zip`);
@@ -149,6 +151,7 @@ export function KbHome({
       setBulkError(cause instanceof Error ? cause.message : "Export failed");
     } finally {
       setBusy(false);
+      setExporting(false);
     }
   }
 
@@ -249,11 +252,12 @@ export function KbHome({
           <span aria-hidden>·</span>
           <button
             type="button"
-            className="hover:text-on-surface"
+            className="hover:text-on-surface disabled:opacity-50"
+            disabled={exporting}
             onClick={() => void exportBundle()}
             data-testid="kb-export-okf"
           >
-            Export OKF
+            {exporting ? "Exporting…" : "Export OKF"}
           </button>
         </div>
       </header>

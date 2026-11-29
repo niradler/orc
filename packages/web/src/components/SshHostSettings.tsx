@@ -165,7 +165,7 @@ export function SshHostSettings() {
             }
             className="font-label text-sm bg-primary text-primary-foreground hover:bg-primary/90"
           >
-            <Save size={12} className="mr-1.5" /> Use Host
+            <Save size={12} className="mr-1.5" /> {select.isPending ? "Switching…" : "Use Host"}
           </Button>
           <Button
             data-testid="ssh-test"
