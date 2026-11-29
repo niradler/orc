@@ -649,7 +649,6 @@ describe("native chat runtime", () => {
       },
     }));
     try {
-      // Exactly what a pre-migration Cursor conversation holds.
       const legacy: ChatThread = {
         id: crypto.randomUUID(),
         title: "Legacy Cursor chat",

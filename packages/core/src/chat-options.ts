@@ -250,12 +250,6 @@ export const OpenCodeChatOptionsSchema = z
   .strict();
 export type OpenCodeChatOptions = z.infer<typeof OpenCodeChatOptionsSchema>;
 
-/**
- * Cursor exposes no launch option ORC can own: its reasoning effort, context
- * window and fast mode are encoded in the exact model id the ACP handshake
- * advertises, its mode is the chat permission mode, and `--force` is a terminal
- * launch flag rather than a session setting.
- */
 export const CursorChatOptionsSchema = z.object({}).strict();
 export type CursorChatOptions = z.infer<typeof CursorChatOptionsSchema>;
 

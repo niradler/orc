@@ -29,7 +29,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { CHAT_PREFERENCES_KEY } from "@/hooks/chat-contract";
 import { PROVIDER_SETTINGS_KEY, useProviders, WORKSPACE_PREFERENCES_KEY } from "@/hooks/useAgents";
 
-/** Agents configured in their own client, so ORC shows guidance instead of a JSON editor. */
 function nativeConfigAgent(agent: string): boolean {
   return agent === "opencode" || agent === "cursor";
 }

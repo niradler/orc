@@ -91,8 +91,7 @@ export const ProviderProfileSchema = z
   .strict()
   .superRefine((profile, context) => {
     const expected = chatRuntime(profile.agent);
-    // OpenCode and Cursor moved from ACPX to direct ACP; keep older saved
-    // profiles parseable so their threads still resume on ACPX.
+    // OpenCode and Cursor moved from ACPX to direct ACP; keep older saved profiles parseable.
     const legacyAcp =
       (expected === "opencode" || expected === "cursor") && profile.options?.runtime === "acpx";
     if (profile.options && profile.options.runtime !== expected && !legacyAcp)

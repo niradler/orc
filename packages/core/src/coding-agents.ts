@@ -84,8 +84,6 @@ export const CODING_AGENTS: readonly CodingAgent[] = [
     label: "Cursor",
     binaries: ["cursor-agent", "agent"],
     chatRuntime: "cursor",
-    // "cursor" is the Cursor IDE's own session backend, which no CLI can resume;
-    // only the CLI's "cursor-agent" rows map back to this agent.
     sessionBackends: ["cursor-agent"],
     resumeArgs: (id) => ["--resume", id],
   },
@@ -185,7 +183,6 @@ export function chatRuntimeFor(agent: string): ChatRuntime {
   return codingAgent(agent)?.chatRuntime ?? "acpx";
 }
 
-/** Agents ORC launches over its own ACP command instead of driving them through acpx. */
 export function usesDirectAcp(agent: string): boolean {
   const runtime = chatRuntimeFor(agent);
   return runtime === "opencode" || runtime === "cursor";

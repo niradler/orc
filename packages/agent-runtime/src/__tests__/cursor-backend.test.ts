@@ -25,7 +25,6 @@ afterAll(() => {
   resetConfig();
 });
 
-/** The exact ids `cursor-agent acp` advertises; CLI-style names are not among them. */
 const MODELS = [
   { modelId: "default[]", name: "Auto" },
   { modelId: "grok-4.7[context=256k,reasoning_effort=high,fast=true]", name: "grok-4.7" },
@@ -37,12 +36,6 @@ const MODES = [
   { value: "ask", name: "Ask" },
 ];
 
-/**
- * A minimal `cursor-agent acp` peer shaped like the verified 2026.11.22 build:
- * loadSession, image prompts, HTTP+SSE MCP and session/list, but no fork and no
- * session/delete. It answers only advertised model values, exactly as the real
- * `session/set_config_option` does.
- */
 function peerSource(wireFile: string, argvFile: string): string {
   return `import {createInterface} from 'node:readline';
 import {writeFileSync,appendFileSync} from 'node:fs';
@@ -99,7 +92,6 @@ afterAll(() => {
     rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
-/** Writes the fake CLI and returns its path; Windows needs a compiled executable. */
 function fakeCursor(cwd: string, wireFile: string, argvFile: string): string {
   const source = join(cwd, "cursor-agent.ts");
   writeFileSync(source, `#!/usr/bin/env bun\n${peerSource(wireFile, argvFile)}`, { mode: 0o755 });
@@ -164,7 +156,6 @@ test("cursor is a registered direct-ACP backend with the builtin command", async
   expect(backend.name).toBe("cursor");
   expect(backend.capabilities).toEqual(CURSOR_CAPABILITIES);
   expect(backend.describe?.()).toMatchObject({ kind: "cli", source: "builtin" });
-  // ACPX stays registered: conversations saved on it keep resuming there.
   expect(hasBackend("acpx")).toBe(true);
   expect(createBackend("acpx").name).toBe("acpx");
 
@@ -214,11 +205,9 @@ test("the cursor handshake confirms resume, images, MCP and plan, and claims not
       steering: false,
       livePermissions: false,
       rollback: false,
-      // Cursor asks through its own extension, never a form ORC could render.
       questions: false,
     });
     expect(session.capabilities?.subagents ?? false).toBe(false);
-    // Cursor already starts in agent mode, so a default chat writes no mode change.
     expect(
       wire(wireFile).some(
         (frame) =>

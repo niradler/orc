@@ -720,6 +720,4 @@ function createAcpxBackend(): AgentBackend {
   };
 }
 
-// Cursor chats used to run here. Saved conversations still resume on "acpx"
-// with acpxAgent "cursor"; new ones use the direct-ACP "cursor" backend.
 registerBackend("acpx", createAcpxBackend);

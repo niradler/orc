@@ -38,7 +38,6 @@ test("should discover models only where a metadata handshake exists", () => {
 test("should map imported session backends to their agent", () => {
   expect(agentForSessionBackend("cursor-agent")?.id).toBe("cursor");
   expect(agentForSessionBackend("opencode")?.id).toBe("opencode");
-  // The Cursor IDE's own backend stays unmapped: no CLI can resume its conversations.
   expect(agentForSessionBackend("cursor")).toBeUndefined();
 });
 
