@@ -903,32 +903,45 @@ function toolModel(
   return { server, requests, offered, results };
 }
 
-test("real Pi plan mode reads without approval, hides edits and shell, and lifts live", async () => {
+test("real Pi plan mode reads and runs read-only shell without approval, blocks writes, and lifts live", async () => {
   const { session, cwd, extension } = fixture({
     model: "orc-fixture/fixture",
     permissionMode: "plan",
   });
   writeFileSync(join(cwd, "notes.txt"), "plan input");
+  expect(Bun.spawnSync(["git", "init", "-q", "-b", "plan-branch"], { cwd }).exitCode).toBe(0);
   const { server, requests, offered, results } = toolModel(cwd, extension, [
     { name: "read", arguments: { path: "notes.txt" } },
     { name: "write", arguments: { path: "plan.txt", content: "changed" } },
+    { name: "bash", arguments: { command: "git status" } },
     { name: "bash", arguments: { command: "touch shell.txt" } },
+    { name: "bash", arguments: { command: "echo changed > echo.txt" } },
   ]);
   try {
     await session.initialize();
     await session.send("Plan the change");
     const events = await collect(session);
     expect(events.some((e) => e.type === "permission_request")).toBe(false);
-    expect(offered(0)).toEqual(["find", "grep", "ls", "read"]);
-    expect(results(events)).toEqual(
+    expect(offered(0)).toEqual(["bash", "find", "grep", "ls", "read"]);
+    const planned = results(events);
+    expect(planned).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ content: "plan input", isError: false }),
         expect.objectContaining({ content: "Tool write not found", isError: true }),
-        expect.objectContaining({ content: "Tool bash not found", isError: true }),
+        expect.objectContaining({
+          content: expect.stringContaining("On branch plan-branch"),
+          isError: false,
+        }),
       ]),
     );
+    expect(
+      planned.filter((result) =>
+        String(result.content).includes("ORC plan mode is read-only, so this bash command"),
+      ),
+    ).toHaveLength(2);
     expect(await Bun.file(join(cwd, "plan.txt")).exists()).toBe(false);
     expect(await Bun.file(join(cwd, "shell.txt")).exists()).toBe(false);
+    expect(await Bun.file(join(cwd, "echo.txt")).exists()).toBe(false);
     session.setPermissionMode("bypassPermissions");
     const before = requests.length;
     await session.send("Apply it");
@@ -936,6 +949,7 @@ test("real Pi plan mode reads without approval, hides edits and shell, and lifts
     expect(offered(before)).toEqual(expect.arrayContaining(["bash", "edit", "write"]));
     expect(await Bun.file(join(cwd, "plan.txt")).text()).toBe("changed");
     expect(await Bun.file(join(cwd, "shell.txt")).exists()).toBe(true);
+    expect(await Bun.file(join(cwd, "echo.txt")).text()).toBe("changed\n");
   } finally {
     await session.close();
     await server.stop(true);

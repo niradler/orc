@@ -17,12 +17,14 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await expect(loader).toHaveAttribute("role", "status");
     await expect(loader).toContainText("Connecting to ORC…");
     const mark = page.getByTestId("orc-loader-mark");
-    await expect(mark).toHaveJSProperty("complete", true);
-    expect(await mark.evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(
-      0,
-    );
-    expect(await mark.evaluate((node) => getComputedStyle(node).animationName)).toBe(
-      reducedMotion === "reduce" ? "none" : "orc-pulse",
+    await expect(mark).toBeVisible();
+    expect(
+      await mark.evaluate((node) =>
+        [...node.querySelectorAll("path")].map((path) => getComputedStyle(path).animationName),
+      ),
+    ).toEqual(reducedMotion === "reduce" ? ["none", "none"] : ["orc-spin", "orc-spin"]);
+    expect(await mark.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(
+      "rgba(0, 0, 0, 0)",
     );
   });
 }
