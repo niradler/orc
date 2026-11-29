@@ -72,7 +72,7 @@ test("Ctrl+X reaches the shell as a literal control character, not a native cut"
   await page.keyboard.press("Control+KeyC");
 });
 
-test("plain Ctrl+C interrupts a running command with and without a selection", async ({
+test("@sanity plain Ctrl+C interrupts a running command with and without a selection", async ({
   context,
   page,
   request,

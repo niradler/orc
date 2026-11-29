@@ -143,8 +143,14 @@ export function attachTerminalTextInput(
     }
   });
   textarea.addEventListener("input", (event) => {
-    // Defensive: a cut that slipped past beforeinput must not mirror as backspaces.
-    if ((event as InputEvent).inputType === "deleteByCut") return;
+    // Defensive: a cut that slipped past beforeinput must not mirror as backspaces. Restore
+    // the mirror to what the shell already has, so the next edit deltas from a correct base
+    // instead of erasing the cut text the shell still holds.
+    if ((event as InputEvent).inputType === "deleteByCut") {
+      textarea.value = sent;
+      textarea.selectionStart = textarea.selectionEnd = sent.length;
+      return;
+    }
     sync();
   });
   textarea.addEventListener("compositionstart", () => {
