@@ -86,7 +86,7 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
   cachedTokens?: number | undefined;
 }) {
   const timing = ChatTurnSchema.safeParse(turn);
-  const { outcome, finishedAt } = timing.success ? timing.data : {};
+  const { outcome, finishedAt, error } = timing.success ? timing.data : {};
   const durationMs = timing.success ? foldTurn([], timing.data).durationMs : null;
   const reason =
     outcome === "stopped"
@@ -160,6 +160,15 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
       {reason && (
         <span data-testid="chat-turn-stop" className={cn(reason === "Failed" && "text-error")}>
           {reason}
+        </span>
+      )}
+      {reason === "Failed" && error && (
+        <span
+          data-testid="chat-turn-error"
+          title={error}
+          className="max-h-20 min-w-0 basis-full overflow-y-auto text-error wrap-break-word whitespace-pre-line"
+        >
+          {error}
         </span>
       )}
     </div>
