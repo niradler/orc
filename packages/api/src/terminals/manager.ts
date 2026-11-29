@@ -40,7 +40,7 @@ export interface TerminalInfo {
 }
 
 export interface TerminalSink {
-  replay(start: number, reset: boolean): void;
+  replay(start: number, reset: boolean, modes: string): void;
   output(data: Uint8Array, end: number): void;
   replayed(): void;
   exit(code: number | null): void;
@@ -80,6 +80,7 @@ interface Entry {
   pty: PtyHandle;
   responder: TerminalQueryResponder;
   sinks: Set<TerminalSink>;
+  replyOwner: TerminalSink | null;
   scrollback: Scrollback;
   pending: Uint8Array[];
   pendingBytes: number;
@@ -198,6 +199,7 @@ export class TerminalManager {
         answerDeviceAttributes: this.options.answerDeviceAttributes ?? false,
       }),
       sinks,
+      replyOwner: null,
       scrollback: new Scrollback(this.options.scrollbackBytes),
       pending: [],
       pendingBytes: 0,
@@ -228,7 +230,7 @@ export class TerminalManager {
     const entry = this.entry(id);
     this.flush(entry);
     const replay = entry.scrollback.since(since);
-    sink.replay(replay.start, replay.reset);
+    sink.replay(replay.start, replay.reset, replay.modes);
     let end = replay.start;
     for (const chunk of replay.chunks) {
       end += chunk.length;
@@ -239,7 +241,15 @@ export class TerminalManager {
     entry.sinks.add(sink);
     return () => {
       entry.sinks.delete(sink);
+      if (entry.replyOwner === sink) entry.replyOwner = null;
     };
+  }
+
+  reply(id: string, sink: TerminalSink, data: string): void {
+    const entry = this.entries.get(id);
+    if (!entry || (entry.replyOwner && entry.replyOwner !== sink)) return;
+    entry.replyOwner = sink;
+    this.write(id, data);
   }
 
   write(id: string, data: string | Uint8Array): void {
@@ -381,6 +391,7 @@ export class TerminalManager {
   private closeSinks(entry: Entry): void {
     const sinks = [...entry.sinks];
     entry.sinks.clear();
+    entry.replyOwner = null;
     for (const sink of sinks) sink.close?.();
   }
 }

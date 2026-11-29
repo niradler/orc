@@ -43,6 +43,43 @@ export function safeStart(data: Uint8Array, state: VtState): number {
   return data.length;
 }
 
+const TRACKED_MODES = new Set([
+  1, 6, 7, 25, 47, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1047, 1049, 2004,
+]);
+
+class ModeTracker {
+  private state = VtState.Ground;
+  private params = "";
+  private readonly modes = new Map<number, boolean>();
+
+  feed(data: Uint8Array): void {
+    for (const byte of data) {
+      const next = stepVt(this.state, byte);
+      if (next === VtState.Csi && this.state !== VtState.Csi) this.params = "";
+      else if (this.state === VtState.Csi && next === VtState.Csi && this.params.length < 64)
+        this.params += String.fromCharCode(byte);
+      else if (this.state === VtState.Csi && next === VtState.Ground) this.apply(byte);
+      this.state = next;
+    }
+  }
+
+  preamble(): string {
+    let text = "";
+    for (const [mode, on] of this.modes) text += `\x1b[?${mode}${on ? "h" : "l"}`;
+    return text;
+  }
+
+  private apply(final: number): void {
+    if ((final !== 0x68 && final !== 0x6c) || !this.params.startsWith("?")) return;
+    for (const param of this.params.slice(1).split(";")) {
+      const mode = Number(param);
+      if (!TRACKED_MODES.has(mode)) continue;
+      this.modes.delete(mode);
+      this.modes.set(mode, final === 0x68);
+    }
+  }
+}
+
 interface Chunk {
   start: number;
   state: VtState;
@@ -52,6 +89,7 @@ interface Chunk {
 export interface Replay {
   start: number;
   reset: boolean;
+  modes: string;
   chunks: Uint8Array[];
 }
 
@@ -59,6 +97,7 @@ export class Scrollback {
   private chunks: Chunk[] = [];
   private size = 0;
   private state = VtState.Ground;
+  private readonly trimmed = new ModeTracker();
   end = 0;
 
   constructor(private readonly limit: number) {}
@@ -68,16 +107,19 @@ export class Scrollback {
     for (const byte of data) this.state = stepVt(this.state, byte);
     this.end += data.length;
     this.size += data.length;
-    while (this.size > this.limit && this.chunks.length > 1) {
-      this.size -= (this.chunks.shift() as Chunk).data.length;
-    }
+    while (this.size > this.limit && this.chunks.length > 1) this.drop();
     this.alignHead();
   }
 
   since(revision: number | null): Replay {
     const head = this.chunks[0]?.start ?? this.end;
     if (revision === null || revision < head || revision > this.end) {
-      return { start: head, reset: true, chunks: this.chunks.map((c) => c.data) };
+      return {
+        start: head,
+        reset: true,
+        modes: this.trimmed.preamble(),
+        chunks: this.chunks.map((c) => c.data),
+      };
     }
     const chunks: Uint8Array[] = [];
     for (const chunk of this.chunks) {
@@ -85,7 +127,13 @@ export class Scrollback {
       if (offset >= chunk.data.length) continue;
       chunks.push(offset > 0 ? chunk.data.subarray(offset) : chunk.data);
     }
-    return { start: revision, reset: false, chunks };
+    return { start: revision, reset: false, modes: "", chunks };
+  }
+
+  private drop(): void {
+    const head = this.chunks.shift() as Chunk;
+    this.trimmed.feed(head.data);
+    this.size -= head.data.length;
   }
 
   private alignHead(): void {
@@ -94,6 +142,7 @@ export class Scrollback {
       if (!head || head.state === VtState.Ground) return;
       const skip = safeStart(head.data, head.state);
       if (skip < head.data.length || this.chunks.length === 1) {
+        this.trimmed.feed(head.data.subarray(0, skip));
         this.chunks[0] = {
           start: head.start + skip,
           state: VtState.Ground,
@@ -102,8 +151,7 @@ export class Scrollback {
         this.size -= skip;
         return;
       }
-      this.chunks.shift();
-      this.size -= head.data.length;
+      this.drop();
     }
   }
 }

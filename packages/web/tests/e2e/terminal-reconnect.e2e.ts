@@ -12,12 +12,14 @@ test.afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 declare global {
   interface Window {
     __terminalSockets: WebSocket[];
+    __silenced: boolean;
     __terminalDelivered: number[];
   }
 }
 
 interface Connection {
   text: string[];
+  sent: string[];
   bytes: number;
 }
 
@@ -29,6 +31,7 @@ async function openTerminal(page: Page, request: Parameters<typeof apiPost>[0]) 
   });
   await page.addInitScript(() => {
     window.__terminalSockets = [];
+    window.__silenced = false;
     window.__terminalDelivered = [];
     const Native = window.WebSocket;
     window.WebSocket = class extends Native {
@@ -38,7 +41,8 @@ async function openTerminal(page: Page, request: Parameters<typeof apiPost>[0]) 
         const index = window.__terminalSockets.push(this) - 1;
         window.__terminalDelivered[index] = 0;
         this.addEventListener("message", (event) => {
-          if (event.data instanceof ArrayBuffer)
+          if (window.__silenced) event.stopImmediatePropagation();
+          else if (event.data instanceof ArrayBuffer)
             window.__terminalDelivered[index] += event.data.byteLength;
         });
       }
@@ -48,8 +52,11 @@ async function openTerminal(page: Page, request: Parameters<typeof apiPost>[0]) 
   const connections: Connection[] = [];
   page.on("websocket", (socket) => {
     if (!socket.url().includes(`/terminals/${terminal.id}/ws`)) return;
-    const connection: Connection = { text: [], bytes: 0 };
+    const connection: Connection = { text: [], sent: [], bytes: 0 };
     connections.push(connection);
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload === "string") connection.sent.push(payload);
+    });
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload === "string") connection.text.push(payload);
       else connection.bytes += payload.length;
@@ -134,4 +141,34 @@ test("a 2 MB burst streams while typed input still reaches the shell", async ({
   await expect.poll(output, { timeout: 60_000 }).toContain("BURST_DONE");
   await expect.poll(output, { timeout: 30_000 }).toContain("AFTER_BURST");
   expect(connections.at(-1)?.bytes).toBeGreaterThan(2_000_000);
+});
+
+test("a socket that goes silent is pinged, then replaced from its revision", async ({
+  page,
+  request,
+}) => {
+  await page.clock.install();
+  const { output, connections } = await openTerminal(page, request);
+  await run(page, output, "echo BEFORE_''SILENCE", "BEFORE_SILENCE");
+  const silent = connections.at(-1) as Connection;
+  const delivered = await page.evaluate(() => {
+    window.__silenced = true;
+    return window.__terminalDelivered.at(-1) ?? 0;
+  });
+  await page.clock.fastForward(11_000);
+  await expect.poll(() => silent.sent).toContain('{"type":"ping"}');
+  expect(connections).toHaveLength(1);
+  await page.clock.fastForward(11_000);
+  await expect.poll(() => connections.length).toBe(2);
+  await page.evaluate(() => {
+    window.__silenced = false;
+  });
+  const resumed = connections[1] as Connection;
+  await expect.poll(() => resumed.text[0]).toBeDefined();
+  expect(JSON.parse(resumed.text[0] as string)).toMatchObject({
+    type: "replay",
+    reset: false,
+    start: JSON.parse(silent.text[0] as string).start + delivered,
+  });
+  await run(page, output, "echo AFTER_''SILENCE", "AFTER_SILENCE");
 });
