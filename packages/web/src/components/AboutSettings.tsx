@@ -56,17 +56,17 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
     if (kind !== "prefs") setPending(kind);
     try {
       await action();
-      // Install keeps its pending state: the app is closing to restart on the new version.
-      if (kind !== "install") setPending(null);
+      if (kind === "check") setPending(null);
     } catch {
-      setPending(null);
+      if (kind !== "prefs") setPending(null);
       setActionError("The update action failed. Please try again.");
     }
   };
   const checked = formatCheckedAt(state.lastCheckedAt);
   const busy = state.phase === "checking" || state.phase === "downloading" || pending !== null;
   const save = (channel: DesktopUpdateChannel, checksEnabled: boolean) => {
-    if (updates) void run("prefs", () => updates.setPreferences({ channel, checksEnabled }));
+    if (busy || !updates) return;
+    void run("prefs", () => updates.setPreferences({ channel, checksEnabled }));
   };
   return (
     <div className="mt-8 max-w-3xl" data-testid="about-updates">
@@ -98,7 +98,11 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
             if (value === "stable" || value === "preview") save(value, state.checksEnabled);
           }}
         >
-          <SelectTrigger id="about-update-channel" data-testid="about-update-channel">
+          <SelectTrigger
+            id="about-update-channel"
+            data-testid="about-update-channel"
+            disabled={busy}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -112,6 +116,7 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
           type="checkbox"
           className="size-4 accent-foreground"
           checked={state.checksEnabled}
+          disabled={busy}
           data-testid="about-update-checks"
           onChange={(event) => save(state.channel, event.target.checked)}
         />

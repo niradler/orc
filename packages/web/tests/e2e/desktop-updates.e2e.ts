@@ -109,6 +109,8 @@ for (const width of [1440, 390]) {
     await expect(install).toContainText("Restarting…");
     await expect(page.getByTestId("about-update-install-status")).toBeVisible();
     await expect(page.getByTestId("about-update-check")).toBeDisabled();
+    await expect(page.getByTestId("about-update-channel")).toBeDisabled();
+    await expect(page.getByTestId("about-update-checks")).toBeDisabled();
     expect(await section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await section.screenshot({ path: testInfo.outputPath(`update-pending-${width}.png`) });
   });
