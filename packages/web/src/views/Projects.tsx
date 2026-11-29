@@ -447,7 +447,10 @@ export default function Projects() {
                           {p.status}
                         </span>
                         {p.delete_after && (
-                          <span className="mt-0.5 block text-xs text-destructive">
+                          <span
+                            data-testid="project-deletes"
+                            className="mt-0.5 block text-xs text-destructive"
+                          >
                             deletes in {ttlDaysLeft(new Date(p.delete_after))} days
                           </span>
                         )}

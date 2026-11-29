@@ -34,7 +34,7 @@ import {
 } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { ApiError, api, getApiUrl } from "@/api/client";
-import { useFolderPickerSession } from "@/hooks/useFolderPickerSession";
+import { type FolderPickerSession, useFolderPickerSession } from "@/hooks/useFolderPickerSession";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useProjects } from "@/hooks/useProjects";
 import { API_ACCESS_CHANGED } from "@/lib/api-credentials";
@@ -342,6 +342,7 @@ function useChatStore(desktopViewport: boolean) {
   );
   const queueHolds = useRef(new Map<string, AbortController>());
   const defaults = useRef(initials.page.config);
+  const awaitingSettings = useRef(new Set<string>());
 
   const mutate = useCallback((change: (tabs: ChatTab[]) => ChatTab[]) => {
     tabsRef.current = change(tabsRef.current);
@@ -405,9 +406,13 @@ function useChatStore(desktopViewport: boolean) {
           : saved;
       }
       defaults.current = resolved;
+      const restored = awaitingSettings.current;
+      awaitingSettings.current = new Set();
       mutate((current) =>
         current.map((tab) =>
-          isBlank(tab) ? { ...tab, config: defaults.current, providerDrafts: undefined } : tab,
+          isBlank(tab) || restored.has(tab.key)
+            ? { ...tab, config: defaults.current, providerDrafts: undefined }
+            : tab,
         ),
       );
       setReady(true);
@@ -1033,7 +1038,10 @@ function useChatStore(desktopViewport: boolean) {
       draft: saved.draft,
       ...(saved.createdAt ? { createdAt: saved.createdAt } : {}),
     }));
-    if (restoredDrafts.length) mutate((current) => [...current, ...restoredDrafts]);
+    if (restoredDrafts.length) {
+      for (const tab of restoredDrafts) awaitingSettings.current.add(tab.key);
+      mutate((current) => [...current, ...restoredDrafts]);
+    }
     if (stored.activeKey && !stored.active && !initialLinks.current.pageLinked)
       activate("page", stored.activeKey);
     if (stored.sideActiveKey && !stored.sideActive && !initialLinks.current.sideLinked)
@@ -1813,18 +1821,26 @@ function useChatStore(desktopViewport: boolean) {
 
 type ChatStore = ReturnType<typeof useChatStore>;
 
-function useChatSurfaceController(store: ChatStore, surface: ChatSurface) {
+function useChatSurfaceController(
+  store: ChatStore,
+  surface: ChatSurface,
+  workspacePicker: {
+    session: FolderPickerSession;
+    owner: { key: string; surface: ChatSurface } | null;
+    setOwner: (owner: { key: string; surface: ChatSurface } | null) => void;
+  },
+) {
   const tab = store.tabFor(surface);
   const activeKey = tab.key;
-  const workspacePickerSession = useFolderPickerSession();
-  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
-  const pickerConversation = useRef(activeKey);
-  useEffect(() => {
-    if (pickerConversation.current === activeKey) return;
-    pickerConversation.current = activeKey;
-    setWorkspacePickerOpen(false);
-    workspacePickerSession.reset("");
-  }, [activeKey, workspacePickerSession.reset]);
+  const workspacePickerSession = workspacePicker.session;
+  const { owner, setOwner } = workspacePicker;
+  const workspacePickerOpen =
+    owner?.key === activeKey &&
+    (owner.surface === surface || store.tabFor(owner.surface).key !== activeKey);
+  const setWorkspacePickerOpen = useCallback(
+    (open: boolean) => setOwner(open ? { key: activeKey, surface } : null),
+    [setOwner, activeKey, surface],
+  );
 
   const selectTab = useCallback(
     (key: string) => store.selectTab(surface, key),
@@ -1904,9 +1920,9 @@ function useChatSurfaceController(store: ChatStore, surface: ChatSurface) {
   const openWorkspacePicker = useCallback(
     (initial: string) => {
       workspacePickerSession.reset(initial);
-      setWorkspacePickerOpen(true);
+      setOwner({ key: activeKey, surface });
     },
-    [workspacePickerSession.reset],
+    [workspacePickerSession.reset, setOwner, activeKey, surface],
   );
   const setWorkspace = useCallback(
     (workspace: ChatWorkspace) => store.setWorkspace(surface, workspace),
@@ -2194,8 +2210,26 @@ export function ChatProvider({
   const desktopViewport = desktopOverride ?? detectedDesktop;
   const store = useChatStore(desktopViewport);
   useChatLinks(store, desktopViewport);
-  const page = useChatSurfaceController(store, "page");
-  const side = useChatSurfaceController(store, "side");
+  const workspacePickerSession = useFolderPickerSession();
+  const [workspacePickerOwner, setWorkspacePickerOwner] = useState<{
+    key: string;
+    surface: ChatSurface;
+  } | null>(null);
+  const workspacePicker = {
+    session: workspacePickerSession,
+    owner: workspacePickerOwner,
+    setOwner: setWorkspacePickerOwner,
+  };
+  const page = useChatSurfaceController(store, "page", workspacePicker);
+  const side = useChatSurfaceController(store, "side", workspacePicker);
+  useEffect(() => {
+    if (
+      workspacePickerOwner &&
+      workspacePickerOwner.key !== page.activeKey &&
+      workspacePickerOwner.key !== side.activeKey
+    )
+      setWorkspacePickerOwner(null);
+  }, [workspacePickerOwner, page.activeKey, side.activeKey]);
   return createElement(
     ChatStoreContext.Provider,
     { value: store },
