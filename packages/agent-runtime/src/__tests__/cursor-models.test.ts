@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { client, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
@@ -34,10 +34,10 @@ const EXACT = [
   { modelId: "grok-4.7[context=1m,reasoning_effort=low,fast=false]", name: "grok-4.7" },
 ];
 
-/** Answers the handshake and session/new, records the working directory it was asked for. */
 function peerSource(wireFile: string, cwdFile: string, withModels: boolean): string {
   return `import {createInterface} from 'node:readline';
 import {writeFileSync,appendFileSync} from 'node:fs';
+if(process.argv.includes('--version')){console.log('fake-cursor 1');process.exit(0);}
 const emit=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}));
 const models=${JSON.stringify(EXACT)};
 const select={id:'model',name:'Model',category:'model',type:'select',currentValue:models[1].modelId,options:models.map(m=>({value:m.modelId,name:m.name}))};
@@ -90,8 +90,9 @@ function workspace(prefix: string): string {
 test("the Cursor probe reads exact advertised ids and never starts a turn", async () => {
   const cwd = workspace("orc-cursor-probe-");
   const { wireFile, script } = fakeCursor(cwd);
-  const choices = await probeCursorModels({ cwd, providerExecutable: script });
-  expect(choices).toEqual(EXACT.map(({ modelId, name }) => ({ id: modelId, name })));
+  const probe = await probeCursorModels({ cwd, providerExecutable: script });
+  expect(probe.sessionId).toBe("probe-ses");
+  expect(probe.models).toEqual(EXACT.map(({ modelId, name }) => ({ id: modelId, name })));
   const methods = readFileSync(wireFile, "utf8")
     .trim()
     .split("\n")
@@ -102,25 +103,18 @@ test("the Cursor probe reads exact advertised ids and never starts a turn", asyn
 test("the probe falls back to the model select option when models is absent", async () => {
   const cwd = workspace("orc-cursor-probe-select-");
   const { script } = fakeCursor(cwd, false);
-  const choices = await probeCursorModels({ cwd, providerExecutable: script });
-  expect(choices.map((choice) => choice.id)).toEqual(EXACT.map((model) => model.modelId));
+  const { models } = await probeCursorModels({ cwd, providerExecutable: script });
+  expect(models.map((choice) => choice.id)).toEqual(EXACT.map((model) => model.modelId));
 });
 
 test("the catalog keeps exact ids and distinguishes variants that share a display name", () => {
   const catalog = cursorModelCatalog(EXACT.map(({ modelId, name }) => ({ id: modelId, name })));
   expect(catalog.map((model) => model.id)).toEqual(EXACT.map((model) => model.modelId));
   expect(catalog.find((model) => model.id === "default[]")?.label).toBe("Auto");
-  // Two grok-4.7 variants would otherwise render as two identical rows.
   expect(catalog.filter((model) => model.label.startsWith("grok-4.7["))).toHaveLength(2);
-  // An id the chat contract cannot carry is dropped rather than offered and rejected later.
   expect(cursorModelCatalog([{ id: "bad id", name: "Bad" }])).toEqual([]);
 });
 
-/**
- * A real `cursor-agent acp` handshake, when the CLI is installed. It stops at
- * `initialize`: `session/new` needs a signed-in account, and the test home is
- * isolated from the developer's Cursor login, so CI never depends on one.
- */
 test.skipIf(!Bun.which("cursor-agent"))(
   "a real cursor-agent advertises exactly the capabilities ORC declares",
   async () => {
@@ -150,7 +144,6 @@ test.skipIf(!Bun.which("cursor-agent"))(
       expect(native?.promptCapabilities?.image).toBe(CURSOR_CAPABILITIES.images);
       expect(native?.mcpCapabilities?.http).toBe(CURSOR_CAPABILITIES.mcp);
       expect(native?.sessionCapabilities?.list).toBeDefined();
-      // Declared false in ORC because the CLI does not offer them.
       expect(native?.sessionCapabilities?.fork ?? null).toBeNull();
       expect(native?.sessionCapabilities?.delete ?? null).toBeNull();
     } finally {
@@ -183,9 +176,34 @@ test("model discovery probes a throwaway folder, not the conversation's project"
     const probeCwd = readFileSync(cwdFile, "utf8");
     expect(probeCwd).not.toBe(cwd);
     expect(probeCwd).toContain("orc-cursor-models-");
-    // Cursor keeps the empty probe session, so ORC removes the folder it created.
     expect(existsSync(probeCwd)).toBe(false);
   } finally {
     resetConfig();
   }
+});
+
+test("model discovery removes the probe session and reuses the catalog for one Cursor version and home", async () => {
+  const cwd = workspace("orc-cursor-cache-");
+  const { wireFile, script } = fakeCursor(cwd);
+  const config = join(cwd, "cursor-config");
+  const probeSession = join(config, "acp-sessions", "probe-ses");
+  mkdirSync(probeSession, { recursive: true });
+  const profile = {
+    id: "cursor-cache",
+    name: "Cursor cache",
+    agent: "cursor",
+    enabled: true,
+    executable: script,
+    environment: [{ name: "CURSOR_CONFIG_DIR", value: config, secret: false }],
+  } as unknown as Parameters<typeof discoverCursorModels>[1];
+  const first = await discoverCursorModels({ kind: "local" }, profile);
+  expect(first.map((model) => model.id)).toEqual(EXACT.map((model) => model.modelId));
+  expect(existsSync(probeSession)).toBe(false);
+  expect(existsSync(config)).toBe(true);
+  expect(await discoverCursorModels({ kind: "local" }, profile)).toEqual(first);
+  const sessions = readFileSync(wireFile, "utf8")
+    .trim()
+    .split("\n")
+    .filter((line) => JSON.parse(line).method === "session/new");
+  expect(sessions).toHaveLength(1);
 });

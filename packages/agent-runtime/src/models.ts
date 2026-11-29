@@ -1,8 +1,9 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
 import { supportsModelDiscovery } from "@orc/core/coding-agents";
+import { loadConfig } from "@orc/core/config";
 import {
   type ExecHost,
   hostBinary,
@@ -53,11 +54,6 @@ export async function discoverOpenCodeEffortChoices(
   });
 }
 
-/**
- * Cursor's exact model ids become the picker's choices. Several parameterized
- * variants can share one display name, so a repeated name is replaced by the
- * full id rather than showing two identical rows.
- */
 export function cursorModelCatalog(choices: readonly AcpModelChoice[]): AgentModel[] {
   const counts = new Map<string, number>();
   for (const choice of choices) counts.set(choice.name, (counts.get(choice.name) ?? 0) + 1);
@@ -70,33 +66,78 @@ export function cursorModelCatalog(choices: readonly AcpModelChoice[]): AgentMod
   );
 }
 
-/**
- * Cursor's catalog lives inside an ACP session, and the probe session cannot be
- * deleted afterwards. It therefore runs in a throwaway folder so the empty
- * session Cursor keeps stays out of the real project's session list.
- */
+const cursorCatalogs = new Map<string, AgentModel[]>();
+
 export async function discoverCursorModels(
   host: ExecHost,
   profile: ReturnType<typeof providerForAgent>,
 ): Promise<AgentModel[]> {
   const executable = providerExecutable(profile);
+  const env = resolveProviderEnvironment(profile).env;
+  const version = await hostExec(host, [executable ?? "cursor-agent", "--version"], {
+    env,
+    passEnv: Object.keys(env),
+    timeoutMs: 10_000,
+  })
+    .then((result) => (result.code === 0 ? result.stdout.trim() : ""))
+    .catch(() => "");
+  const key = JSON.stringify([
+    host.kind === "ssh" ? host.alias : null,
+    executable ?? null,
+    loadConfig().agent_loop.acp_commands?.cursor ?? null,
+    version,
+    env,
+  ]);
+  const cached = version ? cursorCatalogs.get(key) : undefined;
+  if (cached) return cached;
   const local = host.kind === "local";
   const cwd = local
     ? realpathSync(mkdtempSync(join(tmpdir(), "orc-cursor-models-")))
     : remoteTempPath("-cursor-models");
   if (!local) await hostMakeDirectory(host, cwd);
+  let sessionId: string | undefined;
   try {
-    return cursorModelCatalog(
-      await probeCursorModels({
-        cwd,
-        executionHost: host.kind === "ssh" ? host.alias : null,
-        ...(executable ? { providerExecutable: executable } : {}),
-        env: resolveProviderEnvironment(profile).env,
-      }),
-    );
+    const probe = await probeCursorModels({
+      cwd,
+      executionHost: host.kind === "ssh" ? host.alias : null,
+      ...(executable ? { providerExecutable: executable } : {}),
+      env,
+    });
+    sessionId = probe.sessionId;
+    const models = cursorModelCatalog(probe.models);
+    if (version && models.length) {
+      if (cursorCatalogs.size >= 16) cursorCatalogs.clear();
+      cursorCatalogs.set(key, models);
+    }
+    return models;
   } finally {
-    if (local) rmSync(cwd, { recursive: true, force: true });
-    else await hostExec(host, ["rm", "-rf", "--", cwd], { login: false }).catch(() => undefined);
+    const probeSession =
+      sessionId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId) ? sessionId : undefined;
+    if (local) {
+      rmSync(cwd, { recursive: true, force: true });
+      const merged = { ...process.env, ...env };
+      const config =
+        merged.CURSOR_CONFIG_DIR?.trim() ||
+        (merged.XDG_CONFIG_HOME?.trim()
+          ? join(merged.XDG_CONFIG_HOME, "cursor")
+          : join(homedir(), ".cursor"));
+      if (probeSession)
+        rmSync(join(config, "acp-sessions", probeSession), { recursive: true, force: true });
+    } else {
+      await hostExec(host, ["rm", "-rf", "--", cwd], { login: false }).catch(() => undefined);
+      if (probeSession)
+        await hostExec(
+          host,
+          [
+            "sh",
+            "-c",
+            'd="$CURSOR_CONFIG_DIR"; [ -n "$d" ] || { [ -n "$XDG_CONFIG_HOME" ] && d="$XDG_CONFIG_HOME/cursor" || d="$HOME/.cursor"; }; rm -rf -- "$d/acp-sessions/$1"',
+            "sh",
+            probeSession,
+          ],
+          { env, passEnv: Object.keys(env) },
+        ).catch(() => undefined);
+    }
   }
 }
 

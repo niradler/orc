@@ -236,6 +236,8 @@ existing entries, makes a backup and installs supported listeners. `--events` na
 listeners using comma-separated canonical or native names. Explicit targets are Claude
 settings JSON, Cursor hooks JSON, Gemini settings JSON, or Codex hooks JSON. Cursor uses
 `failClosed: true`; Claude uses `onFailure: "block"`, requiring CLI v2.1.295 or newer.
+Cursor hooks fire for `cursor-agent -p` runs but not for `cursor-agent acp` sessions,
+so they do not guard Cursor chats in ORC.
 Gemini timeouts are milliseconds; other native handler timeouts are seconds.
 WorktreeCreate is excluded because Claude requires its hook to replace native creation. Native host installation/version,
 timeouts, crashes and actual edit payloads must be qualified before relying on that path.

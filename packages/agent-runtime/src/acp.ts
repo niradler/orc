@@ -269,7 +269,6 @@ export class AcpSession implements AgentSession {
     private readonly command: readonly string[],
     initial: AgentCapabilities = ACP_CAPABILITIES,
     private readonly guardNativeQuestions = false,
-    /** Whether a form elicitation from this agent is a question ORC can render. */
     private readonly formQuestions = true,
   ) {
     this.capabilities = { ...initial };
@@ -740,8 +739,7 @@ export class AcpSession implements AgentSession {
         mcp: native?.mcpCapabilities?.http === true,
         // `session/fork` is unstable in ACP, so only trust the negotiated handshake.
         fork: native?.sessionCapabilities?.fork != null,
-        // Form elicitation is a client capability. The agent may use it after this
-        // handshake, unless it is known to ask through its own extension instead.
+        // Form elicitation is a client capability. The agent may use it after this handshake.
         questions: this.formQuestions && clientCapabilities.elicitation?.form !== undefined,
         // ACP has no steering field. The backend's declaration survives the
         // handshake; steer() downgrades it if the agent rejects a mid-turn prompt.
@@ -1171,7 +1169,6 @@ type BuiltinAcpAgent = {
   capabilities: AgentCapabilities;
   requires: string;
   missing: string;
-  /** Set false when the agent asks through its own extension, not elicitation/create. */
   formQuestions?: boolean;
 };
 
@@ -1214,10 +1211,6 @@ type AcpProbeOptions = {
   env?: Record<string, string> | undefined;
 };
 
-/**
- * One metadata-only ACP connection: spawn, initialize, read, then always tear
- * down. No prompt is ever sent, so a probe never starts an inference turn.
- */
 async function withAcpProbe<T>(
   opts: AcpProbeOptions,
   command: readonly string[],
@@ -1296,20 +1289,13 @@ export async function probeOpenCodeEffortChoices(
 
 export type AcpModelChoice = { id: string; name: string };
 
-/** Cursor sends `models` alongside the standard session fields; SDK 1.3 does not type it. */
 type CursorSessionModels = {
   models?: { availableModels?: { modelId?: unknown; name?: unknown }[] | null } | null;
 };
 
-/**
- * Cursor's exact model ids from a metadata-only handshake. `cursor-agent
- * --list-models` prints CLI-style names (`grok-4.7-low`) that
- * `session/set_config_option` rejects, so only the values the session advertises
- * are usable. Cursor offers no session/delete, so the probe session survives;
- * callers give it a throwaway working directory to keep it out of the real
- * project's session list.
- */
-export function probeCursorModels(opts: AcpProbeOptions): Promise<AcpModelChoice[]> {
+export function probeCursorModels(
+  opts: AcpProbeOptions,
+): Promise<{ sessionId: string; models: AcpModelChoice[] }> {
   return withAcpProbe(
     opts,
     acpCommand({ ...opts, acpAgent: "cursor" }, CURSOR_BUILTIN),
@@ -1319,29 +1305,30 @@ export function probeCursorModels(opts: AcpProbeOptions): Promise<AcpModelChoice
         mcpServers: [],
       });
       const advertised = (created as CursorSessionModels).models?.availableModels;
-      if (Array.isArray(advertised))
-        return advertised.flatMap((entry) =>
-          typeof entry?.modelId === "string" && entry.modelId
-            ? [
-                {
-                  id: entry.modelId,
-                  name: typeof entry.name === "string" ? entry.name : entry.modelId,
-                },
-              ]
-            : [],
-        );
-      // Older builds only expose the model select option; its values are the same ids.
       const select = (created.configOptions ?? []).find(
         (option) => option.category === "model" && option.type === "select",
       );
-      return select?.type === "select"
-        ? select.options
-            .flatMap((entry) => ("group" in entry ? entry.options : [entry]))
-            .map((entry) => ({ id: entry.value, name: entry.name || entry.value }))
-        : [];
+      const models = Array.isArray(advertised)
+        ? advertised.flatMap((entry) =>
+            typeof entry?.modelId === "string" && entry.modelId
+              ? [
+                  {
+                    id: entry.modelId,
+                    name: typeof entry.name === "string" ? entry.name : entry.modelId,
+                  },
+                ]
+              : [],
+          )
+        : select?.type === "select"
+          ? select.options
+              .flatMap((entry) => ("group" in entry ? entry.options : [entry]))
+              .map((entry) => ({ id: entry.value, name: entry.name || entry.value }))
+          : [];
+      return { sessionId: created.sessionId, models };
     },
   );
 }
+
 function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
   const open = async (opts: SessionOpts) => {
     if (opts.toolAllowlist !== undefined || opts.ruleGuard)
@@ -1400,6 +1387,4 @@ function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
 }
 registerBackend("acp", createAcpBackend);
 registerBackend("opencode", () => createAcpBackend(OPENCODE_BUILTIN));
-// Conversations saved before this backend existed keep backend "acpx" and resume
-// there unchanged; only new Cursor chats land here.
 registerBackend("cursor", () => createAcpBackend(CURSOR_BUILTIN));

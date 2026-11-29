@@ -356,18 +356,25 @@ routes new chats through the generic ACP backend. Conversations saved on ACPX
 keep that backend and resume there.
 
 The model picker uses the exact ids the ACP session advertises, such as
-`default[]` or `grok-4.7[context=256k,reasoning_effort=high,fast=true]`.
+`gemini-3-flash[]` or `grok-4.7[context=256k,reasoning_effort=high,fast=true]`.
 CLI-style names are rejected. When several variants share one display name, the
 picker shows the full id. Effort, context window and fast mode are part of that
 id, so the Cursor provider has no launch-option JSON. Chat plan mode sets
-Cursor's plan mode.
+Cursor's plan mode. Cursor saves a chat's model choice as its own CLI default
+model. Model discovery runs in a throwaway folder, removes its probe
+session from Cursor's `acp-sessions` store, and is reused until the Cursor
+version, executable or provider environment changes.
 
 Verified against cursor-agent 2026.11.22: resume, image prompts, HTTP MCP,
 per-request approvals (once, always, reject) and Agent/Plan modes. Cursor does
 not advertise session fork or delete, a live permission-mode switch, or form
 questions. It asks through its own extension, which stays in the agent. A second
-prompt during a turn starts another turn, so ORC queues it. Discovered Cursor
-CLI and IDE histories stay in their own stores and still resume through Terminal.
+prompt during a turn cancels the running turn instead of steering it, so ORC
+queues it. Forking a Cursor chat replays a bounded, tool-aware transcript into a
+new session, since ACP offers no native fork. `.cursor/hooks.json` rules do not
+fire for `cursor-agent acp` sessions, so ORC rule hooks do not guard Cursor
+chats. Discovered Cursor CLI and IDE histories stay in their own stores and still
+resume through Terminal.
 
 For an installed agent that speaks ACP directly, configure a separate agent ID in
 `~/.orc/config.json`:
