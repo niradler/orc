@@ -145,9 +145,19 @@ all tools. An approval for the session applies to that tool name. This gates Pi'
 tool calls; it is not an operating-system sandbox or a restriction on extension code.
 
 **Plan** is read-only: `read`, `grep`, `find` and `ls` run without a prompt, and
-`edit`, `write`, `bash` and `powershell` are removed from the model's tools and
-refused with a plan-mode reason if called anyway. Shell is blocked entirely, not
-classified. Other tools still ask. Switching mode mid-conversation applies at once.
+`edit`, `write` and `powershell` are removed from the model's tools and refused with
+a plan-mode reason if called anyway. `bash` stays available but runs only commands
+classified read-only, without a prompt; any other command is refused with the same
+reason. The classifier fails closed: every command in a `;`, `&&`, `||` or `|` chain
+must be an allowlisted read-only program (`ls`, `cat`, `head`, `tail`, `wc`, `rg`,
+`grep`, `find`, `fd`, `jq`, `sed -n`, `sort`, `diff` and similar) or a read-only `git`
+subcommand (`status`, `log`, `diff`, `show`, `blame`, `grep`, `ls-files`,
+`rev-parse`, listing forms of `branch`, `tag`, `remote`, `stash`, `config` and
+`worktree`). Redirection other than to `/dev/null` or another descriptor, command
+substitution, variables, subshells, background jobs, environment-variable prefixes,
+paths to executables and writing flags (`find -exec`/`-delete`, `sed -i`,
+`sort -o`, `rg --pre`, `git diff --output`) are refused, as is anything unknown.
+Other tools still ask. Switching mode mid-conversation applies at once.
 
 An agent profile's `tools` list or a knowledge base digest's whitelist is enforced
 twice: ORC narrows Pi's active tools at session start, after an extension reload and

@@ -23,6 +23,7 @@ import { UNKNOWN_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { piExtension } from "./pi-extension.js";
+import { readOnlyShell } from "./pi-readonly-shell.js";
 import { PiRpc } from "./pi-rpc.js";
 import { dialogSchema, eventSchema, stateSchema } from "./pi-schema.js";
 import { registerBackend } from "./registry.js";
@@ -186,7 +187,7 @@ export class PiSession implements AgentSession {
           }
         : {}),
     };
-    const source = `const config=${JSON.stringify(config)}; export default (pi) => (${piExtension.toString()})(pi,config);\n`;
+    const source = `const config=${JSON.stringify(config)}; export default (pi) => (${piExtension.toString()})(pi,config,${readOnlyShell.toString()});\n`;
     let extension: string;
     let promptFile: string | undefined;
     try {
