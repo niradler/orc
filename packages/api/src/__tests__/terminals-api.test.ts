@@ -732,9 +732,10 @@ describe("terminal WebSocket", () => {
     server.stop(true);
   });
 
-  function connect(id: string, ticket: string) {
+  function connect(id: string, ticket: string, since?: number) {
+    const query = since === undefined ? "" : `&since=${since}`;
     const ws = new WebSocket(
-      `ws://127.0.0.1:${server.port}/api/terminals/${id}/ws?ticket=${ticket}`,
+      `ws://127.0.0.1:${server.port}/api/terminals/${id}/ws?ticket=${ticket}${query}`,
     );
     ws.binaryType = "arraybuffer";
     const binary: string[] = [];
@@ -790,6 +791,10 @@ describe("terminal WebSocket", () => {
     expect(await one.opened).toBe(true);
     pty.emit("prompt> ");
     await until(() => one.binary.join("") === "prompt> ");
+    expect(one.text.map((frame) => JSON.parse(frame))).toEqual([
+      { type: "replay", start: 0, reset: true },
+      { type: "replay-end" },
+    ]);
 
     // Keystrokes are binary frames; text frames are control messages only.
     one.ws.send(new TextEncoder().encode("ls\r"));
@@ -823,18 +828,119 @@ describe("terminal WebSocket", () => {
     expect(await two.opened).toBe(true);
     await until(() => two.binary.join("") === "prompt> while away");
     // The scrollback is marked as history, so the client can mute terminal replies to it.
-    await until(() => two.text.length > 0);
-    expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay-end" });
+    await until(() => two.text.length > 1);
+    expect(JSON.parse(two.text[1] as string)).toEqual({ type: "replay-end" });
 
     two.ws.send('{"type":"stop"}');
-    await until(() => two.text.length > 1);
-    expect(JSON.parse(two.text[1] as string)).toEqual({
+    await until(() => two.text.length > 2);
+    expect(JSON.parse(two.text[2] as string)).toEqual({
       type: "exit",
       code: 137,
     });
     expect(pty.killed).toBe(1);
     expect(manager.get(info.id).status).toBe("exited");
     two.ws.close();
+    manager.remove(info.id);
+  });
+
+  test("a reconnect from a retained revision receives only the bytes it missed", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    pty.emit("seen ");
+    const one = connect(info.id, manager.mintTicket(info.id).ticket);
+    expect(await one.opened).toBe(true);
+    await until(() => one.binary.join("") === "seen ");
+    one.ws.close();
+    await one.closed;
+    pty.emit("missed");
+    const two = connect(info.id, manager.mintTicket(info.id).ticket, 5);
+    expect(await two.opened).toBe(true);
+    await until(() => two.text.length === 2);
+    expect(two.binary.join("")).toBe("missed");
+    expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay", start: 5, reset: false });
+    two.ws.close();
+    manager.remove(info.id);
+  });
+
+  function slowViewer(terminalId: string) {
+    const frames: string[] = [];
+    const state = { buffered: 0 };
+    const data: TerminalSocketData = { terminalId, since: null, sent: 0, lagging: false };
+    const ws = {
+      data,
+      getBufferedAmount: () => state.buffered,
+      sendBinary: (bytes: Uint8Array) => {
+        frames.push(new TextDecoder().decode(bytes));
+        return bytes.length;
+      },
+      send: (text: string) => {
+        frames.push(text);
+        return text.length;
+      },
+      close: () => {},
+    } as unknown as Parameters<NonNullable<typeof terminalWebsocket.open>>[0];
+    terminalWebsocket.open?.(ws);
+    return { ws, data, frames, state };
+  }
+
+  test("a viewer that falls behind skips live output and catches up with only what it missed", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const viewer = slowViewer(info.id);
+    pty.emit("one");
+    viewer.state.buffered = 8 * 1024 * 1024;
+    pty.emit("x".repeat(70_000));
+    pty.emit("tail");
+    manager.stop(info.id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(viewer.frames).toEqual([
+      '{"type":"replay","start":0,"reset":true}',
+      '{"type":"replay-end"}',
+      "one",
+    ]);
+    expect(viewer.data.lagging).toBe(true);
+    viewer.state.buffered = 0;
+    terminalWebsocket.drain?.(viewer.ws);
+    expect(viewer.frames.slice(3)).toEqual([
+      '{"type":"replay","start":70003,"reset":true}',
+      "tail",
+      '{"type":"replay-end"}',
+      '{"type":"exit","code":137}',
+    ]);
+    expect(viewer.data).toMatchObject({ lagging: false, sent: 70_007 });
+    terminalWebsocket.close?.(viewer.ws, 1000, "");
+    manager.remove(info.id);
+  });
+
+  test("a lagging viewer whose missed bytes are retained gets exactly those bytes", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const viewer = slowViewer(info.id);
+    pty.emit("one");
+    viewer.state.buffered = 8 * 1024 * 1024;
+    pty.emit("two");
+    pty.emit("three");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(viewer.frames).toHaveLength(3);
+    viewer.state.buffered = 0;
+    terminalWebsocket.drain?.(viewer.ws);
+    expect(viewer.frames.slice(3)).toEqual([
+      '{"type":"replay","start":3,"reset":false}',
+      "twothree",
+      '{"type":"replay-end"}',
+    ]);
+    pty.emit("live");
+    expect(viewer.frames.at(-1)).toBe("live");
+    terminalWebsocket.close?.(viewer.ws, 1000, "");
     manager.remove(info.id);
   });
 

@@ -50,6 +50,8 @@ export interface TerminalRuntime {
   replaying: boolean;
   /** Set around a synchronous `term.write` of replayed data so ghostty's replies are dropped. */
   muteReplies: boolean;
+  revision: number | null;
+  pendingInput: string;
   attempts: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
   resizeTimer: ReturnType<typeof setTimeout> | null;
@@ -109,6 +111,7 @@ const DEFAULT_FONT_FAMILY = [
 ].join(", ");
 export const TERMINAL_FONT_KEY = "orc_terminal_font";
 const MAX_BACKOFF_MS = 10_000;
+const MAX_PENDING_INPUT = 64 * 1024;
 // Dragging the side panel fires a fit per frame; a TUI redrawing for every one of them
 // interleaves with typed input, so only the settled size is sent.
 const RESIZE_SETTLE_MS = 120;
@@ -230,6 +233,8 @@ export function createRuntime(
     disposed: false,
     replaying: false,
     muteReplies: false,
+    revision: null,
+    pendingInput: "",
     attempts: 0,
     retryTimer: null,
     resizeTimer: null,
@@ -252,6 +257,8 @@ export function createRuntime(
     if (runtime.muteReplies) return;
     const socket = runtime.socket;
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+    else if (!runtime.exitSeen && runtime.pendingInput.length + data.length <= MAX_PENDING_INPUT)
+      runtime.pendingInput += data;
   });
   term.onResize(() => scheduleResize(runtime));
 
@@ -600,6 +607,7 @@ export async function connectRuntime(
   try {
     const { ticket } = await api.terminals.ticket(runtime.id);
     url = terminalSocketUrl(runtime.id, ticket);
+    if (runtime.revision !== null) url += `&since=${runtime.revision}`;
   } catch {
     runtime.connecting = false;
     scheduleReconnect(runtime, callbacks);
@@ -614,23 +622,32 @@ export async function connectRuntime(
 
   socket.onopen = () => {
     runtime.attempts = 0;
-    // Leftover chunks would duplicate the scrollback the server replays on connect.
-    clearOutputBuffer(runtime);
-    runtime.replaying = true;
-    if (runtime.everConnected) runtime.term.reset();
     runtime.everConnected = true;
     callbacks.onState(runtime.id, "connected");
     sendResize(runtime);
+    if (runtime.pendingInput) {
+      socket.send(new TextEncoder().encode(runtime.pendingInput));
+      runtime.pendingInput = "";
+    }
   };
 
   socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
     if (runtime.disposed) return;
     if (typeof event.data !== "string") {
+      runtime.revision = (runtime.revision ?? 0) + event.data.byteLength;
       queueOutput(runtime, new Uint8Array(event.data));
       return;
     }
     const control = parseControlFrame(event.data);
-    if (control?.type === "replay-end") {
+    if (control?.type === "replay") {
+      const start = control.start ?? 0;
+      if (control.reset || start !== runtime.revision) {
+        clearOutputBuffer(runtime);
+        if (runtime.revision !== null) runtime.term.reset();
+      }
+      runtime.revision = start;
+      runtime.replaying = true;
+    } else if (control?.type === "replay-end") {
       // The last replayed chunk must land before replies stop being muted.
       flushTerminalOutput(runtime);
       runtime.replaying = false;
@@ -649,10 +666,16 @@ export async function connectRuntime(
   };
 }
 
-function parseControlFrame(text: string): { type?: string } | null {
+interface ControlFrame {
+  type?: string;
+  start?: number;
+  reset?: boolean;
+}
+
+function parseControlFrame(text: string): ControlFrame | null {
   try {
     const parsed: unknown = JSON.parse(text);
-    return parsed && typeof parsed === "object" ? (parsed as { type?: string }) : null;
+    return parsed && typeof parsed === "object" ? (parsed as ControlFrame) : null;
   } catch {
     return null;
   }

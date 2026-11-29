@@ -1,8 +1,13 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
+import type { TerminalSink } from "./manager.js";
 import { getTerminalManager } from "./service.js";
 
 export interface TerminalSocketData {
   terminalId: string;
+  since: number | null;
+  sent: number;
+  lagging: boolean;
+  sink?: TerminalSink;
   detach?: () => void;
 }
 
@@ -12,6 +17,7 @@ const MIN_COLS = 2;
 const MAX_COLS = 500;
 const MIN_ROWS = 2;
 const MAX_ROWS = 300;
+const HIGH_WATER_BYTES = 4 * 1024 * 1024;
 
 export type ControlMessage =
   | { type: "resize"; cols: number; rows: number }
@@ -60,27 +66,58 @@ export function handleTerminalUpgrade(
   if (!ticket || !getTerminalManager().redeemTicket(ticket, terminalId)) {
     return new Response("Invalid or expired ticket", { status: 401 });
   }
-  if (server.upgrade(req, { data: { terminalId } })) return undefined;
+  const since = Number(url.searchParams.get("since") ?? Number.NaN);
+  const data: TerminalSocketData = {
+    terminalId,
+    since: Number.isSafeInteger(since) && since >= 0 ? since : null,
+    sent: 0,
+    lagging: false,
+  };
+  if (server.upgrade(req, { data })) return undefined;
   return new Response("WebSocket upgrade failed", { status: 400 });
+}
+
+function socketSink(ws: ServerWebSocket<TerminalSocketData>): TerminalSink {
+  return {
+    replay: (start, reset) => {
+      ws.data.lagging = false;
+      ws.data.sent = start;
+      ws.send(JSON.stringify({ type: "replay", start, reset }));
+    },
+    output: (data, end) => {
+      if (ws.data.lagging) return;
+      if (ws.getBufferedAmount() > HIGH_WATER_BYTES || ws.sendBinary(data) === 0) {
+        ws.data.lagging = true;
+        return;
+      }
+      ws.data.sent = end;
+    },
+    replayed: () => {
+      ws.send(JSON.stringify({ type: "replay-end" }));
+    },
+    exit: (code) => {
+      if (!ws.data.lagging) ws.send(JSON.stringify({ type: "exit", code }));
+    },
+    close: () => {
+      ws.close(1000);
+    },
+  };
 }
 
 export const terminalWebsocket: WebSocketHandler<TerminalSocketData> = {
   maxPayloadLength: 1024 * 1024,
   open(ws: ServerWebSocket<TerminalSocketData>) {
-    ws.data.detach = getTerminalManager().attach(ws.data.terminalId, {
-      output: (data) => {
-        ws.sendBinary(data);
-      },
-      exit: (code) => {
-        ws.send(JSON.stringify({ type: "exit", code }));
-      },
-      replayed: () => {
-        ws.send(JSON.stringify({ type: "replay-end" }));
-      },
-      close: () => {
-        ws.close(1000);
-      },
-    });
+    ws.data.sink = socketSink(ws);
+    ws.data.detach = getTerminalManager().attach(ws.data.terminalId, ws.data.sink, ws.data.since);
+  },
+  drain(ws) {
+    const { sink, lagging } = ws.data;
+    if (!sink || !lagging) return;
+    try {
+      getTerminalManager().attach(ws.data.terminalId, sink, ws.data.sent);
+    } catch {
+      ws.close(1000);
+    }
   },
   // Keystrokes arrive as binary frames and control messages as text frames, so typed text that
   // happens to look like JSON can never be taken for a control message.

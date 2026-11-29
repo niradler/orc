@@ -177,9 +177,11 @@ describe("workspace launch environment", () => {
     expect(blocked.env.PORT).toBeUndefined();
     let shown = "";
     getTerminalManager().attach(blocked.id as string, {
+      replay: () => {},
       output: (data) => {
         shown += new TextDecoder().decode(data);
       },
+      replayed: () => {},
       exit: () => {},
     })();
     expect(shown).toContain("Workspace ports are unavailable: No free 10-port block above 65526");
