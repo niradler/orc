@@ -47,7 +47,7 @@ export const PI_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabilitie
   approvals: true,
   questions: true,
   livePermissions: true,
-  permissionModes: ["default", "acceptEdits", "bypassPermissions"],
+  permissionModes: ["default", "plan", "acceptEdits", "bypassPermissions"],
   interrupt: true,
   steering: true,
   mcp: true,
@@ -133,12 +133,7 @@ export class PiSession implements AgentSession {
   private bridgeReady: ((ready: boolean) => void) | undefined;
 
   constructor(private readonly opts: SessionOpts) {
-    this.mode =
-      opts.permissionMode === "plan"
-        ? "default"
-        : (opts.permissionMode ?? (opts.autoApprove ? "bypassPermissions" : "default"));
-    if (opts.permissionMode === "plan")
-      throw new Error("Pi does not implement ORC plan permissions.");
+    this.mode = opts.permissionMode ?? (opts.autoApprove ? "bypassPermissions" : "default");
   }
   async initialize(): Promise<void> {
     const host = sessionExecHost(this.opts);
@@ -161,7 +156,25 @@ export class PiSession implements AgentSession {
       throw new Error("Pi 1.5.2 or newer is required for the native RPC adapter.");
     const config = {
       serverName: `orc_${this.id.toLowerCase()}`,
-      ...(this.opts.orcMcp
+      plan: this.mode === "plan",
+      ...(this.opts.toolAllowlist
+        ? {
+            tools: this.opts.toolAllowlist.map(
+              (name) =>
+                ({
+                  Read: "read",
+                  Bash: "bash",
+                  Edit: "edit",
+                  MultiEdit: "edit",
+                  Write: "write",
+                  Grep: "grep",
+                  Glob: "find",
+                  LS: "ls",
+                })[name] ?? name,
+            ),
+          }
+        : {}),
+      ...(this.opts.orcMcp || (this.opts.toolAllowlist && this.opts.orcMcp !== false)
         ? {
             server: buildOrcMcpServer(
               host,
@@ -265,6 +278,7 @@ export class PiSession implements AgentSession {
     }
   }
   private async applyOptions(): Promise<void> {
+    await this.client().request({ type: "prompt", message: `/orc-permission-mode ${this.mode}` });
     if (!this.opts.chatAgentOptions) return;
     const parsed = ChatAgentOptionsSchema.parse(this.opts.chatAgentOptions);
     if (parsed.runtime !== "pi") throw new Error("Pi requires native Pi options.");
@@ -574,6 +588,9 @@ export class PiSession implements AgentSession {
   }
   setPermissionMode(mode: LivePermissionMode): void {
     this.mode = mode;
+    void this.rpc
+      ?.request({ type: "prompt", message: `/orc-permission-mode ${mode}` })
+      .catch(() => {});
     for (const [id, dialog] of this.dialogs)
       if (dialog.permission && dialog.tool && permissionModeAllows(mode, dialog.tool))
         this.respondPermission(id, "approved");
@@ -713,7 +730,7 @@ export function createPiBackend(): AgentBackend {
   return {
     name: "pi",
     capabilities: PI_CAPABILITIES,
-    profileCapabilities: { model: true, toolAllowlist: false },
+    profileCapabilities: { model: true, toolAllowlist: true },
     startSession: open,
     resumeSession: (runtimeSessionId, opts) => open({ ...opts, runtimeSessionId }),
     forkSession: (sourceRuntimeId, opts) => open({ ...opts, forkSourceRuntimeId: sourceRuntimeId }),

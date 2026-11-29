@@ -53,26 +53,30 @@ ORC does not restart running processes.
   launches use provider environment and, for Claude/Codex, model; chat JSON options
   are for the chat adapter. Package setups keep their own launch configuration.
 
-### Separate Claude and Codex accounts
+### Separate Claude, Codex and Pi accounts
 
 Create another provider with the same adapter to work with more than one Claude
-Code or Codex login. While creating the provider, enable **Use a separate
+Code, Codex or Pi login. While creating the provider, enable **Use a separate
 account**, or open an existing provider and set **Config directory**:
 
-| Adapter     | Variable            | Default     |
-| ----------- | ------------------- | ----------- |
-| Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` |
-| Codex       | `CODEX_HOME`        | `~/.codex`  |
+| Adapter     | Variable              | Default       |
+| ----------- | --------------------- | ------------- |
+| Claude Code | `CLAUDE_CONFIG_DIR`   | `~/.claude`   |
+| Codex       | `CODEX_HOME`          | `~/.codex`    |
+| Pi          | `PI_CODING_AGENT_DIR` | `~/.pi/agent` |
 
 Each directory holds that account's CLI login, session history and state. The
 provider passes it to native chat, model discovery and terminal launches for
-Claude/Codex profiles; other adapters ignore the field. `~/` expands on the API
+Claude, Codex and Pi profiles; other adapters ignore the field. `~/` expands on the API
 host, so use an absolute path for an SSH execution host. Leave it blank to use
-the host default. An explicit `CLAUDE_CONFIG_DIR` or `CODEX_HOME` environment
-row still wins.
+the host default. An explicit `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
+`PI_CODING_AGENT_DIR` environment row still wins. For Pi the directory holds
+`settings.json`, `auth.json`, `models.json` and `sessions/`.
 
 The provider card reads the account label, plan and organization from the CLI's
-own files on the API host and shows a copyable sign-in command. Run that command
+own files on the API host and shows a copyable sign-in command. For Pi it lists
+the model providers stored in `auth.json`; credentials Pi reads from the
+environment, such as AWS profiles for Bedrock, are not shown. Run that command
 once in a terminal, sign in, then select the provider in the chat picker. ORC
 never stores, refreshes, relays or returns credentials. Two providers that point
 at the same login are flagged so a switch does not silently reuse one account.
@@ -137,7 +141,20 @@ permission prompts, live permission changes and `/compact`. Default permissions 
 before each tool; **Accept edits** allows Pi's edit/write tools, and bypass permits
 all tools. An approval for the session applies to that tool name. This gates Pi's
 tool calls; it is not an operating-system sandbox or a restriction on extension code.
-Plan permissions and ORC tool whitelists are rejected rather than silently ignored.
+
+**Plan** is read-only: `read`, `grep`, `find` and `ls` run without a prompt, and
+`edit`, `write`, `bash` and `powershell` are removed from the model's tools and
+refused with a plan-mode reason if called anyway. Shell is blocked entirely, not
+classified. Other tools still ask. Switching mode mid-conversation applies at once.
+
+An agent profile's `tools` list or a knowledge base digest's whitelist is enforced
+twice: ORC narrows Pi's active tools at session start, after an extension reload and
+before every prompt, and refuses any other tool call with an allowlist reason.
+Claude names map to Pi tools (`Read`→`read`, `Bash`→`bash`, `Edit`/`MultiEdit`→`edit`,
+`Write`→`write`, `Grep`→`grep`, `Glob`→`find`, `LS`→`ls`); other names are taken as
+Pi tool names. As with Claude, the session's ORC MCP tools stay available. Pi has no
+native subagents, rollback or approval feedback (its confirm is yes/no), so ORC does
+not offer them.
 
 With ORC tools enabled, ORC registers an authenticated, scoped MCP connection through
 a temporary session extension. It waits for tools to connect and refuses to start

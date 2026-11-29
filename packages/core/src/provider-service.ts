@@ -221,6 +221,7 @@ export function providerExecutable(profile: StoredProviderProfile | undefined): 
 export function agentHomeVariable(agent: string): string | undefined {
   if (agent === "claude") return "CLAUDE_CONFIG_DIR";
   if (agent === "codex") return "CODEX_HOME";
+  if (agent === "pi") return "PI_CODING_AGENT_DIR";
   return undefined;
 }
 export function expandAgentHome(value: string | undefined): string | undefined {
@@ -233,7 +234,8 @@ export function agentDefaultHome(agent: string): string | undefined {
   const variable = agentHomeVariable(agent);
   if (!variable) return undefined;
   return expandAgentHome(
-    process.env[variable] || join(userHome(), agent === "claude" ? ".claude" : ".codex"),
+    process.env[variable] ||
+      (agent === "pi" ? join(userHome(), ".pi", "agent") : join(userHome(), `.${agent}`)),
   );
 }
 /**

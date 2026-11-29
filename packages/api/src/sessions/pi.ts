@@ -199,11 +199,12 @@ export async function piSessionRoots(runtime: HostRuntime): Promise<string[]> {
   const absolute = runtime.host.kind === "ssh" ? posix.isAbsolute : isAbsolute;
   const configured = (loadConfig().providers?.instances ?? [])
     .filter((profile) => profile.agent === "pi")
-    .flatMap((profile) =>
-      profile.environment
+    .flatMap((profile) => [
+      ...(profile.home ? [profile.home] : []),
+      ...profile.environment
         .filter((row) => row.name === "PI_CODING_AGENT_DIR" && !row.secret)
         .map((row) => row.value),
-    );
+    ]);
   if (runtime.host.kind === "local" && process.env.PI_CODING_AGENT_DIR)
     configured.push(process.env.PI_CODING_AGENT_DIR);
   const roots = [joinHost(home, ".pi", "agent", "sessions")];
