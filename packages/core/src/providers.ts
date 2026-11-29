@@ -91,15 +91,20 @@ export const ProviderProfileSchema = z
   .strict()
   .superRefine((profile, context) => {
     const expected = chatRuntime(profile.agent);
-    // OpenCode moved from ACPX to direct ACP; keep older saved profiles parseable.
-    const legacyAcp = expected === "opencode" && profile.options?.runtime === "acpx";
+    // OpenCode and Cursor moved from ACPX to direct ACP; keep older saved
+    // profiles parseable so their threads still resume on ACPX.
+    const legacyAcp =
+      (expected === "opencode" || expected === "cursor") && profile.options?.runtime === "acpx";
     if (profile.options && profile.options.runtime !== expected && !legacyAcp)
       context.addIssue({
         code: "custom",
         path: ["options"],
         message: "Launch options must match the selected adapter",
       });
-    if (profile.executable && !["claude", "codex", "opencode", "pi"].includes(profile.agent))
+    if (
+      profile.executable &&
+      !["claude", "codex", "opencode", "cursor", "pi"].includes(profile.agent)
+    )
       context.addIssue({
         code: "custom",
         path: ["executable"],

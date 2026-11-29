@@ -78,6 +78,28 @@ export const OPENCODE_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapab
   subagents: true,
 });
 
+/**
+ * What `cursor-agent acp` advertises; re-negotiated from the live handshake on
+ * every session. Verified against cursor-agent 2026.11.22-e9042b2: loadSession,
+ * image prompts, HTTP MCP (initialize, tools/list and tools/call all reached
+ * ORC's server), session/request_permission with once/always/reject options, and
+ * agent/plan/ask modes.
+ *
+ * Deliberately false: no session/fork or session/delete; no mid-turn steering
+ * (a second session/prompt is accepted but runs as its own turn, so ORC queues
+ * instead); no live permission-mode switch; no child-session updates. Questions
+ * stay false because Cursor asks through its own `cursor/ask_question` extension
+ * and falls back to permission options, never a form elicitation ORC could render.
+ */
+export const CURSOR_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabilities>({
+  ...ACP_CAPABILITIES,
+  permissionModes: ["default", "plan"],
+  resume: true,
+  modelSelection: true,
+  images: true,
+  mcp: true,
+});
+
 export function chatBackendFor(agent: string): string {
   return loadConfig().agent_loop.acp_commands?.[agent] ? "acp" : chatRuntimeFor(agent);
 }

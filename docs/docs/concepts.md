@@ -64,9 +64,10 @@ A backend is the coding agent that runs a task node, job or chat session.
 | `claude` | Claude Agent SDK in-process (default) |
 | `claude-cli` | The `claude` binary in print mode: resume, fork and model choice, without approvals, Stop, steering or live permission modes |
 | `codex-cli` | The `codex` binary |
-| `acpx` | ACP CLI, which drives 14+ agents (Gemini, Copilot, Cursor, Kiro, ...) |
+| `acpx` | ACP CLI, which drives other agents (Gemini, Copilot, Kiro, ...) |
 | `acp` | An explicitly configured direct ACP command with negotiated capabilities |
 | `opencode` | OpenCode over direct ACP (`opencode acp`) with negotiated capabilities |
+| `cursor` | Cursor Agent CLI over direct ACP (`cursor-agent acp`) with negotiated capabilities |
 | `agentapi` | A coder/agentapi server wrapping any local agent |
 | `a2a` | A remote A2A endpoint |
 | any other name | A configured `agent_loop.acp_commands` entry, otherwise passed to acpx as the agent name |

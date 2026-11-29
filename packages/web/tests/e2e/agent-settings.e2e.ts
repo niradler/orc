@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { openChatActions, settingsSection } from "./_chat-ui";
-import { API_BASE, API_SECRET, AUTH_HEADERS, apiPatch, gotoView, repoRoot } from "./_helpers";
+import {
+  API_BASE,
+  API_SECRET,
+  AUTH_HEADERS,
+  apiPatch,
+  gotoView,
+  repoRoot,
+  toggleThemeInPlace,
+} from "./_helpers";
 
 for (const width of [1440, 390]) {
   test(`empty provider selection recovers to OpenCode with a custom model at ${width}px`, async ({
@@ -258,6 +266,44 @@ for (const width of [1440, 390]) {
     await page.getByTestId("chat-compact-button").click();
     expect((await sent).postDataJSON().messages.at(-1).content).toBe("/compact");
     await expect(page.getByTestId("chat-input")).toHaveValue("Keep this draft");
+  });
+
+  test(`cursor provider shows direct ACP guidance instead of launch JSON at ${width}px`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (secret) =>
+        localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
+      API_SECRET,
+    );
+    const themes = process.env.ORC_SCREENSHOT_DIR
+      ? (["dark", "light"] as const)
+      : (["dark"] as const);
+    for (const theme of themes) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await page.goto("/settings");
+      if ((await page.locator("html").getAttribute("data-theme")) !== theme)
+        await toggleThemeInPlace(page);
+      await settingsSection(page, "agents");
+      await page.getByTestId("provider-select-cursor").click();
+      const editor = page.getByTestId("provider-editor");
+      await expect(editor.getByText("acp", { exact: true })).toBeVisible();
+      await page.getByTestId("provider-advanced").locator("summary").click();
+      await expect(page.getByTestId("provider-options")).toHaveCount(0);
+      await expect(editor.getByText("Cursor configuration")).toBeVisible();
+      await expect(page.getByTestId("provider-binary")).toBeVisible();
+      await page.getByTestId("provider-options-help").click();
+      await expect(page.getByTestId("provider-options-help-content")).toContainText(
+        "exact model id",
+      );
+      const dir = process.env.ORC_SCREENSHOT_DIR;
+      if (dir)
+        await page.screenshot({
+          path: `${dir}/cursor-provider-${theme}-${width}.png`,
+          fullPage: true,
+        });
+      await page.keyboard.press("Escape");
+    }
   });
 }
 

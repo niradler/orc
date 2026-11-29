@@ -347,6 +347,28 @@ new and resumed ACP sessions; an explicit session model takes precedence. Provid
 environment overrides also apply to model discovery. Native OpenCode provider and
 model options belong in OpenCode configuration, rather than ACPX launch flags.
 
+Cursor speaks ACP directly: ORC launches `cursor-agent acp` on the execution host
+and negotiates capabilities per session. A missing install reports installation
+guidance (`curl https://cursor.com/install -fsS | bash`, then `cursor-agent login`)
+instead of falling back to ACPX. **Executable path** selects a specific binary, and
+`agent_loop.acp_commands.cursor` overrides the built-in command. That override
+routes new chats through the generic ACP backend. Conversations saved on ACPX
+keep that backend and resume there.
+
+The model picker uses the exact ids the ACP session advertises, such as
+`default[]` or `grok-4.7[context=256k,reasoning_effort=high,fast=true]`.
+CLI-style names are rejected. When several variants share one display name, the
+picker shows the full id. Effort, context window and fast mode are part of that
+id, so the Cursor provider has no launch-option JSON. Chat plan mode sets
+Cursor's plan mode.
+
+Verified against cursor-agent 2026.11.22: resume, image prompts, HTTP MCP,
+per-request approvals (once, always, reject) and Agent/Plan modes. Cursor does
+not advertise session fork or delete, a live permission-mode switch, or form
+questions. It asks through its own extension, which stays in the agent. A second
+prompt during a turn starts another turn, so ORC queues it. Discovered Cursor
+CLI and IDE histories stay in their own stores and still resume through Terminal.
+
 For an installed agent that speaks ACP directly, configure a separate agent ID in
 `~/.orc/config.json`:
 
@@ -395,8 +417,8 @@ remain agent-owned. ACPX-specific launch flags do not apply to direct ACP. Faile
 resume preserves the original identity instead of silently starting fresh.
 
 
-Stop ends the current turn. On backends with a native interrupt — Claude, Pi, Codex
-and OpenCode/direct ACP — Stop sends that interrupt and keeps the session, so the next
+Stop ends the current turn. On backends with a native interrupt — Claude, Pi, Codex,
+OpenCode and Cursor over direct ACP — Stop sends that interrupt and keeps the session, so the next
 send resumes the same native conversation instead of starting a new one. ACPX has no
 native interrupt, so Stop closes the agent process as before.
 

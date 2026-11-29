@@ -25,11 +25,13 @@ import {
   type ChatEvent,
   ChatHistoryPageSchema,
   type ChatMessage,
+  ChatSettingsSchema,
   type ChatThread,
   ChatThreadSchema,
 } from "@orc/core/chat";
 import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
+import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
 import { RuleStore } from "@orc/db/rules";
 import { bridge_chats, gateway_sessions } from "@orc/db/schema";
@@ -571,10 +573,11 @@ describe("native chat runtime", () => {
     calls.length = 0;
   });
   test("should connect Cursor chat to ORC MCP and resume its selected provider", async () => {
-    const originalAcpx = createBackend("acpx");
+    const originalCursor = createBackend("cursor");
     const cursorCalls: { id: string | null; opts: SessionOpts; prompt?: string }[] = [];
-    registerBackend("acpx", () => ({
-      ...originalAcpx,
+    registerBackend("cursor", () => ({
+      ...originalCursor,
+      preflight: async () => ({ ok: true }),
       startSession: async (opts) => {
         const call = { id: null, opts };
         cursorCalls.push(call);
@@ -593,13 +596,14 @@ describe("native chat runtime", () => {
       });
       expect(first.response.status).toBe(200);
       expect(first.events.some((event) => event.type === "done")).toBe(true);
-      expect(cursorCalls[0]?.opts).toMatchObject({ acpxAgent: "cursor", orcMcp: true });
+      expect(cursorCalls[0]?.opts).toMatchObject({ acpAgent: "cursor", orcMcp: true });
       // The instructions travel in the session options for once-per-session
       // delivery; the turn prompt itself never carries them.
       expect(cursorCalls[0]?.opts.systemPromptAppend).toContain("Operator instructions");
       expect(cursorCalls[0]?.prompt).not.toContain("Operator instructions");
       const thread = first.events.find((event) => event.type === "thread");
       if (thread?.type !== "thread") throw new Error("Missing Cursor thread");
+      expect(thread.thread.backend).toBe("cursor");
       expect(
         (
           await turn({
@@ -616,7 +620,62 @@ describe("native chat runtime", () => {
       expect(cursorCalls[1]?.id).toBe("native-fixture");
       expect(cursorCalls[1]?.prompt).not.toContain("Operator instructions");
     } finally {
+      registerBackend("cursor", () => originalCursor);
+    }
+  });
+  test("should keep a Cursor conversation saved on ACPX resuming through ACPX", async () => {
+    const originalAcpx = createBackend("acpx");
+    const originalCursor = createBackend("cursor");
+    const legacyCalls: { id: string | null; opts: SessionOpts }[] = [];
+    registerBackend("acpx", () => ({
+      ...originalAcpx,
+      preflight: async () => ({ ok: true }),
+      startSession: async () => {
+        throw new Error("A saved ACPX conversation must not start a new session");
+      },
+      resumeSession: async (id, opts) => {
+        const call = { id, opts };
+        legacyCalls.push(call);
+        return session(call);
+      },
+    }));
+    registerBackend("cursor", () => ({
+      ...originalCursor,
+      startSession: async () => {
+        throw new Error("A saved ACPX conversation must not move to direct ACP");
+      },
+      resumeSession: async () => {
+        throw new Error("A saved ACPX conversation must not move to direct ACP");
+      },
+    }));
+    try {
+      // Exactly what a pre-migration Cursor conversation holds.
+      const legacy: ChatThread = {
+        id: crypto.randomUUID(),
+        title: "Legacy Cursor chat",
+        config: ChatSettingsSchema.parse({ agent: "cursor" }),
+        backend: "acpx",
+        runtimeId: "native-fixture",
+        cwd: home,
+        host: null,
+        sourceId: null,
+        messages: [],
+        updatedAt: Date.now(),
+      };
+      const store = new ChatStore(getSqlite());
+      store.save(legacy);
+      const resumed = await turn({
+        threadId: legacy.id,
+        messages: [{ role: "user", content: "Legacy Cursor follow-up" }],
+      });
+      expect(resumed.response.status).toBe(200);
+      expect(resumed.events.some((event) => event.type === "error")).toBe(false);
+      expect(legacyCalls[0]?.id).toBe("native-fixture");
+      expect(legacyCalls[0]?.opts).toMatchObject({ acpxAgent: "cursor" });
+      expect(store.get(legacy.id)?.backend).toBe("acpx");
+    } finally {
       registerBackend("acpx", () => originalAcpx);
+      registerBackend("cursor", () => originalCursor);
     }
   });
 

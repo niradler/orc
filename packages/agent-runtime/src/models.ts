@@ -1,6 +1,16 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
 import { supportsModelDiscovery } from "@orc/core/coding-agents";
-import { type ExecHost, hostBinary, hostExec, hostSpawn } from "@orc/core/exec-host";
+import {
+  type ExecHost,
+  hostBinary,
+  hostExec,
+  hostMakeDirectory,
+  hostSpawn,
+  remoteTempPath,
+} from "@orc/core/exec-host";
 import {
   providerExecutable,
   providerForAgent,
@@ -8,7 +18,12 @@ import {
   resolveProviderEnvironment,
 } from "@orc/core/provider-service";
 import { z } from "zod";
-import { type AcpEffortChoice, probeOpenCodeEffortChoices } from "./acp.js";
+import {
+  type AcpEffortChoice,
+  type AcpModelChoice,
+  probeCursorModels,
+  probeOpenCodeEffortChoices,
+} from "./acp.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { resolveCodexLaunch } from "./codex.js";
 import { endStdin, writeToStdin } from "./io.js";
@@ -36,6 +51,53 @@ export async function discoverOpenCodeEffortChoices(
     ...(executable ? { providerExecutable: executable } : {}),
     env: resolveProviderEnvironment(profile).env,
   });
+}
+
+/**
+ * Cursor's exact model ids become the picker's choices. Several parameterized
+ * variants can share one display name, so a repeated name is replaced by the
+ * full id rather than showing two identical rows.
+ */
+export function cursorModelCatalog(choices: readonly AcpModelChoice[]): AgentModel[] {
+  const counts = new Map<string, number>();
+  for (const choice of choices) counts.set(choice.name, (counts.get(choice.name) ?? 0) + 1);
+  return parseAgentModels(
+    choices.map((choice) => ({
+      id: choice.id,
+      displayName: (counts.get(choice.name) ?? 0) > 1 ? choice.id : choice.name,
+    })),
+    "cursor",
+  );
+}
+
+/**
+ * Cursor's catalog lives inside an ACP session, and the probe session cannot be
+ * deleted afterwards. It therefore runs in a throwaway folder so the empty
+ * session Cursor keeps stays out of the real project's session list.
+ */
+export async function discoverCursorModels(
+  host: ExecHost,
+  profile: ReturnType<typeof providerForAgent>,
+): Promise<AgentModel[]> {
+  const executable = providerExecutable(profile);
+  const local = host.kind === "local";
+  const cwd = local
+    ? realpathSync(mkdtempSync(join(tmpdir(), "orc-cursor-models-")))
+    : remoteTempPath("-cursor-models");
+  if (!local) await hostMakeDirectory(host, cwd);
+  try {
+    return cursorModelCatalog(
+      await probeCursorModels({
+        cwd,
+        executionHost: host.kind === "ssh" ? host.alias : null,
+        ...(executable ? { providerExecutable: executable } : {}),
+        env: resolveProviderEnvironment(profile).env,
+      }),
+    );
+  } finally {
+    if (local) rmSync(cwd, { recursive: true, force: true });
+    else await hostExec(host, ["rm", "-rf", "--", cwd], { login: false }).catch(() => undefined);
+  }
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -210,6 +272,7 @@ export async function discoverAgentModels(
 ): Promise<AgentModel[]> {
   if (!supportsModelDiscovery(agent)) return [];
   const profile = providerForAgent(agent, providerId, true);
+  if (agent === "cursor") return discoverCursorModels(host, profile);
   if (agent === "pi") {
     const environment = resolveProviderEnvironment(profile).env;
     const executable = providerExecutable(profile);

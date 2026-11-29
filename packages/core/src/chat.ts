@@ -45,11 +45,18 @@ export function chatSystemPrompt(system = CHAT_SYSTEM_PROMPT, { webchat = false 
     .join("\n\n");
 }
 
+/**
+ * A model id, optionally carrying one trailing bracketed variant. Claude uses a
+ * bare token (`opus[1m]`); Cursor advertises a parameter list and an empty list
+ * for its automatic choice (`grok-4.7[context=256k,fast=true]`, `default[]`).
+ * Only those characters are allowed inside the brackets, so an id can never
+ * carry a space, quote or shell metacharacter into a launch argument.
+ */
 export const ChatModelSchema = z
   .string()
   .trim()
   .max(200)
-  .regex(/^$|^[a-z0-9][a-z0-9._:/@+-]*(\[[a-z0-9]+\])?$/i);
+  .regex(/^$|^[a-z0-9][a-z0-9._:/@+-]*(\[[a-z0-9_.,=-]*\])?$/i);
 export const ChatQuestionSchema = z.object({
   requestId: z.string().min(1).max(256),
   questions: z

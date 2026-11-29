@@ -652,19 +652,14 @@ async function acpxVersion(host: ExecHost, cmd: string[]): Promise<string | null
   }
 }
 
-function createAcpxBackend(agent?: "cursor"): AgentBackend {
+function createAcpxBackend(): AgentBackend {
   return {
-    name: agent ?? "acpx",
+    name: "acpx",
     capabilities: ACPX_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: false },
 
     async preflight(opts = {}) {
       const host = sessionExecHost(opts);
-      if (agent && !(await hostBinary(host, "cursor-agent")))
-        return {
-          ok: false,
-          error: "Cursor Agent CLI not found on the execution host. Install Cursor CLI there.",
-        };
       let resolved: AcpxResolution | null;
       try {
         resolved = await resolveAcpx(host);
@@ -690,9 +685,8 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
       const resolved = await resolveAcpx(host).catch(() => null);
       return {
         kind: "cli",
-        requires: agent
-          ? "Cursor Agent CLI and acpx on the execution host"
-          : host.kind === "ssh"
+        requires:
+          host.kind === "ssh"
             ? `the acpx CLI on ${host.alias}`
             : "the acpx CLI (npm i -g acpx), or ORC_ACPX_PATH",
         target:
@@ -708,11 +702,7 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
       const host = sessionExecHost(opts);
       const resolved = await resolveAcpx(host);
       if (!resolved) throw new Error(acpxMissingMessage(host));
-      const session = new AcpxSession(
-        agent ? { ...opts, acpxAgent: agent } : opts,
-        resolved.cmd,
-        host,
-      );
+      const session = new AcpxSession(opts, resolved.cmd, host);
       await session.ensureSession();
       return session;
     },
@@ -721,11 +711,7 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
       const host = sessionExecHost(opts);
       const resolved = await resolveAcpx(host);
       if (!resolved) throw new Error(acpxMissingMessage(host));
-      const session = new AcpxSession(
-        { ...opts, ...(agent ? { acpxAgent: agent } : {}), runtimeSessionId },
-        resolved.cmd,
-        host,
-      );
+      const session = new AcpxSession({ ...opts, runtimeSessionId }, resolved.cmd, host);
       if (opts.acpxNativeSessionId) await session.ensureSession();
       return session;
     },
@@ -734,5 +720,6 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
   };
 }
 
+// Cursor chats used to run here. Saved conversations still resume on "acpx"
+// with acpxAgent "cursor"; new ones use the direct-ACP "cursor" backend.
 registerBackend("acpx", createAcpxBackend);
-registerBackend("cursor", () => createAcpxBackend("cursor"));

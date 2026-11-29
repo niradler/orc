@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ChatSettingsSchema } from "../chat";
 import {
+  agentEffortValues,
   type ChatAgentOptions,
   ChatAgentOptionsMapSchema,
   ChatAgentOptionsSchema,
@@ -103,6 +104,27 @@ test("OpenCode effort options parse and legacy ACPX arguments stay readable", ()
   expect(
     ChatAgentOptionsMapSchema.safeParse({ opencode: { runtime: "codex", args: [] } }).success,
   ).toBe(false);
+});
+
+test("Cursor takes no native launch option and keeps legacy ACPX arguments readable", () => {
+  expect(chatRuntime("cursor")).toBe("cursor");
+  expect(ChatAgentOptionsSchema.safeParse({ runtime: "cursor", options: {} }).success).toBe(true);
+  // Effort, context and fast mode live in the exact model id, not in options.
+  for (const options of [{ effort: "high" }, { mode: "plan" }, { force: true }])
+    expect(ChatAgentOptionsSchema.safeParse({ runtime: "cursor", options }).success).toBe(false);
+  expect(
+    ChatAgentOptionsMapSchema.safeParse({ cursor: { runtime: "cursor", options: {} } }).success,
+  ).toBe(true);
+  expect(
+    ChatAgentOptionsMapSchema.safeParse({ cursor: { runtime: "acpx", args: ["--approve-all"] } })
+      .success,
+  ).toBe(true);
+  expect(
+    ChatAgentOptionsMapSchema.safeParse({ cursor: { runtime: "codex", args: [] } }).success,
+  ).toBe(false);
+  // Cursor encodes effort in its model ids, so the picker offers no effort row.
+  expect(agentEffortValues("cursor")).toEqual([]);
+  expect(withChatEffort("cursor", undefined, "high")).toBeUndefined();
 });
 
 test("terminal launch flags cover Cursor and reject what a CLI lacks", () => {

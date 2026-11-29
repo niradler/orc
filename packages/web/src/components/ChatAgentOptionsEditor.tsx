@@ -15,7 +15,7 @@ export function ChatAgentOptionsEditor() {
   // The server may resolve an agent to direct ACP through agent_loop.acp_commands
   // even when the static table says ACPX, so ask it for the real adapter.
   const backend = useAgentBackend(config.agent, thread);
-  const directAcp = ["acp", "opencode"].includes(backend ?? chatRuntimeFor(config.agent));
+  const directAcp = ["acp", "opencode", "cursor"].includes(backend ?? chatRuntimeFor(config.agent));
   const saved = config.agentOptions[config.agent];
   const legacyArgs = directAcp && saved?.runtime === "acpx" ? saved.args : [];
   const initial = JSON.stringify(
