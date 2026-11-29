@@ -271,7 +271,7 @@ export function KbFolders({ kb, compact = false }: { kb: KnowledgeBase; compact?
                 data-testid="kb-source-add"
                 disabled={!root.trim() || action.pending}
               >
-                {action.pending ? "Adding…" : "Add folder"}
+                {action.pending && !scanning && !removing ? "Adding…" : "Add folder"}
               </Button>
               <Button
                 type="button"
