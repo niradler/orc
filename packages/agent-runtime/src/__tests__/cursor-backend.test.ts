@@ -217,7 +217,7 @@ test("the cursor handshake confirms resume, images, MCP and plan, and claims not
       // Cursor asks through its own extension, never a form ORC could render.
       questions: false,
     });
-    expect(session.capabilities.subagents ?? false).toBe(false);
+    expect(session.capabilities?.subagents ?? false).toBe(false);
     // Cursor already starts in agent mode, so a default chat writes no mode change.
     expect(
       wire(wireFile).some(
@@ -226,7 +226,7 @@ test("the cursor handshake confirms resume, images, MCP and plan, and claims not
           (frame.params as { configId?: string })?.configId === "mode",
       ),
     ).toBe(false);
-    expect(session.getRuntimeSessionId()).toMatch(/^cursor-ses-/);
+    expect(session.getRuntimeSessionId?.()).toMatch(/^cursor-ses-/);
   } finally {
     await session.close();
   }
@@ -282,7 +282,7 @@ test("a saved Cursor conversation resumes through session/load, never session/ne
     expect(frames.some((frame) => frame.method === "session/new")).toBe(false);
     const load = frames.find((frame) => frame.method === "session/load");
     expect((load?.params as { sessionId?: string })?.sessionId).toBe("cursor-ses-saved");
-    expect(session.getRuntimeSessionId()).toBe("cursor-ses-saved");
+    expect(session.getRuntimeSessionId?.()).toBe("cursor-ses-saved");
   } finally {
     await session.close();
   }
