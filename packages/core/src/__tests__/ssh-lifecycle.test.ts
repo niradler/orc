@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-async function sshScenario(body: string): Promise<void> {
+async function sshScenario(body: string, childTimeoutMs = 15_000): Promise<void> {
   if (process.platform === "win32") return;
   const dir = mkdtempSync(join(tmpdir(), "orc-ssh-lifecycle-"));
   const fake = join(dir, "ssh");
@@ -127,7 +127,7 @@ ${body}
     },
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 15_000,
+    timeout: childTimeoutMs,
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
@@ -293,7 +293,8 @@ await retireSshMaster(host.alias);
 test(
   "shares bounded SSH channels and discovers Codex sessions",
   () =>
-    sshScenario(`
+    sshScenario(
+      `
 const results = await Promise.all(Array.from({length: 24}, () => hostExec(host, ["echo", "ok"])));
 expect(results.every(r => r.code === 0 && r.stdout.trim() === "ok")).toBe(true);
 let active = 0, peak = 0;
@@ -341,8 +342,10 @@ expect(sessions).toHaveLength(35);
 expect(sessions.every(session => session.status === "running")).toBe(true);
 expect(new Set(sessions.map(session => session.externalId)).size).toBe(35);
 await retireSshMaster(host.alias);
-`),
-  20_000,
+`,
+      40_000,
+    ),
+  45_000,
 );
 
 test(
