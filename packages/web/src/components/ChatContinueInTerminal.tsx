@@ -1,6 +1,6 @@
 import { nativeChatAgent } from "@orc/core/chat";
 import { useQuery } from "@tanstack/react-query";
-import { SquareTerminal } from "lucide-react";
+import { LoaderCircle, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
@@ -107,6 +107,7 @@ export function useChatContinueInTerminal({
       sessionState.isPending ||
       pending ||
       !thread?.runtimeId,
+    pending,
     reason,
     error,
     open,
@@ -139,8 +140,12 @@ export function ChatContinueInTerminal({
           : "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface disabled:opacity-40"
       }
     >
-      <SquareTerminal size={17} />
-      {labelled && "Continue in terminal"}
+      {control.pending ? (
+        <LoaderCircle size={17} aria-hidden className="motion-safe:animate-spin" />
+      ) : (
+        <SquareTerminal size={17} />
+      )}
+      {labelled && (control.pending ? "Opening terminal…" : "Continue in terminal")}
     </button>
   );
   return (

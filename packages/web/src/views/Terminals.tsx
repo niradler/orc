@@ -136,6 +136,7 @@ export default function Terminals() {
     navigate({ search: next.toString() }, { replace: true });
   }, [params, navigate]);
   const [creating, setCreating] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [closing, setClosing] = useState<Terminal | null>(null);
   const [renaming, setRenaming] = useState<Terminal | null>(null);
@@ -169,6 +170,7 @@ export default function Terminals() {
   const closeTerminal = useCallback(
     async (terminal: Terminal) => {
       setActionError(null);
+      setRemoving(true);
       try {
         await remove(terminal.id);
         setClosing(null);
@@ -188,6 +190,8 @@ export default function Terminals() {
       } catch (e) {
         setClosing(null);
         setActionError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setRemoving(false);
       }
     },
     [remove, terminalId, terminals, navigate, params],
@@ -554,7 +558,7 @@ export default function Terminals() {
                       disabled={creating}
                       onClick={() => void startDevServer(optionsTerminal)}
                     >
-                      Start dev server
+                      {creating ? "Starting…" : "Start dev server"}
                     </Button>
                   )}
                 </div>
@@ -584,6 +588,7 @@ export default function Terminals() {
         title="Close terminal"
         description={`"${closing?.name ?? ""}" is still running. Closing it kills the process.`}
         confirmLabel="Close"
+        isPending={removing}
         onConfirm={() => closing && void closeTerminal(closing)}
         onCancel={() => setClosing(null)}
       />

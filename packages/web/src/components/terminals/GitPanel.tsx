@@ -416,7 +416,7 @@ export function GitPanelBody({
                 onClick={() => action.mutate("worktree")}
                 className="shrink-0 min-h-11 rounded-md px-2 text-sm text-primary hover:bg-surface disabled:opacity-40"
               >
-                New worktree
+                {action.isPending && action.variables === "worktree" ? "Creating…" : "New worktree"}
               </button>
             </div>
             {trees.error && <p role="alert">{trees.error.message}</p>}
@@ -705,7 +705,7 @@ export function GitPanelBody({
               onClick={() => action.mutate("stage")}
               className="git-stage-action"
             >
-              Stage selected
+              {action.isPending && action.variables === "stage" ? "Staging…" : "Stage selected"}
               {paths.length > 0
                 ? ` (${visibleFiles.filter((file) => paths.includes(file.path)).length})`
                 : ""}
@@ -725,7 +725,8 @@ export function GitPanelBody({
                 disabled={!message.trim() || conflicts || busy || stagedCount === 0}
                 onClick={() => action.mutate("commit")}
               >
-                Commit{stagedCount > 0 ? ` (${stagedCount})` : ""}
+                {action.isPending && action.variables === "commit" ? "Committing…" : "Commit"}
+                {stagedCount > 0 ? ` (${stagedCount})` : ""}
               </button>
             </div>
           </div>

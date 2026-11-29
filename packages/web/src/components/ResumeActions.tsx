@@ -204,7 +204,7 @@ export function ResumeActions({ session }: { session: LiveSession }) {
               className={`${ACTION} rounded-r-none`}
             >
               <MessageSquare size={13} />
-              {chatPending ? "Resuming…" : "Resume"}
+              {chatPending || pending ? "Resuming…" : forkPending ? "Forking…" : "Resume"}
             </button>
             <SessionMenu
               triggerTestId="resume-actions-menu"

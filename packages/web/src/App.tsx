@@ -11,6 +11,7 @@ import {
 import { AgentNotifications } from "@/components/AgentNotifications";
 import { ChatPanel } from "@/components/ChatPanel";
 import { DesktopPreviewWorkspace } from "@/components/DesktopPreviewWorkspace";
+import { OrcLoader } from "@/components/OrcLoader";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { WorkspaceSidebar as Sidebar } from "@/components/WorkspaceSidebar";
 import {
@@ -380,11 +381,7 @@ function AppShell({
                 )}
               >
                 <Suspense
-                  fallback={
-                    <div role="status" className="p-6 text-sm text-outline">
-                      Loading workspace…
-                    </div>
-                  }
+                  fallback={<OrcLoader label="Loading workspace…" className="m-auto p-6" />}
                 >
                   <Routes>
                     <Route path="/" element={<DefaultWorkspaceRedirect />} />

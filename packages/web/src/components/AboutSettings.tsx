@@ -3,6 +3,7 @@ import { ExternalLink, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -155,13 +156,11 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
         )}
       </div>
       {pending === "install" && (
-        <p
-          role="status"
-          data-testid="about-update-install-status"
-          className="mt-2 text-sm text-muted-foreground"
-        >
-          Closing ORC to install the update. The app reopens on the new version.
-        </p>
+        <OrcLoader
+          label="Closing ORC to install the update. The app reopens on the new version."
+          testId="about-update-install-status"
+          className="mt-3"
+        />
       )}
     </div>
   );
