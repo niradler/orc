@@ -290,7 +290,7 @@ export function MarkdownEditor({
         <article
           data-testid={previewTestId ?? "markdown-preview"}
           aria-label="Rendered Markdown"
-          className={`min-h-0 min-w-0 ${flowing ? "px-1 pb-6 pt-4" : "overflow-auto p-4 sm:p-8"}`}
+          className={`min-h-0 min-w-0 ${flowing ? "px-1 pb-6 pt-4" : "flex-1 overflow-auto p-4 sm:p-8"}`}
         >
           {/* A page uses the full column; a frame centers the document at a reading measure. */}
           <div className={`wrap-break-word ${flowing ? "" : "mx-auto max-w-[76ch]"}`}>
