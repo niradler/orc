@@ -154,6 +154,37 @@ test("text edited elsewhere does not let the keyboard rewrite what the shell has
   expect(typed()).toBe("abc");
 });
 
+test("a native cut is cancelled so the mirrored line survives", () => {
+  const { textarea, fire, edit, typed } = setup();
+  edit("insertText", "ls", { data: "ls" });
+  const event = fire("beforeinput", { inputType: "deleteByCut", isComposing: false, data: null });
+  expect(event.defaultPrevented).toBe(true);
+  expect(textarea.value).toBe("ls");
+  expect(typed()).toBe("ls");
+  // The line is intact, so the next edit still mirrors normally.
+  edit("insertText", "ls -l", { data: " -l" });
+  expect(typed()).toBe("ls -l");
+});
+
+test("a deleteByCut input event never mirrors as backspaces", () => {
+  const { textarea, fire, edit, typed } = setup();
+  edit("insertText", "ls", { data: "ls" });
+  // Even if a cut deleted the text and only the input event arrived, no erasure is sent.
+  textarea.value = "";
+  fire("input", { inputType: "deleteByCut", isComposing: false });
+  expect(typed()).toBe("ls");
+});
+
+test("a cut during composition leaves the composed word intact", () => {
+  const { fire, edit, typed } = setup();
+  fire("compositionstart");
+  edit("insertCompositionText", "go", { isComposing: true });
+  const event = fire("beforeinput", { inputType: "deleteByCut", isComposing: true, data: null });
+  expect(event.defaultPrevented).toBe(true);
+  fire("compositionend", { data: "go" });
+  expect(typed()).toBe("go");
+});
+
 test("controlCode maps letters and shell symbols to their control characters", () => {
   expect(controlCode("c")).toBe("\x03");
   expect(controlCode("R")).toBe("\x12");

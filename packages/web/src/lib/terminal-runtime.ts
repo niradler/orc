@@ -260,14 +260,25 @@ export function createRuntime(
     if (event.type !== "keydown") return false;
     const action = resolveTerminalKey(event, mac, term.hasSelection());
     if (action === "pass") return false;
-    if (action === "copy" || action === "copy-and-clear") {
+    if (action === "copy") {
       const text = term.getSelection();
+      // Copying keeps the selection so the next chord or drag still sees it.
       if (text) void copyText(text).then(() => focusRuntime(runtime));
-      if (action === "copy-and-clear") term.clearSelection();
     }
     if (action === "select-all") term.selectAll();
     return true;
   });
+
+  // Ctrl+X belongs to the shell. A native cut on the mirrored textarea would delete the
+  // line and mirror the deletion to the PTY as backspaces, so no cut may ever land here.
+  element.addEventListener(
+    "cut",
+    (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
 
   // Ghostty makes its root a focusable contenteditable, and only taps on the canvas focus
   // the hidden input. A tap on the padding or the slack below the last row focused the root,

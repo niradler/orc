@@ -107,6 +107,11 @@ export function attachTerminalTextInput(
     event.stopPropagation();
     const keydown = lastKeydown;
     lastKeydown = null;
+    // A cut is never shell input: block the native edit so the mirrored line survives.
+    if (event.inputType === "deleteByCut") {
+      event.preventDefault();
+      return;
+    }
     // Ghostty prevents default exactly when it sends a key, but Android keyboards insert the
     // character anyway. Soft keyboards report an empty `code`, which ghostty cannot map, so
     // their Enter and Backspace are left to the textarea.
@@ -137,7 +142,11 @@ export function attachTerminalTextInput(
       send("\x1b[3~");
     }
   });
-  textarea.addEventListener("input", sync);
+  textarea.addEventListener("input", (event) => {
+    // Defensive: a cut that slipped past beforeinput must not mirror as backspaces.
+    if ((event as InputEvent).inputType === "deleteByCut") return;
+    sync();
+  });
   textarea.addEventListener("compositionstart", () => {
     composing = true;
   });

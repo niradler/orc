@@ -77,6 +77,8 @@ function key(code: string, mods: Partial<TerminalKeyInput> = {}): TerminalKeyInp
   };
 }
 
+const LETTERS = Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`);
+
 describe("resolveTerminalKey on macOS", () => {
   test("Cmd+C copies only with a selection", () => {
     expect(resolveTerminalKey(key("KeyC", { metaKey: true }), true, true)).toBe("copy");
@@ -87,27 +89,57 @@ describe("resolveTerminalKey on macOS", () => {
     expect(resolveTerminalKey(key("KeyA", { metaKey: true }), true, false)).toBe("select-all");
   });
 
-  test("Ctrl+C always reaches the PTY", () => {
+  test("Ctrl+C always reaches the PTY, with or without a selection", () => {
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), true, true)).toBe("pass");
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), true, false)).toBe("pass");
+  });
+
+  test("every plain Ctrl+letter is shell input on macOS too", () => {
+    for (const code of LETTERS) {
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), true, false)).toBe("pass");
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), true, true)).toBe("pass");
+    }
   });
 
   test("Cmd+V is not intercepted", () => {
     expect(resolveTerminalKey(key("KeyV", { metaKey: true }), true, false)).toBe("pass");
   });
+
+  test("Alt combinations pass through", () => {
+    expect(resolveTerminalKey(key("KeyC", { metaKey: true, altKey: true }), true, true)).toBe(
+      "pass",
+    );
+  });
 });
 
 describe("resolveTerminalKey on Windows and Linux", () => {
-  test("Ctrl+C is SIGINT without a selection", () => {
+  test("plain Ctrl+C is SIGINT with and without a selection", () => {
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), false, false)).toBe("pass");
+    expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), false, true)).toBe("pass");
   });
 
-  test("Ctrl+C copies and clears with a selection", () => {
-    expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), false, true)).toBe("copy-and-clear");
+  test("every plain Ctrl+letter passes through to the shell", () => {
+    for (const code of LETTERS) {
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, false)).toBe("pass");
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, true)).toBe("pass");
+    }
+  });
+
+  test("Ctrl+X, Ctrl+Z, Ctrl+D, Ctrl+L and Ctrl+R are never intercepted", () => {
+    for (const code of ["KeyX", "KeyZ", "KeyD", "KeyL", "KeyR"]) {
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, true)).toBe("pass");
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, false)).toBe("pass");
+    }
   });
 
   test("Ctrl+Shift+C copies with a selection and never sends SIGINT", () => {
     const k = key("KeyC", { ctrlKey: true, shiftKey: true });
+    expect(resolveTerminalKey(k, false, true)).toBe("copy");
+    expect(resolveTerminalKey(k, false, false)).toBe("swallow");
+  });
+
+  test("Ctrl+Insert copies with a selection and swallows without one", () => {
+    const k = key("Insert", { ctrlKey: true });
     expect(resolveTerminalKey(k, false, true)).toBe("copy");
     expect(resolveTerminalKey(k, false, false)).toBe("swallow");
   });
@@ -123,6 +155,13 @@ describe("resolveTerminalKey on Windows and Linux", () => {
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true, altKey: true }), false, true)).toBe(
       "pass",
     );
+    expect(resolveTerminalKey(key("KeyX", { altKey: true }), false, false)).toBe("pass");
+  });
+
+  test("a bare letter or a non-copy chord is never intercepted", () => {
+    expect(resolveTerminalKey(key("KeyC"), false, true)).toBe("pass");
+    expect(resolveTerminalKey(key("KeyV", { ctrlKey: true }), false, false)).toBe("pass");
+    expect(resolveTerminalKey(key("KeyC", { metaKey: true }), false, true)).toBe("pass");
   });
 });
 
