@@ -48,6 +48,7 @@ for await (const line of createInterface({input:process.stdin})) {
  else if(m.method==='session/prompt') {
   promptId=m.id;promptIds.push(m.id);
   if(mode==='exit') { process.exit(2); }
+  else if(mode==='quota'||mode==='oauth') {console.error('Error handling request',JSON.stringify(m));emit({id:m.id,error:{code:-32603,message:'Internal error: '+(mode==='quota'?'Your token-plan 1-month quota has been exhausted. The quota will reset at 12-10 16:00:00 UTC.':'OAuth token has expired. Please obtain a new token or refresh your existing token.'),data:{service:'session',errorName:'APIError'}}});}
   else if(mode==='oversize') process.stdout.write('x'.repeat(2100000));
   else if(mode==='deny-twice'&&promptIds.length===1) {ask('p1');ask('p2');}
   else if(mode==='deny-continue'&&promptIds.length===1) ask('c1');
@@ -441,14 +442,34 @@ test("ACP closing after an explicit Stop does not send a second session/cancel",
 });
 
 test("ACP agent exits and oversized frames fail the active consumer promptly", async () => {
-  for (const mode of ["exit", "oversize"]) {
+  for (const [mode, reason] of [
+    ["exit", /^ACP (agent exited|connection closed)\. Resume/],
+    ["oversize", /^ACP (response|protocol message) exceeded the output limit\./],
+  ] as const) {
     const { session } = fixture({}, mode);
     await session.initialize();
     await session.send("Go");
     const events = await run(session);
-    expect(events.some((e) => e.type === "error")).toBe(true);
+    expect(String(events.find((e) => e.type === "error")?.data)).toMatch(reason);
   }
 }, 5000);
+
+test("ACP fails the turn with the agent's provider error instead of a generic hint", async () => {
+  for (const [mode, reason] of [
+    [
+      "quota",
+      "Your token-plan 1-month quota has been exhausted. The quota will reset at 12-10 16:00:00 UTC.",
+    ],
+    ["oauth", "OAuth token has expired. Please obtain a new token or refresh your existing token."],
+  ] as const) {
+    const { session } = fixture({}, mode);
+    await session.initialize();
+    await session.send("Go");
+    const events = await run(session);
+    expect(events.filter((e) => e.type === "error").map((e) => e.data)).toEqual([reason]);
+    expect(events.some((e) => e.type === "result")).toBe(false);
+  }
+});
 
 test("ACP applies an advertised model config and rejects a model it cannot honor", async () => {
   const { session, cwd } = fixture({ model: "test-model" }, "model");

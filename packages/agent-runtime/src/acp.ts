@@ -14,6 +14,7 @@ import {
   PROTOCOL_VERSION,
   type PromptRequest,
   type PromptResponse,
+  RequestError,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -286,9 +287,9 @@ export class AcpSession implements AgentSession {
     this.wake = undefined;
   }
 
-  private fail(message: string): void {
+  private fail(message: string, withStderr = true): void {
     if (this.failure || this.closed) return;
-    this.failure = this.stderr.append(message);
+    this.failure = withStderr ? this.stderr.append(message) : message;
     if (!this.done) this.queue.push({ type: "error", data: this.failure });
     this.done = true;
     this.clearQuestionSurfaceTimers();
@@ -1003,8 +1004,10 @@ export class AcpSession implements AgentSession {
         });
         this.done = true;
       })
-      .catch(() =>
-        this.fail("ACP prompt failed. Check the agent's login and session availability."),
+      .catch((error: unknown) =>
+        error instanceof RequestError
+          ? this.fail(error.message.replace(/^Internal error: /, ""), false)
+          : this.fail(error instanceof Error && error.message ? error.message : String(error)),
       )
       .finally(() => {
         this.done = true;
