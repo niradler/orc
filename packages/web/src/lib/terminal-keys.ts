@@ -1,4 +1,4 @@
-export type TerminalKeyAction = "copy" | "copy-and-clear" | "select-all" | "swallow" | "pass";
+export type TerminalKeyAction = "copy" | "select-all" | "swallow" | "pass";
 
 export interface TerminalKeyInput {
   code: string;
@@ -33,6 +33,7 @@ export function resolveTerminalKey(
   if (!key.ctrlKey || key.metaKey) return "pass";
   if (key.code === "KeyA" && key.shiftKey) return "select-all";
   if (key.code === "KeyC" && key.shiftKey) return hasSelection ? "copy" : "swallow";
-  if (key.code === "KeyC") return hasSelection ? "copy-and-clear" : "pass";
+  if (key.code === "Insert" && !key.shiftKey) return hasSelection ? "copy" : "swallow";
+  // Plain Ctrl+C is SIGINT even with a selection; copy lives on Ctrl+Shift+C / Ctrl+Insert.
   return "pass";
 }

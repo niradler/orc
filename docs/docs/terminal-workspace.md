@@ -12,6 +12,8 @@ Use Terminals to keep shells and coding agents beside Files and Git views. Split
 
 Names survive browser reloads for the lifetime of the running API's in-memory terminal. Closing a pane preserves its terminal; closing the terminal stops it.
 
+Copy the selected text with **Cmd+C** on macOS, or **Ctrl+Shift+C** or **Ctrl+Insert** on Windows and Linux; copying keeps the selection. **Ctrl+C** always interrupts the running command, even when text is selected — it never copies. Select all with **Cmd+A** (macOS) or **Ctrl+Shift+A** (Windows and Linux). Other Ctrl+letter combinations, such as Ctrl+A and Ctrl+X, reach the shell.
+
 ## Files and Git
 
 Files has open-file tabs, dirty markers and Git change badges. Switching between Files and Git or arranging panes preserves in-page file tabs and editor drafts. Drafts are not durable storage; save before closing the page. Saves detect conflicting disk changes and retain the draft for explicit resolution.
