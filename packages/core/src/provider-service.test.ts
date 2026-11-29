@@ -227,6 +227,31 @@ test("should isolate Claude and Codex accounts by CLI config directory", () => {
   expect(agentHomes("claude")).toContain(defaultClaudeHome);
 });
 
+test("should isolate Pi accounts by PI_CODING_AGENT_DIR", () => {
+  const initial = readProviderSettings();
+  const pi = { enabled: true, executable: "", model: "", environment: [] };
+  saveProviderSettings({
+    ...initial,
+    providers: [
+      ...initial.providers,
+      { ...pi, id: "pi-work", name: "Pi Work", agent: "pi", home: "~/accounts/pi-work" },
+      { ...pi, id: "pi-home", name: "Pi Home", agent: "pi" },
+    ],
+  });
+  const work = providerForAgent("pi", "pi-work");
+  const personal = providerForAgent("pi", "pi-home");
+  if (!work || !personal) throw new Error("Fixture Pi providers are missing");
+  expect(agentHomeVariable("pi")).toBe("PI_CODING_AGENT_DIR");
+  expect(resolveProviderEnvironment(work).env.PI_CODING_AGENT_DIR).toBe(
+    join(home, "accounts", "pi-work"),
+  );
+  expect(resolveProviderEnvironment(personal).env.PI_CODING_AGENT_DIR).toBeUndefined();
+  expect(providerEffectiveHome(personal)).toBe(agentDefaultHome("pi"));
+  expect(agentHomes("pi")).toEqual(
+    expect.arrayContaining([agentDefaultHome("pi"), join(home, "accounts", "pi-work")]),
+  );
+});
+
 test("should resolve the configured home with the same precedence as the launched CLI", () => {
   const initial = readProviderSettings();
   const fieldHome = join(home, "accounts", "field");

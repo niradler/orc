@@ -74,13 +74,15 @@ describe("backend registry", () => {
   it("reports which backends can enforce a session tool whitelist", () => {
     expect(backendSupportsToolAllowlist("claude")).toBe(true);
     expect(backendSupportsToolAllowlist("claude-cli")).toBe(true);
-    for (const name of ["acpx", "acp", "opencode", "cursor", "codex-cli", "pi", "a2a", "agentapi"])
+    expect(backendSupportsToolAllowlist("pi")).toBe(true);
+    for (const name of ["acpx", "acp", "opencode", "cursor", "codex-cli", "a2a", "agentapi"])
       expect(backendSupportsToolAllowlist(name)).toBe(false);
     // An unknown name means "acpx driving that agent", and acpx ignores the whitelist.
     expect(backendSupportsToolAllowlist("gemini")).toBe(false);
     const capable = toolAllowlistBackends();
     expect(capable).toContain("claude");
     expect(capable).toContain("claude-cli");
+    expect(capable).toContain("pi");
     for (const name of ["acpx", "codex-cli", "opencode", "cursor", "a2a"])
       expect(capable).not.toContain(name);
   });

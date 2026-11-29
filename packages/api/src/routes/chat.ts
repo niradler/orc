@@ -5,6 +5,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   type AgentSession,
   type AgentUnexpectedExit,
+  backendSupportsToolAllowlist,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
@@ -4137,11 +4138,11 @@ async function startChild(
   const agent = rawAgent ? canonicalAgentId(rawAgent) : undefined;
   const effectiveAgent = agent ?? canonicalAgentId(config.preferences.chat?.agent ?? "claude");
   const sameAgent = !!source && effectiveAgent === source.config.agent;
-  if (source?.toolAllowlist && effectiveAgent !== "claude")
-    throw new ValidationError(
-      "This session has a tool allowlist that only Claude can enforce; start a Claude child",
-    );
   const backend = chatBackendFor(effectiveAgent);
+  if (source?.toolAllowlist && !backendSupportsToolAllowlist(backend))
+    throw new ValidationError(
+      "This session has a tool allowlist that this agent cannot enforce; start a Claude or Pi child",
+    );
   const providerId =
     input.provider_id ??
     composerProfile?.providerId ??

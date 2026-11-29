@@ -642,7 +642,7 @@ export function NewDocumentDialog({
                 disabled={!folder.trim() || action.pending}
               >
                 <FolderOpen size={16} />
-                Add folder
+                {action.pending ? "Adding…" : "Add folder"}
               </Button>
             </DialogFooter>
           </div>
@@ -728,7 +728,7 @@ export function NewDocumentDialog({
                 data-testid="kb-doc-create-submit"
                 disabled={!name || !file || action.pending}
               >
-                Add file
+                {action.pending ? "Uploading…" : "Add file"}
               </Button>
             </DialogFooter>
           </div>

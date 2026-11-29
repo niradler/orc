@@ -88,8 +88,10 @@ const server = Bun.serve<SocketData>({
   },
   websocket: {
     maxPayloadLength: 1024 * 1024,
+    idleTimeout: 30,
     open: (ws) => socketHandler(ws).open?.(ws),
     message: (ws, message) => socketHandler(ws).message?.(ws, message),
+    drain: (ws) => socketHandler(ws).drain?.(ws),
     close: (ws, code, reason) => socketHandler(ws).close?.(ws, code, reason),
   },
   // SSE streams (/chat/stream) can idle between agent chunks longer than Bun's

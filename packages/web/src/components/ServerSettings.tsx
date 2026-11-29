@@ -1,5 +1,6 @@
 import { RotateCw } from "lucide-react";
 import { HelpPopover } from "@/components/HelpPopover";
+import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { useHealth } from "@/hooks/useHealth";
 import { useRestartServer } from "@/hooks/useRestartServer";
@@ -36,13 +37,11 @@ export function ServerSettings() {
         </p>
       )}
       {restart.isPending && (
-        <p
-          role="status"
-          data-testid="settings-restart-status"
-          className="mt-2 text-sm text-muted-foreground"
-        >
-          Waiting for ORC to restart…
-        </p>
+        <OrcLoader
+          label="Waiting for ORC to restart…"
+          testId="settings-restart-status"
+          className="mt-3"
+        />
       )}
       {restart.isSuccess && (
         <p

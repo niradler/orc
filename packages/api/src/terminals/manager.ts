@@ -9,12 +9,15 @@ import { extractPreviewUrl } from "@orc/core/workspace-environment";
 import type { Launch, LaunchKind } from "./launch.js";
 import { buildPtyEnv } from "./pty-env.js";
 import { TerminalQueryResponder } from "./queries.js";
+import { Scrollback } from "./scrollback.js";
 import type { PtyHandle, SpawnPty } from "./spawn.js";
 
 export const DEFAULT_COLS = 120;
 export const DEFAULT_ROWS = 32;
 export const TICKET_TTL_SECONDS = 30;
 const MAX_EXITED_KEPT = 16;
+const COALESCE_MS = 5;
+const MAX_FRAME_BYTES = 64 * 1024;
 
 export type TerminalStatus = "running" | "exited";
 
@@ -37,12 +40,10 @@ export interface TerminalInfo {
 }
 
 export interface TerminalSink {
-  output(data: Uint8Array): void;
+  replay(start: number, reset: boolean): void;
+  output(data: Uint8Array, end: number): void;
+  replayed(): void;
   exit(code: number | null): void;
-  /** Called once the scrollback has been replayed, before live output; lets the client tell
-   * history from new output. */
-  replayed?(): void;
-  /** The terminal was removed or the server is shutting down; drop the connection. */
   close?(): void;
 }
 
@@ -79,8 +80,10 @@ interface Entry {
   pty: PtyHandle;
   responder: TerminalQueryResponder;
   sinks: Set<TerminalSink>;
-  scrollback: Uint8Array[];
-  scrollbackSize: number;
+  scrollback: Scrollback;
+  pending: Uint8Array[];
+  pendingBytes: number;
+  window: ReturnType<typeof setTimeout> | null;
   previewBuffer: string;
   decoder: TextDecoder;
   staging: string | null;
@@ -195,16 +198,16 @@ export class TerminalManager {
         answerDeviceAttributes: this.options.answerDeviceAttributes ?? false,
       }),
       sinks,
-      scrollback: [],
-      scrollbackSize: 0,
+      scrollback: new Scrollback(this.options.scrollbackBytes),
+      pending: [],
+      pendingBytes: 0,
+      window: null,
       previewBuffer: "",
       decoder: new TextDecoder(),
       staging: input.staging ?? null,
     };
     if (input.notice) {
-      const notice = new TextEncoder().encode(`\x1b[33m${input.notice}\x1b[0m\r\n`);
-      entry.scrollback.push(notice);
-      entry.scrollbackSize = notice.length;
+      entry.scrollback.append(new TextEncoder().encode(`\x1b[33m${input.notice}\x1b[0m\r\n`));
     }
     entry.pty = this.options.spawn(input.launch.spawnArgv ?? input.launch.argv, {
       cwd: input.launch.host ? undefined : input.launch.cwd,
@@ -221,10 +224,17 @@ export class TerminalManager {
     return { ...entry.info };
   }
 
-  attach(id: string, sink: TerminalSink): () => void {
+  attach(id: string, sink: TerminalSink, since: number | null = null): () => void {
     const entry = this.entry(id);
-    for (const chunk of entry.scrollback) sink.output(chunk);
-    sink.replayed?.();
+    this.flush(entry);
+    const replay = entry.scrollback.since(since);
+    sink.replay(replay.start, replay.reset);
+    let end = replay.start;
+    for (const chunk of replay.chunks) {
+      end += chunk.length;
+      sink.output(chunk, end);
+    }
+    sink.replayed();
     if (entry.info.status === "exited") sink.exit(entry.info.exit_code);
     entry.sinks.add(sink);
     return () => {
@@ -253,6 +263,7 @@ export class TerminalManager {
     if (entry.info.status === "running") entry.pty.kill();
     if (entry.info.preview_url) this.options.onTerminalClosed?.({ ...entry.info });
     this.closeSinks(entry);
+    if (entry.window) clearTimeout(entry.window);
     this.entries.delete(id);
     changes.publish("terminals");
     for (const [token, t] of this.tickets) if (t.terminalId === id) this.tickets.delete(token);
@@ -281,6 +292,7 @@ export class TerminalManager {
     for (const entry of this.entries.values()) {
       if (entry.info.status === "running") entry.pty.kill();
       this.closeSinks(entry);
+      if (entry.window) clearTimeout(entry.window);
     }
     this.entries.clear();
     changes.publish("terminals");
@@ -295,13 +307,14 @@ export class TerminalManager {
 
   private onData(entry: Entry, data: Uint8Array): void {
     const chunk = data.slice();
-    entry.scrollback.push(chunk);
-    entry.scrollbackSize += chunk.length;
-    while (entry.scrollbackSize > this.options.scrollbackBytes && entry.scrollback.length > 1) {
-      const dropped = entry.scrollback.shift();
-      entry.scrollbackSize -= dropped?.length ?? 0;
+    if (entry.window === null) {
+      this.publish(entry, chunk);
+      entry.window = setTimeout(() => this.closeWindow(entry), COALESCE_MS);
+    } else {
+      entry.pending.push(chunk);
+      entry.pendingBytes += chunk.length;
+      if (entry.pendingBytes >= MAX_FRAME_BYTES) this.flush(entry);
     }
-    for (const sink of entry.sinks) sink.output(chunk);
     if (entry.info.status === "running") {
       for (const reply of entry.responder.feed(chunk)) entry.pty.write(reply);
     }
@@ -318,8 +331,29 @@ export class TerminalManager {
     }
   }
 
+  private closeWindow(entry: Entry): void {
+    entry.window = null;
+    if (entry.pendingBytes === 0) return;
+    this.flush(entry);
+    entry.window = setTimeout(() => this.closeWindow(entry), COALESCE_MS);
+  }
+
+  private flush(entry: Entry): void {
+    if (entry.pendingBytes === 0) return;
+    const data = entry.pending.length === 1 ? entry.pending[0] : Buffer.concat(entry.pending);
+    entry.pending = [];
+    entry.pendingBytes = 0;
+    this.publish(entry, data as Uint8Array);
+  }
+
+  private publish(entry: Entry, data: Uint8Array): void {
+    entry.scrollback.append(data);
+    for (const sink of entry.sinks) sink.output(data, entry.scrollback.end);
+  }
+
   private onExit(entry: Entry, code: number | null): void {
     if (entry.info.status === "exited") return;
+    this.flush(entry);
     entry.info.status = "exited";
     entry.info.exit_code = code;
     if (entry.staging) {
@@ -339,6 +373,7 @@ export class TerminalManager {
     const exited = [...this.entries.values()].filter((e) => e.info.status === "exited");
     for (const e of exited.slice(0, Math.max(0, exited.length - MAX_EXITED_KEPT))) {
       this.closeSinks(e);
+      if (e.window) clearTimeout(e.window);
       this.entries.delete(e.info.id);
     }
   }

@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { getApiUrl } from "@/api/client";
+import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -123,7 +124,7 @@ export function ApiAccessGate({ children }: { children: ReactNode }) {
       <main className="flex min-h-screen items-center justify-center bg-background text-foreground">
         <div className="space-y-4 p-6">
           {state === "checking" ? (
-            <p role="status">Connecting to ORC…</p>
+            <OrcLoader label="Connecting to ORC…" />
           ) : (
             <>
               <p role="alert">{error}</p>

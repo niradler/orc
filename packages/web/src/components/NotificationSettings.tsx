@@ -195,7 +195,7 @@ export function NotificationSettings() {
                   onClick={() => test.mutate(current.id)}
                 >
                   <Send className="mr-2 size-4" />
-                  Send test notification
+                  {test.isPending ? "Sending…" : "Send test notification"}
                 </Button>
                 <Button
                   variant="outline"
@@ -204,7 +204,7 @@ export function NotificationSettings() {
                   onClick={() => disable.mutate(current.id)}
                 >
                   <BellOff className="mr-2 size-4" />
-                  Turn off on this device
+                  {disable.isPending ? "Turning off…" : "Turn off on this device"}
                 </Button>
               </div>
             </>

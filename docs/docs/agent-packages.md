@@ -59,7 +59,7 @@ on that host and can be available to other Codex sessions. Original catalog file
 are preserved. Copilot continues to use APM native registration.
 A skills-only deployment rejects packages containing root `mcp.json`.
 Shared specialist instructions and model selection support Claude and Codex;
-profiles with an explicit tool allowlist require Claude. Other combinations fail
+profiles with an explicit tool allowlist require Claude or Pi. Other combinations fail
 before launching instead of silently dropping those settings.
 On SSH, standalone agent instructions are applied but their referenced supporting
 files are not transferred; those paths must already be accessible on that host.

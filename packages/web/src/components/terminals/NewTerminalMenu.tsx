@@ -2,7 +2,15 @@ import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orc/core/c
 import { agentLabel } from "@orc/core/coding-agents";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, GitBranch, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import {
+  FolderOpen,
+  GitBranch,
+  LoaderCircle,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import {
   ApiError,
@@ -709,6 +717,16 @@ export function NewTerminalMenu({
                   ))}
                 </ul>
               </div>
+            )}
+            {pending && (
+              <p
+                role="status"
+                data-testid="terminal-launch-pending"
+                className="flex items-center gap-2 px-1 font-body text-xs text-on-surface-variant"
+              >
+                <LoaderCircle size={12} aria-hidden className="motion-safe:animate-spin" />
+                Starting terminal…
+              </p>
             )}
             {shownError && (
               <p role="alert" className="px-1 font-body text-xs text-error wrap-break-word">

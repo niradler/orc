@@ -128,6 +128,31 @@ export async function readCodexIdentity(
   };
 }
 
+export async function readPiIdentity(
+  profile: ProviderProfile,
+  dependencies: Dependencies,
+): Promise<Identity> {
+  const home =
+    providerConfiguredHome(profile) ??
+    expandAgentHome(dependencies.env.PI_CODING_AGENT_DIR) ??
+    join(dependencies.home, ".pi", "agent");
+  let auth: unknown;
+  try {
+    auth = JSON.parse(await dependencies.read(join(home, "auth.json")));
+  } catch {
+    return signedOut("No readable Pi login in this config directory.");
+  }
+  const providers = auth && typeof auth === "object" ? Object.keys(auth) : [];
+  if (!providers.length) return signedOut("Pi has no stored login here.");
+  return {
+    status: "signed_in",
+    label: null,
+    organization: null,
+    plan: text(providers.join(", ")),
+    message: null,
+  };
+}
+
 /** Single-quoted shell literal: neither POSIX sh nor PowerShell expands anything inside. */
 function shellLiteral(value: string, platform: NodeJS.Platform): string {
   return platform === "win32"
@@ -142,7 +167,7 @@ export function signInCommand(
 ): string | null {
   const variable = agentHomeVariable(profile.agent);
   if (!variable || !providerConfiguredHome(profile)) return null;
-  const command = profile.agent === "claude" ? "claude" : "codex";
+  const command = profile.agent;
   const quoted = shellLiteral(home, platform);
   return platform === "win32"
     ? `$env:${variable}=${quoted}; ${command}`
@@ -159,7 +184,9 @@ export function readProviderAccounts(dependencies: Dependencies = defaultDepende
           ? await readClaudeIdentity(profile, dependencies)
           : profile.agent === "codex"
             ? await readCodexIdentity(profile, dependencies)
-            : signedOut("Account identity is not available for this adapter.");
+            : profile.agent === "pi"
+              ? await readPiIdentity(profile, dependencies)
+              : signedOut("Account identity is not available for this adapter.");
       return {
         provider_id: profile.id,
         name: profile.name,

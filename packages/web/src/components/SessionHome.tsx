@@ -352,7 +352,7 @@ export function SessionDrawer({
             onClick={() => void open()}
           >
             <SquareTerminal size={16} />
-            Open terminal
+            {pending ? "Opening…" : "Open terminal"}
           </Button>
           {error && (
             <p role="alert" className="text-error">

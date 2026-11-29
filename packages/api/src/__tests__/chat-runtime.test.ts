@@ -2074,6 +2074,34 @@ describe("native chat runtime", () => {
     }
   });
 
+  test("should keep a failed turn's agent error on the turn and the session status", async () => {
+    failedTurn = true;
+    try {
+      const result = await turn({ messages: [{ role: "user", content: "hit the quota" }] });
+      const opened = result.events.find((event) => event.type === "thread") as Extract<
+        ChatEvent,
+        { type: "thread" }
+      >;
+      const saved = ChatThreadSchema.parse(
+        await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+      );
+      expect(saved.messages.at(-1)?.turn).toMatchObject({
+        outcome: "failed",
+        error: "usage limit reached",
+      });
+      const status = (await (
+        await request(`/sessions/live/${opened.thread.id}/status`)
+      ).json()) as { status: string; start_error: string | null; last_message: string | null };
+      expect(status).toMatchObject({
+        status: "failed",
+        start_error: "usage limit reached",
+        last_message: "usage limit reached",
+      });
+    } finally {
+      failedTurn = false;
+    }
+  });
+
   test("should keep a turn with a running tool call until the hard limit", async () => {
     const restore = setChatTurnLimits({ idleMs: 200, recheckMs: 50, hardMs: 900 });
     hangTurn = "tool";

@@ -16,7 +16,7 @@ import {
   validChannelCondition,
 } from "@orc/core/channels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Pencil } from "lucide-react";
+import { ArrowDown, ArrowUp, LoaderCircle, Pencil } from "lucide-react";
 import { cloneElement, type ReactElement, useId, useState } from "react";
 import { api } from "@/api/client";
 import { AgentRunEditor, permissionLabels } from "@/components/AgentRunEditor";
@@ -1459,10 +1459,21 @@ export function ChannelSettings({ active }: { active: boolean }) {
           {error || channels.error?.message || providers.error?.message}
         </p>
       )}
-      {feedback && (
-        <p role="status" className="break-words text-sm">
-          {feedback}
+      {pending ? (
+        <p
+          role="status"
+          data-testid="channel-pending"
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+        >
+          <LoaderCircle size={14} aria-hidden className="motion-safe:animate-spin" />
+          Working…
         </p>
+      ) : (
+        feedback && (
+          <p role="status" className="break-words text-sm">
+            {feedback}
+          </p>
+        )
       )}
       {channels.isPending && <p className="text-sm">Loading channels…</p>}
       <div className="divide-y divide-border">
