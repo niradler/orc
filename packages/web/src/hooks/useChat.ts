@@ -342,6 +342,7 @@ function useChatStore(desktopViewport: boolean) {
   );
   const queueHolds = useRef(new Map<string, AbortController>());
   const defaults = useRef(initials.page.config);
+  const awaitingSettings = useRef(new Set<string>());
 
   const mutate = useCallback((change: (tabs: ChatTab[]) => ChatTab[]) => {
     tabsRef.current = change(tabsRef.current);
@@ -405,9 +406,13 @@ function useChatStore(desktopViewport: boolean) {
           : saved;
       }
       defaults.current = resolved;
+      const restored = awaitingSettings.current;
+      awaitingSettings.current = new Set();
       mutate((current) =>
         current.map((tab) =>
-          isBlank(tab) ? { ...tab, config: defaults.current, providerDrafts: undefined } : tab,
+          isBlank(tab) || restored.has(tab.key)
+            ? { ...tab, config: defaults.current, providerDrafts: undefined }
+            : tab,
         ),
       );
       setReady(true);
@@ -1033,7 +1038,10 @@ function useChatStore(desktopViewport: boolean) {
       draft: saved.draft,
       ...(saved.createdAt ? { createdAt: saved.createdAt } : {}),
     }));
-    if (restoredDrafts.length) mutate((current) => [...current, ...restoredDrafts]);
+    if (restoredDrafts.length) {
+      for (const tab of restoredDrafts) awaitingSettings.current.add(tab.key);
+      mutate((current) => [...current, ...restoredDrafts]);
+    }
     if (stored.activeKey && !stored.active && !initialLinks.current.pageLinked)
       activate("page", stored.activeKey);
     if (stored.sideActiveKey && !stored.sideActive && !initialLinks.current.sideLinked)
