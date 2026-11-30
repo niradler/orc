@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ChannelConnectionSchema, type ChannelInbound } from "@orc/core/channels";
 import { createChannelTransport } from "./registry.js";
-import { slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
+import { SLACK_USER_PREFIX, slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
 
 const originalFetch = globalThis.fetch;
 const OriginalSocket = globalThis.WebSocket;
@@ -221,6 +221,62 @@ test("drops the echo of its own post even when it arrives before chat.postMessag
   }
 });
 
+test("status reactions add and remove on the user's message", async () => {
+  const requests = mockSlack();
+  const transport = createChannelTransport(connection, credentials);
+  await transport.react?.("D1", "1732000000.000100", "hourglass_flowing_sand", true);
+  await transport.react?.("D1", "1732000000.000100", "hourglass_flowing_sand", false);
+  expect(requests.map((r) => [r.method, r.body])).toEqual([
+    [
+      "reactions.add",
+      { channel: "D1", timestamp: "1732000000.000100", name: "hourglass_flowing_sand" },
+    ],
+    [
+      "reactions.remove",
+      { channel: "D1", timestamp: "1732000000.000100", name: "hourglass_flowing_sand" },
+    ],
+  ]);
+});
+
+test("every post is labeled ORC so it stands apart from the user's own messages, and labeled posts never route back", () => {
+  const payload = slackUser.render({ text: "PONG", format: "plain", links: [] }).payloads[0] as {
+    text: string;
+  };
+  expect(payload.text.startsWith(SLACK_USER_PREFIX)).toBe(true);
+  const own = {
+    type: "message",
+    channel: "D1",
+    channel_type: "im",
+    user: "U_SELF",
+    ts: "1.1",
+    text: `${SLACK_USER_PREFIX}PONG`,
+  };
+  expect(slackUserInbound(own as never, "su", "U_SELF", "nir", ["@orc"])).toBeNull();
+  expect(
+    slackUserInbound({ ...own, user: "U_OTHER" } as never, "su", "U_SELF", "nir", ["@orc"]),
+  ).not.toBeNull();
+  expect(
+    slackUserInbound({ ...own, text: "PONG" } as never, "su", "U_SELF", "nir", ["@orc"]),
+  ).not.toBeNull();
+});
+
+test("the ORC label is added after markdown rendering, so headings, lists and code blocks keep their shape", () => {
+  const [payload] = slackUser.render({
+    text: "## Summary\n- first\n\n```\nls\n```\nDone.",
+    format: "markdown",
+    links: [],
+  }).payloads as Array<{ text: string }>;
+  expect(payload?.text.startsWith(`${SLACK_USER_PREFIX}*Summary*`)).toBe(true);
+  expect(payload?.text).toContain("• first");
+  expect(payload?.text).toMatch(/```\nls\n```\s*Done\./);
+  const linked = slackUser.render({
+    text: "see the PR",
+    format: "markdown",
+    links: [{ label: "PR", url: "https://example.com/pr" }],
+  }).payloads[0] as { blocks: Array<{ text?: { text: string } }> };
+  expect(linked.blocks[0]?.text?.text.startsWith(SLACK_USER_PREFIX)).toBe(true);
+});
+
 test("identity verifies the session and reports the workspace", async () => {
   const requests = mockSlack();
   const transport = createChannelTransport(connection, credentials);
@@ -307,6 +363,10 @@ test("controls render typeable commands because a user session receives no butto
   expect(text).toContain("/project ops");
   expect(text).not.toContain("orc_action");
   expect(slackUser.info.capabilities.buttons).toBe(false);
+});
+
+test("replies post as new messages because edits would rewrite the user's own messages", () => {
+  expect(slackUser.info.capabilities.edit).toBe(false);
 });
 
 test("inbound mapping drops incomplete frames and keeps the trigger text for rules", () => {

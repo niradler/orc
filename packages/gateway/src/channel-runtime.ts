@@ -430,6 +430,34 @@ export async function startChannelRuntime(
     const adapter = channelProvider(provider);
     let phase = "start";
     let failureCode = "agent_turn_failed";
+    let reaction: string | undefined;
+    let outcome = "x";
+    const react = async (name: string) => {
+      const root = message.root;
+      if (!root) return;
+      try {
+        const current = service.connection(message.connection);
+        if (
+          !current.enabled ||
+          !current.targets.some(
+            (recipient) =>
+              recipient.id === target.id &&
+              recipient.inbound &&
+              recipient.outbound &&
+              targetAccepts(recipient, message.chat, message.thread, message.sender),
+          )
+        )
+          return;
+        await service.react(message.connection, message.chat, root, name, true);
+        if (reaction) await service.react(message.connection, message.chat, root, reaction, false);
+        reaction = name;
+      } catch {
+        logger.warn("Channel status reaction failed", {
+          connection: message.connection,
+          session: record.id,
+        });
+      }
+    };
     const updateProgress = async (text: string, running = false) => {
       if (!progressId) return;
       try {
@@ -568,8 +596,9 @@ export async function startChannelRuntime(
         if (progress.status !== "accepted")
           throw new ConflictError("Progress delivery not confirmed");
         progressId = progress.id;
-      }
+      } else await react("hourglass_flowing_sand");
       if (turn.cancelled) {
+        outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
         return;
       }
@@ -610,6 +639,7 @@ export async function startChannelRuntime(
         }
       }
       if (turn.cancelled) {
+        outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
         return;
       }
@@ -678,8 +708,10 @@ export async function startChannelRuntime(
         last_activity_at: new Date(),
         last_error: null,
       });
+      outcome = "white_check_mark";
     } catch (error) {
       if (activeTurns.get(conversationKey(message))?.cancelled) {
+        outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
         return;
       }
@@ -710,6 +742,7 @@ export async function startChannelRuntime(
         "plain",
       );
     } finally {
+      if (reaction) await react(outcome);
       if (timer) clearTimeout(timer);
       if (session) {
         if (activeTurns.get(conversationKey(message))?.session === session)

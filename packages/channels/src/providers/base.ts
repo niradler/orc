@@ -17,6 +17,7 @@ export type ChannelTransport = {
   identity(): Promise<ProviderIdentity>;
   send(payload: NativePayload): Promise<string>;
   edit(id: string, payload: NativePayload): Promise<void>;
+  react?(chat: string, ts: string, name: string, on: boolean): Promise<void>;
   start(receive: (message: ChannelInbound) => void, failed: (code: string) => void): Promise<void>;
   stop(): Promise<void>;
 };
