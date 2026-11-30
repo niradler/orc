@@ -239,6 +239,48 @@ async function snapshotCommit(
   }
 }
 
+/**
+ * Pushes from a temporary detached checkout of the snapshot: pre-push hooks that
+ * test the pushed code require the pushing checkout's HEAD to be the pushed commit,
+ * and the user's checkout must stay as it is. A full checkout (not --no-checkout)
+ * because such hooks run scripts from the checked-out tree.
+ */
+async function pushSnapshot(
+  runtime: HostRuntime,
+  root: string,
+  commit: string,
+  branch: string,
+  sendId: string,
+): Promise<void> {
+  const env = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+  const common = await runtime.exec(
+    ["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { env, timeoutMs: 30_000 },
+  );
+  if (common.code !== 0) throw gitError(common, "Could not locate the repository's git directory");
+  // Inside the git directory so it works on any host and never shows up as untracked work.
+  const checkout = `${common.stdout.trim()}/orc-send/${sendId}`;
+  const added = await runtime.exec(
+    ["git", "-C", root, "worktree", "add", "--detach", checkout, commit],
+    { env, timeoutMs: 120_000 },
+  );
+  if (added.code !== 0) throw gitError(added, "Could not check out the snapshot to push it");
+  try {
+    const pushed = await runtime.exec(
+      ["git", "-C", checkout, "push", "origin", `HEAD:refs/heads/${branch}`],
+      { env, timeoutMs: 120_000 },
+    );
+    if (pushed.code !== 0) throw gitError(pushed, "Could not push the snapshot to origin");
+  } finally {
+    const removed = await runtime.exec(
+      ["git", "-C", root, "worktree", "remove", "--force", checkout],
+      { env, timeoutMs: 60_000 },
+    );
+    if (removed.code !== 0)
+      logger.warn(`Could not remove the send-to checkout ${checkout}: ${removed.stderr.trim()}`);
+  }
+}
+
 async function stableRead(runtime: HostRuntime, backend: string, path: string): Promise<string> {
   const before = await runtime.stat(path);
   if (!before) throw new ValidationError(`Session file is missing: ${path}`);
@@ -388,11 +430,7 @@ export async function sendSession(id: string, input: SessionSendRequest): Promis
       .update(session_sends)
       .set({ branch, commit, left_behind: leftBehind, updated_at: new Date() })
       .where(eq(session_sends.id, sendId));
-    const pushed = await source.runtime.exec(
-      ["git", "-C", source.root, "push", "origin", `${commit}:refs/heads/${branch}`],
-      { env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, timeoutMs: 120_000 },
-    );
-    if (pushed.code !== 0) throw gitError(pushed, "Could not push the snapshot to origin");
+    await pushSnapshot(source.runtime, source.root, commit, branch, sendId);
     const bundle = await buildBundle(source);
     const briefing = handoffBriefing({
       source,

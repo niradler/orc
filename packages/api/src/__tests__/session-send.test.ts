@@ -32,6 +32,7 @@ const destHome = join(root, "dest-home");
 const destClaude = join(root, "dest-claude");
 const bin = join(root, "bin");
 const originalPath = process.env.PATH;
+const hookLog = join(root, "pre-push.log");
 const sourceNativeId = randomUUID();
 const liveId = "sendlive1";
 let app: ReturnType<typeof createApp>;
@@ -289,6 +290,24 @@ beforeAll(async () => {
   await git("-C", source, "remote", "add", "origin", remote);
   await git("-C", source, "push", "origin", "HEAD:refs/heads/main");
   await git("clone", "--branch", "main", remote, target);
+  // Like ORC's own hook: a pushed ref must be the HEAD of the checkout pushing it.
+  const hooks = join(root, "hooks");
+  mkdirSync(hooks);
+  writeFileSync(
+    join(hooks, "pre-push"),
+    `#!/bin/sh
+head=$(git rev-parse HEAD)
+while read local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" != "$head" ]; then
+    echo "error: Push each ref from a checkout of its commit" >&2
+    exit 1
+  fi
+  echo "$local_sha" >> "${hookLog.replace(/\\/g, "/")}"
+done
+`,
+    { mode: 0o755 },
+  );
+  await git("-C", source, "config", "core.hooksPath", hooks.replace(/\\/g, "/"));
   // Uncommitted, untracked and secret work that the snapshot must carry (or keep local).
   writeFileSync(join(source, "work.txt"), "uncommitted edit\n");
   writeFileSync(join(source, "notes.txt"), "untracked notes\n");
@@ -353,6 +372,15 @@ describe("send a session to another ORC installation", () => {
     expect(status).toContain("notes.txt");
     expect(status).toContain(".env");
     expect(readFileSync(join(source, ".env"), "utf8")).toBe("SECRET=stay-local\n");
+
+    // The snapshot passed a pre-push hook that requires pushing from its checkout,
+    // and the temporary checkout is gone.
+    expect(readFileSync(hookLog, "utf8")).toContain(send.commit ?? "missing");
+    expect(
+      (await git("-C", source, "worktree", "list", "--porcelain"))
+        .split("\n")
+        .filter((line) => line.startsWith("worktree ")).length,
+    ).toBe(1);
 
     // The destination prepared the exact snapshot without the secret file.
     const handoffRes = await destFetch("GET", `/session-handoffs/${send.handoff_id}`);
