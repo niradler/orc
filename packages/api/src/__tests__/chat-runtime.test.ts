@@ -1960,7 +1960,7 @@ describe("native chat runtime", () => {
       startSession: async () => fake("claude-orc-resident"),
       resumeSession: async (id) => fake(id),
     }));
-    const ownerError = {
+    const ownerError: ChatEvent = {
       type: "error",
       message:
         "This session is running a turn in its original agent. Wait for it to finish, or use Terminal.",
