@@ -434,7 +434,19 @@ export async function startChannelRuntime(
     let outcome = "x";
     const react = async (name: string) => {
       const root = message.root;
-      if (!root) return;
+      const current = service.connection(message.connection);
+      if (
+        !root ||
+        !current.enabled ||
+        !current.targets.some(
+          (recipient) =>
+            recipient.id === target.id &&
+            recipient.inbound &&
+            recipient.outbound &&
+            targetAccepts(recipient, message.chat, message.thread, message.sender),
+        )
+      )
+        return;
       try {
         await service.react(message.connection, message.chat, root, name, true);
         if (reaction) await service.react(message.connection, message.chat, root, reaction, false);
@@ -690,13 +702,13 @@ export async function startChannelRuntime(
         await updateProgress(
           output ? "Completed. Reply below." : "Turn completed without a text reply.",
         );
-      outcome = "white_check_mark";
       await updateGatewaySession(record.id, {
         status: "idle",
         runtime_session_id: runtimeId,
         last_activity_at: new Date(),
         last_error: null,
       });
+      outcome = "white_check_mark";
     } catch (error) {
       if (activeTurns.get(conversationKey(message))?.cancelled) {
         outcome = "black_square_for_stop";

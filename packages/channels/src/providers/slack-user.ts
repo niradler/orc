@@ -6,6 +6,7 @@ import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } f
 import { slack, slackSection } from "./slack.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
+export const SLACK_USER_PREFIX = "ORC: ";
 
 /** Reads the user's Slack session from the local desktop app (macOS/Windows). */
 export function localSlackSession(): { token: string; cookie: string } {
@@ -73,6 +74,7 @@ export function slackUserInbound(
 ): ChannelInbound | null {
   if (!message.user || !message.channel || !message.ts) return null;
   const raw = message.text;
+  if (message.user === selfId && raw.startsWith(SLACK_USER_PREFIX)) return null;
   const mention = selfId ? `<@${selfId}>` : "";
   const text = (mention ? raw.replaceAll(mention, "") : raw).replace(/\s+/g, " ").trim();
   if (!text) return null;
@@ -123,10 +125,11 @@ export const slackUser: ChannelProvider = {
   },
   accountKey: "token",
   replyControls: false,
-  render: (message) => slack.render(message),
+  render: (message) => slack.render({ ...message, text: SLACK_USER_PREFIX + message.text }),
   destination: (chat, thread) => slack.destination(chat, thread),
   controls(text, format, rows) {
-    const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];
+    const rendered = slack.render({ text: SLACK_USER_PREFIX + (text || " "), format, links: [] })
+      .payloads[0];
     const commands = rows
       .flat()
       .filter((button) => !button.value.startsWith("orc_action:"))

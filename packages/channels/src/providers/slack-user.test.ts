@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ChannelConnectionSchema, type ChannelInbound } from "@orc/core/channels";
 import { createChannelTransport } from "./registry.js";
-import { slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
+import { SLACK_USER_PREFIX, slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
 
 const originalFetch = globalThis.fetch;
 const OriginalSocket = globalThis.WebSocket;
@@ -236,6 +236,28 @@ test("status reactions add and remove on the user's message", async () => {
       { channel: "D1", timestamp: "1732000000.000100", name: "hourglass_flowing_sand" },
     ],
   ]);
+});
+
+test("every post is labeled ORC so it stands apart from the user's own messages, and labeled posts never route back", () => {
+  const payload = slackUser.render({ text: "PONG", format: "plain", links: [] }).payloads[0] as {
+    text: string;
+  };
+  expect(payload.text.startsWith(SLACK_USER_PREFIX)).toBe(true);
+  const own = {
+    type: "message",
+    channel: "D1",
+    channel_type: "im",
+    user: "U_SELF",
+    ts: "1.1",
+    text: `${SLACK_USER_PREFIX}PONG`,
+  };
+  expect(slackUserInbound(own as never, "su", "U_SELF", "nir", ["@orc"])).toBeNull();
+  expect(
+    slackUserInbound({ ...own, user: "U_OTHER" } as never, "su", "U_SELF", "nir", ["@orc"]),
+  ).not.toBeNull();
+  expect(
+    slackUserInbound({ ...own, text: "PONG" } as never, "su", "U_SELF", "nir", ["@orc"]),
+  ).not.toBeNull();
 });
 
 test("identity verifies the session and reports the workspace", async () => {
