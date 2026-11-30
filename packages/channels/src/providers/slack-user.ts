@@ -125,11 +125,18 @@ export const slackUser: ChannelProvider = {
   },
   accountKey: "token",
   replyControls: false,
-  render: (message) => slack.render({ ...message, text: SLACK_USER_PREFIX + message.text }),
+  render(message) {
+    const rendered = slack.render(message);
+    for (const payload of rendered.payloads) {
+      payload.text = SLACK_USER_PREFIX + String(payload.text);
+      const section = (payload.blocks as Array<{ text?: { text: string } }> | undefined)?.[0];
+      if (section?.text) section.text.text = SLACK_USER_PREFIX + section.text.text;
+    }
+    return rendered;
+  },
   destination: (chat, thread) => slack.destination(chat, thread),
   controls(text, format, rows) {
-    const rendered = slack.render({ text: SLACK_USER_PREFIX + (text || " "), format, links: [] })
-      .payloads[0];
+    const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];
     const commands = rows
       .flat()
       .filter((button) => !button.value.startsWith("orc_action:"))
@@ -138,7 +145,7 @@ export const slackUser: ChannelProvider = {
           ? `${button.label}: ${button.value}`
           : `${button.label}: \`${button.value}\``,
       );
-    const body = [String(rendered?.text ?? text), ...commands].join("\n");
+    const body = [SLACK_USER_PREFIX + String(rendered?.text ?? text), ...commands].join("\n");
     return { blocks: [slackSection(body, format === "plain")] };
   },
   pairing: (identity, token) => slack.pairing(identity, token),

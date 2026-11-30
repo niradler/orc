@@ -434,20 +434,20 @@ export async function startChannelRuntime(
     let outcome = "x";
     const react = async (name: string) => {
       const root = message.root;
-      const current = service.connection(message.connection);
-      if (
-        !root ||
-        !current.enabled ||
-        !current.targets.some(
-          (recipient) =>
-            recipient.id === target.id &&
-            recipient.inbound &&
-            recipient.outbound &&
-            targetAccepts(recipient, message.chat, message.thread, message.sender),
-        )
-      )
-        return;
+      if (!root) return;
       try {
+        const current = service.connection(message.connection);
+        if (
+          !current.enabled ||
+          !current.targets.some(
+            (recipient) =>
+              recipient.id === target.id &&
+              recipient.inbound &&
+              recipient.outbound &&
+              targetAccepts(recipient, message.chat, message.thread, message.sender),
+          )
+        )
+          return;
         await service.react(message.connection, message.chat, root, name, true);
         if (reaction) await service.react(message.connection, message.chat, root, reaction, false);
         reaction = name;

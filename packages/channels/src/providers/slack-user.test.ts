@@ -260,6 +260,23 @@ test("every post is labeled ORC so it stands apart from the user's own messages,
   ).not.toBeNull();
 });
 
+test("the ORC label is added after markdown rendering, so headings, lists and code blocks keep their shape", () => {
+  const [payload] = slackUser.render({
+    text: "## Summary\n- first\n\n```\nls\n```\nDone.",
+    format: "markdown",
+    links: [],
+  }).payloads as Array<{ text: string }>;
+  expect(payload?.text.startsWith(`${SLACK_USER_PREFIX}*Summary*`)).toBe(true);
+  expect(payload?.text).toContain("• first");
+  expect(payload?.text).toMatch(/```\nls\n```\s*Done\./);
+  const linked = slackUser.render({
+    text: "see the PR",
+    format: "markdown",
+    links: [{ label: "PR", url: "https://example.com/pr" }],
+  }).payloads[0] as { blocks: Array<{ text?: { text: string } }> };
+  expect(linked.blocks[0]?.text?.text.startsWith(SLACK_USER_PREFIX)).toBe(true);
+});
+
 test("identity verifies the session and reports the workspace", async () => {
   const requests = mockSlack();
   const transport = createChannelTransport(connection, credentials);
