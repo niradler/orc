@@ -13,6 +13,7 @@ import {
   readDaemonRuntime,
 } from "@orc/core/daemon-runtime";
 import { ORC_VERSION } from "@orc/core/version";
+import { daemonPath } from "./setup.js";
 
 export type Daemon = {
   url: string;
@@ -164,6 +165,7 @@ export async function ensureDaemon(opts: {
     );
   if (!existsSync(opts.bin)) throw new Error(`orc binary not found: ${opts.bin}`);
   let port = await availablePort(opts.port);
+  const path = await daemonPath();
   for (let attempt = 0; attempt < 3; attempt++) {
     const launchId = randomUUID();
     if (opts.logFile) mkdirSync(dirname(opts.logFile), { recursive: true });
@@ -178,6 +180,7 @@ export async function ensureDaemon(opts: {
             : ["ignore", logFd, logFd, "ipc"],
         env: {
           ...process.env,
+          ...(path !== undefined ? { PATH: path } : {}),
           ORC_HOME: directory,
           ORC_DESKTOP_LAUNCH_ID: launchId,
           ...(opts.secret !== undefined ? { ORC_API_SECRET: opts.secret } : {}),
