@@ -380,6 +380,7 @@ export class HandoffService {
             title: row.request.title ?? `Handoff: ${row.request.project} / ${row.request.branch}`,
             summary: `Imported from ${row.request.source_cwd}; branch ${row.request.branch} at ${row.request.commit}`,
             transcript_path: transcriptPath,
+            permission_mode: row.request.permission_mode ?? null,
             last_activity_at: new Date(),
           })
           .onConflictDoNothing()

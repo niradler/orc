@@ -327,6 +327,11 @@ describe("send a session to another ORC installation", () => {
   });
 
   test("moves the session and the destination can continue it", async () => {
+    // The moved session must resume with the mode it had here, not the destination default.
+    await getDb()
+      .update(gateway_sessions)
+      .set({ permission_mode: "bypassPermissions" })
+      .where(eq(gateway_sessions.id, liveId));
     const res = await req(app, "POST", `/sessions/live/${liveId}/send-to`, {
       host_label: "Test box",
       url: destUrl,
@@ -399,6 +404,7 @@ describe("send a session to another ORC installation", () => {
     expect(thread.handoffBriefing).toContain("[ORC send-to]");
     expect(thread.handoffBriefing).toContain("finish the parser tests");
     expect(thread.handoffBriefing).toContain(".env");
+    expect(thread.config.permissionMode).toBe("bypassPermissions");
 
     // The first turn continues the conversation; the briefing is consumed once.
     const turnRes = await destFetch("POST", "/chat/stream", {

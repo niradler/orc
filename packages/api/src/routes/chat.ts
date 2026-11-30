@@ -1322,6 +1322,10 @@ async function newThread(
     thread.config.agentOptions = {};
     thread.config.model = model ?? source.model ?? "";
     thread.backend = chatBackendFor(agent);
+    // A moved session keeps the permission mode it ran with on the source.
+    const movedMode = handoff?.request.permission_mode;
+    if (movedMode && permissionModeSupported(thread.backend, movedMode))
+      thread.config.permissionMode = movedMode;
     if (source.project_id) thread.projectId = source.project_id;
     thread.runtimeId = source.runtime_session_id;
     thread.cwd = source.cwd;
