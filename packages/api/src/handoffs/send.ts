@@ -438,11 +438,25 @@ export async function sendSession(id: string, input: SessionSendRequest): Promis
       briefing,
       ...(permissionMode ? { permission_mode: permissionMode } : {}),
     };
-    const initiated = await destinationFetch(
-      `${input.url}/api/session-handoffs`,
-      { method: "POST", headers, body: JSON.stringify(request) },
-      60_000,
-    );
+    const initiate = (body: SessionHandoffInput) =>
+      destinationFetch(
+        `${input.url}/api/session-handoffs`,
+        { method: "POST", headers, body: JSON.stringify(body) },
+        60_000,
+      );
+    let initiated = await initiate(request);
+    if (!initiated.ok && initiated.status === 400 && request.permission_mode) {
+      const refusal = await destinationError(initiated);
+      if (!refusal.includes("permission_mode"))
+        throw new ValidationError(`The destination refused the handoff: ${refusal}`);
+      // An older destination's strict schema rejects the unknown key; the move
+      // matters more than the mode, so send without it.
+      logger.warn(
+        `Send ${sendId}: the destination does not accept a permission mode; the session resumes there in its default mode instead of ${request.permission_mode}`,
+      );
+      const { permission_mode: _dropped, ...withoutMode } = request;
+      initiated = await initiate(withoutMode);
+    }
     if (!initiated.ok)
       throw new ValidationError(
         `The destination refused the handoff: ${await destinationError(initiated)}`,
