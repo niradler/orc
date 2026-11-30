@@ -430,6 +430,22 @@ export async function startChannelRuntime(
     const adapter = channelProvider(provider);
     let phase = "start";
     let failureCode = "agent_turn_failed";
+    let reaction: string | undefined;
+    let outcome = "x";
+    const react = async (name: string) => {
+      const root = message.root;
+      if (!root) return;
+      try {
+        await service.react(message.connection, message.chat, root, name, true);
+        if (reaction) await service.react(message.connection, message.chat, root, reaction, false);
+        reaction = name;
+      } catch {
+        logger.warn("Channel status reaction failed", {
+          connection: message.connection,
+          session: record.id,
+        });
+      }
+    };
     const updateProgress = async (text: string, running = false) => {
       if (!progressId) return;
       try {
@@ -568,8 +584,9 @@ export async function startChannelRuntime(
         if (progress.status !== "accepted")
           throw new ConflictError("Progress delivery not confirmed");
         progressId = progress.id;
-      }
+      } else await react("hourglass_flowing_sand");
       if (turn.cancelled) {
+        outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
         return;
       }
@@ -610,6 +627,7 @@ export async function startChannelRuntime(
         }
       }
       if (turn.cancelled) {
+        outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
         return;
       }
@@ -672,6 +690,7 @@ export async function startChannelRuntime(
         await updateProgress(
           output ? "Completed. Reply below." : "Turn completed without a text reply.",
         );
+      outcome = "white_check_mark";
       await updateGatewaySession(record.id, {
         status: "idle",
         runtime_session_id: runtimeId,
@@ -680,6 +699,7 @@ export async function startChannelRuntime(
       });
     } catch (error) {
       if (activeTurns.get(conversationKey(message))?.cancelled) {
+        outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
         return;
       }
@@ -710,6 +730,7 @@ export async function startChannelRuntime(
         "plain",
       );
     } finally {
+      if (reaction) await react(outcome);
       if (timer) clearTimeout(timer);
       if (session) {
         if (activeTurns.get(conversationKey(message))?.session === session)

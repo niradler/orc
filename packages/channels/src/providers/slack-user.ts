@@ -110,7 +110,7 @@ export const slackUser: ChannelProvider = {
       // A user session has no app to receive button interactions; controls are
       // rendered as typeable commands instead.
       buttons: false,
-      edit: true,
+      edit: false,
       threads: true,
       files: false,
       native_overrides: true,
@@ -183,6 +183,13 @@ export const slackUser: ChannelProvider = {
           ...payload,
           ts: id,
           blocks: payload.blocks ?? [],
+        });
+      },
+      async react(chat, ts, name, on) {
+        await call(token, cookie, on ? "reactions.add" : "reactions.remove", {
+          channel: chat,
+          timestamp: ts,
+          name,
         });
       },
       async start(receive, failed) {

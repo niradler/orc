@@ -574,6 +574,13 @@ export class ChannelService {
       throw new ForbiddenError("Receipt belongs to another project");
     return receipt;
   }
+  async react(connection: string, chat: string, ts: string, name: string, on: boolean) {
+    const c = this.connection(connection);
+    const transport = this.live.get(c.id)?.transport;
+    if (!c.enabled || !transport?.react) return;
+    await transport.react(chat, ts, name, on);
+  }
+
   async edit(
     id: string,
     input: Pick<ChannelSend, "message" | "overrides" | "project_id" | "thread_id">,

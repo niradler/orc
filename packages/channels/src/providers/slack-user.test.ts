@@ -221,6 +221,23 @@ test("drops the echo of its own post even when it arrives before chat.postMessag
   }
 });
 
+test("status reactions add and remove on the user's message", async () => {
+  const requests = mockSlack();
+  const transport = createChannelTransport(connection, credentials);
+  await transport.react?.("D1", "1732000000.000100", "hourglass_flowing_sand", true);
+  await transport.react?.("D1", "1732000000.000100", "hourglass_flowing_sand", false);
+  expect(requests.map((r) => [r.method, r.body])).toEqual([
+    [
+      "reactions.add",
+      { channel: "D1", timestamp: "1732000000.000100", name: "hourglass_flowing_sand" },
+    ],
+    [
+      "reactions.remove",
+      { channel: "D1", timestamp: "1732000000.000100", name: "hourglass_flowing_sand" },
+    ],
+  ]);
+});
+
 test("identity verifies the session and reports the workspace", async () => {
   const requests = mockSlack();
   const transport = createChannelTransport(connection, credentials);
@@ -307,6 +324,10 @@ test("controls render typeable commands because a user session receives no butto
   expect(text).toContain("/project ops");
   expect(text).not.toContain("orc_action");
   expect(slackUser.info.capabilities.buttons).toBe(false);
+});
+
+test("replies post as new messages because edits would rewrite the user's own messages", () => {
+  expect(slackUser.info.capabilities.edit).toBe(false);
 });
 
 test("inbound mapping drops incomplete frames and keeps the trigger text for rules", () => {
