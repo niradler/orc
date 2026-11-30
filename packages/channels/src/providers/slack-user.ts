@@ -155,6 +155,7 @@ export const slackUser: ChannelProvider = {
     let startedAt = 0;
     // Replies post as the user and return on the same socket; drop their echoes.
     const posted = new Set<string>();
+    const sending = new Set<Promise<unknown>>();
     const remember = (ts: string) => {
       posted.add(ts);
       if (posted.size > 1000) posted.delete(posted.values().next().value as string);
@@ -167,10 +168,15 @@ export const slackUser: ChannelProvider = {
         return { id: String(body.team_id ?? ""), name: String(body.team ?? body.user ?? selfId) };
       },
       async send(payload) {
-        const result = await call(token, cookie, "chat.postMessage", payload);
-        const ts = String(result.ts);
-        remember(ts);
-        return ts;
+        const request = call(token, cookie, "chat.postMessage", payload);
+        sending.add(request);
+        try {
+          const ts = String((await request).ts);
+          remember(ts);
+          return ts;
+        } finally {
+          sending.delete(request);
+        }
       },
       async edit(id, payload) {
         await call(token, cookie, "chat.update", {
@@ -187,11 +193,16 @@ export const slackUser: ChannelProvider = {
           cookie,
           transport,
           onMessage: (message) => {
-            if (posted.has(message.ts)) return;
-            const ts = Number(message.ts);
-            if (ts && ts * 1000 < startedAt - 1000) return;
-            const inbound = slackUserInbound(message, connection.id, selfId, selfName, triggers);
-            if (inbound) receive(inbound);
+            const deliver = () => {
+              if (posted.has(message.ts)) return;
+              const ts = Number(message.ts);
+              if (ts && ts * 1000 < startedAt - 1000) return;
+              const inbound = slackUserInbound(message, connection.id, selfId, selfName, triggers);
+              if (inbound) receive(inbound);
+            };
+            if (message.user === selfId && sending.size)
+              void Promise.allSettled([...sending]).then(deliver);
+            else deliver();
           },
           onStatus: (status, detail) => {
             if (status === "connected") failed("");

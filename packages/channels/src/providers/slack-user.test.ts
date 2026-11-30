@@ -168,6 +168,59 @@ test("posts and edits as the user with the session cookie, and drops its own rep
   }
 });
 
+test("drops the echo of its own post even when it arrives before chat.postMessage returns", async () => {
+  mockSlack();
+  const mocked = globalThis.fetch;
+  const echoTs = now();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).endsWith("chat.postMessage")) return mocked(url, init);
+    await gate;
+    return Response.json({ ok: true, ts: echoTs });
+  }) as typeof fetch;
+  const received: ChannelInbound[] = [];
+  const transport = await startedTransport(received, []);
+  try {
+    const sending = transport.send({
+      channel: "D1",
+      text: "Working…",
+      thread_ts: "1731999999.000050",
+    });
+    await Bun.sleep(5);
+    socket?.onmessage?.({
+      data: frame({
+        channel: "D1",
+        channel_type: "im",
+        user: "U_SELF",
+        ts: echoTs,
+        thread_ts: "1731999999.000050",
+        text: "Working…",
+      }),
+    });
+    release();
+    await sending;
+    await Bun.sleep(5);
+    expect(received).toHaveLength(0);
+
+    socket?.onmessage?.({
+      data: frame({
+        channel: "D1",
+        channel_type: "im",
+        user: "U_SELF",
+        thread_ts: "1731999999.000050",
+        text: "go",
+      }),
+    });
+    expect(received).toHaveLength(1);
+    expect(received[0]?.text).toBe("go");
+  } finally {
+    await transport.stop();
+  }
+});
+
 test("identity verifies the session and reports the workspace", async () => {
   const requests = mockSlack();
   const transport = createChannelTransport(connection, credentials);
