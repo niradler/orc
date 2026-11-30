@@ -144,6 +144,7 @@ export async function openAgentSession(
         ? { setPermissionMode: session.setPermissionMode.bind(session) }
         : {}),
       getRuntimeSessionId: () => session.getRuntimeSessionId?.(),
+      ...(session.processIds ? { processIds: session.processIds.bind(session) } : {}),
       send: (prompt, images) => {
         const prepend = pending && !AGENT_COMMAND_PATTERN.test(prompt.trim());
         if (prepend) pending = false;

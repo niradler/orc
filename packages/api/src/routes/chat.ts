@@ -334,6 +334,30 @@ function ensureResidentReaper(): void {
   residentReaper.unref();
 }
 
+/**
+ * Provider processes ORC started for each thread. Claude Code lists its live
+ * process in a registry the session watcher copies onto a resumed source row,
+ * so a source that looks busy may be this chat's own resident or a stopped turn
+ * still shutting down, not an external agent.
+ */
+const threadAgentPids = new Map<string, Set<number>>();
+
+function rememberAgentPids(threadId: string, session: AgentSession | null | undefined): void {
+  const pids = session?.processIds?.() ?? [];
+  const known = [...(threadAgentPids.get(threadId) ?? []), ...pids].filter(isAlive);
+  if (known.length) threadAgentPids.set(threadId, new Set(known));
+  else threadAgentPids.delete(threadId);
+}
+
+/** Whether the live process recorded on a resumed source is this thread's own agent. */
+function sourceRunByThisChat(threadId: string, pid: number, remote: boolean): boolean {
+  const resident = residentSessions.get(threadId)?.session;
+  rememberAgentPids(threadId, resident);
+  if (threadAgentPids.get(threadId)?.has(pid)) return true;
+  // A remote pid is not one ORC spawned locally; a live resident is the only ownership signal.
+  return remote && resident?.alive() === true;
+}
+
 function evictResidentSession(threadId: string, closeSession = true): Promise<void> {
   const entry = residentSessions.get(threadId);
   if (!entry) return Promise.resolve();
@@ -3396,6 +3420,7 @@ async function beginTurn(
             source.backend !== "codex" &&
             source.pid &&
             source.status === "running" &&
+            !sourceRunByThisChat(thread.id, source.pid, Boolean(source.execution_host)) &&
             (await hostRuntime(execHostFor(source.execution_host ?? null)).processAlive(source.pid))
           )
             throw new ConflictError(
@@ -3909,6 +3934,7 @@ async function beginTurn(
       }
       // A switched account has a working session again; stop replaying history.
       if (thread.providerSwitch && completed && thread.runtimeId) delete thread.providerSwitch;
+      rememberAgentPids(thread.id, run.session);
       const canParkResident =
         Boolean(run.session?.reusable) &&
         run.session?.alive() === true &&

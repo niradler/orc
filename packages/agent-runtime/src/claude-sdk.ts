@@ -172,6 +172,27 @@ async function sshSdkLaunch(
   };
 }
 
+/**
+ * The SDK's own local spawn, plus the child's pid: Claude Code records that pid
+ * in its session registry, and ORC needs it to recognize its own process there.
+ * A custom spawn bypasses the SDK's stderr plumbing, so stderr is forwarded here.
+ */
+function localSdkSpawn(pids: Set<number>, stderr: (chunk: string) => void) {
+  return (options: SpawnOptions): SpawnedProcess => {
+    const child = spawn(options.command, options.args, {
+      cwd: options.cwd,
+      env: options.env,
+      signal: options.signal,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    if (child.pid !== undefined) pids.add(child.pid);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", stderr);
+    return child;
+  };
+}
+
 export function claudeContextWindow(modelUsage: unknown, model: string | undefined) {
   const entries = Object.entries(
     modelUsage && typeof modelUsage === "object" ? (modelUsage as Record<string, unknown>) : {},
@@ -366,6 +387,7 @@ class ClaudeSDKSession implements AgentSession {
   private sendChain: Promise<void> = Promise.resolve();
   private opts: SessionOpts;
   private readonly host: ExecHost;
+  private readonly spawnedPids = new Set<number>();
 
   constructor(opts: SessionOpts, host: ExecHost) {
     this.opts = opts;
@@ -684,15 +706,19 @@ class ClaudeSDKSession implements AgentSession {
                   : Bun.which(name),
               )
             : resolveClaudeSdkLaunch();
+      const onStderr = (chunk: string) => {
+        if (!chunk) return;
+        stream.stderrTail = (stream.stderrTail + chunk).slice(-STDERR_TAIL_MAX);
+      };
       const q = query({
         prompt: stream.input,
         options: {
           ...sdkChatOverrides(options),
           ...launch,
-          stderr: (chunk: string) => {
-            if (!chunk) return;
-            stream.stderrTail = (stream.stderrTail + chunk).slice(-STDERR_TAIL_MAX);
-          },
+          ...(this.host.kind === "ssh"
+            ? {}
+            : { spawnClaudeCodeProcess: localSdkSpawn(this.spawnedPids, onStderr) }),
+          stderr: onStderr,
           env: { ...process.env, ...this.opts.env },
           cwd: this.opts.cwd,
           ...(rulesHook
@@ -1529,6 +1555,10 @@ class ClaudeSDKSession implements AgentSession {
 
   getRuntimeSessionId(): string | undefined {
     return this.runtimeSessionId;
+  }
+
+  processIds(): number[] {
+    return [...this.spawnedPids];
   }
 
   async close(): Promise<void> {

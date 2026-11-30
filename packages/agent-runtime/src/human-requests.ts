@@ -499,6 +499,7 @@ export function withHumanRequests(
     ...(session.interrupt ? { interrupt: session.interrupt.bind(session) } : {}),
     ...(session.steer ? { steer: session.steer.bind(session) } : {}),
     getRuntimeSessionId: () => session.getRuntimeSessionId?.(),
+    ...(session.processIds ? { processIds: session.processIds.bind(session) } : {}),
     send: (prompt, images) => session.send(prompt, images),
     respondPermission: (id, result, feedback) => {
       const wait = waits.get(id);

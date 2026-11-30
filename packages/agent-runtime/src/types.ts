@@ -205,6 +205,12 @@ export interface AgentSession {
   setPermissionMode?(mode: LivePermissionMode): void;
   setModel?(model: string): Promise<void>;
   readonly reusable?: boolean | undefined;
+  /**
+   * Local pids of the provider processes this session spawned, including ones
+   * still exiting. Native session registries record these pids, so callers use
+   * them to tell their own process apart from an external agent on the same session.
+   */
+  processIds?(): number[];
   canStopRuntime?(): boolean;
   onUnexpectedExit?(listener: (info: AgentUnexpectedExit) => void): () => void;
   events(): AsyncIterable<AgentEvent>;

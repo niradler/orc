@@ -1887,6 +1887,135 @@ describe("native chat runtime", () => {
     expect(handedOff.runtimeId).not.toBe("discovered-native");
   });
 
+  test("a resumed Claude source is not blocked by the agent process ORC itself runs for the chat", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "claude-orc-resident",
+        backend: "claude",
+        mode: "direct",
+        status: "idle",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "claude-orc-resident",
+        cwd: home,
+      })
+      .run();
+    const thread = (await (
+      await request("/chat/threads", { sourceSessionId: "claude-orc-resident" })
+    ).json()) as ChatThread;
+    // Stands in for the provider process ORC spawns. The session watcher indexes
+    // its native registry entry onto the source row while it runs.
+    const provider = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)"], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    const markSourceRunning = (pid: number) =>
+      getSqlite()
+        .query("UPDATE gateway_sessions SET pid = ?, status = 'running' WHERE id = ?")
+        .run(pid, "claude-orc-resident");
+    let hang = false;
+    let sent: (() => void) | undefined;
+    const prompts: string[] = [];
+    const fake = (id: string): AgentSession => {
+      let release: (() => void) | undefined;
+      const released = new Promise<void>((done) => (release = done));
+      let live = true;
+      return {
+        id: "orc-resident-fixture",
+        systemPromptOnce: true,
+        capabilities: CODEX_CAPABILITIES,
+        reusable: true,
+        processIds: () => [provider.pid],
+        send: async (prompt) => {
+          prompts.push(prompt);
+          sent?.();
+        },
+        respondPermission: () => {},
+        interrupt: async () => release?.(),
+        alive: () => live,
+        close: async () => {
+          live = false;
+          release?.();
+        },
+        async *events(): AsyncIterable<AgentEvent> {
+          if (hang) {
+            await released;
+            return;
+          }
+          yield { type: "text", data: "ok" };
+          yield { type: "result", data: { runtimeSessionId: id } };
+        },
+      };
+    };
+    const originalClaude = createBackend("claude");
+    registerBackend("claude", () => ({
+      ...originalClaude,
+      preflight: async () => ({ ok: true }),
+      startSession: async () => fake("claude-orc-resident"),
+      resumeSession: async (id) => fake(id),
+    }));
+    const ownerError = {
+      type: "error",
+      message:
+        "This session is running a turn in its original agent. Wait for it to finish, or use Terminal.",
+    };
+    try {
+      const first = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "first turn" }],
+      });
+      expect(first.events).not.toContainEqual(ownerError);
+      // The parked resident shows up on the source row as a live running agent.
+      markSourceRunning(provider.pid);
+      const queued = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "queued while running" }],
+      });
+      expect(queued.events).not.toContainEqual(ownerError);
+      expect(prompts.at(-1)).toContain("queued while running");
+
+      // Interrupt and send: the stop closes the resident, but its provider is still
+      // in its graceful shutdown when the pushed message starts.
+      hang = true;
+      const started = new Promise<void>((done) => (sent = done));
+      const live = await request("/chat/stream", {
+        threadId: thread.id,
+        messages: [{ role: "user", content: "long job" }],
+      });
+      expect(live.status).toBe(200);
+      const drained = live.text();
+      await started;
+      hang = false;
+      const pushed = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "interrupt and send" }],
+        confirmBusy: true,
+      });
+      await drained;
+      expect(pushed.response.status).toBe(200);
+      expect(pushed.events).not.toContainEqual(ownerError);
+      expect(prompts.at(-1)).toContain("interrupt and send");
+
+      // A live agent ORC did not start on this conversation still blocks the chat.
+      markSourceRunning(process.pid);
+      const external = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "external owner" }],
+      });
+      expect(external.events).toContainEqual(ownerError);
+    } finally {
+      registerBackend("claude", () => originalClaude);
+      provider.kill();
+      await provider.exited;
+    }
+  });
+
   test("rejects a stale stopped record when the Codex writer is still owned", async () => {
     const child = Bun.spawn(
       ["bun", join(import.meta.dir, "../../scripts/verify-codex-silent-exit.ts"), "--resume-only"],
