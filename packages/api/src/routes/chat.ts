@@ -334,6 +334,20 @@ function ensureResidentReaper(): void {
   residentReaper.unref();
 }
 
+const threadAgentPids = new Map<string, Set<number>>();
+
+function rememberAgentPids(threadId: string, session: AgentSession | null | undefined): void {
+  const pids = session?.processIds?.() ?? [];
+  const known = [...(threadAgentPids.get(threadId) ?? []), ...pids].filter(isAlive);
+  if (known.length) threadAgentPids.set(threadId, new Set(known));
+  else threadAgentPids.delete(threadId);
+}
+
+function sourceRunByThisChat(threadId: string, pid: number): boolean {
+  rememberAgentPids(threadId, residentSessions.get(threadId)?.session);
+  return threadAgentPids.get(threadId)?.has(pid) === true;
+}
+
 function evictResidentSession(threadId: string, closeSession = true): Promise<void> {
   const entry = residentSessions.get(threadId);
   if (!entry) return Promise.resolve();
@@ -3399,6 +3413,7 @@ async function beginTurn(
             source.backend !== "codex" &&
             source.pid &&
             source.status === "running" &&
+            !sourceRunByThisChat(thread.id, source.pid) &&
             (await hostRuntime(execHostFor(source.execution_host ?? null)).processAlive(source.pid))
           )
             throw new ConflictError(
@@ -3912,6 +3927,7 @@ async function beginTurn(
       }
       // A switched account has a working session again; stop replaying history.
       if (thread.providerSwitch && completed && thread.runtimeId) delete thread.providerSwitch;
+      rememberAgentPids(thread.id, run.session);
       const canParkResident =
         Boolean(run.session?.reusable) &&
         run.session?.alive() === true &&

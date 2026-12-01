@@ -205,6 +205,7 @@ export interface AgentSession {
   setPermissionMode?(mode: LivePermissionMode): void;
   setModel?(model: string): Promise<void>;
   readonly reusable?: boolean | undefined;
+  processIds?(): number[];
   canStopRuntime?(): boolean;
   onUnexpectedExit?(listener: (info: AgentUnexpectedExit) => void): () => void;
   events(): AsyncIterable<AgentEvent>;

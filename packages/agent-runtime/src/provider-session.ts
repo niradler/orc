@@ -177,6 +177,7 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
       ? { getRuntimeSessionId: session.getRuntimeSessionId.bind(session) }
       : {}),
     ...(session.waitingForHuman ? { waitingForHuman: session.waitingForHuman.bind(session) } : {}),
+    ...(session.processIds ? { processIds: session.processIds.bind(session) } : {}),
     async *events() {
       const text = opts.providerTextRedactor?.();
       const thinking = opts.providerTextRedactor?.();
