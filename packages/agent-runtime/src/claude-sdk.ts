@@ -184,6 +184,7 @@ function localSdkSpawn(pids: Set<number>, stderr: (chunk: string) => void) {
     if (child.pid !== undefined) pids.add(child.pid);
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", stderr);
+    child.stderr.on("error", () => {});
     return child;
   };
 }
