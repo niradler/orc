@@ -139,6 +139,7 @@ test("the chosen folder decides a new chat's project, not the header selection",
   );
   const launches: Record<string, unknown>[] = [];
   await page.route("**/api/chat/stream", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
     launches.push(route.request().postDataJSON());
     return route.fulfill({ status: 400, json: { error: "Captured project launch" } });
   });
