@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -19,6 +20,7 @@ import {
   execHostFor,
   expandHostPath,
   forwardedEnv,
+  hostSqliteQuery,
   isSshTransportFailure,
   LOCAL_HOST,
   listHostDirectories,
@@ -367,4 +369,22 @@ describe("retryTransientSqlite", () => {
     await expect(retryTransientSqlite(busy, 3, 1)).rejects.toThrow("SQLITE_BUSY");
     expect(calls).toBe(3);
   });
+});
+
+test("should read a WAL database whose writer removed its shared-memory file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orc-wal-"));
+  const file = join(dir, "state.sqlite");
+  const db = new Database(file);
+  db.run("PRAGMA journal_mode=WAL");
+  db.run("CREATE TABLE t (n INTEGER)");
+  db.run("INSERT INTO t VALUES (7)");
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+  rmSync(`${file}-shm`);
+  rmSync(`${file}-wal`);
+  try {
+    expect(await hostSqliteQuery(LOCAL_HOST, file, "SELECT n FROM t")).toEqual([{ n: 7 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -36,7 +36,9 @@ const TOOL_INPUT_MAX = 2_000;
 const TOOL_RESULT_MAX = 4_000;
 
 const cut = (text: string, max: number) =>
-  text.length > max ? `${text.slice(0, max)}\n… [${text.length - max} more characters]` : text;
+  text.length > max
+    ? `${JSON.parse(JSON.stringify(text.slice(0, max)))}\n… [${text.length - max} more characters]`
+    : text;
 
 async function* jsonLines(content: string): AsyncGenerator<Record<string, unknown>> {
   const parse = (line: string) => {

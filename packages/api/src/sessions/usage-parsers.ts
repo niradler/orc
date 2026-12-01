@@ -106,50 +106,64 @@ function emptyEvent(key: string, ts: number): UsageEventInput {
   };
 }
 
-/** Claude stores one usage record per assistant message in the transcript JSONL. */
-export function parseClaudeUsage(content: string, fallbackTs = 0): ParsedUsage {
+export type ClaudeUsageScanner = {
+  line(line: string, fallbackTs: number): void;
+  result(): ParsedUsage;
+};
+
+export function claudeUsageScanner(): ClaudeUsageScanner {
   const seen = new Set<string>();
   const events: UsageEventInput[] = [];
   let model: string | null = null;
+  let permissionMode: string | null = null;
   let index = 0;
-  for (const line of content.split("\n")) {
-    index += 1;
-    if (!line.includes('"usage"')) continue;
-    let parsed: Json;
-    try {
-      parsed = JSON.parse(line) as Json;
-    } catch {
-      continue;
-    }
-    const message = parsed.message as Json | undefined;
-    const usage = message?.usage as Json | undefined;
-    if (!message || !usage) continue;
-    const id = text(message.id) ?? `claude-${index}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const outputDetails = usage.output_tokens_details as Json | undefined;
-    const reasoning = count(outputDetails?.thinking_tokens);
-    const output = count(usage.output_tokens);
-    const event = emptyEvent(id, timestamp(parsed.timestamp, fallbackTs));
-    event.model = text(message.model);
-    event.inputTokens = count(usage.input_tokens);
-    event.outputTokens = Math.max(0, output - reasoning);
-    event.reasoningTokens = Math.min(output, reasoning);
-    event.cacheReadTokens = count(usage.cache_read_input_tokens);
-    event.cacheWriteTokens = count(usage.cache_creation_input_tokens);
-    model = event.model ?? model;
-    events.push(event);
-  }
-  return { ...finish(events, model), permissionMode: claudePermissionMode(content) };
+  return {
+    line(line, fallbackTs) {
+      index += 1;
+      const mode = line.lastIndexOf('"permissionMode":"');
+      if (mode !== -1) permissionMode = claudePermissionMode(line, mode);
+      if (!line.includes('"usage"')) return;
+      let parsed: Json;
+      try {
+        parsed = JSON.parse(line) as Json;
+      } catch {
+        return;
+      }
+      const message = parsed.message as Json | undefined;
+      const usage = message?.usage as Json | undefined;
+      if (!message || !usage) return;
+      const id = text(message.id) ?? `claude-${index}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const outputDetails = usage.output_tokens_details as Json | undefined;
+      const reasoning = count(outputDetails?.thinking_tokens);
+      const output = count(usage.output_tokens);
+      const event = emptyEvent(id, timestamp(parsed.timestamp, fallbackTs));
+      event.model = text(message.model);
+      event.inputTokens = count(usage.input_tokens);
+      event.outputTokens = Math.max(0, output - reasoning);
+      event.reasoningTokens = Math.min(output, reasoning);
+      event.cacheReadTokens = count(usage.cache_read_input_tokens);
+      event.cacheWriteTokens = count(usage.cache_creation_input_tokens);
+      model = event.model ?? model;
+      events.push(event);
+    },
+    result: () => ({ ...finish(events, model), permissionMode }),
+  };
 }
 
-function claudePermissionMode(content: string): string | null {
-  const index = content.lastIndexOf('"permissionMode":"');
-  if (index === -1) return null;
-  const end = content.indexOf('"', index + 18);
+/** Claude stores one usage record per assistant message in the transcript JSONL. */
+export function parseClaudeUsage(content: string, fallbackTs = 0): ParsedUsage {
+  const scanner = claudeUsageScanner();
+  for (const line of content.split("\n")) scanner.line(line, fallbackTs);
+  return scanner.result();
+}
+
+function claudePermissionMode(line: string, index: number): string | null {
+  const end = line.indexOf('"', index + 18);
   if (end === -1) return null;
   try {
-    return text(JSON.parse(content.slice(index + 17, end + 1)));
+    return text(JSON.parse(line.slice(index + 17, end + 1)));
   } catch {
     return null;
   }

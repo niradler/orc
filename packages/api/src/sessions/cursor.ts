@@ -5,6 +5,7 @@ import { pathLabel } from "@orc/core/display-path";
 import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
 import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
+import { readRange } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 
 export const CURSOR_PROJECTS_DIR = join(homedir(), ".cursor", "projects");
@@ -218,7 +219,9 @@ export function cursorAdapter(
           );
           if (!match?.[1] || !match[2]) continue;
           const prompt = firstQueryFromText(
-            new TextDecoder().decode(await runtime.readFile(file.path, 150 * 1024 * 1024)),
+            new TextDecoder().decode(
+              await readRange(runtime, file.path, 0, Math.min(file.size, 60_000)),
+            ),
           );
           const r: SessionRecord = {
             backend: "cursor",
