@@ -397,7 +397,7 @@ export async function sendSession(id: string, input: SessionSendRequest): Promis
       .set({ branch, commit, left_behind: leftBehind, updated_at: new Date() })
       .where(eq(session_sends.id, sendId));
     const pushed = await source.runtime.exec(
-      ["git", "-C", source.root, "push", "origin", `${commit}:refs/heads/${branch}`],
+      ["git", "-C", source.root, "push", "--no-verify", "origin", `${commit}:refs/heads/${branch}`],
       { env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, timeoutMs: 120_000 },
     );
     if (pushed.code !== 0) throw gitError(pushed, "Could not push the snapshot to origin");

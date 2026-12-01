@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -32,6 +33,7 @@ const destHome = join(root, "dest-home");
 const destClaude = join(root, "dest-claude");
 const bin = join(root, "bin");
 const originalPath = process.env.PATH;
+const hookLog = join(root, "pre-push.log");
 const sourceNativeId = randomUUID();
 const liveId = "sendlive1";
 let app: ReturnType<typeof createApp>;
@@ -289,6 +291,18 @@ beforeAll(async () => {
   await git("-C", source, "remote", "add", "origin", remote);
   await git("-C", source, "push", "origin", "HEAD:refs/heads/main");
   await git("clone", "--branch", "main", remote, target);
+  const hooks = join(root, "hooks");
+  mkdirSync(hooks);
+  writeFileSync(
+    join(hooks, "pre-push"),
+    `#!/bin/sh
+echo ran >> "${hookLog.replace(/\\/g, "/")}"
+echo "error: Push each ref from a checkout of its commit" >&2
+exit 1
+`,
+    { mode: 0o755 },
+  );
+  await git("-C", source, "config", "core.hooksPath", hooks.replace(/\\/g, "/"));
   // Uncommitted, untracked and secret work that the snapshot must carry (or keep local).
   writeFileSync(join(source, "work.txt"), "uncommitted edit\n");
   writeFileSync(join(source, "notes.txt"), "untracked notes\n");
@@ -357,6 +371,8 @@ describe("send a session to another ORC installation", () => {
     expect(status).toContain("notes.txt");
     expect(status).toContain(".env");
     expect(readFileSync(join(source, ".env"), "utf8")).toBe("SECRET=stay-local\n");
+
+    expect(existsSync(hookLog)).toBe(false);
 
     // The destination prepared the exact snapshot without the secret file.
     const handoffRes = await destFetch("GET", `/session-handoffs/${send.handoff_id}`);
