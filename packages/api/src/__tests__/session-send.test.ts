@@ -327,7 +327,6 @@ describe("send a session to another ORC installation", () => {
   });
 
   test("moves the session and the destination can continue it", async () => {
-    // The moved session must resume with the mode it had here, not the destination default.
     await getDb()
       .update(gateway_sessions)
       .set({ permission_mode: "bypassPermissions" })
@@ -467,8 +466,6 @@ describe("send a session to another ORC installation", () => {
       .update(gateway_sessions)
       .set({ permission_mode: "acceptEdits" })
       .where(eq(gateway_sessions.id, "sendlive-old"));
-    // Mimics a pre-permission_mode destination: its strict handoff schema refuses the
-    // unknown key with the API's validation error; everything else reaches the real one.
     let refused = 0;
     const older = Bun.serve({
       hostname: "127.0.0.1",
