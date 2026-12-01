@@ -380,8 +380,8 @@ test("should read a WAL database whose writer removed its shared-memory file", a
   db.run("INSERT INTO t VALUES (7)");
   db.run("PRAGMA wal_checkpoint(TRUNCATE)");
   db.close();
-  rmSync(`${file}-shm`);
-  rmSync(`${file}-wal`);
+  rmSync(`${file}-shm`, { force: true });
+  rmSync(`${file}-wal`, { force: true });
   try {
     expect(await hostSqliteQuery(LOCAL_HOST, file, "SELECT n FROM t")).toEqual([{ n: 7 }]);
   } finally {
