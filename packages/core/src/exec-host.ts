@@ -1290,8 +1290,13 @@ const REMOTE_SQLITE_QUERY = `
 import json, os, pathlib, sqlite3, sys
 request = json.load(sys.stdin)
 path = os.path.expanduser(request["path"])
-uri = pathlib.Path(path).resolve().as_uri() + "?mode=ro"
-db = sqlite3.connect(uri, uri=True, timeout=2)
+uri = pathlib.Path(path).resolve().as_uri()
+try:
+  db = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=2)
+  db.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+except sqlite3.OperationalError as error:
+  if "unable to open" not in str(error): raise
+  db = sqlite3.connect(uri + "?immutable=1", uri=True, timeout=2)
 db.row_factory = sqlite3.Row
 try:
   print(json.dumps([dict(row) for row in db.execute(request["sql"]).fetchall()]))
@@ -1418,12 +1423,21 @@ export async function hostSqliteQuery<T extends object>(
       sql,
     });
   }
-  return retryTransientSqlite(() => {
-    const db = new Database(target, { readonly: true });
+  const query = (file: string) => {
+    const db = new Database(file, { readonly: true });
     try {
       return db.query<T, []>(sql).all();
     } finally {
       db.close();
+    }
+  };
+  return retryTransientSqlite(() => {
+    try {
+      return query(target);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "SQLITE_CANTOPEN" || !existsSync(target))
+        throw error;
+      return query(`file:${encodeURI(target).replace(/[?#]/g, encodeURIComponent)}?immutable=1`);
     }
   });
 }

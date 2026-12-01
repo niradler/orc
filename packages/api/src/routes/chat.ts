@@ -225,9 +225,8 @@ interface ChatRun {
    *  waits on this rather than `ended`. */
   finalized: Promise<void>;
   markFinalized: () => void;
+  /** Events that reconstruct the live turn; earlier prose is already stored. */
   events: string[];
-  /** Events from here on reconstruct the live turn; earlier prose is already stored. */
-  replayFrom?: number;
   /** Still-pending prompts, re-emitted on attach so a replay cutoff never hides one. */
   pending: Map<string, ChatEvent>;
   listeners: Set<(data: string | null) => void>;
@@ -576,7 +575,7 @@ function follow(c: Context, run: ChatRun) {
       write = write.then(() => s.writeSSE({ data })).catch(end);
     };
     const listener = (data: string | null) => (data === null ? end() : send(data));
-    for (const data of run.events.slice(run.replayFrom ?? 0)) send(data);
+    for (const data of run.events) send(data);
     // A replay cutoff can hide a prompt raised before the last interjection. Re-emit
     // anything still pending (unbuffered) so a reattached client never misses a card
     // the turn is still waiting on.
@@ -1089,7 +1088,7 @@ function publishThreadSnapshot(run: ChatRun): void {
     runId: run.runId,
   });
   publish(run, { type: "turn", turn: { startedAt: run.startedAt } });
-  run.replayFrom = run.events.length - 2;
+  run.events.splice(0, run.events.length - 2);
 }
 
 function steerable(

@@ -108,7 +108,7 @@ function activeLogFilePath(): string | null {
   }
 }
 
-function rotateIfNeeded(filePath: string): void {
+export function rotateIfNeeded(filePath: string): void {
   try {
     if (!existsSync(filePath)) return;
     const size = statSync(filePath).size;
