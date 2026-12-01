@@ -1,3 +1,4 @@
+import { heapStats } from "bun:jsc";
 import { expect, test } from "bun:test";
 import {
   parseClaudeUsage,
@@ -195,4 +196,16 @@ test("should keep the latest permission mode from Claude, Codex and OpenCode ses
   ).toBe("plan");
   expect(parseOpenCodeUsage([assistant("m1", { mode: "build" })]).permissionMode).toBe("build");
   expect(parseOpenCodeUsage([assistant("m1", {})]).permissionMode).toBeNull();
+});
+
+test("should not keep the transcript alive through the parsed permission mode", () => {
+  const kept = Array.from(
+    { length: 10 },
+    () =>
+      parseClaudeUsage(`${"x".repeat(20 * 2 ** 20)}\n{"permissionMode":"bypassPermissions"}`)
+        .permissionMode,
+  );
+  Bun.gc(true);
+  expect(kept[0]).toBe("bypassPermissions");
+  expect(heapStats().extraMemorySize).toBeLessThan(100 * 2 ** 20);
 });

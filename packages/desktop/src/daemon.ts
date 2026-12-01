@@ -12,6 +12,7 @@ import {
   daemonHome,
   readDaemonRuntime,
 } from "@orc/core/daemon-runtime";
+import { rotateIfNeeded } from "@orc/core/logger";
 import { ORC_VERSION } from "@orc/core/version";
 
 export type Daemon = {
@@ -166,7 +167,10 @@ export async function ensureDaemon(opts: {
   let port = await availablePort(opts.port);
   for (let attempt = 0; attempt < 3; attempt++) {
     const launchId = randomUUID();
-    if (opts.logFile) mkdirSync(dirname(opts.logFile), { recursive: true });
+    if (opts.logFile) {
+      mkdirSync(dirname(opts.logFile), { recursive: true });
+      rotateIfNeeded(opts.logFile);
+    }
     const logFd = opts.logFile ? openSync(opts.logFile, "a") : null;
     const child = spawn(
       opts.bin,

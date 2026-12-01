@@ -14,7 +14,7 @@ import {
   statusFromMtime,
 } from "./common.js";
 import type { SessionAdapter, SessionRecord, SessionWaiting } from "./types.js";
-import { lifetimeUsage, type ParsedUsage, parseClaudeUsage } from "./usage-parsers.js";
+import { lifetimeUsage, parseClaudeUsage } from "./usage-parsers.js";
 
 export const CLAUDE_REGISTRY_DIR = join(homedir(), ".claude", "sessions");
 export const CLAUDE_DESKTOP_DIR = join(
@@ -443,7 +443,6 @@ export function claudeAdapter(
         const cached = metaCache.get(record.externalId);
         const changed =
           cached?.mtime !== mtime && (!before || activityAdvanced(mtime, before.lastActivityMs));
-        let parsed: ParsedUsage | null = null;
         if (
           changed ||
           ((record.waitingFor || before?.session?.title === "New session") &&
@@ -454,8 +453,8 @@ export function claudeAdapter(
           const content = new TextDecoder().decode(
             await runtime.readFile(transcript.path, 150 * 1024 * 1024),
           );
-          parsed = parseClaudeUsage(content, mtime);
-          record.tokens = async () => parsed?.tokens ?? 0;
+          const tokens = parseClaudeUsage(content, mtime).tokens;
+          record.tokens = async () => tokens;
           record.tokensVersion = CLAUDE_TOKENS_VERSION;
           const meta = transcriptMeta(content);
           metaCache.set(record.externalId, { mtime, meta });
@@ -504,14 +503,11 @@ export function claudeAdapter(
           ),
         );
         if (changed || before?.usageVersion !== USAGE_EVENT_VERSION) {
-          record.usage = async () => {
-            if (parsed) return parsed;
-            const content = new TextDecoder().decode(
-              await runtime.readFile(transcript.path, 150 * 1024 * 1024),
+          record.usage = async () =>
+            parseClaudeUsage(
+              new TextDecoder().decode(await runtime.readFile(transcript.path, 150 * 1024 * 1024)),
+              mtime,
             );
-            parsed = parseClaudeUsage(content, mtime);
-            return parsed;
-          };
           record.usageVersion = USAGE_EVENT_VERSION;
         }
       }

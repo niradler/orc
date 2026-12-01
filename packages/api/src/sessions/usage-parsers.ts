@@ -147,7 +147,12 @@ function claudePermissionMode(content: string): string | null {
   const index = content.lastIndexOf('"permissionMode":"');
   if (index === -1) return null;
   const end = content.indexOf('"', index + 18);
-  return end === -1 ? null : text(content.slice(index + 18, end));
+  if (end === -1) return null;
+  try {
+    return text(JSON.parse(content.slice(index + 17, end + 1)));
+  } catch {
+    return null;
+  }
 }
 
 /**

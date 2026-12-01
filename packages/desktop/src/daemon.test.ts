@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalPath, type DaemonRuntime, writeDaemonRuntime } from "@orc/core/daemon-runtime";
@@ -202,6 +202,23 @@ describe("ensureDaemon", () => {
         timeoutMs: 10_000,
       }),
     ).rejects.toThrow("exited with code 3");
+  });
+
+  test("should rotate an oversized daemon log before launch", async () => {
+    const options = fixture();
+    const logFile = join(options.directory, "daemon.log");
+    writeFileSync(logFile, "x".repeat(10 * 1024 * 1024));
+    await expect(
+      ensureDaemon({
+        ...options,
+        ...fakeBin(options, "process.exit(3);"),
+        port: freePort(),
+        timeoutMs: 10_000,
+        logFile,
+      }),
+    ).rejects.toThrow("exited with code 3");
+    expect(statSync(`${logFile}.1`).size).toBe(10 * 1024 * 1024);
+    expect(statSync(logFile).size).toBeLessThan(1024 * 1024);
   });
 
   test("throws when the binary is missing", async () => {
