@@ -1,6 +1,6 @@
 import { Portal } from "@radix-ui/react-tooltip";
 import { Info } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -14,9 +14,18 @@ export function HelpPopover({
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const pinned = useRef(false);
+  const pinnedAtPress = useRef(false);
   return (
     <TooltipProvider>
-      <Tooltip open={open} onOpenChange={setOpen} delayDuration={150}>
+      <Tooltip
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) pinned.current = false;
+          setOpen(next);
+        }}
+        delayDuration={150}
+      >
         <TooltipTrigger asChild>
           <Button
             actionHelp={false}
@@ -26,9 +35,14 @@ export function HelpPopover({
             className="size-11 shrink-0 text-outline lg:size-8"
             aria-label={`About ${label}`}
             data-testid={testId}
+            onPointerDown={() => {
+              pinnedAtPress.current = pinned.current;
+            }}
             onClick={(event) => {
               event.preventDefault();
-              setOpen(event.detail === 0 ? !open : true);
+              if (event.detail === 0) return setOpen(!open);
+              pinned.current = !pinnedAtPress.current;
+              setOpen(pinned.current);
             }}
           >
             <Info aria-hidden />
