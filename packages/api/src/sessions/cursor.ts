@@ -220,7 +220,7 @@ export function cursorAdapter(
           if (!match?.[1] || !match[2]) continue;
           const prompt = firstQueryFromText(
             new TextDecoder().decode(
-              await readRange(runtime, file.path, 0, Math.min(file.size, 60_000)),
+              await readRange(runtime, file.path, 0, Math.min(file.size, 240_000)),
             ),
           );
           const r: SessionRecord = {

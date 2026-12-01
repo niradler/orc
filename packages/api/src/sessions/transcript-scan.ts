@@ -24,9 +24,11 @@ export async function readRange(
       closeSync(fd);
     }
   }
+  const python = await runtime.binary("python3");
+  if (!python) throw new Error(`python3 is required to read ${path} on the remote host`);
   const result = await runtime.exec(
-    ["python3", "-c", REMOTE_READ_RANGE, path, String(offset), String(length)],
-    { timeoutMs: 60_000 },
+    [python, "-c", REMOTE_READ_RANGE, path, String(offset), String(length)],
+    { login: false, timeoutMs: 60_000 },
   );
   if (result.code !== 0) throw new Error(`Could not read ${path}: ${result.stderr.trim()}`);
   return result.bytes ?? new TextEncoder().encode(result.stdout);
@@ -89,6 +91,7 @@ export class TranscriptScans<State> {
 
   async scan(runtime: HostRuntime, path: string, file: FileLines): Promise<State> {
     let entry = this.scans.get(path);
+    if (entry && file.mtimeMs < entry.mtimeMs) return entry.state;
     if (entry && (entry.size !== file.size || entry.mtimeMs !== file.mtimeMs)) {
       const guard =
         file.size < entry.offset
@@ -100,9 +103,14 @@ export class TranscriptScans<State> {
       entry = { size: 0, mtimeMs: 0, offset: 0, guard: new Uint8Array(0), state: this.create() };
     if (entry.size !== file.size || entry.mtimeMs !== file.mtimeMs) {
       const state = entry.state;
-      entry.offset = await scanLines(runtime, path, entry.offset, file.size, (line) =>
-        this.line(state, line, file),
-      );
+      try {
+        entry.offset = await scanLines(runtime, path, entry.offset, file.size, (line) =>
+          this.line(state, line, file),
+        );
+      } catch (error) {
+        this.scans.delete(path);
+        throw error;
+      }
       this.finish(state);
       const length = Math.min(GUARD_BYTES, entry.offset);
       entry.guard = await readRange(runtime, path, entry.offset - length, length);

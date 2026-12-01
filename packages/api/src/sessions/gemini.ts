@@ -73,6 +73,7 @@ export function geminiAdapter(
               new TextDecoder().decode(await runtime.readFile(file.path, 50 * 1024 * 1024)),
             );
           } catch {
+            parsedFiles.delete(file.path);
             continue;
           }
           const parsed = GeminiSession.safeParse(content);

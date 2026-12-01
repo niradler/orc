@@ -1437,7 +1437,7 @@ export async function hostSqliteQuery<T extends object>(
     } catch (error) {
       if ((error as { code?: string }).code !== "SQLITE_CANTOPEN" || !existsSync(target))
         throw error;
-      return query(`file:${encodeURI(target)}?immutable=1`);
+      return query(`file:${encodeURI(target).replace(/[?#]/g, encodeURIComponent)}?immutable=1`);
     }
   });
 }
