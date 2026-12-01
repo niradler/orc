@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { orcHome } from "./home.js";
 import { validateSkillPath } from "./skill-files.js";
 
 /** Materialize compiled assets so ordinary skill reads and package hashing still work. */
 export function installEmbeddedSkills(
   assets: Record<string, string>,
-  cacheRoot = join(homedir(), ".orc", "bundled-skills"),
+  cacheRoot = join(orcHome(), "bundled-skills"),
 ): string {
   const entries = Object.entries(assets).sort(([a], [b]) => a.localeCompare(b));
   for (const [path] of entries) validateSkillPath(path);

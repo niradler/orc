@@ -1,6 +1,6 @@
 import { Portal } from "@radix-ui/react-tooltip";
 import { Info } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -14,7 +14,6 @@ export function HelpPopover({
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const openAtPointerDown = useRef(false);
   return (
     <TooltipProvider>
       <Tooltip open={open} onOpenChange={setOpen} delayDuration={150}>
@@ -27,12 +26,9 @@ export function HelpPopover({
             className="size-11 shrink-0 text-outline lg:size-8"
             aria-label={`About ${label}`}
             data-testid={testId}
-            onPointerDown={() => {
-              openAtPointerDown.current = open;
-            }}
             onClick={(event) => {
               event.preventDefault();
-              setOpen(event.detail === 0 ? !open : !openAtPointerDown.current);
+              setOpen(event.detail === 0 ? !open : true);
             }}
           >
             <Info aria-hidden />

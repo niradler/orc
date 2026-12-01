@@ -8,11 +8,11 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { orcHome, userHome } from "./home.js";
 
-export const LIVE_REGISTRY_DIR = join(homedir(), ".orc", "live-sessions");
+export const LIVE_REGISTRY_DIR = join(orcHome(), "live-sessions");
 export const LiveRegistration = z.object({
   backend: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   externalId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/),
@@ -82,7 +82,7 @@ function processAlive(pid: number): boolean {
 }
 
 function claudeRegistryPid(sessionId: string): number | undefined {
-  const dir = join(homedir(), ".claude", "sessions");
+  const dir = join(userHome(), ".claude", "sessions");
   if (!existsSync(dir)) return undefined;
   const direct = join(dir, `${sessionId}.json`);
   let names: string[] = [];

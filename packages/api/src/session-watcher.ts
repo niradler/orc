@@ -1,8 +1,8 @@
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { changes } from "@orc/core/changes";
 import { type ExecHost, execHostFor, hostRuntime, resolveExecHost } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
 import { LIVE_REGISTRY_DIR } from "@orc/core/live-session";
 import { createLogger } from "@orc/core/logger";
@@ -806,7 +806,7 @@ export function startSessionWatcher(
           ),
         );
       else {
-        for (const source of sources) local.add(join(homedir(), source));
+        for (const source of sources) local.add(join(userHome(), source));
         for (const home of agentHomes("claude")) {
           local.add(join(home, "sessions"));
           local.add(join(home, "projects"));

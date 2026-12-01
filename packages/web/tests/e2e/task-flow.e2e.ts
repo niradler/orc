@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, type Page, test } from "@playwright/test";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
@@ -332,6 +335,108 @@ test.describe("Task flow run panel", () => {
       expect(updated.status).toBe("paused");
     } finally {
       await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
+});
+
+test.describe("Task flow from the new task dialog", () => {
+  test("create and start runs the agent step, parks on approval, and finishes on approve", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const scope = mkdtempSync(join(tmpdir(), "orc-task-flow-e2e-"));
+    const flow = tid("pw-agent-approve");
+    const title = tid("pw-agent-task");
+    let projectId = "";
+    let taskId = "";
+    try {
+      const project = await apiPost<{ id: string; name: string }>(request, "/projects", {
+        name: tid("pw-flow-project"),
+        scope,
+      });
+      projectId = project.id;
+      await apiPost(request, "/flows", {
+        definition: {
+          name: flow,
+          entry: "work",
+          nodes: {
+            work: {
+              kind: "agent",
+              prompt: "Draft the change and report back.",
+              outcomes: ["submitted"],
+            },
+            approve: { kind: "human", prompt: "Approve the draft.", task_status: "review" },
+            shipped: { kind: "terminal", task_status: "done" },
+          },
+          edges: [
+            { from: "work", to: "approve", when: { outcome: "submitted" } },
+            { from: "approve", to: "shipped", when: { outcome: "approved" }, label: "approve" },
+          ],
+        },
+      });
+
+      await gotoView(page, "tasks");
+      await page.getByTestId("new-task-button").click();
+      const dialog = page.getByRole("dialog");
+      await revealFormField(page, dialog.getByTestId("task-title-input"));
+      await dialog.getByTestId("task-title-input").fill(title);
+      await revealFormField(page, dialog.getByTestId("new-task-project"));
+      await dialog.getByTestId("new-task-project").click();
+      await page.getByRole("option", { name: project.name, exact: true }).click();
+      await revealFormField(page, dialog.getByTestId("new-task-backend"));
+      await dialog.getByTestId("new-task-backend").click();
+      await page.getByRole("option", { name: /^goal-fixture/ }).click();
+      await revealFormField(page, dialog.getByTestId("new-task-flow"));
+      await dialog.getByTestId("new-task-flow").click();
+      await page.getByTestId(`flow-option-${flow}`).click();
+      await openFinalFormStep(page);
+      const started = page.waitForResponse(
+        (response) =>
+          /\/api\/tasks\/[^/]+\/flow$/.test(response.url()) &&
+          response.request().method() === "POST",
+      );
+      await page.getByTestId("task-create-start").click();
+      expect((await started).ok()).toBe(true);
+
+      await expect
+        .poll(
+          async () => {
+            const { tasks } = await apiGet<{ tasks: Task[] }>(request, "/tasks?limit=100");
+            taskId = tasks.find((t) => t.title === title)?.id ?? "";
+            return taskId;
+          },
+          { timeout: 10_000 },
+        )
+        .not.toBe("");
+
+      await openTask(page, taskId);
+      const workRow = page.locator('[data-testid="flow-ledger-row"][data-node-id="work"]');
+      await expect(workRow).toHaveAttribute("data-node-status", "succeeded", { timeout: 30_000 });
+      await expect(workRow).toHaveAttribute("data-node-outcome", "submitted");
+      await expect(workRow.getByTestId("flow-ledger-session-link")).toBeVisible();
+      await expect(page.getByTestId("flow-gate-form")).toBeVisible();
+      await expect(
+        page.locator('[data-testid="flow-graph-node"][data-node-id="approve"]'),
+      ).toHaveAttribute("data-node-state", "awaiting_human");
+
+      await page.getByTestId("flow-gate-submit").click();
+
+      await expect(page.getByTestId("flow-run-panel")).toHaveAttribute(
+        "data-flow-status",
+        "completed",
+        { timeout: 15_000 },
+      );
+      await expect(
+        page.locator('[data-testid="flow-ledger-row"][data-node-id="approve"]'),
+      ).toHaveAttribute("data-node-outcome", "approved");
+      await expect
+        .poll(async () => (await apiGet<Task>(request, `/tasks/${taskId}`)).status)
+        .toBe("done");
+    } finally {
+      if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
+      if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});
+      rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
     }
   });
 });

@@ -96,7 +96,7 @@ export function isolateTestHome(): void {
     // A missing HOME is not the real home; fall through and create one.
   }
   sweepOrphanedHomes();
-  const home = mkdtempSync(join(tmpdir(), `orc-test-home-${process.pid}-`));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), `orc-test-home-${process.pid}-`)));
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.APPDATA = join(home, "AppData", "Roaming");

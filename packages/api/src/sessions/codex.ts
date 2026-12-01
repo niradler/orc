@@ -1,8 +1,8 @@
-import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { displayPath, pathLabel } from "@orc/core/display-path";
 import { type HostFileInfo, type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { readCodexQuestionPending } from "./codex-attention.js";
@@ -11,7 +11,7 @@ import { hasWriter, remoteWriters } from "./ownership.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 import { lifetimeUsage, parseCodexUsage } from "./usage-parsers.js";
 
-export const CODEX_STATE_DB = join(homedir(), ".codex", "state_5.sqlite");
+export const CODEX_STATE_DB = join(userHome(), ".codex", "state_5.sqlite");
 const logger = createLogger("api:codex-attention");
 
 /** Rollouts above this cap cannot be read whole; they keep an estimated lifetime total. */

@@ -1,13 +1,13 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { z } from "zod";
 import { activityAdvanced, droppedTranscripts, oneLine } from "./common.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 import { type ParsedUsage, parseGeminiUsage } from "./usage-parsers.js";
 
-export const GEMINI_TMP_DIR = join(homedir(), ".gemini", "tmp");
+export const GEMINI_TMP_DIR = join(userHome(), ".gemini", "tmp");
 export const GeminiSession = z.object({
   sessionId: z.string().min(1),
   startTime: z.string().datetime(),

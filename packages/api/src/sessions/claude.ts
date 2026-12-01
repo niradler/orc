@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathLabel } from "@orc/core/display-path";
 import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { z } from "zod";
 import {
@@ -17,15 +17,15 @@ import { TranscriptScans } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord, SessionWaiting } from "./types.js";
 import { claudeUsageScanner, lifetimeUsage } from "./usage-parsers.js";
 
-export const CLAUDE_REGISTRY_DIR = join(homedir(), ".claude", "sessions");
+export const CLAUDE_REGISTRY_DIR = join(userHome(), ".claude", "sessions");
 export const CLAUDE_DESKTOP_DIR = join(
-  homedir(),
+  userHome(),
   "Library",
   "Application Support",
   "Claude",
   "claude-code-sessions",
 );
-export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
+export const CLAUDE_PROJECTS_DIR = join(userHome(), ".claude", "projects");
 
 const RegistryEntry = z.object({
   pid: z.number().int(),

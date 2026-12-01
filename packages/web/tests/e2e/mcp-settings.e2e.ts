@@ -112,3 +112,46 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("Claude Code MCP setup snippet is generated, copied and never leaks the secret", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.addInitScript(
+    (secret) =>
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
+    API_SECRET,
+  );
+  await page.goto("/settings");
+  await settingsSection(page, "integrations");
+  await page.getByTestId("integrations-tab-mcp").click();
+  const section = page.getByTestId("settings-mcp");
+  const origin = await page.evaluate(() => location.origin);
+  const url = `${origin}/mcp?mode=full`;
+  await page.getByTestId("mcp-mode-full").click();
+  await expect(page.getByTestId("mcp-use-secret")).toBeChecked();
+  const snippet = page.getByTestId("mcp-snippet");
+  await expect(page.getByTestId("mcp-client")).toHaveValue("claude-json");
+  await page.getByTestId("mcp-server-name").fill("orc-e2e");
+  await page.getByTestId("mcp-copy").click();
+  await expect(section.getByRole("status")).toHaveText("Claude Code .mcp.json copied.");
+  const json = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(json).toEqual({
+    mcpServers: {
+      "orc-e2e": {
+        type: "http",
+        url,
+        headers: { Authorization: `Bearer \${ORC_API_SECRET}` },
+      },
+    },
+  });
+  expect(JSON.parse((await snippet.textContent()) ?? "")).toEqual(json);
+  await page.getByTestId("mcp-client").selectOption("claude-cli");
+  await expect(section.getByRole("status")).toHaveCount(0);
+  const command = `claude mcp add --transport http orc-e2e '${url}' --header 'Authorization: Bearer \${ORC_API_SECRET}'`;
+  await expect(snippet).toHaveText(command);
+  await page.getByTestId("mcp-copy").click();
+  await expect(section.getByRole("status")).toHaveText("Claude Code CLI copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+});

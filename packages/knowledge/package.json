@@ -14,7 +14,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test --parallel"
   },
   "dependencies": {
     "@orc/agent-runtime": "workspace:*",

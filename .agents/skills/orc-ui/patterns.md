@@ -4,15 +4,15 @@
 
 Always inspect existing components in `packages/web/src/components/` before creating a new one:
 
-| Need | Shared ORC pattern |
-| --- | --- |
-| View header | `ViewHeader` — compact title, concise count, optional adjacent `HelpPopover`, main action |
-| Search & filters | Aligned filter region + `ResponsiveFilters` (retains phone filter state and active count) |
+| Need                     | Shared ORC pattern                                                                                                                                                                                                                                                   |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| View header              | `ViewHeader` — compact title, concise count, optional adjacent `HelpPopover`, main action                                                                                                                                                                            |
+| Search & filters         | Aligned filter region + `ResponsiveFilters` (retains phone filter state and active count)                                                                                                                                                                            |
 | Long configuration forms | `FormDialog` (up to `960px`, multi-column desktop, single ordered phone column, scrollable body, sticky footer, errors above footer, dirty-state protection on Cancel/Escape/backdrop/Back/reload, committed close callback, tabbed steps with cross-tab validation) |
-| Field/section guidance | `HelpPopover` (<= 260 chars, hover + focus + tap) |
-| Icon-only buttons | Shared `Button` / `ActionHelp` wrapper (accessible name, hover/focus tooltip, touch hold-to-explain without executing) |
-| Secondary disclosures | Quiet collapsed summary row -> slim expanded rows -> editors on demand |
-| Markdown rendering | Shared `Markdown` component (with chat/link preview props as appropriate) |
+| Field/section guidance   | `HelpPopover` (<= 260 chars, hover + focus + tap)                                                                                                                                                                                                                    |
+| Icon-only buttons        | Shared `Button` / `ActionHelp` wrapper (accessible name, hover/focus tooltip, touch hold-to-explain without executing)                                                                                                                                               |
+| Secondary disclosures    | Quiet collapsed summary row -> slim expanded rows -> editors on demand                                                                                                                                                                                               |
+| Markdown rendering       | Shared `Markdown` component (with chat/link preview props as appropriate)                                                                                                                                                                                            |
 
 ## Chat and session list rules
 
@@ -43,5 +43,5 @@ Always inspect existing components in `packages/web/src/components/` before crea
 PW_SHARDS=1 bun packages/web/scripts/run-e2e.ts tests/e2e/<spec>.e2e.ts
 ```
 
-  - Verify zero horizontal overflow on phone (`390x844`): `document.documentElement.scrollWidth <= document.documentElement.clientWidth`.
-  - Add `@sanity` to the test title when adding a new critical user flow.
+- Verify zero horizontal overflow on phone (`390x844`): `document.documentElement.scrollWidth <= document.documentElement.clientWidth`.
+- Add `@sanity` to the test title when adding a new critical user flow.

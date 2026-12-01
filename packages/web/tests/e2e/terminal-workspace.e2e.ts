@@ -3,7 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
-import { API_SECRET, apiGet, apiPost, splitTerminalPane, terminalPaneAction } from "./_helpers";
+import { openFinalFormStep, revealFormField } from "./_form-ui";
+import {
+  API_SECRET,
+  apiDelete,
+  apiGet,
+  apiPost,
+  gotoView,
+  openTerminalOptions,
+  splitTerminalPane,
+  terminalPaneAction,
+  tid,
+} from "./_helpers";
 import { test } from "./_terminal-fixture";
 
 const tempDirs: string[] = [];
@@ -601,3 +612,46 @@ test("should edit, save and reopen text files while preserving drafts and reject
   await expect(input).toContainText("Concurrent external edit");
   await page.getByTestId("markdown-expand").click();
 });
+
+test.fail(
+  "Start dev server publishes the project's printed URL as Preview until the server exits",
+  async ({ page, request }) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "orc-dev-preview-")));
+    tempDirs.push(dir);
+    const name = tid("pw-dev-preview");
+    const project = await apiPost<{ id: string }>(request, "/projects", { name });
+    try {
+      await gotoView(page, "projects");
+      await page.locator(`[data-testid="project-row"][data-project-name="${name}"]`).click();
+      await revealFormField(page, "project-dev-script");
+      await page
+        .getByTestId("project-dev-script")
+        .fill("echo 'ready on http://localhost:4573'; read -r line");
+      await openFinalFormStep(page);
+      await page.getByTestId("edit-project-submit").click();
+      await expect(page.getByTestId("edit-project-dialog")).not.toBeVisible();
+      const terminal = await apiPost<{ id: string }>(request, "/terminals", {
+        kind: "shell",
+        cwd: dir,
+        project_id: project.id,
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/terminals/${terminal.id}?project=all`);
+      await openTerminalOptions(page);
+      await page.getByTestId("terminal-start-dev").click();
+      await expect(page).not.toHaveURL(new RegExp(`/terminals/${terminal.id}\\b`));
+      const preview = page.getByTestId("pane-linked-preview");
+      await expect(preview).toHaveAttribute("href", "http://localhost:4573");
+      await expect(preview).toBeVisible();
+      const dev = new URL(page.url()).pathname.split("/").pop();
+      await page.locator("textarea[aria-label='Terminal input']").first().focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(async () => (await apiGet<{ status: string }>(request, `/terminals/${dev}`)).status)
+        .toBe("exited");
+      await expect(preview).toHaveCount(0);
+    } finally {
+      await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
+    }
+  },
+);

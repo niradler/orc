@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../config.js";
 import {
@@ -36,6 +36,7 @@ import {
   sshMasterArgv,
   sshTunnelArgv,
 } from "../exec-host.js";
+import { userHome } from "../home.js";
 
 const host: SshExecHost = {
   kind: "ssh",
@@ -47,10 +48,10 @@ const host: SshExecHost = {
 };
 
 test("should resolve local home paths and list the default folder", async () => {
-  expect(await expandHostPath(LOCAL_HOST, "~")).toBe(homedir());
-  expect(await expandHostPath(LOCAL_HOST, "~/projects")).toBe(join(homedir(), "projects"));
+  expect(await expandHostPath(LOCAL_HOST, "~")).toBe(userHome());
+  expect(await expandHostPath(LOCAL_HOST, "~/projects")).toBe(join(userHome(), "projects"));
   expect(await expandHostPath(LOCAL_HOST, "/literal/path")).toBe("/literal/path");
-  expect((await listHostDirectories(LOCAL_HOST, "")).path).toBe(homedir());
+  expect((await listHostDirectories(LOCAL_HOST, "")).path).toBe(userHome());
 });
 
 test("should list files and folders for composer mentions, following folder links and hiding .git", async () => {

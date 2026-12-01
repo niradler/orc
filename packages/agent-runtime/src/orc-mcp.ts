@@ -1,5 +1,5 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configuredApiSecret, loadConfig, type OrcConfig, resolveApiBase } from "@orc/core/config";
 import {
@@ -13,6 +13,7 @@ import {
   type SshExecHost,
   writeHostFile,
 } from "@orc/core/exec-host";
+import { orcHome } from "@orc/core/home";
 import type { McpSettings } from "@orc/core/mcp-settings";
 
 export const ORC_MCP_SERVER_NAME = "orc";
@@ -109,7 +110,7 @@ export async function writeOrcMcpConfigFile(
     return { path, cleanup: () => removeHostFile(host, path) };
   }
   if (name) {
-    const dir = join(homedir(), ".orc", "mcp");
+    const dir = join(orcHome(), "mcp");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       chmodSync(dir, 0o700);

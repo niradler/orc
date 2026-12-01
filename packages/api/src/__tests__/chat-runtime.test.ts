@@ -9,7 +9,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, hostname, tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AgentBackend,
@@ -30,6 +30,7 @@ import {
   ChatThreadSchema,
 } from "@orc/core/chat";
 import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
+import { userHome } from "@orc/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
@@ -740,7 +741,7 @@ describe("native chat runtime", () => {
     try {
       const store = new RuleStore(getSqlite());
       const policy = {
-        workspace: homedir(),
+        workspace: userHome(),
         project_id: null,
         rules: [
           {
@@ -2044,7 +2045,7 @@ describe("native chat runtime", () => {
       });
       const opened = started.events.find((event) => event.type === "thread");
       if (opened?.type !== "thread") throw new Error("Missing Claude thread");
-      expect(opened.thread.cwd).toBe(homedir());
+      expect(opened.thread.cwd).toBe(userHome());
     } finally {
       registerBackend("claude", () => originalClaude);
       process.chdir(original);

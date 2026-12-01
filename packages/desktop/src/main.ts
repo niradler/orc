@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { configuredApiSecret, globalConfigPath } from "@orc/core/config";
 import { daemonHome } from "@orc/core/daemon-runtime";
+import { userHome } from "@orc/core/home";
 import {
   app,
   BrowserWindow,
@@ -583,7 +583,7 @@ function registerConnectionIpc(): void {
   });
 }
 
-const linuxAutostartFile = join(homedir(), ".config", "autostart", "orc.desktop");
+const linuxAutostartFile = join(userHome(), ".config", "autostart", "orc.desktop");
 
 function autostartEnabled(): boolean {
   if (process.platform === "linux") return existsSync(linuxAutostartFile);

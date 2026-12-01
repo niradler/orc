@@ -108,7 +108,7 @@ function KnowledgeBases({
   const doc = useKbDocument(bases.data === undefined ? null : documentId);
   // The URL's KB resolves once the bases load (or defaults to the first one); searching before
   // then would send the query unscoped and again scoped.
-  const scopeSettled = bases.data !== undefined && (kb !== null || bases.data.length === 0);
+  const scopeSettled = bases.data !== undefined && (kb !== null || !kbId);
   const search = useKbSearch(
     query && scopeSettled
       ? {
@@ -200,7 +200,7 @@ function KnowledgeBases({
       );
     } else if (kbId && !bases.data.some((base) => base.id === kbId) && (!documentId || doc.error))
       update({ kb: null, document: null }, true);
-    else if (!kbId && bases.data[0]) update({ kb: bases.data[0].id }, true);
+    else if (!kbId && !query && bases.data[0]) update({ kb: bases.data[0].id }, true);
   });
   // Links and search results can open a document in another KB; follow it.
   useEffect(() => {

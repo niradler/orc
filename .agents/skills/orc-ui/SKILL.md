@@ -1,4 +1,5 @@
 ---
+
 name: orc-ui
 description: Design, build, test, and visually verify ORC web UI changes following DESIGN.md, shared React/Tailwind patterns, desktop and phone parity, and Nir's mandatory screenshot approval gate. Use when creating or modifying anything in packages/web, styling, layouts, components, or reviewing UI states.
 ---

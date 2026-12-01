@@ -13,7 +13,7 @@
     "dev": "bun run bundle && electron .",
     "build": "bun run bundle",
     "typecheck": "tsc --noEmit",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "dist": "bun run bundle && bun run bin --only host && electron-builder",
     "dist:mac": "bun run bundle && bun run bin --only mac-arm64,mac-x64 && electron-builder --mac --arm64 --x64",
     "dist:win": "bun run bundle && bun run bin --only windows-x64 && electron-builder --win --x64",

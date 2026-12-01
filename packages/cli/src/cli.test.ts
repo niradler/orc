@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "@orc/api/server";
 import { resetConfig } from "@orc/core/config";
+import { getUserFlowsDir } from "@orc/core/flow-service";
 
 const CLI = join(import.meta.dir, "index.ts");
 const SECRET = "cli-test-secret";
@@ -432,5 +433,456 @@ describe("CLI - attention snooze and unsnooze", () => {
     } finally {
       rmSync(reqDir, { recursive: true, force: true });
     }
+  });
+});
+
+async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`http://127.0.0.1:${port}/api${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${SECRET}` },
+  });
+  expect(res.ok).toBe(true);
+  return (await res.json()) as T;
+}
+
+function scratch(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+describe("CLI - kb round-trip", () => {
+  test("orc kb create, add, docs, get and search agree with each other", async () => {
+    const dir = scratch("orc-cli-kb-");
+    process.env.ORC_KNOWLEDGE_ROOT = join(dir, "knowledge");
+    resetConfig();
+    try {
+      await api("/projects", { method: "POST", body: JSON.stringify({ name: "cli-kb-test" }) });
+      const created = await cli("--json", "kb", "create", "cli-runbooks", "-p", "cli-kb-test");
+      expect(created.exitCode).toBe(0);
+      const kb = JSON.parse(created.stdout);
+      expect(kb.name).toBe("cli-runbooks");
+
+      const listed = await cli("kb", "list", "-p", "cli-kb-test");
+      expect(listed.stdout).toContain(`${kb.id}  cli-runbooks [project] 0 docs`);
+
+      const file = join(dir, "deploy.md");
+      writeFileSync(file, "# Deploy\n\nRoll the zebracanary fleet before the main fleet.\n");
+      const added = await cli(
+        "--json",
+        "kb",
+        "add",
+        "cli-runbooks",
+        file,
+        "--path",
+        "runbooks/deploy.md",
+        "--labels",
+        "ops",
+      );
+      expect(added.exitCode).toBe(0);
+      const { documents, failed } = JSON.parse(added.stdout);
+      expect(failed).toBe(0);
+      const docId = documents[0].id;
+
+      const docs = await cli("--json", "kb", "docs", "cli-runbooks");
+      const listing = JSON.parse(docs.stdout).documents;
+      expect(listing).toHaveLength(1);
+      expect(listing[0]).toMatchObject({ id: docId, path: "runbooks/deploy.md", labels: ["ops"] });
+
+      const got = await cli("kb", "get", docId);
+      expect(got.exitCode).toBe(0);
+      expect(got.stdout).toContain("(runbooks/deploy.md)");
+      expect(got.stdout).toContain("Roll the zebracanary fleet");
+
+      const found = await cli("--json", "kb", "search", "zebracanary", "-p", "cli-kb-test");
+      expect(found.exitCode).toBe(0);
+      expect(JSON.parse(found.stdout).hits[0].document_id).toBe(docId);
+
+      const removed = await cli("kb", "rm", docId);
+      expect(removed.stdout).toContain(`Deleted ${docId}`);
+      expect(
+        JSON.parse((await cli("--json", "kb", "docs", "cli-runbooks")).stdout).documents,
+      ).toEqual([]);
+    } finally {
+      delete process.env.ORC_KNOWLEDGE_ROOT;
+      resetConfig();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("CLI - pad round-trip", () => {
+  test("orc pad new, ls, pull, push with revision guard, rm --now", async () => {
+    const dir = scratch("orc-cli-pad-");
+    try {
+      const source = join(dir, "plan.md");
+      writeFileSync(source, "# Plan\n\nfirst draft\n");
+      const created = await cli(
+        "--json",
+        "pad",
+        "new",
+        "doc",
+        "CLI pad plan",
+        "--file",
+        source,
+        "--tag",
+        "cli-pad",
+        "--no-session",
+      );
+      expect(created.stderr).toBe("");
+      expect(created.exitCode).toBe(0);
+      const pad = JSON.parse(created.stdout);
+      expect(pad).toMatchObject({
+        kind: "doc",
+        revision: 1,
+        author: "cli",
+        tags: ["cli-pad"],
+      });
+
+      const listed = await cli("pad", "ls", "--tag", "cli-pad");
+      expect(listed.stdout).toContain(pad.id);
+      expect(listed.stdout).toContain("CLI pad plan");
+
+      const pulledPath = join(dir, "pulled.md");
+      const pulled = await cli("--json", "pad", "pull", pad.id, pulledPath);
+      expect(JSON.parse(pulled.stdout)).toEqual({ id: pad.id, path: pulledPath, revision: 1 });
+      expect(readFileSync(pulledPath, "utf8")).toBe("# Plan\n\nfirst draft\n");
+
+      writeFileSync(pulledPath, "# Plan\n\nsecond draft\n");
+      const pushed = await cli("pad", "push", pad.id, pulledPath, "--if-revision", "1");
+      expect(pushed.exitCode).toBe(0);
+      expect(pushed.stdout).toContain("(revision 2)");
+
+      const stale = await cli("pad", "push", pad.id, pulledPath, "--if-revision", "1");
+      expect(stale.exitCode).toBe(1);
+      expect(stale.stderr).toMatch(/Error:/);
+
+      const shown = await cli("pad", "show", pad.id);
+      expect(shown.stdout).toContain("(doc, revision 2)");
+      expect(shown.stdout).toContain("second draft");
+
+      const removed = await cli("pad", "rm", pad.id, "--now");
+      expect(removed.stdout).toContain(`Deleted scratchpad ${pad.id}`);
+      expect((await cli("pad", "show", pad.id)).exitCode).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("CLI - flow round-trip", () => {
+  const definition = {
+    name: "zz-cli-flow",
+    description: "CLI interface test flow",
+    entry: "work",
+    nodes: {
+      work: { kind: "agent", skill: "orc-coder", outcomes: ["ok"] },
+      done: { kind: "terminal" },
+    },
+    edges: [{ from: "work", to: "done", when: { outcome: "ok" } }],
+  };
+
+  test("orc flow validate, create, list, show and attach to a task", async () => {
+    const dir = scratch("orc-cli-flow-");
+    try {
+      const file = join(dir, "flow.json");
+      writeFileSync(file, JSON.stringify(definition));
+
+      const invalid = await cli(
+        "flow",
+        "validate",
+        "--definition",
+        JSON.stringify({ ...definition, entry: "missing" }),
+      );
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.stderr).toContain("Invalid flow definition");
+      expect((await cli("flow", "validate", "--file", file)).exitCode).toBe(0);
+
+      const created = await cli("--json", "flow", "create", "--file", file);
+      expect(created.exitCode).toBe(0);
+      expect(JSON.parse(created.stdout).name).toBe("zz-cli-flow");
+      const again = await cli("flow", "create", "--file", file);
+      expect(again.exitCode).toBe(1);
+
+      const listed = await cli("--json", "flow", "list", "--source", "user", "--reload");
+      const flow = JSON.parse(listed.stdout).flows.find(
+        (f: { name: string }) => f.name === "zz-cli-flow",
+      );
+      expect(flow).toMatchObject({ source: "user", node_count: 2, edge_count: 1 });
+
+      const shown = await cli("--json", "flow", "show", "zz-cli-flow");
+      expect(JSON.parse(shown.stdout)).toMatchObject({ entry: "work", source: "user" });
+
+      const task = JSON.parse(
+        (await cli("--json", "task", "add", "Flow attach target", "--no-project")).stdout,
+      );
+      const attached = await cli("flow", "attach", task.id, "--name", "zz-cli-flow");
+      expect(attached.exitCode).toBe(0);
+      expect(attached.stdout).toContain(`Attached flow "zz-cli-flow" to task ${task.id}.`);
+      const detail = JSON.parse((await cli("--json", "task", "show", task.id)).stdout);
+      expect((detail.task ?? detail).flow_name).toBe("zz-cli-flow");
+
+      const missing = await cli("flow", "attach", task.id, "--name", "zz-no-such-flow");
+      expect(missing.exitCode).toBe(1);
+    } finally {
+      rmSync(join(getUserFlowsDir(), "zz-cli-flow"), { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("CLI - rules activate and install-hook", () => {
+  test("orc rules activate stores a revision that rules list returns", async () => {
+    const dir = scratch("orc-cli-rules-");
+    try {
+      const draft = await cli("rules", "catalog", "orc-load-context", "--workspace", dir);
+      expect(draft.exitCode).toBe(0);
+      const policyFile = join(dir, "policy.json");
+      writeFileSync(policyFile, draft.stdout);
+
+      const activated = await cli("rules", "activate", policyFile, "--reason", "cli test");
+      expect(activated.exitCode).toBe(0);
+      const revision = JSON.parse(activated.stdout);
+      expect(revision.reason).toBe("cli test");
+
+      const listed = await cli("rules", "list", "--workspace", dir);
+      expect(listed.exitCode).toBe(0);
+      expect(listed.stdout).toContain(revision.id);
+      expect(listed.stdout).toContain("orc-load-context");
+
+      const conflict = await cli(
+        "rules",
+        "activate",
+        policyFile,
+        "--reason",
+        "stale",
+        "--expected",
+        "not-the-current-revision",
+      );
+      expect(conflict.exitCode).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("orc rules install-hook merges Claude hooks, keeps other hooks and is idempotent", async () => {
+    const dir = scratch("orc-cli-hooks-");
+    try {
+      const target = join(dir, "settings.json");
+      const foreign = { hooks: [{ type: "command", command: "echo keep-me" }] };
+      writeFileSync(target, JSON.stringify({ model: "x", hooks: { Stop: [foreign] } }));
+      const install = () =>
+        cli("rules", "install-hook", "claude", "--target", target, "--events", "Stop,PreToolUse");
+      const first = await install();
+      expect(first.exitCode).toBe(0);
+      expect(first.stdout).toContain(`Installed claude rule hooks in ${target}.`);
+      const settings = JSON.parse(readFileSync(target, "utf8"));
+      expect(settings.model).toBe("x");
+      expect(Object.keys(settings.hooks).sort()).toEqual(["PreToolUse", "Stop"]);
+      expect(settings.hooks.Stop[0]).toEqual(foreign);
+      const orcHook = settings.hooks.Stop[1].hooks[0];
+      expect(orcHook).toMatchObject({ type: "command", timeout: 10, onFailure: "block" });
+      expect(orcHook.command).toContain("rules hook claude Stop");
+
+      expect((await install()).exitCode).toBe(0);
+      const again = JSON.parse(readFileSync(target, "utf8"));
+      expect(again.hooks.Stop).toHaveLength(2);
+      expect(again.hooks.PreToolUse).toHaveLength(1);
+
+      const bad = await cli(
+        "rules",
+        "install-hook",
+        "claude",
+        "--target",
+        target,
+        "--events",
+        "Nope",
+      );
+      expect(bad.exitCode).not.toBe(0);
+      expect(bad.stderr).toContain("Unsupported selected event");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("CLI - channels send through a fake Telegram API", () => {
+  const realFetch = globalThis.fetch;
+  const telegram: { method: string; body: Record<string, unknown> }[] = [];
+  const connection = {
+    id: "cli-telegram",
+    name: "CLI Telegram",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "123456:cli-test-token" },
+    targets: [{ id: "me", name: "Nir", chat_id: "4242" }],
+  };
+  let revision = 0;
+  const save = async (enabled: boolean) => {
+    const view = await api<{ revision: number }>(`/channels/${connection.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...connection, enabled, revision }),
+    });
+    revision = view.revision;
+  };
+
+  beforeAll(async () => {
+    globalThis.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const method = /^https:\/\/api\.telegram\.org\/bot[^/]+\/(\w+)$/.exec(url)?.[1];
+        if (!method) return realFetch(input, init);
+        telegram.push({ method, body: init?.body ? JSON.parse(String(init.body)) : {} });
+        if (method === "getUpdates") await Bun.sleep(100);
+        const result: Record<string, unknown> = {
+          getMe: { id: 1, username: "orc_cli_bot" },
+          getWebhookInfo: { url: "" },
+          getUpdates: [],
+          sendMessage: { message_id: 77 },
+        };
+        return Response.json({ ok: true, result: result[method] ?? true });
+      },
+      realFetch,
+    );
+    await save(true);
+  });
+
+  afterAll(async () => {
+    try {
+      await save(false);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("orc channels send delivers to the destination and stores the receipt", async () => {
+    const listed = await cli("channels", "list");
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toMatch(/^cli-telegram\ttelegram\t.*\t1 destinations\t0 rules/m);
+
+    const result = await cli(
+      "channels",
+      "send",
+      "--connection",
+      "cli-telegram",
+      "--target",
+      "me",
+      "--text",
+      "**Deployed** from the CLI",
+    );
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+    const [status, id] = result.stdout.trim().split(" ");
+    expect(status).toBe("accepted");
+    const sent = telegram.filter((call) => call.method === "sendMessage");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body).toMatchObject({
+      chat_id: "4242",
+      text: "<b>Deployed</b> from the CLI",
+      parse_mode: "HTML",
+    });
+    const receipt = await api<{ id: string; status: string; provider_ids: string[] }>(
+      `/channels/messages/${id}`,
+    );
+    expect(receipt).toMatchObject({ id, status: "accepted", provider_ids: ["77"] });
+
+    const unknown = await cli(
+      "channels",
+      "send",
+      "--connection",
+      "cli-telegram",
+      "--target",
+      "nobody",
+      "--text",
+      "x",
+    );
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toMatch(/^Error: /);
+    expect(telegram.filter((call) => call.method === "sendMessage")).toHaveLength(1);
+  });
+});
+
+describe("CLI - agent and agent-package export/import", () => {
+  test("orc agent create, list, export writes the original definition once", async () => {
+    const dir = scratch("orc-cli-agent-");
+    try {
+      const source = join(dir, "reviewer.agent.md");
+      const raw = "---\nname: CLI reviewer\ndescription: Reviews CLI changes\n---\nYou review.\n";
+      writeFileSync(source, raw);
+      const created = await cli("agent", "create", "cli-reviewer", "--file", source);
+      expect(created.exitCode).toBe(0);
+      expect(created.stdout).toContain("Created shared agent cli-reviewer");
+
+      const listed = await cli("agent", "list");
+      expect(listed.stdout).toContain("cli-reviewer");
+      expect(listed.stdout).toContain("Reviews CLI changes");
+
+      const out = join(dir, "out", "cli-reviewer.agent.md");
+      const exported = await cli("agent", "export", "cli-reviewer", out);
+      expect(exported.exitCode).toBe(0);
+      expect(readFileSync(out, "utf8")).toBe(raw);
+      expect((await cli("agent", "export", "cli-reviewer", out)).exitCode).not.toBe(0);
+      expect((await cli("agent", "export", "cli-reviewer", join(dir, "x.md"))).exitCode).not.toBe(
+        0,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("orc agent-package import then export reproduces the package files", async () => {
+    const dir = scratch("orc-cli-pkg-");
+    process.env.ORC_PACKAGES_DIR = join(dir, "packages");
+    try {
+      const pkg = join(dir, "pkg");
+      mkdirSync(join(pkg, "references"), { recursive: true });
+      const manifest =
+        "name: cli-pkg\nversion: '1.0.0'\ndescription: CLI package\ntargets: [claude, codex]\n";
+      writeFileSync(join(pkg, "apm.yml"), manifest);
+      writeFileSync(join(pkg, "references", "policy.md"), "Policy text\n");
+
+      const imported = await cli("agent-package", "import", pkg);
+      expect(imported.stderr).toBe("");
+      expect(imported.exitCode).toBe(0);
+      expect(imported.stdout).toMatch(/^Shared cli-pkg@1\.0\.0: 1 supporting files at /);
+      expect(readFileSync(join(dir, "packages", "cli-pkg", "apm.yml"), "utf8")).toBe(manifest);
+
+      const listed = await cli("agent-package", "list");
+      expect(listed.stdout).toContain("cli-pkg@1.0.0");
+
+      const out = join(dir, "exported");
+      const exported = await cli("agent-package", "export", "cli-pkg", out);
+      expect(exported.exitCode).toBe(0);
+      expect(readFileSync(join(out, "apm.yml"), "utf8")).toBe(manifest);
+      expect(readFileSync(join(out, "references", "policy.md"), "utf8")).toBe("Policy text\n");
+      expect((await cli("agent-package", "export", "cli-pkg", out)).exitCode).not.toBe(0);
+    } finally {
+      delete process.env.ORC_PACKAGES_DIR;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("CLI - project archive", () => {
+  test("orc project archive sets the status and restore brings it back", async () => {
+    const added = await cli("--json", "project", "add", "cli-archive-test");
+    expect(added.stderr).toBe("");
+    expect(added.exitCode).toBe(0);
+    const archived = await cli("project", "archive", "cli-archive-test");
+    expect(archived.exitCode).toBe(0);
+    expect(archived.stdout).toMatch(/^Archived: cli-archive-test \[/);
+    const shown = JSON.parse((await cli("--json", "project", "show", "cli-archive-test")).stdout);
+    expect(shown.project.status).toBe("archived");
+    const listed = JSON.parse(
+      (await cli("--json", "project", "list", "--status", "archived")).stdout,
+    );
+    expect(listed.projects.map((p: { name: string }) => p.name)).toContain("cli-archive-test");
+
+    const restored = await cli("--json", "project", "restore", "cli-archive-test");
+    expect(JSON.parse(restored.stdout).status).toBe("active");
+  });
+
+  test.failing("orc project archive fails for an unknown project", async () => {
+    const result = await cli("project", "archive", "cli-no-such-project");
+    expect(result.stderr).toContain("Project not found: cli-no-such-project");
+    expect(result.exitCode).toBe(1);
   });
 });

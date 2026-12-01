@@ -1,6 +1,14 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanerSource, isolateTestHome } from "./test-home-isolation.js";
@@ -139,4 +147,21 @@ test("the cleaner removes the home once the owner pid is gone", async () => {
   await new Promise<void>((resolve) => child.on("exit", () => resolve()));
   expect(existsSync(home)).toBe(false);
   expect(existsSync(script)).toBe(false);
+});
+
+test("product code resolves home through orcHome or userHome so tests and dev instances stay isolated", () => {
+  const offenders = Array.from(
+    new Bun.Glob("packages/*/src/**/*.{ts,tsx}").scanSync({ cwd: join(import.meta.dir, "..") }),
+  )
+    .filter(
+      (file) =>
+        !file.includes("__tests__") &&
+        !file.endsWith(".test.ts") &&
+        !file.startsWith("packages/web/") &&
+        file !== "packages/core/src/home.ts",
+    )
+    .filter((file) =>
+      /\bhomedir\(\)/.test(readFileSync(join(import.meta.dir, "..", file), "utf8")),
+    );
+  expect(offenders).toEqual([]);
 });

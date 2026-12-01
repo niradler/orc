@@ -19,7 +19,7 @@
     "build:bin": "bun run build.ts",
     "validate:package": "bun run scripts/validate-package.ts",
     "prepublishOnly": "cp ../../README.md . && bun run build && bun run validate:package",
-    "test": "bun test",
+    "test": "bun test --parallel --path-ignore-patterns='src/login-path.test.ts' && bun test src/login-path.test.ts",
     "clean": "rm -rf dist"
   },
   "files": [

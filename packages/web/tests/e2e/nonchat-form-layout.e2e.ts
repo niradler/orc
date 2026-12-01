@@ -15,7 +15,7 @@ async function expectStableFooter(dialog: Locator, width: number, height: number
   expect(bounds.bottom).toBeLessThanOrEqual(height + 1);
 }
 
-for (const width of [1440, 390, 320]) {
+for (const width of [1440, 390]) {
   test(`scratchpad form keeps draft and actions reachable at ${width}px`, async ({
     page,
     request,

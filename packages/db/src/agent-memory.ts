@@ -1,21 +1,21 @@
 import type { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ValidationError } from "@orc/core/errors";
+import { userHome } from "@orc/core/home";
 import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
 import type { RuleEvent } from "@orc/core/rule-types";
 import { withinWorkspace } from "@orc/core/rules";
 import { MemoryStore } from "./memories.js";
 
 export function claudeConfigDirectory(): string {
-  return resolve(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
+  return resolve(process.env.CLAUDE_CONFIG_DIR ?? join(userHome(), ".claude"));
 }
 
 export function claudeMemoryDirectory(cwd: string, configured = "auto"): string {
   const expand = (value: string): string =>
-    value.startsWith("~/") ? resolve(homedir(), value.slice(2)) : resolve(value);
+    value.startsWith("~/") ? resolve(userHome(), value.slice(2)) : resolve(value);
   if (configured !== "auto") return expand(configured);
   const configDirectory = claudeConfigDirectory();
   const git = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {

@@ -4,18 +4,18 @@
 
 ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependency direction so changes stay clean and `ci:pr` domain scoping stays sharp:
 
-| Package | Owns |
-| --- | --- |
-| `@orc/core` (`packages/core`) | Shared Zod contracts, types (`@orc/core/types`), IDs (`ulid()` from `@orc/core/ids`), config, pure domain helpers |
-| `@orc/db` (`packages/db`) | Drizzle SQLite schema, idempotent migrations, persistence stores |
-| `@orc/agent-runtime` (`packages/agent-runtime`) | Agent backends (Claude, Codex, OpenCode, Pi, ACP/ACPX), human-request bridge, session execution |
-| `@orc/api` (`packages/api`) | Hono REST + OpenAPI routes, chat/session orchestration, event streams |
-| `@orc/mcp` (`packages/mcp`) | MCP tool definitions and handlers calling ORC services |
-| `@orc/sdk` (`packages/sdk`) | Generated OpenAPI TypeScript types (`packages/sdk/src/openapi.gen.ts`) — regenerate with `bun run sdk:generate` |
-| `@orc/web` (`packages/web`) | React 19 + Vite + Tailwind web dashboard (see `orc-ui`) |
-| `orc-ai` (`packages/cli`) | CLI & daemon bundle with embedded web assets (`@anthropic-ai/claude-agent-sdk`, `sqlite-vec`, `zod` stay external) |
-| `@orc/desktop` (`packages/desktop`) | Electron shell wrapping the daemon and web app |
-| `@orc/runner`, `@orc/task-service`, `@orc/knowledge`, `@orc/channels`, `@orc/gateway` | Flows/jobs, task services, KB/memory, channel adapters, gateway runtime |
+| Package                                                                               | Owns                                                                                                               |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `@orc/core` (`packages/core`)                                                         | Shared Zod contracts, types (`@orc/core/types`), IDs (`ulid()` from `@orc/core/ids`), config, pure domain helpers  |
+| `@orc/db` (`packages/db`)                                                             | Drizzle SQLite schema, idempotent migrations, persistence stores                                                   |
+| `@orc/agent-runtime` (`packages/agent-runtime`)                                       | Agent backends (Claude, Codex, OpenCode, Pi, ACP/ACPX), human-request bridge, session execution                    |
+| `@orc/api` (`packages/api`)                                                           | Hono REST + OpenAPI routes, chat/session orchestration, event streams                                              |
+| `@orc/mcp` (`packages/mcp`)                                                           | MCP tool definitions and handlers calling ORC services                                                             |
+| `@orc/sdk` (`packages/sdk`)                                                           | Generated OpenAPI TypeScript types (`packages/sdk/src/openapi.gen.ts`) — regenerate with `bun run sdk:generate`    |
+| `@orc/web` (`packages/web`)                                                           | React 19 + Vite + Tailwind web dashboard (see `orc-ui`)                                                            |
+| `orc-ai` (`packages/cli`)                                                             | CLI & daemon bundle with embedded web assets (`@anthropic-ai/claude-agent-sdk`, `sqlite-vec`, `zod` stay external) |
+| `@orc/desktop` (`packages/desktop`)                                                   | Electron shell wrapping the daemon and web app                                                                     |
+| `@orc/runner`, `@orc/task-service`, `@orc/knowledge`, `@orc/channels`, `@orc/gateway` | Flows/jobs, task services, KB/memory, channel adapters, gateway runtime                                            |
 
 ## Structural rules
 
@@ -29,7 +29,7 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 
 ## Docs over comments
 
-- **Do not add comments that narrate code** or explain *what* a function, variable, or block does. Use clear names and small focused helpers instead.
+- **Do not add comments that narrate code** or explain _what_ a function, variable, or block does. Use clear names and small focused helpers instead.
 - Reserve inline comments strictly for non-obvious invariants, subtle concurrency/platform traps, or external protocol quirks that would otherwise cause the next editor to break working behavior.
 - Put user-visible behavior (CLI commands/flags, MCP tools, REST routes, config keys, env vars, install/deploy steps) in the matching `docs/docs/` page in the same PR. Add new pages to `docs/.vitepress/config.ts`, use relative links (`./cli.md`), and verify with `bun run docs:build`.
 - Put internal design specs and troubleshooting notes in `docs/internal/` (kept in repo, not published).

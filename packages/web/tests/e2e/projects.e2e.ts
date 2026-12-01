@@ -211,6 +211,33 @@ test.describe("Projects CRUD", () => {
     }
   });
 
+  test("archive a project via the UI, then restore it", async ({ page, request }) => {
+    const name = tid("pw-proj-archive");
+    const created = await apiPost<Project>(request, "/projects", { name, status: "active" });
+    try {
+      await gotoView(page, "projects");
+      await page.getByTestId("projects-filter-active").click();
+      const row = page.locator(`[data-testid="project-row"][data-project-id="${created.id}"]`);
+      await expect(row).toBeVisible();
+
+      await row.getByTestId("project-select").check();
+      await page.getByTestId("projects-bulk-archived").click();
+      await expect(row).toHaveCount(0);
+
+      await page.getByTestId("projects-filter-archived").click();
+      await expect(row).toBeVisible();
+      await row.getByTestId("project-select").check();
+      await page.getByTestId("projects-bulk-active").click();
+      await expect(row).toHaveCount(0);
+
+      await page.getByTestId("projects-filter-active").click();
+      await expect(row).toBeVisible();
+      expect((await apiGet<Project>(request, `/projects/${created.id}`)).status).toBe("active");
+    } finally {
+      await apiDelete(request, `/projects/${created.id}?ttl_days=0`);
+    }
+  });
+
   test("project status filter tab works", async ({ page, request }) => {
     const activeName = tid("pw-proj-active");
     const archivedName = tid("pw-proj-archived");

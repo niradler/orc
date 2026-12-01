@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetConfig } from "@orc/core/config";
@@ -14,7 +14,7 @@ let testHome: string | null = null;
 // from the parent shell, and provider or chat settings written there survive
 // the test as fixture data. Point it at a per-file temporary home instead.
 function isolateHome() {
-  if (!testHome) testHome = mkdtempSync(join(tmpdir(), "orc-api-test-"));
+  if (!testHome) testHome = realpathSync(mkdtempSync(join(tmpdir(), "orc-api-test-")));
   process.env.ORC_HOME = testHome;
 }
 

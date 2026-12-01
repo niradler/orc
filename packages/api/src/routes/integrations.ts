@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import { ConflictError, OrcError } from "@orc/core/errors";
+import { userHome } from "@orc/core/home";
 import {
   createSpecClient,
   formatPromptName,
@@ -158,7 +158,7 @@ const PromptResultSchema = z
 const featureError = z.string().nullable();
 
 let legacySpecHome: string | undefined;
-export function useLegacySpecHome(home = homedir()): void {
+export function useLegacySpecHome(home = userHome()): void {
   if (legacySpecHome && process.env.SPEC_HOME === legacySpecHome) delete process.env.SPEC_HOME;
   legacySpecHome = undefined;
   const legacy = join(home, "spec-cli-config");

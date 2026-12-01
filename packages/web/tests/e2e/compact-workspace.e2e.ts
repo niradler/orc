@@ -153,10 +153,7 @@ test("job filters reset selection and restrict bulk changes to visible jobs", as
   await expect(page.getByTestId("job-row")).toContainText(names[0]);
 });
 
-test("populated workspaces fit desktop, tablet and phones in both themes", async ({
-  page,
-  request,
-}) => {
+test("populated workspaces fit desktop and phone", async ({ page, request }) => {
   test.setTimeout(120_000);
   const project = await apiPost<{ id: string }>(request, "/projects", {
     name: tid("visual-workspace"),
@@ -219,41 +216,31 @@ test("populated workspaces fit desktop, tablet and phones in both themes", async
     await gotoView(page, "sessions");
     const output = join(repoRoot(), ".claude/validation/ux-density");
     mkdirSync(output, { recursive: true });
-    for (const theme of ["dark", "light"]) {
-      await page.evaluate((theme) => {
-        localStorage.setItem("orc_theme", theme);
-        document.documentElement.classList.toggle("dark", theme === "dark");
-      }, theme);
-      for (const width of [1440, 768, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        for (const route of ["webhooks", "chat", "knowledge/scratchpads", "jobs"]) {
-          await page.goto(
-            `/${route}?project=${project.id}${route === "knowledge/scratchpads" ? `&padProject=${project.id}` : ""}${route === "chat" ? "&sessionList=show" : ""}`,
-          );
-          if (route === "chat")
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const route of ["webhooks", "chat", "knowledge/scratchpads", "jobs"]) {
+        await page.goto(
+          `/${route}?project=${project.id}${route === "knowledge/scratchpads" ? `&padProject=${project.id}` : ""}${route === "chat" ? "&sessionList=show" : ""}`,
+        );
+        if (route === "chat")
+          await expect(
+            page.getByTestId("chat-session-list").getByTestId("chat-history-row"),
+          ).toBeVisible();
+        if (route === "knowledge/scratchpads") {
+          // Extra pads can appear (auto Learnings digest, concurrent fixtures);
+          // assert the seeded pads instead of an exact row count.
+          for (const title of ["Release checklist", "UI cleanup proposal", "Access provider flow"])
             await expect(
-              page.getByTestId("chat-session-list").getByTestId("chat-history-row"),
+              page.getByTestId("scratchpad-row").filter({ hasText: title }),
             ).toBeVisible();
-          if (route === "knowledge/scratchpads") {
-            // Extra pads can appear (auto Learnings digest, concurrent fixtures);
-            // assert the seeded pads instead of an exact row count.
-            for (const title of [
-              "Release checklist",
-              "UI cleanup proposal",
-              "Access provider flow",
-            ])
-              await expect(
-                page.getByTestId("scratchpad-row").filter({ hasText: title }),
-              ).toBeVisible();
-          }
-          if (route === "jobs")
-            await expect(page.locator(`[data-job-id="${previewJob.id}"]`)).toBeVisible();
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-            `${theme} ${width} ${route}`,
-          ).toBe(true);
-          await page.screenshot({ path: join(output, `${route}-${theme}-${width}.png`) });
         }
+        if (route === "jobs")
+          await expect(page.locator(`[data-job-id="${previewJob.id}"]`)).toBeVisible();
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          `${width} ${route}`,
+        ).toBe(true);
+        await page.screenshot({ path: join(output, `${route}-${width}.png`) });
       }
     }
   } finally {

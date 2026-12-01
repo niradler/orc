@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { userHome } from "@orc/core/home";
 import { createOrcClient } from "@orc/sdk/client";
 import type { ApiResult, Memory, MemoryListSort, UpdateMemoryInput } from "@orc/sdk/types";
 import { Command } from "commander";
@@ -366,7 +366,7 @@ async function nativeDir(
   project: { id: string; name: string },
   dir: string | undefined,
 ): Promise<string> {
-  if (dir) return resolve(dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir);
+  if (dir) return resolve(dir.startsWith("~/") ? join(userHome(), dir.slice(2)) : dir);
   const { sources } = unwrap(await client.memories.nativeSources(project.id));
   const match = sources.find((source) => source.project_match);
   if (!match)

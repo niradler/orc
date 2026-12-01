@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentForSessionBackend } from "@orc/core/coding-agents";
 import { localAgentBinary } from "@orc/core/config";
 import { hostExec, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import type { ProviderProfile } from "@orc/core/providers";
 import { getSqlite } from "@orc/db/client";
 import { readClaudeIdentity, readCodexIdentity } from "./provider-accounts.js";
@@ -56,7 +56,7 @@ export type SetupDeps = {
 
 export function defaultSetupDeps(): SetupDeps {
   return {
-    home: homedir(),
+    home: userHome(),
     platform: process.platform,
     env: process.env,
     findBinary: (name) => localAgentBinary(name),

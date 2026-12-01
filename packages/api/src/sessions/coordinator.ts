@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { chatBackendFor } from "@orc/agent-runtime";
 import type { ChatSettings, ChatThread } from "@orc/core/chat";
 import {
@@ -9,6 +8,7 @@ import {
   resolveExecHost,
   resolveProjectHost,
 } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { providerChatDefaults } from "@orc/core/provider-service";
 import { AuditLog } from "@orc/db/audit";
 import { ChatStore } from "@orc/db/chat";
@@ -72,7 +72,7 @@ export async function defaultCoordinatorBase(): Promise<CoordinatorBase> {
   const host = resolveExecHost();
   return {
     host: hostAlias(host),
-    cwd: host.kind === "ssh" ? await hostHome(host) : homedir(),
+    cwd: host.kind === "ssh" ? await hostHome(host) : userHome(),
   };
 }
 

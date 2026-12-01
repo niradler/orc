@@ -1,4 +1,5 @@
 ---
+
 name: orc-design
 description: Run an evidence-based design audit or polish pass on ORC. Use when a view feels noisy, generic or inconsistent, when reviewing empty states, spacing, typography, motion, iconography or copy, when the user asks for a polish/slop audit, or before shipping a new surface. Holds ORC's audit method and the growing lesson ledger.
 ---

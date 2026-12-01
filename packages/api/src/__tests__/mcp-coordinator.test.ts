@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { ChatThread } from "@orc/core/chat";
 import { resetConfig, updateGlobalConfig } from "@orc/core/config";
+import { userHome } from "@orc/core/home";
 import type { SessionStatus } from "@orc/core/session-messages";
 import { AuditLog } from "@orc/db/audit";
 import { ChatStore } from "@orc/db/chat";
@@ -395,7 +396,7 @@ describe("MCP coordinator identity", () => {
     expect(second.id).toBe(first.id);
     expect(second.messages).toHaveLength(1);
     expect(coordinatorSessionId("Unit Check!")).toBe(coordinatorSessionId("unit-check"));
-    expect(thread(coordinatorSessionId("unit-check"))?.cwd).toBe(homedir());
+    expect(thread(coordinatorSessionId("unit-check"))?.cwd).toBe(userHome());
   });
 
   test("a coordinator anchors children to the configured execution host", async () => {
@@ -430,7 +431,7 @@ describe("MCP coordinator identity", () => {
     try {
       const stale = await ensureCoordinatorSession({ client: "stale-bot" });
       expect(stale.host).toBeNull();
-      expect(stale.cwd).toBe(homedir());
+      expect(stale.cwd).toBe(userHome());
 
       process.env.ORC_SSH_HOST = "lab";
       resetConfig();

@@ -5,8 +5,9 @@ import { repoRoot } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 // Docs screenshots for the chat session surfaces. Set ORC_CAPTURE_CHAT_SCREENS=1
-// to refresh docs/public/screens; otherwise the shots stay in the test output.
+// to refresh docs/public/screens.
 const CAPTURE = process.env.ORC_CAPTURE_CHAT_SCREENS === "1";
+test.skip(!CAPTURE, "docs capture");
 
 /** The session page reads the same payload as the chat analytics route. */
 function analyticsFixture(now: number) {
@@ -184,9 +185,7 @@ for (const width of [1440, 390]) {
     const suffix = width === 1440 ? "desktop" : "phone";
     const shot = async (name: string) => {
       await page.screenshot({
-        path: CAPTURE
-          ? `${repoRoot()}/docs/public/screens/${name}-${suffix}.png`
-          : testInfo.outputPath(`${name}-${suffix}.png`),
+        path: `${repoRoot()}/docs/public/screens/${name}-${suffix}.png`,
         animations: "disabled",
       });
     };

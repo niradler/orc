@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { isAbsolute, join, posix, sep } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import {
@@ -87,6 +87,7 @@ import {
   resolveExecHost,
   resolveProjectHost,
 } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { notificationTitle } from "@orc/core/notifications";
 import { AgentSetupSchema } from "@orc/core/package-launch";
@@ -799,7 +800,7 @@ async function chatTarget(
       ? resolveExecHost()
       : execHostFor(requestedHost === "__local__" ? null : requestedHost);
   const cwd =
-    thread?.cwd ?? requestedCwd ?? (host.kind === "ssh" ? await hostHome(host) : homedir());
+    thread?.cwd ?? requestedCwd ?? (host.kind === "ssh" ? await hostHome(host) : userHome());
   return { host, cwd };
 }
 
@@ -1268,7 +1269,7 @@ async function newThread(
       )
     : host.kind === "ssh"
       ? await hostHome(host)
-      : homedir();
+      : userHome();
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: "New chat",
