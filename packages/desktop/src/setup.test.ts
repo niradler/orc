@@ -2,8 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { ensureOnPath, ensureOnWindowsUserPath, installCli, setLinuxAutostart } from "./setup.js";
+import { delimiter, join } from "node:path";
+import {
+  daemonPath,
+  ensureOnPath,
+  ensureOnWindowsUserPath,
+  installCli,
+  mergePaths,
+  resolveLoginShellPath,
+  setLinuxAutostart,
+} from "./setup.js";
 
 const win = process.platform === "win32";
 
@@ -144,4 +152,71 @@ describe.skipIf(!win)("ensureOnWindowsUserPath", () => {
     }
     // Cleanup preserves registry value kind and other entries without a blocking desktop broadcast.
   }, 30_000);
+});
+
+describe("login shell PATH", () => {
+  test("mergePaths puts login entries first, keeps GUI entries and dedupes", () => {
+    expect(
+      mergePaths("/opt/homebrew/bin:/usr/bin:/bin", "/usr/bin:/bin:/usr/sbin::/bin", ":"),
+    ).toBe("/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin");
+  });
+
+  test("resolveLoginShellPath runs the user's shell as a login shell and extracts PATH", async () => {
+    const calls: Array<{ shell: string; args: string[] }> = [];
+    const path = await resolveLoginShellPath({
+      env: { SHELL: "/bin/zsh" },
+      platform: "darwin",
+      run: async (shell, args) => {
+        calls.push({ shell, args });
+        return "motd noise\n__ORC_PATH__/Users/me/.bun/bin:/opt/homebrew/bin:/usr/bin__ORC_PATH__";
+      },
+    });
+    expect(path).toBe("/Users/me/.bun/bin:/opt/homebrew/bin:/usr/bin");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.shell).toBe("/bin/zsh");
+    expect(calls[0]?.args[0]).toBe("-ilc");
+  });
+
+  test("resolveLoginShellPath fails soft on errors, timeouts, empty output and Windows", async () => {
+    const failing = async () => {
+      throw new Error("timed out");
+    };
+    expect(await resolveLoginShellPath({ platform: "darwin", run: failing })).toBeNull();
+    expect(await resolveLoginShellPath({ platform: "darwin", run: async () => "" })).toBeNull();
+    let ran = false;
+    expect(
+      await resolveLoginShellPath({
+        platform: "win32",
+        run: async () => {
+          ran = true;
+          return "__ORC_PATH__x__ORC_PATH__";
+        },
+      }),
+    ).toBeNull();
+    expect(ran).toBe(false);
+  });
+
+  test("resolveLoginShellPath kills a hanging shell at the timeout", async () => {
+    if (win) return;
+    const dir = mkdtempSync(join(tmpdir(), "orc-shell-"));
+    homes.push(dir);
+    const shell = join(dir, "slow-shell");
+    writeFileSync(shell, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
+    const started = Date.now();
+    expect(
+      await resolveLoginShellPath({ env: { SHELL: shell }, platform: "linux", timeoutMs: 200 }),
+    ).toBeNull();
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  test("daemonPath merges the login PATH or leaves the inherited PATH alone", async () => {
+    const list = (...entries: string[]) => entries.join(delimiter);
+    expect(
+      await daemonPath(
+        list("/usr/bin", "/bin"),
+        Promise.resolve(list("/opt/homebrew/bin", "/usr/bin")),
+      ),
+    ).toBe(list("/opt/homebrew/bin", "/usr/bin", "/bin"));
+    expect(await daemonPath("/usr/bin:/bin", Promise.resolve(null))).toBeUndefined();
+  });
 });
