@@ -74,7 +74,9 @@ test("voice settings list connected microphones and save the choice in this brow
   );
   await help.focus();
   await expect(page.getByTestId("settings-voice-help-content")).toBeVisible();
-  await expect(page.getByTestId("settings-voice-help-content")).toContainText("System default");
+  await expect(page.getByTestId("settings-voice-help-content")).toContainText(
+    "system default follows the OS",
+  );
   await shoot(page, "voice-desktop-help");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("settings-voice-help-content")).toHaveCount(0);

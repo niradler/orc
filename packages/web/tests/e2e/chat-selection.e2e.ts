@@ -98,7 +98,7 @@ test("creates a prefilled task linked to the session", async ({ page }) => {
   await page.getByTestId("chat-selection-task").click();
 
   await expect(page.getByTestId("task-title-input")).toHaveValue("SELECTION-SOURCE");
-  const body = await page.getByTestId("task-body-input").inputValue();
+  const body = await page.getByTestId("task-body-input-native").inputValue();
   expect(body).toContain("> SELECTION-SOURCE");
   expect(body).toContain(`Session: [${title}](/tasks?chat=full&chatThread=`);
   expect(body).toContain("· Codex · ");

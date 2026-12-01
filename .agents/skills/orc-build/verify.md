@@ -6,19 +6,31 @@ Authoritative reference: [docs/development/build-and-test.md](../../../docs/deve
 
 Never run the entire suite while iterating. Move up the ladder as confidence grows:
 
-| Stage | Command | What it runs |
-| --- | --- | --- |
-| Single test file | `bun --cwd packages/<name> test ./path/to.test.ts` | One file with that package's `bunfig.toml` preload (isolated `HOME` and `ORC_API_BASE`) |
-| Inspect CI scope | `bun run ci:pr --plan` | Prints selected packages, affected dependent test files, and exact commands without running them |
-| Fast iteration | `bun run ci:changed` | Lint, Biome check, sequential per-package typecheck, global script tests, `knip:deps`, full suite of changed packages, reaching dependent tests (no browser) |
-| **Merge gate (pre-push)** | `bun run ci:pr` | Everything in `ci:changed` plus `@sanity` Playwright flows |
-| Targeted Playwright spec | `PW_SHARDS=1 bun packages/web/scripts/run-e2e.ts tests/e2e/<file>.e2e.ts` | One E2E spec in a single isolated shard |
-| Docs verification | `bun run docs:build` | Builds VitePress docs and fails on dead links |
-| Pre-release only | `bun run ci:full` | All unit tests + full browser suite — **never run as a PR merge gate** |
+| Stage                     | Command                                                                   | What it runs                                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Single test file          | `bun --cwd packages/<name> test ./path/to.test.ts`                        | One file with that package's `bunfig.toml` preload (isolated `HOME` and `ORC_API_BASE`)                                                                      |
+| Inspect CI scope          | `bun run ci:pr --plan`                                                    | Prints selected packages, affected dependent test files, and exact commands without running them                                                             |
+| Fast iteration            | `bun run ci:changed`                                                      | Lint, Biome check, sequential per-package typecheck, global script tests, `knip:deps`, full suite of changed packages, reaching dependent tests (no browser) |
+| **Merge gate (pre-push)** | `bun run ci:pr`                                                           | Everything in `ci:changed` plus `@sanity` Playwright flows                                                                                                   |
+| Targeted Playwright spec  | `PW_SHARDS=1 bun packages/web/scripts/run-e2e.ts tests/e2e/<file>.e2e.ts` | One E2E spec in a single isolated shard                                                                                                                      |
+| Docs verification         | `bun run docs:build`                                                      | Builds VitePress docs and fails on dead links                                                                                                                |
+| Pre-release only          | `bun run ci:full`                                                         | All unit tests + full browser suite — **never run as a PR merge gate**                                                                                       |
 
 ### What triggers a full-repo run
 
 Changes to `package.json`, `bun.lock`, `bunfig.toml`, `biome.json`, `Dockerfile`, `.dockerignore`, `patches/`, `scripts/ci-*`, `scripts/pre-push*`, `scripts/tsconfig*`, `.github/`, or `.githooks/` run every package.
+
+## What gets a test
+
+| Kind                  | Where                                                                                       | When                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User flow             | `packages/web/tests/e2e/*.e2e.ts`                                                           | Every user-visible flow; critical ones tagged `@sanity`                                                                                                                                           |
+| Interface integration | API `setupTestApp` + `req`, CLI spawn, MCP tool call, agent protocol against a real fixture | Every route, command, tool or agent adapter you add or change                                                                                                                                     |
+| Unit                  | Next to the code                                                                            | Only core or shared capability where a bug corrupts or loses data, breaks security, or breaks an agent: transcript/usage parsing, migrations, auth/secrets, path safety, exec host, memory guards |
+
+- No unit tests for formatting, component markup, copy, layout, option plumbing or logic an interface test already reaches. Delete one when you touch it.
+- A bug fix adds a test that fails on the old code at the highest of these levels that reaches the bug.
+- Edit the existing spec for a flow before adding a new file; one spec per flow.
 
 ## Testing rules
 

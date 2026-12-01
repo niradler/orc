@@ -29,7 +29,7 @@ test("discarding a phone task draft clears it and restores the create action", a
   await expect(opener).toBeFocused();
   await opener.click();
   await expect(page.getByTestId("task-title-input")).toHaveValue("");
-  await expect(page.getByTestId("task-body-input")).toHaveValue("");
+  await expect(page.getByTestId("task-body-input-native")).toHaveValue("");
 });
 
 test("Back and reload protect an active form until changes are explicitly discarded", async ({

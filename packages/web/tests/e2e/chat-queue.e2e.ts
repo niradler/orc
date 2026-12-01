@@ -306,6 +306,8 @@ test("should keep the composer draft when switching to fullscreen and back", asy
   await panel.getByTestId("chat-fullscreen-button").click();
   await expect(panel.getByTestId("chat-input")).toHaveValue("Unsent desktop draft");
   await page.goBack();
+  await expect(panel.getByTestId("chat-input")).toHaveValue("");
+  await page.goForward();
   await expect(panel.getByTestId("chat-input")).toHaveValue("Unsent desktop draft");
 });
 
