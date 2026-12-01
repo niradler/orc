@@ -8,7 +8,7 @@
     "./io": "./src/io.ts"
   },
   "scripts": {
-    "test": "bun test --parallel",
+    "test": "bun test --parallel --path-ignore-patterns='src/__tests__/claude-*.test.ts' --path-ignore-patterns='src/__tests__/orc-mcp.test.ts' && bun test src/__tests__/claude- src/__tests__/orc-mcp",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
