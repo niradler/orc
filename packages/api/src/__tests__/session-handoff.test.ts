@@ -368,6 +368,23 @@ describe("native session handoff", () => {
     expect((await service.get(handoff.id)).status).toBe("resumed");
   });
 
+  test("should resume a moved session's terminal with its source permission mode", async () => {
+    const handoff = await create("claude", { permission_mode: "acceptEdits" });
+    const ready = await handoffResponse(await upload(handoff.upload_url, bundle()));
+    expect(ready.status).toBe("ready");
+    const live = await getDb().query.gateway_sessions.findFirst({
+      where: eq(gateway_sessions.id, ready.live_session_id as string),
+    });
+    expect(live?.permission_mode).toBe("acceptEdits");
+    const started = await req(app, "POST", "/terminals", {
+      live_session_id: ready.live_session_id,
+    });
+    expect(started.status).toBe(201);
+    const argv = launches.at(-1)?.argv ?? [];
+    expect(argv).toContain(ready.session_id);
+    expect(argv.slice(-2)).toEqual(["--permission-mode", "acceptEdits"]);
+  });
+
   test("should refuse to launch an imported checkout that changed before its first resume", async () => {
     const handoff = await create();
     const ready = await handoffResponse(await upload(handoff.upload_url, bundle()));

@@ -6,6 +6,7 @@ import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } f
 import { slack, slackSection } from "./slack.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
+export const SLACK_USER_PREFIX = "ORC: ";
 
 /** Reads the user's Slack session from the local desktop app (macOS/Windows). */
 export function localSlackSession(): { token: string; cookie: string } {
@@ -73,6 +74,7 @@ export function slackUserInbound(
 ): ChannelInbound | null {
   if (!message.user || !message.channel || !message.ts) return null;
   const raw = message.text;
+  if (message.user === selfId && raw.startsWith(SLACK_USER_PREFIX)) return null;
   const mention = selfId ? `<@${selfId}>` : "";
   const text = (mention ? raw.replaceAll(mention, "") : raw).replace(/\s+/g, " ").trim();
   if (!text) return null;
@@ -110,7 +112,7 @@ export const slackUser: ChannelProvider = {
       // A user session has no app to receive button interactions; controls are
       // rendered as typeable commands instead.
       buttons: false,
-      edit: true,
+      edit: false,
       threads: true,
       files: false,
       native_overrides: true,
@@ -123,7 +125,15 @@ export const slackUser: ChannelProvider = {
   },
   accountKey: "token",
   replyControls: false,
-  render: (message) => slack.render(message),
+  render(message) {
+    const rendered = slack.render(message);
+    for (const payload of rendered.payloads) {
+      payload.text = SLACK_USER_PREFIX + String(payload.text);
+      const section = (payload.blocks as Array<{ text?: { text: string } }> | undefined)?.[0];
+      if (section?.text) section.text.text = SLACK_USER_PREFIX + section.text.text;
+    }
+    return rendered;
+  },
   destination: (chat, thread) => slack.destination(chat, thread),
   controls(text, format, rows) {
     const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];
@@ -135,7 +145,7 @@ export const slackUser: ChannelProvider = {
           ? `${button.label}: ${button.value}`
           : `${button.label}: \`${button.value}\``,
       );
-    const body = [String(rendered?.text ?? text), ...commands].join("\n");
+    const body = [SLACK_USER_PREFIX + String(rendered?.text ?? text), ...commands].join("\n");
     return { blocks: [slackSection(body, format === "plain")] };
   },
   pairing: (identity, token) => slack.pairing(identity, token),
@@ -155,6 +165,7 @@ export const slackUser: ChannelProvider = {
     let startedAt = 0;
     // Replies post as the user and return on the same socket; drop their echoes.
     const posted = new Set<string>();
+    const sending = new Set<Promise<unknown>>();
     const remember = (ts: string) => {
       posted.add(ts);
       if (posted.size > 1000) posted.delete(posted.values().next().value as string);
@@ -167,16 +178,28 @@ export const slackUser: ChannelProvider = {
         return { id: String(body.team_id ?? ""), name: String(body.team ?? body.user ?? selfId) };
       },
       async send(payload) {
-        const result = await call(token, cookie, "chat.postMessage", payload);
-        const ts = String(result.ts);
-        remember(ts);
-        return ts;
+        const request = call(token, cookie, "chat.postMessage", payload);
+        sending.add(request);
+        try {
+          const ts = String((await request).ts);
+          remember(ts);
+          return ts;
+        } finally {
+          sending.delete(request);
+        }
       },
       async edit(id, payload) {
         await call(token, cookie, "chat.update", {
           ...payload,
           ts: id,
           blocks: payload.blocks ?? [],
+        });
+      },
+      async react(chat, ts, name, on) {
+        await call(token, cookie, on ? "reactions.add" : "reactions.remove", {
+          channel: chat,
+          timestamp: ts,
+          name,
         });
       },
       async start(receive, failed) {
@@ -187,11 +210,16 @@ export const slackUser: ChannelProvider = {
           cookie,
           transport,
           onMessage: (message) => {
-            if (posted.has(message.ts)) return;
-            const ts = Number(message.ts);
-            if (ts && ts * 1000 < startedAt - 1000) return;
-            const inbound = slackUserInbound(message, connection.id, selfId, selfName, triggers);
-            if (inbound) receive(inbound);
+            const deliver = () => {
+              if (posted.has(message.ts)) return;
+              const ts = Number(message.ts);
+              if (ts && ts * 1000 < startedAt - 1000) return;
+              const inbound = slackUserInbound(message, connection.id, selfId, selfName, triggers);
+              if (inbound) receive(inbound);
+            };
+            if (message.user === selfId && sending.size)
+              void Promise.allSettled([...sending]).then(deliver);
+            else deliver();
           },
           onStatus: (status, detail) => {
             if (status === "connected") failed("");
