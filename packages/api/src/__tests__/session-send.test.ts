@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -32,6 +33,7 @@ const destHome = join(root, "dest-home");
 const destClaude = join(root, "dest-claude");
 const bin = join(root, "bin");
 const originalPath = process.env.PATH;
+const hookLog = join(root, "pre-push.log");
 const sourceNativeId = randomUUID();
 const liveId = "sendlive1";
 let app: ReturnType<typeof createApp>;
@@ -289,6 +291,18 @@ beforeAll(async () => {
   await git("-C", source, "remote", "add", "origin", remote);
   await git("-C", source, "push", "origin", "HEAD:refs/heads/main");
   await git("clone", "--branch", "main", remote, target);
+  const hooks = join(root, "hooks");
+  mkdirSync(hooks);
+  writeFileSync(
+    join(hooks, "pre-push"),
+    `#!/bin/sh
+echo ran >> "${hookLog.replace(/\\/g, "/")}"
+echo "error: Push each ref from a checkout of its commit" >&2
+exit 1
+`,
+    { mode: 0o755 },
+  );
+  await git("-C", source, "config", "core.hooksPath", hooks.replace(/\\/g, "/"));
   // Uncommitted, untracked and secret work that the snapshot must carry (or keep local).
   writeFileSync(join(source, "work.txt"), "uncommitted edit\n");
   writeFileSync(join(source, "notes.txt"), "untracked notes\n");
@@ -327,6 +341,10 @@ describe("send a session to another ORC installation", () => {
   });
 
   test("moves the session and the destination can continue it", async () => {
+    await getDb()
+      .update(gateway_sessions)
+      .set({ permission_mode: "bypassPermissions" })
+      .where(eq(gateway_sessions.id, liveId));
     const res = await req(app, "POST", `/sessions/live/${liveId}/send-to`, {
       host_label: "Test box",
       url: destUrl,
@@ -353,6 +371,8 @@ describe("send a session to another ORC installation", () => {
     expect(status).toContain("notes.txt");
     expect(status).toContain(".env");
     expect(readFileSync(join(source, ".env"), "utf8")).toBe("SECRET=stay-local\n");
+
+    expect(existsSync(hookLog)).toBe(false);
 
     // The destination prepared the exact snapshot without the secret file.
     const handoffRes = await destFetch("GET", `/session-handoffs/${send.handoff_id}`);
@@ -399,6 +419,7 @@ describe("send a session to another ORC installation", () => {
     expect(thread.handoffBriefing).toContain("[ORC send-to]");
     expect(thread.handoffBriefing).toContain("finish the parser tests");
     expect(thread.handoffBriefing).toContain(".env");
+    expect(thread.config.permissionMode).toBe("bypassPermissions");
 
     // The first turn continues the conversation; the briefing is consumed once.
     const turnRes = await destFetch("POST", "/chat/stream", {
@@ -452,6 +473,68 @@ describe("send a session to another ORC installation", () => {
     expect(send.error).toContain("Project");
     expect(send.remote_session_id).toBeNull();
   });
+
+  test("an older destination that rejects the permission mode still receives the session", async () => {
+    const nativeId = randomUUID();
+    const transcriptPath = writeTranscript(nativeId, source);
+    await insertLiveSession("sendlive-old", nativeId, transcriptPath);
+    await getDb()
+      .update(gateway_sessions)
+      .set({ permission_mode: "acceptEdits" })
+      .where(eq(gateway_sessions.id, "sendlive-old"));
+    let refused = 0;
+    const older = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        const body = request.method === "GET" ? undefined : await request.text();
+        if (request.method === "POST" && url.pathname === "/api/session-handoffs") {
+          const parsed = JSON.parse(body ?? "{}") as Record<string, unknown>;
+          if ("permission_mode" in parsed) {
+            refused++;
+            return Response.json(
+              { error: '✖ Unrecognized key: "permission_mode"', code: "VALIDATION_ERROR" },
+              { status: 400 },
+            );
+          }
+        }
+        const headers = new Headers(request.headers);
+        headers.delete("host");
+        const forwarded = await fetch(`${destUrl}${url.pathname}${url.search}`, {
+          method: request.method,
+          headers,
+          ...(body !== undefined ? { body } : {}),
+        });
+        return new Response(await forwarded.arrayBuffer(), {
+          status: forwarded.status,
+          headers: { "Content-Type": forwarded.headers.get("Content-Type") ?? "application/json" },
+        });
+      },
+    });
+    try {
+      const res = await req(app, "POST", "/sessions/live/sendlive-old/send-to", {
+        host_label: "Older box",
+        url: `http://127.0.0.1:${older.port}`,
+        token: "dest-secret",
+        project: "send-dest",
+      });
+      expect(res.status).toBe(200);
+      const send = (await res.json()) as SessionSend;
+      expect(refused).toBe(1);
+      expect(send.error).toBeNull();
+      expect(send.status).toBe("ready");
+      expect(send.remote_session_id).toBeTruthy();
+      const resumeRes = await destFetch("POST", "/chat/threads", {
+        sourceSessionId: send.remote_session_id,
+      });
+      expect(resumeRes.status).toBe(200);
+      const thread = (await resumeRes.json()) as ChatThread;
+      expect(thread.config.permissionMode).not.toBe("acceptEdits");
+    } finally {
+      older.stop(true);
+    }
+  }, 60_000);
 
   test("unsupported backends and unreachable hosts are refused", async () => {
     const nativeId = randomUUID();
