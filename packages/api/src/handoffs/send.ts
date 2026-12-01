@@ -346,10 +346,6 @@ async function destinationError(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
-/**
- * The mode the session runs with here: an ORC chat attached to the session holds
- * the one the user chose; otherwise the mode last recorded from its transcript.
- */
 function sourcePermissionMode(row: GatewayRow) {
   const chosen = new ChatStore(getSqlite()).bySource(row.id)?.config.permissionMode;
   const parsed = ChatPermissionModeSchema.safeParse(chosen ?? row.permission_mode);
@@ -449,8 +445,6 @@ export async function sendSession(id: string, input: SessionSendRequest): Promis
       const refusal = await destinationError(initiated);
       if (!refusal.includes("permission_mode"))
         throw new ValidationError(`The destination refused the handoff: ${refusal}`);
-      // An older destination's strict schema rejects the unknown key; the move
-      // matters more than the mode, so send without it.
       logger.warn(
         `Send ${sendId}: the destination does not accept a permission mode; the session resumes there in its default mode instead of ${request.permission_mode}`,
       );

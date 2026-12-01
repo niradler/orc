@@ -476,7 +476,6 @@ app.openapi(createTerminalRoute, async (c) => {
       deps,
     );
     if (handoff && launch.kind === "codex" && launch.cwd) launch.argv.push("--cd", launch.cwd);
-    // A moved session resumes with the permission mode it had on the source machine.
     const movedMode = handoff
       ? ChatPermissionModeSchema.safeParse(row.permission_mode).data
       : undefined;

@@ -43,8 +43,6 @@ export const SessionHandoffInputSchema = z
     // One-time handoff briefing delivered with the first resumed chat turn:
     // where the session came from, branch and commit, files left on the source.
     briefing: z.string().trim().min(1).max(16000).optional(),
-    // The source session's permission mode, so the moved session resumes with it
-    // instead of the destination's default (which would stall on approvals).
     permission_mode: ChatPermissionModeSchema.optional(),
   })
   .strict();
