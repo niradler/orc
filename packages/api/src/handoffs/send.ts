@@ -1,6 +1,7 @@
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
+import { ChatPermissionModeSchema } from "@orc/core/chat-options";
 import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host";
 import { ulid } from "@orc/core/ids";
@@ -16,7 +17,8 @@ import {
   SessionHandoffUploadSchema,
 } from "@orc/core/session-handoff";
 import type { SessionSend, SessionSendPreview, SessionSendRequest } from "@orc/core/session-send";
-import { getDb } from "@orc/db/client";
+import { ChatStore } from "@orc/db/chat";
+import { getDb, getSqlite } from "@orc/db/client";
 import { gateway_sessions, session_sends } from "@orc/db/schema";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
@@ -344,6 +346,12 @@ async function destinationError(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
+function sourcePermissionMode(row: GatewayRow) {
+  const chosen = new ChatStore(getSqlite()).bySource(row.id)?.config.permissionMode;
+  const parsed = ChatPermissionModeSchema.safeParse(chosen ?? row.permission_mode);
+  return parsed.success ? parsed.data : undefined;
+}
+
 const sending = new Set<string>();
 
 export async function sendSession(id: string, input: SessionSendRequest): Promise<SendRow> {
@@ -409,6 +417,7 @@ export async function sendSession(id: string, input: SessionSendRequest): Promis
     };
     for (const header of input.headers) headers[header.name] = header.value;
     if (input.token) headers.Authorization = `Bearer ${input.token}`;
+    const permissionMode = sourcePermissionMode(row);
     const request: SessionHandoffInput = {
       project: input.project,
       agent: source.agent,
@@ -423,12 +432,25 @@ export async function sendSession(id: string, input: SessionSendRequest): Promis
         ? { title: (row.display_title ?? row.title) as string }
         : {}),
       briefing,
+      ...(permissionMode ? { permission_mode: permissionMode } : {}),
     };
-    const initiated = await destinationFetch(
-      `${input.url}/api/session-handoffs`,
-      { method: "POST", headers, body: JSON.stringify(request) },
-      60_000,
-    );
+    const initiate = (body: SessionHandoffInput) =>
+      destinationFetch(
+        `${input.url}/api/session-handoffs`,
+        { method: "POST", headers, body: JSON.stringify(body) },
+        60_000,
+      );
+    let initiated = await initiate(request);
+    if (!initiated.ok && initiated.status === 400 && request.permission_mode) {
+      const refusal = await destinationError(initiated);
+      if (!refusal.includes("permission_mode"))
+        throw new ValidationError(`The destination refused the handoff: ${refusal}`);
+      logger.warn(
+        `Send ${sendId}: the destination does not accept a permission mode; the session resumes there in its default mode instead of ${request.permission_mode}`,
+      );
+      const { permission_mode: _dropped, ...withoutMode } = request;
+      initiated = await initiate(withoutMode);
+    }
     if (!initiated.ok)
       throw new ValidationError(
         `The destination refused the handoff: ${await destinationError(initiated)}`,
