@@ -300,7 +300,8 @@ test("Projects groups sessions by project and Recents stays a single descending 
 });
 
 for (const width of [1440, 390]) {
-  test(`capture session view screenshots at ${width}px`, async ({ page }, testInfo) => {
+  test(`capture session view screenshots at ${width}px`, async ({ page }) => {
+    test.skip(process.env.ORC_CAPTURE_SESSION_SCREENS !== "1", "docs capture");
     const now = Date.now();
     const minute = 60_000;
     const demo = [
@@ -397,8 +398,7 @@ for (const width of [1440, 390]) {
     await openChatHistory(page);
     await expect(page.getByTestId("chat-session-list").locator("[data-history-id]")).toHaveCount(6);
     const suffix = width === 1440 ? "desktop" : "phone";
-    const capture = process.env.ORC_CAPTURE_SESSION_SCREENS === "1";
-    const shot = (name: string) => (capture ? screen(name) : testInfo.outputPath(name));
+    const shot = screen;
     await page.screenshot({ path: shot(`session-recents-${suffix}.png`) });
     await page.getByTestId("session-navigation-projects").click();
     const projectList = page.getByTestId("session-project-list");

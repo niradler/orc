@@ -98,12 +98,13 @@
     "./rule-command": "./src/rule-command.ts",
     "./rule-catalog": "./src/rule-catalog.ts",
     "./rule-builtin": "./src/rule-builtin.ts",
-    "./agent-run": "./src/agent-run.ts"
+    "./agent-run": "./src/agent-run.ts",
+    "./home": "./src/home.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "clean": "rm -rf dist"
   },
   "dependencies": {

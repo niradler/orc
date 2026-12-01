@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { userHome } from "@orc/core/home";
 
 /** Directory of a plugin package OpenCode can load, not a single file. */
 export const OPENCODE_PLUGIN_ENV = "ORC_OPENCODE_PLUGIN";
@@ -58,7 +58,7 @@ function pluginEntryDir(entry: unknown): string | undefined {
  */
 export function installEmbeddedOpenCodePlugin(
   assets: Record<string, string>,
-  cacheRoot = join(homedir(), ".orc", "bundled-opencode-plugin"),
+  cacheRoot = join(userHome(), ".orc", "bundled-opencode-plugin"),
 ): string {
   const entries = Object.entries(assets).sort(([a], [b]) => a.localeCompare(b));
   for (const [path] of entries) {

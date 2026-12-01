@@ -6,7 +6,7 @@ import { HOME, mockSessionHome } from "./_session-home-demo";
 
 // Docs screenshots for chat reading and Settings → Appearance. Set
 // ORC_CAPTURE_READING_SCREENS=1 to refresh docs/public/screens.
-const CAPTURE = process.env.ORC_CAPTURE_READING_SCREENS === "1";
+test.skip(process.env.ORC_CAPTURE_READING_SCREENS !== "1", "docs capture");
 
 const ANSWER = `## Why the totals drift
 
@@ -40,7 +40,7 @@ for (const width of [1440, 390]) {
         // captures as review artifacts in the git-ignored test output so a docs
         // refresh cannot commit an image nothing links to.
         path:
-          CAPTURE && width === 1440
+          width === 1440
             ? `${repoRoot()}/docs/public/screens/${name}-${suffix}.png`
             : testInfo.outputPath(`${name}-${suffix}.png`),
         animations: "disabled",

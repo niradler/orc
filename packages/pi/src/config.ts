@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { userHome } from "@orc/core/home";
 import { z } from "zod";
 import { DEFAULT_RECALL, type RecallOptions } from "./recall.js";
 
@@ -128,7 +128,7 @@ export function porcPaths(options: { cwd: string; home?: string }): {
   orcFile: string;
   choicesFile: string;
 } {
-  const home = options.home ?? homedir();
+  const home = options.home ?? userHome();
   return {
     userFile: join(home, ".pi", "agent", PORC_CONFIG_NAME),
     projectFile: join(options.cwd, ".pi", PORC_CONFIG_NAME),
@@ -254,7 +254,7 @@ function pickSecret(
 
 export function loadPorcConfig(options: LoadConfigOptions): PorcConfig {
   const cwd = resolve(options.cwd);
-  const home = options.home ?? homedir();
+  const home = options.home ?? userHome();
   const env = options.env ?? (process.env as Record<string, string | undefined>);
   const overrides = options.overrides ?? {};
   const paths = porcPaths({ cwd, home });

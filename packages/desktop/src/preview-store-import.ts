@@ -3,11 +3,12 @@
 import { execFile } from "node:child_process";
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import type { PreviewImportResult, PreviewImportSource } from "@orc/core/desktop-preview";
+import { userHome } from "@orc/core/home";
 import type { CookiesSetDetails, Session } from "electron";
 import { z } from "zod";
 
@@ -201,7 +202,7 @@ export class PreviewStoreImport {
   async list(): Promise<StoreProfile[]> {
     this.cancel();
     this.sources.clear();
-    const home = homedir(),
+    const home = userHome(),
       mac = process.platform === "darwin",
       win = process.platform === "win32";
     const definitions: {

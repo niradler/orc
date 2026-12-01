@@ -1,11 +1,11 @@
 import { existsSync, statSync, watch } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { getUserAgentsDir } from "@orc/core/agent-service";
 import { type ChangeResource, changes } from "@orc/core/changes";
 import { globalConfigPath, resetConfig } from "@orc/core/config";
 import { type ExecHost, hostExec } from "@orc/core/exec-host";
 import { getProjectFlowsDir, getUserFlowsDir, reloadFlows } from "@orc/core/flow-service";
+import { userHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { getPackagesDir } from "@orc/core/package-service";
 import { getBuiltinSkillsDir, getUserSkillsDir, reloadCache } from "@orc/core/skill-service";
@@ -213,7 +213,7 @@ export function retainChangeSources(): () => void {
       ["settings", "ssh", "terminals", "backends", "health"],
       resetConfig,
     );
-    register(join(homedir(), ".ssh", "config"), ["ssh"]);
+    register(join(userHome(), ".ssh", "config"), ["ssh"]);
     for (const [key, checkout] of checkouts) startCheckout(key, checkout);
   }
   let released = false;

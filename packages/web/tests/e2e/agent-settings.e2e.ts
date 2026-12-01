@@ -292,7 +292,9 @@ for (const width of [1440, 390]) {
       await expect(page.getByTestId("provider-options")).toHaveCount(0);
       await expect(editor.getByText("Cursor configuration")).toBeVisible();
       await expect(page.getByTestId("provider-binary")).toBeVisible();
-      await page.getByTestId("provider-options-help").click();
+      await page.getByTestId("provider-options-help").focus();
+      await page.keyboard.press("Escape");
+      await page.getByTestId("provider-options-help").press("Enter");
       await expect(page.getByTestId("provider-options-help-content")).toContainText(
         "exact model id",
       );

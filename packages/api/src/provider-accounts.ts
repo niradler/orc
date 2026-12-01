@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { userHome } from "@orc/core/home";
 import {
   agentHomeVariable,
   expandAgentHome,
@@ -252,7 +252,7 @@ export function withDuplicates(accounts: ProviderAccount[]): ProviderAccount[] {
 function defaultDependencies(): Dependencies {
   return {
     read: (path) => readFile(path, "utf8"),
-    home: homedir(),
+    home: userHome(),
     platform: process.platform,
     env: process.env,
   };

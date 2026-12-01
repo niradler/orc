@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { userHome } from "@orc/core/home";
 import { providerEffectiveHome, storedProviderProfiles } from "@orc/core/provider-service";
 import type { UsageQuota } from "@orc/core/usage";
 import { z } from "zod";
@@ -323,7 +323,7 @@ export const readUsageQuotas = createTargetQuotaReader(
   {
     read: (path) => readFile(path, "utf8"),
     fetch: globalThis.fetch,
-    home: homedir(),
+    home: userHome(),
     codexHome: process.env.CODEX_HOME,
     claudeHome: process.env.CLAUDE_CONFIG_DIR,
     run: runQuotaCommand,

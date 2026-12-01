@@ -8,11 +8,11 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { ValidationError } from "./errors.js";
 import { type ExecHost, hostExec } from "./exec-host.js";
+import { userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import {
   type SessionFile,
@@ -163,7 +163,7 @@ export async function storeSessionFiles(options: {
       const cwd = realpathSync(options.cwd);
       let root = directory || join(cwd, ".orc", "sessions");
       if (root === "~" || root.startsWith("~/")) {
-        root = join(homedir(), root.slice(2));
+        root = join(userHome(), root.slice(2));
       }
       root = isAbsolute(root) ? root : resolve(cwd, root);
       if (parse(root).root === root)

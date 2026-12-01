@@ -1,4 +1,5 @@
 ---
+
 name: orc-build
 description: Execute end-to-end feature and bugfix development in ORC — repo structure, code craft, private local reference research, scoped verification, and pull request creation. Use when implementing features, fixing bugs, verifying changes, or opening pull requests in the ORC repository.
 ---
@@ -61,7 +62,7 @@ Then follow [pr-checklist.md](pr-checklist.md) for commit hygiene, PR title/body
 ## References and companion skills
 
 - [code-craft.md](code-craft.md) — package boundaries, contracts, docs over comments, private `./.examples/` rules
-- [verify.md](verify.md) — test ladder, CI scoping, Playwright E2E, server binding, teardown hygiene
+- [verify.md](verify.md) — what gets a test, test ladder, CI scoping, Playwright E2E, server binding, teardown hygiene
 - [pr-checklist.md](pr-checklist.md) — PR template, branch rules, docs and SDK sync
 - `orc-ui` — web design system, shared components, and Nir's screenshot approval gate
 - `orc-code-review` — independent review protocol (never self-approve)

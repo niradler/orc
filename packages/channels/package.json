@@ -15,7 +15,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test"
+    "test": "bun test --parallel"
   },
   "dependencies": {
     "@niradler55/earshot": "^0.0.4",

@@ -32,7 +32,7 @@
   "scripts": {
     "build": "bun build src/plugin.ts --target bun --outfile dist/plugin.js",
     "typecheck": "tsc --noEmit",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "clean": "rm -rf dist"
   },
   "dependencies": {

@@ -1,17 +1,17 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathLabel } from "@orc/core/display-path";
 import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
 import { readRange } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 
-export const CURSOR_PROJECTS_DIR = join(homedir(), ".cursor", "projects");
+export const CURSOR_PROJECTS_DIR = join(userHome(), ".cursor", "projects");
 export function cursorStateDbPath(
   platform: NodeJS.Platform = process.platform,
-  home: string = homedir(),
+  home: string = userHome(),
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   let configRoot: string;

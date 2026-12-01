@@ -24,21 +24,27 @@
 
 ```markdown
 ## Why
+
 <Problem and linked issue: Closes #N>
 
 ## What changed
+
 - <Concise bullet per behavior/contract change>
 
 ## Scope
+
 <Packages/surfaces touched and what was explicitly left out>
 
 ## Tradeoffs
+
 - <Key design decisions and alternatives considered>
 
 ## Blast Radius
+
 <Affected callers, migrations, or rollout notes>
 
 ## Verification
+
 - <Tests run, ci:pr status, docs:build, UI screenshots comment link>
 ```
 

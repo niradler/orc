@@ -36,14 +36,6 @@ for (const agent of ["claude", "codex"] as const) {
     page,
     request,
   }) => {
-    const availability = await apiGet<{ ready: boolean; launchers: string[] }>(
-      request,
-      "/terminals",
-    );
-    test.skip(
-      !availability.ready || !availability.launchers.includes(agent),
-      `${agent} CLI and PTY support are required`,
-    );
     // The resume runs in chat, so its agent CLI outlives this spec and holds the
     // worktree cwd. The run harness owns this home and removes it after the API
     // and its children exit (same pattern as session-archive's resume home).

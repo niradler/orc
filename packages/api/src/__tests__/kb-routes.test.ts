@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
@@ -397,7 +397,7 @@ describe("/api/kb", () => {
     expect((await call("PATCH", "/kb/settings", { parser: "nonexistent" })).status).toBe(400);
 
     // Guard: never touch the developer's real config.
-    expect(globalConfigPath().startsWith(tmpdir())).toBe(true);
+    expect(globalConfigPath().startsWith(realpathSync(tmpdir()))).toBe(true);
     const patched = await call("PATCH", "/kb/settings", { parser_timeout_secs: 90 });
     expect(patched.status).toBe(200);
     expect((await patched.json()).parser_timeout_secs).toBe(90);

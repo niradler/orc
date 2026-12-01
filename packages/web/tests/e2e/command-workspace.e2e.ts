@@ -44,7 +44,7 @@ test("should edit and run a masked command from Attention after reload", async (
       host: null,
       cwd,
       script: 'printf "%s" "$ORC_INPUT_PASSWORD"',
-      arguments: [{ name: "PASSWORD", label: "Service password" }],
+      arguments: [{ name: "PASSWORD", label: "Service password", allow_secret_ref: true }],
     },
   });
   await gotoView(page, "notifications");

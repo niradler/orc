@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { changes } from "@orc/core/changes";
 import { loadConfig, type OrcConfig } from "@orc/core/config";
 import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { userHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
 import type {
   ArchiveSearch,
@@ -585,7 +585,7 @@ export function getSessionArchive(): Promise<SessionArchive> {
     }
     const config = loadConfig();
     const root = join(
-      config.knowledge.root || join(dirname(config.db.path.replace(/^~/, homedir())), "knowledge"),
+      config.knowledge.root || join(dirname(config.db.path.replace(/^~/, userHome())), "knowledge"),
       "sessions",
     );
     const current: NonNullable<typeof instance> = {

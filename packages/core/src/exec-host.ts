@@ -13,11 +13,11 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
+import { userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import { createLogger } from "./logger.js";
 
@@ -266,7 +266,7 @@ export function forwardedEnv(
 }
 
 function sshDir(): string {
-  return join(homedir(), ".orc", "ssh");
+  return join(userHome(), ".orc", "ssh");
 }
 
 // Windows OpenSSH has no ControlMaster: orc keeps a plain tunnel process and runs each command
@@ -1172,13 +1172,13 @@ export async function hostBinary(host: ExecHost, name: string): Promise<string |
 
 export async function expandHostPath(host: ExecHost, path: string): Promise<string> {
   if (path !== "~" && !path.startsWith("~/")) return path;
-  if (host.kind === "local") return path === "~" ? homedir() : join(homedir(), path.slice(2));
+  if (host.kind === "local") return path === "~" ? userHome() : join(userHome(), path.slice(2));
   const { home } = await probeHost(host);
   return path === "~" ? home : `${home}/${path.slice(2)}`;
 }
 
 export async function hostHome(host: ExecHost): Promise<string> {
-  return host.kind === "local" ? homedir() : (await probeHost(host)).home;
+  return host.kind === "local" ? userHome() : (await probeHost(host)).home;
 }
 
 function pathCheckResult(host: SshExecHost, result: ExecResult): boolean {
@@ -1616,9 +1616,9 @@ export async function listHostEntries(
 }
 
 function expandSshPath(path: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-  return isAbsolute(path) ? path : join(homedir(), ".ssh", path);
+  if (path === "~") return userHome();
+  if (path.startsWith("~/")) return join(userHome(), path.slice(2));
+  return isAbsolute(path) ? path : join(userHome(), ".ssh", path);
 }
 
 function includedFiles(pattern: string): string[] {
@@ -1668,7 +1668,7 @@ export function parseSshConfigHosts(
   return [...new Set(hosts)];
 }
 
-export function listSshConfigHosts(path = join(homedir(), ".ssh", "config")): string[] {
+export function listSshConfigHosts(path = join(userHome(), ".ssh", "config")): string[] {
   const seen = new Set<string>();
   const read = (file: string, depth: number): string[] => {
     if (depth > 8 || seen.has(file)) return [];

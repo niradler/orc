@@ -1,5 +1,5 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
 import { supportsModelDiscovery } from "@orc/core/coding-agents";
@@ -12,6 +12,7 @@ import {
   hostSpawn,
   remoteTempPath,
 } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import {
   providerExecutable,
   providerForAgent,
@@ -120,7 +121,7 @@ export async function discoverCursorModels(
         merged.CURSOR_CONFIG_DIR?.trim() ||
         (merged.XDG_CONFIG_HOME?.trim()
           ? join(merged.XDG_CONFIG_HOME, "cursor")
-          : join(homedir(), ".cursor"));
+          : join(userHome(), ".cursor"));
       if (probeSession)
         rmSync(join(config, "acp-sessions", probeSession), { recursive: true, force: true });
     } else {

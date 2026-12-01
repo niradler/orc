@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import * as githubAuth from "@orc/core/github-auth";
+import { userHome } from "@orc/core/home";
 import { getUserSkillsDir, reloadCache } from "@orc/core/skill-service";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -70,7 +70,7 @@ afterAll(() => {
   authMock.mockRestore();
   for (const value of [name, unsafeName]) {
     rmSync(join(getUserSkillsDir(), value), { recursive: true, force: true });
-    rmSync(join(homedir(), ".orc", "skill-imports", `${value}.json`), { force: true });
+    rmSync(join(userHome(), ".orc", "skill-imports", `${value}.json`), { force: true });
   }
   reloadCache();
   teardownTestApp();

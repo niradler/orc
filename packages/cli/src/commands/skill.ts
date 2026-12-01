@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { userHome } from "@orc/core/home";
 import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orc/core/skill-files";
 import { parseFrontmatter } from "@orc/core/skill-service";
 import { createOrcClient } from "@orc/sdk/client";
@@ -36,7 +36,7 @@ function matchText(match: { name: string; level: string; score: number; where: s
 /** A bare word is an agent id; anything that looks like a path is a folder. */
 function exportTarget(value: string): { agent: string } | { path: string } {
   if (/^[a-z][a-z0-9-]*$/.test(value) && !existsSync(value)) return { agent: value };
-  const expanded = value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+  const expanded = value.startsWith("~/") ? join(userHome(), value.slice(2)) : value;
   return { path: resolve(expanded) };
 }
 

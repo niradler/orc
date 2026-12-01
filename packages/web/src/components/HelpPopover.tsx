@@ -14,10 +14,18 @@ export function HelpPopover({
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const openAtPointerDown = useRef(false);
+  const pinned = useRef(false);
+  const pinnedAtPress = useRef(false);
   return (
     <TooltipProvider>
-      <Tooltip open={open} onOpenChange={setOpen} delayDuration={150}>
+      <Tooltip
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) pinned.current = false;
+          setOpen(next);
+        }}
+        delayDuration={150}
+      >
         <TooltipTrigger asChild>
           <Button
             actionHelp={false}
@@ -28,11 +36,16 @@ export function HelpPopover({
             aria-label={`About ${label}`}
             data-testid={testId}
             onPointerDown={() => {
-              openAtPointerDown.current = open;
+              pinnedAtPress.current = pinned.current;
             }}
             onClick={(event) => {
               event.preventDefault();
-              setOpen(event.detail === 0 ? !open : !openAtPointerDown.current);
+              if (event.detail === 0) {
+                pinned.current = !open;
+                return setOpen(!open);
+              }
+              pinned.current = !pinnedAtPress.current;
+              setOpen(pinned.current);
             }}
           >
             <Info aria-hidden />

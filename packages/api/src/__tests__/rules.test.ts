@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatThread } from "@orc/core/chat";
 import { loadConfig, resetConfig } from "@orc/core/config";
+import { userHome } from "@orc/core/home";
 import type { RuleRevision } from "@orc/core/rule-types";
 import { getSqlite } from "@orc/db/client";
 import { RuleStore } from "@orc/db/rules";
@@ -186,8 +187,8 @@ test("should administer and evaluate policies without a token in open mode", asy
 test("protected codex chat starts an unverified backend and reports the gap", async () => {
   const store = new RuleStore(getSqlite());
   const revision = store.activate(
-    { ...policy, workspace: homedir() },
-    store.history(homedir()).find((row) => row.current)?.id ?? null,
+    { ...policy, workspace: userHome() },
+    store.history(userHome()).find((row) => row.current)?.id ?? null,
     "Protect the default chat workspace",
   );
   loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
@@ -219,7 +220,7 @@ test("protected codex chat starts an unverified backend and reports the gap", as
     if (previousMock === undefined) delete process.env.ORC_E2E_CHAT_MOCK;
     else process.env.ORC_E2E_CHAT_MOCK = previousMock;
     store.revert(revision.id, "End isolated chat fixture");
-    getSqlite().query("DELETE FROM rule_heads WHERE workspace=?").run(realpathSync(homedir()));
+    getSqlite().query("DELETE FROM rule_heads WHERE workspace=?").run(realpathSync(userHome()));
     loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
   }
 });
@@ -227,8 +228,8 @@ test("protected codex chat starts an unverified backend and reports the gap", as
 test("protected opencode chat refuses to start when enforcement cannot run", async () => {
   const store = new RuleStore(getSqlite());
   const revision = store.activate(
-    { ...policy, workspace: homedir() },
-    store.history(homedir()).find((row) => row.current)?.id ?? null,
+    { ...policy, workspace: userHome() },
+    store.history(userHome()).find((row) => row.current)?.id ?? null,
     "Protect the default opencode workspace",
   );
   loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
@@ -245,7 +246,7 @@ test("protected opencode chat refuses to start when enforcement cannot run", asy
     if (previousMock === undefined) delete process.env.ORC_E2E_CHAT_MOCK;
     else process.env.ORC_E2E_CHAT_MOCK = previousMock;
     store.revert(revision.id, "End isolated opencode fixture");
-    getSqlite().query("DELETE FROM rule_heads WHERE workspace=?").run(realpathSync(homedir()));
+    getSqlite().query("DELETE FROM rule_heads WHERE workspace=?").run(realpathSync(userHome()));
     loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
   }
 });

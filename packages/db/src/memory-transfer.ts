@@ -10,9 +10,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { userHome } from "@orc/core/home";
 import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
 import {
   closestMatch,
@@ -27,7 +27,7 @@ import { MemoryStore, type MemoryWriter } from "./memories.js";
 const MAX_FILES = 256;
 const MAX_FILE_BYTES = 65536;
 const INDEX_FILE = "MEMORY.md";
-const BACKUP_DIR = join(homedir(), ".orc", "memory-export-backups");
+const BACKUP_DIR = join(userHome(), ".orc", "memory-export-backups");
 const IMPORT_AUTHOR = "native-memory-import";
 
 /**
@@ -131,7 +131,7 @@ function absoluteDir(dir: string): string {
 
 /** Codex keeps using memories/ when it exists; fresh homes use memories_v2/. */
 export function codexNotesDirectory(): string | undefined {
-  const home = resolve(process.env.CODEX_HOME ?? join(homedir(), ".codex"));
+  const home = resolve(process.env.CODEX_HOME ?? join(userHome(), ".codex"));
   const root = ["memories", "memories_v2"]
     .map((name) => join(home, name))
     .find((path) => existsSync(path) && statSync(path).isDirectory());

@@ -7,10 +7,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { ValidationError } from "./errors.js";
+import { userHome } from "./home.js";
 import { closestMatch, compareProfiles, type TextProfile } from "./similarity.js";
 import {
   findSkillDirs,
@@ -46,10 +46,10 @@ export type {
 /** Returns a skill's effective SKILL.md (e.g. with ORC instruction edits), or null for the file on disk. */
 export type SkillEntryReader = (name: string) => string | null;
 
-const RECORD_DIR = join(homedir(), ".orc", "skill-local-imports");
+const RECORD_DIR = join(userHome(), ".orc", "skill-local-imports");
 export const FOLDER_SOURCE_ID = "folder";
 
-export function defaultLocalSkillAgents(home = homedir()): LocalSkillAgent[] {
+export function defaultLocalSkillAgents(home = userHome()): LocalSkillAgent[] {
   return [
     { id: "claude", label: "Claude Code", dir: join(home, ".claude", "skills") },
     { id: "codex", label: "Codex", dir: join(home, ".codex", "skills") },

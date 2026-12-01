@@ -1,11 +1,11 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { z } from "zod";
 import { oneLine } from "./common.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 
-export const CURSOR_CHATS_DIR = join(homedir(), ".cursor", "chats");
+export const CURSOR_CHATS_DIR = join(userHome(), ".cursor", "chats");
 const ChatMeta = z.object({
   title: z.string().optional(),
   cwd: z.string().optional(),

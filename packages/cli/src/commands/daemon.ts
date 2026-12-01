@@ -9,7 +9,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, platform } from "node:os";
+import { platform } from "node:os";
 import { dirname, join } from "node:path";
 import { instanceId, registerShutdownHook } from "@orc/api/lifecycle";
 import {
@@ -27,6 +27,7 @@ import {
   readDaemonRuntime,
   writeDaemonRuntime,
 } from "@orc/core/daemon-runtime";
+import { userHome } from "@orc/core/home";
 import {
   type LogLevel,
   type LogSource,
@@ -55,8 +56,8 @@ export const ORC_PID = join(ORC_HOME, "daemon.pid");
 
 const TASK_NAME = "OrcDaemon";
 const LAUNCHD_LABEL = "com.orc.daemon";
-const LAUNCHD_PLIST = join(homedir(), "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
-const SYSTEMD_UNIT = join(homedir(), ".config", "systemd", "user", "orc-daemon.service");
+const LAUNCHD_PLIST = join(userHome(), "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+const SYSTEMD_UNIT = join(userHome(), ".config", "systemd", "user", "orc-daemon.service");
 
 const VOLATILE_BIN_PATHS = [
   "fnm_multishells",
@@ -168,7 +169,7 @@ function installMacos(): void {
   const bin = resolveOrcBin();
   const plist = launchdPlist(bin);
 
-  mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true });
+  mkdirSync(join(userHome(), "Library", "LaunchAgents"), { recursive: true });
   writeFileSync(LAUNCHD_PLIST, plist);
   try {
     execSync(`launchctl unload "${LAUNCHD_PLIST}"`, { stdio: "ignore" });
@@ -198,7 +199,7 @@ StandardError=append:${ORC_LOG}
 WantedBy=default.target
 `;
 
-  mkdirSync(join(homedir(), ".config", "systemd", "user"), { recursive: true });
+  mkdirSync(join(userHome(), ".config", "systemd", "user"), { recursive: true });
   writeFileSync(SYSTEMD_UNIT, unit);
   execSync("systemctl --user daemon-reload", { stdio: "inherit" });
   execSync("systemctl --user enable --now orc-daemon.service", {

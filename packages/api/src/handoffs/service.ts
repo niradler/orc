@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from "@orc/core/errors";
 import {
@@ -11,6 +10,7 @@ import {
   hostRuntime,
   resolveExecHost,
 } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
 import { createLogger } from "@orc/core/logger";
 import {
@@ -179,7 +179,7 @@ export class HandoffService {
   private readonly nativeRootFor: NonNullable<HandoffServiceOptions["nativeRootFor"]>;
 
   constructor(options: HandoffServiceOptions = {}) {
-    this.storageRoot = options.storageRoot ?? join(homedir(), ".orc", "handoffs");
+    this.storageRoot = options.storageRoot ?? join(userHome(), ".orc", "handoffs");
     this.runtimeFor = options.runtimeFor ?? hostRuntime;
     this.nativeRootFor = options.nativeRootFor ?? nativeRootFor;
   }

@@ -1,4 +1,5 @@
 ---
+
 name: orc-maintenance
 description: Perform recurring ORC repository upkeep — worktree cleanup, bounded disk hygiene, orphan docs screenshot audits, branch syncing, dependency and workspace version alignment, and VitePress docs builds/deploys. Use when cleaning up after merges, freeing disk space, auditing docs screenshots, updating dependencies, or deploying docs.
 ---

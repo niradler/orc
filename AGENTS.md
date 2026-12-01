@@ -26,6 +26,9 @@ extra agents, production changes, publication, or imply hook enforcement.
   contracts use Zod; shared types live in `@orc/core/types` and IDs use
   `ulid()` from `@orc/core/ids`. Avoid barrel re-exports and comments that do
   not explain non-obvious intent.
+- Test through interfaces: user-flow e2e, then API/CLI/MCP integration. Unit tests only for
+  core or shared capability (parsing, migrations, auth, path safety). What gets a test:
+  [orc-build verify.md](.agents/skills/orc-build/verify.md#what-gets-a-test).
 - Tests are scoped to the change; never run the whole suite while iterating.
   `bun run ci:pr` (pre-push hook and the PR CI job) diffs against `origin/master` and runs:
   the full suite of each changed package, only the dependent-package test files whose

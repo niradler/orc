@@ -1,5 +1,4 @@
 import { statSync } from "node:fs";
-import { homedir } from "node:os";
 import { loadConfig, type OrcConfig } from "@orc/core/config";
 import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
 import {
@@ -18,6 +17,7 @@ import {
   sshArgv,
   writeHostFile,
 } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
 import { resolvePackageAgentBinary } from "@orc/core/package-launch";
 import { excludeOrcWorktrees, gitRunner, type SessionDirDeps } from "@orc/core/session-dir";
@@ -87,7 +87,7 @@ export async function launchDeps(
         return false;
       }
     },
-    home: homedir(),
+    home: userHome(),
     shell: config.terminals.shell,
   };
 }

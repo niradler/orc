@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
 type GoalRun = {
@@ -83,6 +83,62 @@ test("@sanity a goal loops worker and check until the check passes", async ({ pa
     await expect(history).toBeVisible();
     await expect(history).toContainText("failed");
     await expect(history).toContainText("passed");
+  } finally {
+    if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
+    if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});
+    rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
+  }
+});
+
+function failingScope(): string {
+  const scope = mkdtempSync(join(tmpdir(), "orc-goal-stop-e2e-"));
+  writeFileSync(join(scope, "check.mjs"), "setTimeout(() => process.exit(1), 1500);");
+  return scope;
+}
+
+async function watchIterationsThenStop(page: Page): Promise<void> {
+  const panel = page.getByTestId("task-detail-sheet").getByTestId("goal-panel");
+  await expect(panel).toHaveAttribute("data-goal-status", "active", { timeout: 30_000 });
+  await expect(panel.getByTestId("goal-iteration")).toContainText(/^\s*1 \/ 200/, {
+    timeout: 30_000,
+  });
+  await expect(panel.getByTestId("goal-iteration")).toContainText(/^\s*[2-9] \/ 200/, {
+    timeout: 30_000,
+  });
+  await panel.getByTestId("goal-stop-button").click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect(panel).toHaveAttribute("data-goal-status", "stopped", { timeout: 15_000 });
+  await expect(panel.getByTestId("goal-stop-button")).toHaveCount(0);
+}
+
+test("a running goal shows its iteration count advance and stops from the task sheet", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const scope = failingScope();
+  let projectId = "";
+  let taskId = "";
+  try {
+    projectId = (
+      await apiPost<{ id: string }>(request, "/projects", { name: tid("goal-stop"), scope })
+    ).id;
+    const { goal } = await apiPost<GoalBody>(request, "/goals", {
+      objective: "never satisfied",
+      check: "bun check.mjs",
+      agents: ["goal-fixture"],
+      project_id: projectId,
+      stall_limit: 20,
+      budget: { iterations: 200, hours: 1 },
+    });
+    taskId = goal.task_id;
+
+    await gotoView(page, "tasks");
+    await page.goto(`/tasks/${taskId}`);
+    await watchIterationsThenStop(page);
+    await expect
+      .poll(async () => (await apiGet<GoalBody>(request, `/goals/${goal.id}`)).goal.run?.status)
+      .toBe("stopped");
   } finally {
     if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
     if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});

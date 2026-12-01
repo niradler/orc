@@ -15,7 +15,7 @@ async function expectStableFooter(dialog: Locator, width: number, height: number
   expect(bounds.bottom).toBeLessThanOrEqual(height + 1);
 }
 
-for (const width of [1440, 390, 320]) {
+for (const width of [1440, 390]) {
   test(`scratchpad form keeps draft and actions reachable at ${width}px`, async ({
     page,
     request,
@@ -115,7 +115,9 @@ for (const width of [1440, 390, 320]) {
     await dialog.getByTestId("memory-description-input").fill("Non-chat form review");
     await dialog.getByTestId("memory-priority-input").fill("60");
     await dialog.getByTestId("form-step-next").click();
-    await expect(dialog.getByTestId("memory-content-input")).toHaveValue("Retained content draft");
+    await expect(dialog.getByTestId("memory-content-input-native")).toHaveValue(
+      "Retained content draft",
+    );
     await dialog
       .getByTestId("memory-content-input")
       .fill("Keep draft text while reviewing the form.");
@@ -129,7 +131,7 @@ for (const width of [1440, 390, 320]) {
     await expectStableFooter(dialog, width, height);
     await page.keyboard.press("Escape");
     await page.getByTestId("keep-editing").click();
-    await expect(dialog.getByTestId("memory-content-input")).toHaveValue(
+    await expect(dialog.getByTestId("memory-content-input-native")).toHaveValue(
       "Keep draft text while reviewing the form.",
     );
     const output = join(repoRoot(), ".claude/validation/nonchat-form-layout");

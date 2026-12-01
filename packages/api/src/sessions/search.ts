@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { userHome } from "@orc/core/home";
 import { agentHomes } from "@orc/core/provider-service";
 import { getDb } from "@orc/db/client";
 import { gateway_sessions } from "@orc/db/schema";
@@ -25,8 +25,8 @@ const RG_LOCATIONS = [
   "/opt/homebrew/bin/rg",
   "/usr/local/bin/rg",
   "/usr/bin/rg",
-  join(homedir(), ".cargo", "bin", "rg"),
-  join(homedir(), ".local", "bin", "rg"),
+  join(userHome(), ".cargo", "bin", "rg"),
+  join(userHome(), ".local", "bin", "rg"),
 ];
 
 export function findRg(locations: string[] = RG_LOCATIONS): string | null {
