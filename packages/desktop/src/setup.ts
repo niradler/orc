@@ -72,7 +72,6 @@ export type ShellRunner = (shell: string, args: string[], timeoutMs: number) => 
 
 const runShell: ShellRunner = (shell, args, timeoutMs) =>
   new Promise((resolve, reject) => {
-    // SIGKILL: an interactive login shell can ignore SIGTERM and hold the daemon launch.
     const child = execFile(
       shell,
       args,
@@ -91,11 +90,6 @@ function shellExecutable(env: NodeJS.ProcessEnv): string {
   return loginShell(env);
 }
 
-/**
- * The PATH a login shell would see. GUI apps launched by launchd after a macOS
- * reboot only get the bare system PATH, so tools installed via Homebrew, bun or
- * npm are missing. Returns null on Windows or when the shell fails or times out.
- */
 export async function resolveLoginShellPath(
   opts: {
     env?: NodeJS.ProcessEnv;
@@ -109,7 +103,7 @@ export async function resolveLoginShellPath(
     const stdout = await (opts.run ?? runShell)(
       shellExecutable(opts.env ?? process.env),
       ["-ilc", `printf '${PATH_MARK}%s${PATH_MARK}' "$PATH"`],
-      opts.timeoutMs ?? 5000,
+      opts.timeoutMs ?? 8000,
     );
     return new RegExp(`${PATH_MARK}(.*)${PATH_MARK}`, "s").exec(stdout)?.[1] || null;
   } catch {
@@ -120,14 +114,13 @@ export async function resolveLoginShellPath(
 let cachedLoginPath: Promise<string | null> | undefined;
 
 export function loginShellPath(): Promise<string | null> {
-  cachedLoginPath ??= resolveLoginShellPath();
+  cachedLoginPath ??= resolveLoginShellPath().then((path) => {
+    if (path === null) cachedLoginPath = undefined;
+    return path;
+  });
   return cachedLoginPath;
 }
 
-/**
- * The daemon's PATH: login-shell entries first, then the current ones. Undefined
- * when the login PATH is unavailable, so the spawn keeps the inherited PATH as is.
- */
 export async function daemonPath(
   current: string | undefined = process.env.PATH,
   login: Promise<string | null> = loginShellPath(),
