@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { orcHome } from "@orc/core/home";
+import { userHome } from "@orc/core/home";
 
 /**
  * Copies a native library embedded in the compiled binary to a real file, since SQLite can only
@@ -10,7 +10,7 @@ import { orcHome } from "@orc/core/home";
  */
 export function extractNativeAsset(
   asset: { path: string; name: string },
-  cacheRoot = join(orcHome(), "native"),
+  cacheRoot = join(userHome(), ".orc", "native"),
 ): string | null {
   const bytes = readFileSync(asset.path);
   const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);

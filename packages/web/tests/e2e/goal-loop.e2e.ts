@@ -145,37 +145,3 @@ test("a running goal shows its iteration count advance and stops from the task s
     rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
   }
 });
-
-test("a goal set from the task sheet loops and stops", async ({ page, request }) => {
-  test.fail(true, "the task sheet has no control to set a goal on a task");
-  test.setTimeout(60_000);
-  const scope = failingScope();
-  let projectId = "";
-  let taskId = "";
-  try {
-    projectId = (
-      await apiPost<{ id: string }>(request, "/projects", { name: tid("goal-ui"), scope })
-    ).id;
-    taskId = (
-      await apiPost<{ id: string }>(request, "/tasks", {
-        title: tid("goal-ui-task"),
-        status: "todo",
-        project_id: projectId,
-      })
-    ).id;
-
-    await gotoView(page, "tasks");
-    await page.goto(`/tasks/${taskId}`);
-    const sheet = page.getByTestId("task-detail-sheet");
-    await sheet.getByRole("button", { name: "Set goal" }).click({ timeout: 5_000 });
-    await sheet.getByLabel("Objective").fill("never satisfied");
-    await sheet.getByLabel("Success check").fill("bun check.mjs");
-    await sheet.getByLabel("Iterations").fill("200");
-    await sheet.getByRole("button", { name: "Start goal" }).click();
-    await watchIterationsThenStop(page);
-  } finally {
-    if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
-    if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});
-    rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
-  }
-});

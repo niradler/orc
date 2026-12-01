@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { orcHome, userHome } from "@orc/core/home";
+import { userHome } from "@orc/core/home";
 import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
 import {
   closestMatch,
@@ -27,7 +27,7 @@ import { MemoryStore, type MemoryWriter } from "./memories.js";
 const MAX_FILES = 256;
 const MAX_FILE_BYTES = 65536;
 const INDEX_FILE = "MEMORY.md";
-const BACKUP_DIR = join(orcHome(), "memory-export-backups");
+const BACKUP_DIR = join(userHome(), ".orc", "memory-export-backups");
 const IMPORT_AUTHOR = "native-memory-import";
 
 /**

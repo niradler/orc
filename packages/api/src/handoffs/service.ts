@@ -10,7 +10,7 @@ import {
   hostRuntime,
   resolveExecHost,
 } from "@orc/core/exec-host";
-import { orcHome } from "@orc/core/home";
+import { userHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
 import { createLogger } from "@orc/core/logger";
 import {
@@ -179,7 +179,7 @@ export class HandoffService {
   private readonly nativeRootFor: NonNullable<HandoffServiceOptions["nativeRootFor"]>;
 
   constructor(options: HandoffServiceOptions = {}) {
-    this.storageRoot = options.storageRoot ?? join(orcHome(), "handoffs");
+    this.storageRoot = options.storageRoot ?? join(userHome(), ".orc", "handoffs");
     this.runtimeFor = options.runtimeFor ?? hostRuntime;
     this.nativeRootFor = options.nativeRootFor ?? nativeRootFor;
   }

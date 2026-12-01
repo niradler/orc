@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
-import { orcHome, userHome } from "./home.js";
+import { userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import { createLogger } from "./logger.js";
 
@@ -266,7 +266,7 @@ export function forwardedEnv(
 }
 
 function sshDir(): string {
-  return join(orcHome(), "ssh");
+  return join(userHome(), ".orc", "ssh");
 }
 
 // Windows OpenSSH has no ControlMaster: orc keeps a plain tunnel process and runs each command

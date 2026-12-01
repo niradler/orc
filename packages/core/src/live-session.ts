@@ -10,9 +10,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { orcHome, userHome } from "./home.js";
+import { userHome } from "./home.js";
 
-export const LIVE_REGISTRY_DIR = join(orcHome(), "live-sessions");
+export const LIVE_REGISTRY_DIR = join(userHome(), ".orc", "live-sessions");
 export const LiveRegistration = z.object({
   backend: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   externalId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/),

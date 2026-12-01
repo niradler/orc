@@ -40,7 +40,10 @@ export function HelpPopover({
             }}
             onClick={(event) => {
               event.preventDefault();
-              if (event.detail === 0) return setOpen(!open);
+              if (event.detail === 0) {
+                pinned.current = !open;
+                return setOpen(!open);
+              }
               pinned.current = !pinnedAtPress.current;
               setOpen(pinned.current);
             }}

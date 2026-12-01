@@ -13,7 +13,7 @@ import {
   type SshExecHost,
   writeHostFile,
 } from "@orc/core/exec-host";
-import { orcHome } from "@orc/core/home";
+import { userHome } from "@orc/core/home";
 import type { McpSettings } from "@orc/core/mcp-settings";
 
 export const ORC_MCP_SERVER_NAME = "orc";
@@ -110,7 +110,7 @@ export async function writeOrcMcpConfigFile(
     return { path, cleanup: () => removeHostFile(host, path) };
   }
   if (name) {
-    const dir = join(orcHome(), "mcp");
+    const dir = join(userHome(), ".orc", "mcp");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       chmodSync(dir, 0o700);

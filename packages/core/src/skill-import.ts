@@ -11,7 +11,7 @@ import { dirname, join, posix } from "node:path";
 import { z } from "zod";
 import { ConflictError, ValidationError } from "./errors.js";
 import { resolveGithubAuth } from "./github-auth.js";
-import { orcHome } from "./home.js";
+import { userHome } from "./home.js";
 import {
   encodeSkillFile,
   MAX_SKILL_BUNDLE_BYTES,
@@ -309,7 +309,7 @@ export async function downloadRepositorySkill(
 export function getSkillImportRecord(name: string): SkillImportRecord | null {
   validateSkillPath(name);
   if (name.includes("/")) throw new ValidationError("Invalid skill name");
-  const path = join(orcHome(), "skill-imports", `${name}.json`);
+  const path = join(userHome(), ".orc", "skill-imports", `${name}.json`);
   if (existsSync(dirname(path)) && lstatSync(dirname(path)).isSymbolicLink())
     throw new ValidationError("Import record directory cannot be a symlink");
   if (!existsSync(path)) return null;
@@ -333,7 +333,7 @@ export function getSkillImportRecord(name: string): SkillImportRecord | null {
 export function saveSkillImportRecord(name: string, record: SkillImportRecord): void {
   validateSkillPath(name);
   if (name.includes("/")) throw new ValidationError("Invalid skill name");
-  const directory = join(orcHome(), "skill-imports");
+  const directory = join(userHome(), ".orc", "skill-imports");
   mkdirSync(directory, { recursive: true });
   if (lstatSync(directory).isSymbolicLink())
     throw new ValidationError("Import record directory cannot be a symlink");
@@ -345,7 +345,7 @@ export function saveSkillImportRecord(name: string, record: SkillImportRecord): 
 export function removeSkillImportRecord(name: string): void {
   validateSkillPath(name);
   if (name.includes("/")) throw new ValidationError("Invalid skill name");
-  rmSync(join(orcHome(), "skill-imports", `${name}.json`), { force: true });
+  rmSync(join(userHome(), ".orc", "skill-imports", `${name}.json`), { force: true });
 }
 
 export function getSkillImportOrigin(name: string): SkillImportOrigin | null {

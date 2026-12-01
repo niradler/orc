@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { NotFoundError, ValidationError } from "./errors.js";
-import { orcHome } from "./home.js";
+import { userHome } from "./home.js";
 import { closestMatch, compareProfiles } from "./similarity.js";
 import {
   findSkillDirs,
@@ -48,7 +48,7 @@ export type {
   SkillExportTarget,
 } from "./skill-import-types.js";
 
-const BACKUP_DIR = join(orcHome(), "skill-export-backups");
+const BACKUP_DIR = join(userHome(), ".orc", "skill-export-backups");
 
 type ResolvedTarget = { dir: string; label: string };
 

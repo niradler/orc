@@ -200,7 +200,7 @@ function KnowledgeBases({
       );
     } else if (kbId && !bases.data.some((base) => base.id === kbId) && (!documentId || doc.error))
       update({ kb: null, document: null }, true);
-    else if (!kbId && !query && bases.data[0]) update({ kb: bases.data[0].id }, true);
+    else if (!kbId && view !== "search" && bases.data[0]) update({ kb: bases.data[0].id }, true);
   });
   // Links and search results can open a document in another KB; follow it.
   useEffect(() => {
