@@ -114,10 +114,12 @@ export async function resolveLoginShellPath(
 let cachedLoginPath: Promise<string | null> | undefined;
 
 export function loginShellPath(): Promise<string | null> {
-  cachedLoginPath ??= resolveLoginShellPath().then((path) => {
-    if (path === null) cachedLoginPath = undefined;
-    return path;
-  });
+  cachedLoginPath ??= resolveLoginShellPath()
+    .then((path) => path ?? resolveLoginShellPath({ timeoutMs: 20000 }))
+    .then((path) => {
+      if (path === null) cachedLoginPath = undefined;
+      return path;
+    });
   return cachedLoginPath;
 }
 
