@@ -1908,8 +1908,6 @@ describe("native chat runtime", () => {
     const thread = (await (
       await request("/chat/threads", { sourceSessionId: "claude-orc-resident" })
     ).json()) as ChatThread;
-    // Stands in for the provider process ORC spawns. The session watcher indexes
-    // its native registry entry onto the source row while it runs.
     const provider = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)"], {
       stdin: "ignore",
       stdout: "ignore",
@@ -1971,7 +1969,6 @@ describe("native chat runtime", () => {
         messages: [{ role: "user", content: "first turn" }],
       });
       expect(first.events).not.toContainEqual(ownerError);
-      // The parked resident shows up on the source row as a live running agent.
       markSourceRunning(provider.pid);
       const queued = await turn({
         threadId: thread.id,
@@ -1980,8 +1977,6 @@ describe("native chat runtime", () => {
       expect(queued.events).not.toContainEqual(ownerError);
       expect(prompts.at(-1)).toContain("queued while running");
 
-      // Interrupt and send: the stop closes the resident, but its provider is still
-      // in its graceful shutdown when the pushed message starts.
       hang = true;
       const started = new Promise<void>((done) => (sent = done));
       const live = await request("/chat/stream", {
@@ -2002,7 +1997,6 @@ describe("native chat runtime", () => {
       expect(pushed.events).not.toContainEqual(ownerError);
       expect(prompts.at(-1)).toContain("interrupt and send");
 
-      // A live agent ORC did not start on this conversation still blocks the chat.
       markSourceRunning(process.pid);
       const external = await turn({
         threadId: thread.id,

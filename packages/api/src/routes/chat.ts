@@ -334,12 +334,6 @@ function ensureResidentReaper(): void {
   residentReaper.unref();
 }
 
-/**
- * Provider processes ORC started for each thread. Claude Code lists its live
- * process in a registry the session watcher copies onto a resumed source row,
- * so a source that looks busy may be this chat's own resident or a stopped turn
- * still shutting down, not an external agent.
- */
 const threadAgentPids = new Map<string, Set<number>>();
 
 function rememberAgentPids(threadId: string, session: AgentSession | null | undefined): void {
@@ -349,13 +343,9 @@ function rememberAgentPids(threadId: string, session: AgentSession | null | unde
   else threadAgentPids.delete(threadId);
 }
 
-/** Whether the live process recorded on a resumed source is this thread's own agent. */
-function sourceRunByThisChat(threadId: string, pid: number, remote: boolean): boolean {
-  const resident = residentSessions.get(threadId)?.session;
-  rememberAgentPids(threadId, resident);
-  if (threadAgentPids.get(threadId)?.has(pid)) return true;
-  // A remote pid is not one ORC spawned locally; a live resident is the only ownership signal.
-  return remote && resident?.alive() === true;
+function sourceRunByThisChat(threadId: string, pid: number): boolean {
+  rememberAgentPids(threadId, residentSessions.get(threadId)?.session);
+  return threadAgentPids.get(threadId)?.has(pid) === true;
 }
 
 function evictResidentSession(threadId: string, closeSession = true): Promise<void> {
@@ -3423,7 +3413,7 @@ async function beginTurn(
             source.backend !== "codex" &&
             source.pid &&
             source.status === "running" &&
-            !sourceRunByThisChat(thread.id, source.pid, Boolean(source.execution_host)) &&
+            !sourceRunByThisChat(thread.id, source.pid) &&
             (await hostRuntime(execHostFor(source.execution_host ?? null)).processAlive(source.pid))
           )
             throw new ConflictError(

@@ -172,11 +172,6 @@ async function sshSdkLaunch(
   };
 }
 
-/**
- * The SDK's own local spawn, plus the child's pid: Claude Code records that pid
- * in its session registry, and ORC needs it to recognize its own process there.
- * A custom spawn bypasses the SDK's stderr plumbing, so stderr is forwarded here.
- */
 function localSdkSpawn(pids: Set<number>, stderr: (chunk: string) => void) {
   return (options: SpawnOptions): SpawnedProcess => {
     const child = spawn(options.command, options.args, {
