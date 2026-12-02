@@ -1,31 +1,58 @@
+import asyncio
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 from harbor.agents.installed.pi import Pi
 from harbor.environments.base import BaseEnvironment
+from harbor.models.agent.context import AgentContext
 
-BUNDLE = Path(__file__).resolve().parent.parent / "dist" / "porc.js"
-REMOTE_BUNDLE = "/tmp/porc/porc.js"
-
-CONTAINER_DEFAULTS = {
-    "PORC_API_BASE": "http://host.docker.internal:7700",
-    "PORC_MCP_TRANSPORT": "http",
-    "PORC_RULES": "false",
-    "PORC_ASK_PROJECT": "false",
-}
+DOCKER_TOOLS = Path(__file__).resolve().parent / "docker-tools.ts"
 
 
-class PorcPi(Pi):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        for key, value in CONTAINER_DEFAULTS.items():
-            self._extra_env.setdefault(key, value)
+class HostPi(Pi):
+    PORC_ENV = {"PORC_DISABLED": "true"}
 
-    async def install(self, environment: BaseEnvironment) -> None:
-        if not BUNDLE.exists():
-            raise FileNotFoundError(f"{BUNDLE} missing: run `bun run bundle` in packages/pi")
-        await super().install(environment)
-        await environment.upload_file(BUNDLE, REMOTE_BUNDLE)
-        await self.exec_as_root(environment, command=f"chmod -R a+rX {Path(REMOTE_BUNDLE).parent}")
+    async def setup(self, environment: BaseEnvironment) -> None:
+        return None
 
-    def build_cli_flags(self) -> str:
-        return f"{super().build_cli_flags()} --extension {REMOTE_BUNDLE}".strip()
+    async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        container = (await environment.exec("hostname")).stdout.strip()
+        workdir = (await environment.exec("pwd")).stdout.strip()
+        env = {
+            k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))
+        }
+        env |= {
+            "PI_DOCKER_CONTAINER": container,
+            "PI_DOCKER_WORKDIR": workdir,
+            "CLAUDE_BRIDGE_DEBUG": "1",
+            **self.PORC_ENV,
+        }
+        session_dir = self.logs_dir.resolve() / self._SESSIONS_DIRECTORY
+        session_dir.mkdir(parents=True, exist_ok=True)
+        cwd = os.path.realpath(tempfile.mkdtemp(prefix="harbor-pi-"))
+        proc = await asyncio.create_subprocess_exec(
+            "fnm", "exec", "--using=24", "pi", "--print", "--mode", "json",
+            "--session-dir", str(session_dir), "-e", str(DOCKER_TOOLS),
+            cwd=cwd, env=env,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT, limit=1 << 26,
+        )
+        try:
+            proc.stdin.write(instruction.encode())
+            proc.stdin.close()
+            with open(self.logs_dir / self._OUTPUT_FILENAME, "wb") as out:
+                async for line in proc.stdout:
+                    if b'"type":"message_update"' not in line:
+                        out.write(line)
+                        out.flush()
+            await proc.wait()
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+            shutil.rmtree(cwd, ignore_errors=True)
+
+
+class HostPorcPi(HostPi):
+    PORC_ENV = {"PORC_PROJECT": "harbor-eval"}
