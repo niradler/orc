@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { changes } from "@orc/core/changes";
 import { loadConfig, type OrcConfig } from "@orc/core/config";
@@ -244,6 +244,7 @@ export class SessionArchive {
     const digest = hash(canonical(files));
     const encoded = JSON.stringify(upload);
     const blob = `${hash(encoded)}.json`;
+    let superseded: { blob: string }[] = [];
     const result = this.db.transaction(() => {
       const old = this.db
         .query<Row, [string, string, string]>(
@@ -330,8 +331,17 @@ export class SessionArchive {
           id,
         ],
       );
+      if (!rewritable.has(upload.agent))
+        superseded = this.db
+          .query<{ blob: string }, [string, number]>(
+            "DELETE FROM session_archive_revisions WHERE session_id = ? AND revision < ? AND conflict = 0 AND chunk_version = 2 RETURNING blob",
+          )
+          .all(id, revision);
       return { session: this.get(id), outcome: old ? ("updated" as const) : ("created" as const) };
     })();
+    for (const { blob: stale } of superseded)
+      if (!this.db.query("SELECT 1 FROM session_archive_revisions WHERE blob = ?").get(stale))
+        rmSync(join(this.root, "blobs", stale), { force: true });
     this.kick();
     changes.publish("sessions");
     return result;
@@ -409,6 +419,7 @@ export class SessionArchive {
           [row.revision, row.id, row.revision],
         );
       } catch {
+        if (this.get(row.id).revision !== row.revision) continue;
         this.db.run("UPDATE session_archives SET embedding_error = ? WHERE id = ?", [
           "Session indexing failed; retry indexing after checking the transcript",
           row.id,
@@ -565,7 +576,16 @@ export class SessionArchive {
     };
   }
 
-  async citation(id: string, revision: number, ordinal: number) {
+  async citation(id: string, requested: number, ordinal: number) {
+    const session = this.get(id);
+    const revision =
+      !rewritable.has(session.agent) &&
+      requested < session.revision &&
+      !this.db
+        .query("SELECT 1 FROM session_archive_revisions WHERE session_id = ? AND revision = ?")
+        .get(id, requested)
+        ? session.revision
+        : requested;
     const chunk = (
       await chunksOf(
         this.bundle(id, revision),

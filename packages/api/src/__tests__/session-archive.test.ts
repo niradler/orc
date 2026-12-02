@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrcConfigSchema } from "@orc/core/config";
@@ -271,11 +271,11 @@ describe("session archive storage and identities", () => {
     const divergent = await svc.ingest(upload([message("A different first turn")]));
     expect(divergent.outcome).toBe("conflict");
     expect(svc.get(first.session.id).revision).toBe(2);
-    expect(svc.history(first.session.id)).toHaveLength(3);
+    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3, 2]);
     expect((await svc.ingest(upload([message("A different first turn")]))).outcome).toBe(
       "conflict",
     );
-    expect(svc.history(first.session.id)).toHaveLength(3);
+    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3, 2]);
     const staleWriter = await svc.ingest({
       ...upload([
         message("The plane takes off at sunrise"),
@@ -530,7 +530,7 @@ describe("session retrieval", () => {
     expect(citation?.citation).toBe(`session:${first.session.id}@1#0`);
     await svc.ingest(upload([message("The plane takes off at sunrise"), message("New message")]));
     expect((await svc.citation(first.session.id, 1, 0)).text).toContain("sunrise");
-    expect(svc.bundle(first.session.id, 1).bundle.files[0]?.content).not.toContain("New message");
+    expect(() => svc.bundle(first.session.id, 1)).toThrow("Session revision");
   });
 
   test("API reads pages and exports the pinned native bundle", async () => {
@@ -884,5 +884,61 @@ describe("sessions of every enabled provider", () => {
     expect(archived()).toBe(false);
     for (let i = 0; i < 40 && !archived(); i++) await Bun.sleep(100);
     expect(archived()).toBe(true);
+  });
+
+  test("append-only revisions keep only the latest copy and old citations resolve against it; rewritable agents keep every revision", async () => {
+    const sessionId = randomUUID();
+    const turn = (text: string, role = "user") =>
+      JSON.stringify({ type: role, sessionId, message: { role, content: text } });
+    const turns = ["The orchard blooms in spring", "Prune the apple trees", "Harvest in autumn"];
+    const claude = (count: number): ArchiveUpload => ({
+      ...upload(),
+      agent: "claude",
+      session_id: sessionId,
+      bundle: {
+        version: 1,
+        files: [
+          {
+            path: "session.jsonl",
+            content: `${turns
+              .slice(0, count)
+              .map((t) => turn(t))
+              .join("\n")}\n`,
+          },
+        ],
+      },
+    });
+    const first = await svc.ingest(claude(1));
+    await svc.idle();
+    const blobs = () => readdirSync(join(root, "direct", "blobs")).length;
+    const before = blobs();
+    expect((await svc.ingest(claude(2))).outcome).toBe("updated");
+    expect((await svc.ingest(claude(3))).outcome).toBe("updated");
+    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3]);
+    expect(blobs()).toBe(before);
+    const cited = await svc.citation(first.session.id, 1, 0);
+    expect(cited.text).toContain("orchard blooms");
+    expect(cited.citation).toBe(`session:${first.session.id}@3#0`);
+    await svc.idle();
+    expect((await svc.search(search("harvest autumn"))).sessions[0]?.id).toBe(first.session.id);
+    const opencode = (state: string): ArchiveUpload => ({
+      ...upload(),
+      agent: "opencode",
+      session_id: "ses_keepEveryRevision",
+      bundle: {
+        version: 1,
+        files: [
+          {
+            path: "session.jsonl",
+            content: `${JSON.stringify({ time: 1, message: { role: "assistant" }, parts: [{ type: "text", text: state }] })}\n`,
+          },
+        ],
+      },
+    });
+    const kept = await svc.ingest(opencode("draft one"));
+    await svc.ingest(opencode("draft two"));
+    await svc.ingest(opencode("draft three"));
+    expect(svc.history(kept.session.id).map((r) => r.revision)).toEqual([3, 2, 1]);
+    expect(svc.bundle(kept.session.id, 1).bundle.files[0]?.content).toContain("draft one");
   });
 });
