@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import guard, { blockedUntil, exhaustedUntil } from "../extensions/extra-usage-guard.js";
+import guard, { blockedUntil, exhaustedUntil } from "../dev/extra-usage-guard.js";
 
 const dir = mkdtempSync(join(tmpdir(), "extra-usage-guard-"));
 const file = join(dir, "block.json");

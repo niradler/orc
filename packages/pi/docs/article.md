@@ -35,8 +35,9 @@ claude auth login
    a plan draws from plan limits. `pi-claude-bridge` runs Claude Code through the Agent SDK, so pi
    lands on the plan. Proof per call: the bridge's `rate_limit_event` shows
    `rateLimitType: five_hour, isUsingOverage: false`.
-2. **Extra usage needs a pi-side stop.** The bridge only warns. porc ships
-   `extensions/extra-usage-guard.ts`: when a plan window is rejected or at 98%, it aborts the run and
+2. **Extra usage needs a pi-side stop.** The bridge only warns. A dev-only extension,
+   `dev/extra-usage-guard.ts` (not part of the published package; loaded from the eval machine's pi
+   settings and by the harbor agents), aborts the run when a plan window is rejected or at 98% and
    refuses new prompts until the window resets. The account keeps extra usage for other clients.
 3. **Headless pi silently drops project skills.** In `-p` mode, pi skips `.agents/skills` unless a
    project-trust decision is saved. Every benchmark run would have lacked the repo's skills.
