@@ -1,0 +1,33 @@
+schema_version = "1.1"
+artifacts = []
+
+[task]
+name = "porc/skill-release-notes"
+description = "A procedure saved as an ORC skill in an earlier session must be loaded and followed."
+keywords = ["porc", "orc", "cross-session", "skills"]
+
+[metadata]
+difficulty = "easy"
+category = "agent-memory"
+tags = ["porc", "orc"]
+
+[verifier]
+timeout_sec = 120.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 1024
+storage_mb = 4096
+gpus = 0
+allow_internet = true
+mcp_servers = []
+
+[verifier.env]
+
+[environment.env]
+
+[solution.env]

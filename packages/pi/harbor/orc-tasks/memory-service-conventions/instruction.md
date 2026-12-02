@@ -1,0 +1,1 @@
+Create `/app/server.py`: a minimal HTTP service using only the Python standard library, with a health endpoint. Follow our team's service conventions for the port and the health endpoint. Do not start the server.

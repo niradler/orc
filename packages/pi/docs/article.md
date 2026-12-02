@@ -65,16 +65,25 @@ claude auth login
 
 ## Results
 
-See `optimization-log.md` → Results: Terminal-Bench 2.1 code/debug subset, pi vs pi + porc, same
-model and quota route.
+| Benchmark                                                     | pi  | pi + porc                                 |
+| ------------------------------------------------------------- | --- | ----------------------------------------- |
+| Cross-session ORC tasks (memory, skill, pad; 2 attempts each) | 0/6 | 6/6                                       |
+| Terminal-Bench 2.1 code/debug, 8 tasks                        | 8/8 | 7/8, miss passed 3/3 on rerun             |
+| porc overhead on coding tasks                                 |     | about 780 tokens per request, 0 ORC calls |
+
+The headline result: what one session teaches, the next one uses. A convention told to pi + porc
+in one session is read back with `memory_read` in a fresh session and applied. A procedure saved as
+an ORC skill is loaded with `skill_read` and followed exactly. A diagram request lands in an ORC pad
+and comes back as a link. Plain pi has to guess. On ordinary coding tasks porc stays out of the way.
+Details and commands are in `optimization-log.md`.
 
 ## Next steps
 
 1. **Full run.** The 32-task set for both agents, sized to the 5 h window, plus 3 attempts per task
    for variance.
-2. **ORC-dependent tasks.** Coding benchmarks reward ignoring ORC. Build tasks with the
-   `create-task` and `rewardkit` skills where the fix needs a saved memory, an ORC skill or a pad.
-   That is where porc should win.
+2. **More cross-session tasks.** Grow `harbor/orc-tasks` past three tasks, cover decisions,
+   gotchas, jobs and rules, run 5 attempts each, and turn the teach step into a harbor multi-step
+   task.
 3. **Harness adapter.** Train a LoRA so an open model drives pi + porc well, following
    `harness-hub/Qwen3.8-27B-pi-adapted` (see `harness-adapters.md`): PorcPi trajectories in ATIF from
    harbor, GRPO with a verifier reward plus an efficiency bonus.

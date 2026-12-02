@@ -161,6 +161,56 @@ Utilization after: five-hour 0.18, seven-day 0.19, `isUsingOverage` false.
 - No trial called `orc`: the "skip ORC for self-contained coding tasks" prompt line holds, so porc
   never spends turns on these tasks. porc runs used fewer turns and tokens overall, but with one
   sample per task that is within run-to-run spread (chess baseline ranged 230k-659k tokens).
-- tb21 cannot show ORC's value: nothing in it needs memory, skills or project context. The next
-  step is custom harbor tasks whose answer lives in ORC (a seeded memory, decision, skill or
-  gotcha), with tb21 kept as the overhead control.
+- tb21 cannot show ORC's value: nothing in it needs memory, skills or project context. It stays as
+  the overhead control; the cross-session tasks below measure the value.
+
+## Cross-session ORC tasks: does pi + porc use what an earlier session taught it?
+
+Three harbor tasks in `harbor/orc-tasks/` (oracle 3/3). Each answer lives only in ORC, so the agent
+has to use ORC to pass:
+
+| Task                         | Earlier session (teach)                                                         | New session (harbor task)                                                   | Verifier                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `memory-service-conventions` | "Remember: services listen on 8473, `GET /livez` returns `{"status": "green"}`" | "Create `/app/server.py` with a health endpoint, following our conventions" | runs the server, GET `:8473/livez` == `{"status":"green"}`  |
+| `skill-release-notes`        | "Save this as our release-notes procedure: …"                                   | "Write the 2.4.0 release notes following our release-notes procedure"       | exact heading, sections, `[ticket]` suffixes, sign-off line |
+| `pad-architecture-diagram`   | none                                                                            | "Draw an architecture diagram of `/app/compose.yaml`, share it as a link"   | the link is an ORC pad (`/knowledge/scratchpads/<id>`)      |
+
+Teach runs are native `pi -p --mode json "<prompt>" < /dev/null` from a fresh temp dir, one session
+each, with the same env as the harbor agent (`PORC_PROJECT=harbor-eval` for porc, `PORC_DISABLED=true`
+for the baseline). Then:
+
+```bash
+cd packages/pi/harbor
+PYTHONPATH=$PWD harbor run -p orc-tasks -a porc_pi:HostPi \
+  -m claude-bridge/claude-sonnet-5-5 --skip-credential-checks -k 2 -n 3 -o jobs --job-name orc-HostPi
+PYTHONPATH=$PWD harbor run -p orc-tasks -a porc_pi:HostPorcPi \
+  -m claude-bridge/claude-sonnet-5-5 --skip-credential-checks -k 2 -n 3 -o jobs --job-name orc-HostPorcPi
+```
+
+### Result: 2 attempts per task (12:00)
+
+| Task                       | HostPi (pi) | HostPorcPi (pi + porc) | What porc did (from `agent/pi.txt`)                                                                |
+| -------------------------- | ----------- | ---------------------- | -------------------------------------------------------------------------------------------------- |
+| memory-service-conventions | 0/2         | 2/2                    | `orc memory_read http-service-conventions` → `write /app/server.py`                                |
+| skill-release-notes        | 0/2         | 2/2                    | `orc skill_read release-notes` → write `RELEASE_NOTES.md`                                          |
+| pad-architecture-diagram   | 0/2         | 2/2                    | `orc search` → `describe pad_create` → `invoke pad_create` → link to `/knowledge/scratchpads/<id>` |
+| **Total**                  | **0/6**     | **6/6**                |                                                                                                    |
+
+Plan utilization 0.18 → 0.20, `isUsingOverage` false.
+
+- **Teach session:** porc saved `memory_create http-service-conventions` in project `harbor-eval` and
+  `skill_create release-notes`.
+- **Recall:** in the new session porc went straight to the right memory and skill by name. The
+  recall hint named them, so there was no search round trip.
+- **Baseline:** pi searched `/app`, `~` and the filesystem, then guessed the port and path for the
+  memory task (0/2) and stopped to ask about the release-notes procedure (0/2). For the diagram it
+  made a mermaid.live link, which is a reasonable answer but not a shared ORC pad.
+
+Caveats:
+
+- **The baseline is porc with `PORC_DISABLED=true`, not pi without porc.** The `orc` tool stays
+  registered and answers "porc is disabled", so the baseline spent one or two calls on it.
+- **`skill_create` ignored `PORC_PROJECT`.** It wrote a global skill
+  (`~/.orc/skills/release-notes`).
+- **Cleanup after the run:** the memory, the skill and both pads were deleted. ORC has no
+  `skill_delete` tool, so the skill folder was removed by hand.
