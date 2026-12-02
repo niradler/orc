@@ -17,7 +17,7 @@ import { recordObservedNotification } from "./notifications.js";
 import { watchRemotePaths } from "./realtime/host-watch.js";
 import { watchProcessExit } from "./realtime/process-watch.js";
 import { watchResourcePath } from "./realtime/sources.js";
-import { indexSessionsWhenEnabled } from "./sessions/archive-local.js";
+import { scheduleSessionIndexing } from "./sessions/archive-local.js";
 import { CLAUDE_REGISTRY_DIR, claudeAdapter } from "./sessions/claude.js";
 import { codexAdapter } from "./sessions/codex.js";
 import {
@@ -230,9 +230,16 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
     ),
   });
   const mappedProject =
-    r.cwd !== undefined
+    (r.project
+      ? getSqlite()
+          .query<{ id: string }, [string, string]>(
+            "SELECT id FROM projects WHERE lower(name) = lower(?) ORDER BY name = ? DESC, id LIMIT 1",
+          )
+          .get(r.project, r.project)?.id
+      : undefined) ??
+    (r.cwd !== undefined
       ? await projectIdFor(r.cwd, hostRuntime(execHostFor(executionHost)))
-      : undefined;
+      : undefined);
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
   // every sync for an activity timestamp that only differs below a second.
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
@@ -541,7 +548,7 @@ export function runSync(
       }
     }
     await synchronized?.();
-    indexSessionsWhenEnabled();
+    scheduleSessionIndexing();
     // Housekeeping on the same event-driven sync path, not a separate timer.
     if (Date.now() >= nextUsageMaintenance) {
       nextUsageMaintenance = Date.now() + 6 * 60 * 60 * 1000;

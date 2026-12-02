@@ -390,6 +390,8 @@ const readers: Record<string, (content: string) => AsyncGenerator<Draft>> = {
   opencode: opencodeTurns,
 };
 
+export const hasTranscriptReader = (backend: string) => Object.hasOwn(readers, backend);
+
 type ToolUse = Extract<TranscriptBlock, { type: "tool_use" }>;
 
 function pairToolCalls(turns: TranscriptTurn[]): TranscriptTurn[] {

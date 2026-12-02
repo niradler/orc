@@ -19,6 +19,7 @@ export const LiveRegistration = z.object({
   pid: z.number().int().positive(),
   title: z.string().max(200).default("Agent session"),
   cwd: z.string().optional(),
+  project: z.string().trim().min(1).max(200).optional(),
   transcriptPath: z.string().optional(),
   status: z.enum(["running", "idle", "stopped"]),
   waiting: z.boolean().optional(),

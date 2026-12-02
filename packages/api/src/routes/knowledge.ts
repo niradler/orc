@@ -27,7 +27,7 @@ import { bodyLimit } from "hono/body-limit";
 import { withKbJobHooks } from "../kb-jobs.js";
 import { createRouter } from "../lib/router.js";
 import { getSessionArchive } from "../sessions/archive.js";
-import { indexSessionsWhenEnabled } from "../sessions/archive-local.js";
+import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 
 const app = createRouter();
 // The process serving these routes is the one that schedules and runs digest jobs.
@@ -992,7 +992,7 @@ app.openapi(
     service.engine.kick();
     if (patch.session_embeddings !== undefined || patch.embedding) {
       (await getSessionArchive()).kick();
-      indexSessionsWhenEnabled();
+      scheduleSessionIndexing();
     }
     return c.json(publicSettings());
   },

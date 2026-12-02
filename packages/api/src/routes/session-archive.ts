@@ -118,6 +118,8 @@ app.openapi(
   async (c) => {
     const upload = c.req.valid("json");
     authorizeSessionSync(c.req.valid("param").token, upload.project);
+    if (upload.source_id.startsWith("orc-host:"))
+      throw new ValidationError("orc-host sources are indexed by ORC itself");
     const result = await (await getSessionArchive()).ingest(upload);
     if (result.outcome === "conflict")
       return c.json(
@@ -246,7 +248,7 @@ app.openapi(
     method: "post",
     path: "/sessions/archive/index",
     tags,
-    summary: "Index discovered Claude/Codex sessions assigned to projects",
+    summary: "Index discovered sessions of enabled providers assigned to projects",
     request: json(z.object({ project_id: z.string().max(100).optional() }).strict()),
     responses: ok,
   }),
