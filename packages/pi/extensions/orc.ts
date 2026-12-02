@@ -1225,7 +1225,7 @@ export default function porc(
       createdAt: Date.now(),
     };
     liveRegistered = true;
-    writePiLiveSession(liveDir, live, status);
+    writePiLiveSession(liveDir, { ...live, project: state.session?.project }, status);
   };
 
   pi.registerFlag("porc-api-base", {

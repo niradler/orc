@@ -4,13 +4,16 @@ import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrcConfigSchema } from "@orc/core/config";
+import { writeRegistration } from "@orc/core/live-session";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { ArchiveSearchSchema, type ArchiveUpload } from "@orc/core/session-archive";
 import { getSqlite } from "@orc/db/client";
 import type { EmbeddingProvider } from "@orc/knowledge/embeddings";
+import { runSync } from "../session-watcher.js";
 import { closeSessionArchive, getSessionArchive, SessionArchive } from "../sessions/archive.js";
 import { indexDiscoveredSessions, indexSessionsWhenEnabled } from "../sessions/archive-local.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
+import { withLifecycle } from "../sessions/lifecycle.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -712,5 +715,48 @@ describe("sessions of every enabled provider", () => {
       expect(result.mode).toBe("lexical");
       expect(result.sessions.map((s) => s.agent)).toEqual([agent]);
     }
+  });
+
+  test("a pi registration naming a project lands there from a non-root cwd and is indexed", async () => {
+    const settings = readProviderSettings();
+    saveProviderSettings({
+      ...settings,
+      providers: settings.providers.map((p) => (p.agent === "pi" ? { ...p, enabled: true } : p)),
+    });
+    const id = randomUUID();
+    const transcript = join(root, "pi-run.jsonl");
+    writeFileSync(transcript, piSession(id, "The beekeeper harvests clover honey"));
+    const registry = join(root, "live");
+    writeRegistration(
+      {
+        backend: "pi",
+        externalId: id,
+        pid: process.pid,
+        title: "Pi session",
+        cwd: join(root, "scratch-run"),
+        project: "Project B",
+        transcriptPath: transcript,
+        status: "idle",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      registry,
+    );
+    await runSync(
+      [withLifecycle({ backend: "pi", minIntervalMs: 0, list: async () => [] }, registry)],
+      {
+        force: true,
+      },
+    );
+    expect(
+      getSqlite()
+        .query("SELECT project_id FROM gateway_sessions WHERE runtime_session_id = ?")
+        .get(id),
+    ).toEqual({ project_id: "pb" });
+    await indexDiscoveredSessions("pb");
+    const archive = await getSessionArchive();
+    await archive.idle();
+    const result = await archive.search(search("beekeeper clover", { project_id: "pb" }));
+    expect(result.sessions.map((s) => [s.agent, s.native_id])).toEqual([["pi", id]]);
   });
 });

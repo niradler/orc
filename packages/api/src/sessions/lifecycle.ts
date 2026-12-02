@@ -14,6 +14,7 @@ export async function lifecycleRecords(
         externalId: record.externalId,
         title: record.title,
         ...(record.cwd !== undefined ? { cwd: record.cwd } : {}),
+        ...(record.project !== undefined ? { project: record.project } : {}),
         ...(record.transcriptPath !== undefined ? { transcriptPath: record.transcriptPath } : {}),
         pid: record.pid,
         status: alive ? record.status : "stopped",

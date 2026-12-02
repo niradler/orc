@@ -12,6 +12,7 @@ export type SessionRecord = {
   title: string;
   summary?: string | null;
   cwd?: string | null;
+  project?: string;
   status: SessionStatus;
   pendingHuman?: boolean;
   waitingFor?: SessionWaiting;

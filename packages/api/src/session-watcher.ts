@@ -230,9 +230,14 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
     ),
   });
   const mappedProject =
-    r.cwd !== undefined
+    (r.project
+      ? getSqlite()
+          .query<{ id: string }, [string]>("SELECT id FROM projects WHERE lower(name) = lower(?)")
+          .get(r.project)?.id
+      : undefined) ??
+    (r.cwd !== undefined
       ? await projectIdFor(r.cwd, hostRuntime(execHostFor(executionHost)))
-      : undefined;
+      : undefined);
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
   // every sync for an activity timestamp that only differs below a second.
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
