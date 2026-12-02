@@ -294,14 +294,3 @@ export async function projectIdFor(
   projectByCwd.set(key, id);
   return id;
 }
-
-/** A project's configured folder, or undefined when the project no longer exists. */
-export async function projectScopeFor(projectId: string): Promise<string | null | undefined> {
-  const row = (await projectRows()).find((project) => project.id === projectId);
-  return row ? row.scope : undefined;
-}
-
-/** True when a folder no longer sits under the scope that justified its assignment. */
-export function leavesScope(cwd: string, scope: string): boolean {
-  return projectForFolder(cwd, [{ id: "previous", scope }]) === undefined;
-}

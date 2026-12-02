@@ -24,10 +24,8 @@ import {
   invalidateProjectFolderCache,
   isAlive,
   LIVE_CHAT_ID,
-  leavesScope,
   oneLine,
   projectIdFor,
-  projectScopeFor,
   RECENT_WRITE_MS,
 } from "./sessions/common.js";
 import { cursorAdapter, cursorStateDbPath } from "./sessions/cursor.js";
@@ -258,7 +256,7 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
     }),
     ...(r.model !== undefined && { model: r.model }),
     ...(r.tokensUsed !== undefined && { tokens_used: r.tokensUsed }),
-    ...(existing && mappedProject != null && mappedProject !== existing.project_id
+    ...(existing && mappedProject != null && existing.project_id == null
       ? { project_id: mappedProject }
       : {}),
   };
@@ -564,13 +562,6 @@ export function runSync(
 
 export const syncNow = () => runSync(currentAdapters, { force: true });
 
-/**
- * Re-run folder mapping for every known session. Project folders can be added or
- * changed after a session was first seen, and worktrees resolve to a checkout root
- * that no earlier sync may have known. An assignment that its project's explicit
- * scope no longer justifies is dropped, so moving a scope does not leave sessions
- * and notifications behind in the old project.
- */
 export function reconcileSessionProjects(): Promise<number> {
   return serialized(async () => {
     invalidateProjectFolderCache();
@@ -578,7 +569,7 @@ export function reconcileSessionProjects(): Promise<number> {
     const localSessions = await db.query.gateway_sessions.findMany({
       where: eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
     });
-    const rows = localSessions.filter((row) => row.cwd);
+    const rows = localSessions.filter((row) => row.cwd && !row.project_id);
     const mapped: (string | null)[] = [];
     // Each miss shells out to git; a handful at a time keeps a cold reconcile short
     // without spawning one process per session at once.
@@ -596,27 +587,13 @@ export function reconcileSessionProjects(): Promise<number> {
     let changed = 0;
     let notificationsChanged = 0;
     for (const [index, row] of rows.entries()) {
-      const projectId = mapped[index] ?? null;
-      if (projectId === null) {
-        const local = !row.execution_host || row.execution_host === "local";
-        if (!row.project_id || !local) continue;
-        const scope = await projectScopeFor(row.project_id);
-        if (scope !== undefined && (!scope || !leavesScope(row.cwd as string, scope))) continue;
-        await db
-          .update(gateway_sessions)
-          .set({ project_id: null, updated_at: new Date() })
-          .where(eq(gateway_sessions.id, row.id));
-        notificationsChanged += notifications.assignProject(row.id, null, row.cwd);
-        changed++;
-        continue;
-      }
-      if (projectId !== row.project_id) {
-        await db
-          .update(gateway_sessions)
-          .set({ project_id: projectId, updated_at: new Date() })
-          .where(eq(gateway_sessions.id, row.id));
-        changed++;
-      }
+      const projectId = mapped[index];
+      if (!projectId) continue;
+      await db
+        .update(gateway_sessions)
+        .set({ project_id: projectId, updated_at: new Date() })
+        .where(eq(gateway_sessions.id, row.id));
+      changed++;
       notificationsChanged += notifications.assignProject(row.id, projectId, row.cwd);
     }
     if (changed) changes.publish("sessions");
