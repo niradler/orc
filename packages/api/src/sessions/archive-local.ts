@@ -1,10 +1,12 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentForSessionBackend, CodingAgentIdSchema, codingAgent } from "@orc/core/coding-agents";
+import { ConflictError, ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime } from "@orc/core/exec-host";
 import { storedProviderProfiles } from "@orc/core/provider-service";
 import { ArchiveIdentitySchema } from "@orc/core/session-archive";
 import { getSqlite } from "@orc/db/client";
+import { ZodError } from "zod";
 import { getSessionArchive } from "./archive.js";
 import { LIVE_CHAT_ID } from "./common.js";
 import { hasTranscriptReader } from "./transcript.js";
@@ -26,6 +28,7 @@ let running = Promise.resolve();
 const pending = new Map<string, Promise<ScanResult>>();
 let stamps: { root: string; map: Map<string, string> } | undefined;
 let nextPass: ReturnType<typeof setTimeout> | undefined;
+let nextPassAt = 0;
 
 const archiveAgent = (backend: string) =>
   CodingAgentIdSchema.safeParse(agentForSessionBackend(backend)?.id ?? backend).data;
@@ -105,7 +108,7 @@ async function scan(
       continue;
     }
     const key = `${row.execution_host ?? "local"}:${row.transcript_path}#${row.runtime_session_id}`;
-    let settled: string | undefined;
+    let stamp: string | undefined;
     try {
       const runtime = hostRuntime(execHostFor(row.execution_host));
       const database = isDatabaseTranscript(row.backend);
@@ -114,8 +117,11 @@ async function scan(
         result.skipped++;
         continue;
       }
-      const activity = before ? before.mtimeMs : (row.last_activity_at ?? 0) * 1000;
-      const stamp = before
+      const activity = Math.min(
+        Date.now(),
+        before ? before.mtimeMs : (row.last_activity_at ?? 0) * 1000,
+      );
+      stamp = before
         ? `${before.size}:${before.mtimeMs}:${before.birthtimeMs}`
         : `activity:${row.last_activity_at}`;
       if (seen.get(key) === stamp) {
@@ -151,11 +157,20 @@ async function scan(
           result.skipped++;
           continue;
         }
-        if (agent !== "gemini") bytes = bytes.subarray(0, bytes.lastIndexOf(10) + 1);
+        const cut = bytes.lastIndexOf(10) + 1;
+        if (agent !== "gemini" && cut < bytes.length)
+          try {
+            JSON.parse(new TextDecoder().decode(bytes.subarray(cut)));
+          } catch {
+            bytes = bytes.subarray(0, cut);
+          }
       }
-      settled = stamp;
       if (!bytes.length) {
         result.skipped++;
+        if (database) {
+          seen.set(key, stamp);
+          changed = true;
+        }
         continue;
       }
       const status = await svc.ingest({
@@ -177,11 +192,18 @@ async function scan(
       });
       if (status.outcome === "conflict") result.failed++;
       else result.indexed++;
-    } catch {
+      seen.set(key, stamp);
+      changed = true;
+    } catch (error) {
       result.failed++;
-    } finally {
-      if (settled) {
-        seen.set(key, settled);
+      if (
+        stamp &&
+        (error instanceof ValidationError ||
+          error instanceof ZodError ||
+          error instanceof ConflictError ||
+          error instanceof TypeError)
+      ) {
+        seen.set(key, stamp);
         changed = true;
       }
     }
@@ -196,7 +218,9 @@ async function scan(
 }
 
 export function indexSessionsWhenEnabled(delayMs = 2_000) {
-  if (nextPass) return;
+  if (nextPass && nextPassAt <= Date.now() + delayMs) return;
+  clearTimeout(nextPass);
+  nextPassAt = Date.now() + delayMs;
   nextPass = setTimeout(() => {
     nextPass = undefined;
     void indexDiscoveredSessions(undefined, { maxBytes: 16 * 1024 * 1024, settleMs: 120_000 })

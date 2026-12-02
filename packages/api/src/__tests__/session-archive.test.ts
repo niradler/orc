@@ -687,7 +687,7 @@ describe("sessions of every enabled provider", () => {
     };
     const pi = randomUUID();
     add("pi", pi, `${piSession(pi, "The lighthouse keeper logs tides")}{"type":"message","id":"e2`);
-    add("cursor", randomUUID(), cursorSession("The orchard ripens apricots"));
+    add("cursor", randomUUID(), cursorSession("The orchard ripens apricots").trimEnd());
     add("cursor", randomUUID(), cursorSession("The quarry yields marble"));
     expect(await indexDiscoveredSessions(undefined, { maxBytes: 1, settleMs: 120_000 })).toEqual({
       indexed: 0,
