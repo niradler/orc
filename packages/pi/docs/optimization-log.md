@@ -205,7 +205,7 @@ python3 run_orc_eval.py --label v3 --agents HostPi HostPorcPi --attempts 2
 | **Total**                                       |                                               | **2/24** | **14/24**      | **18/24** | **24/24** |
 
 Average ORC calls per trial: pad 3.0 → 1.5 (direct `invoke pad_create`), knowledge base 3.0 → 1.5.
-The v1 → v3 prompt went from 1,932 to about 1,600 characters, and the three tool
+The v1 → v3 prompt went from 1,932 to 1,535 characters, and the three tool
 `promptGuidelines` that repeated it were dropped. Plain pi's only pass is the control.
 
 ### What changed between rounds
