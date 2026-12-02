@@ -1,5 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { agentForSessionBackend, CodingAgentIdSchema, codingAgent } from "@orc/core/coding-agents";
 import { ConflictError, ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime } from "@orc/core/exec-host";
@@ -98,25 +98,30 @@ async function scan(
       `SELECT g.backend, g.runtime_session_id, g.transcript_path, g.title, g.cwd, g.execution_host, g.last_activity_at, p.name FROM gateway_sessions g JOIN projects p ON p.id = g.project_id WHERE g.chat_id = ? AND g.backend IN (${backends.map(() => "?").join(",")}) AND g.transcript_path IS NOT NULL AND g.runtime_session_id IS NOT NULL ${projectId ? "AND g.project_id = ?" : ""} ORDER BY g.updated_at DESC, g.id`,
     )
     .all(LIVE_CHAT_ID, ...backends, ...(projectId ? [projectId] : []));
+  const present = new Set<string>();
   for (const row of rows) {
     const agent = archiveAgent(row.backend);
+    const database = isDatabaseTranscript(row.backend);
     if (
       !agent ||
-      !ArchiveIdentitySchema.shape.session_id.safeParse(row.runtime_session_id).success
+      !ArchiveIdentitySchema.shape.session_id.safeParse(row.runtime_session_id).success ||
+      (!database && !basename(row.transcript_path).includes(row.runtime_session_id))
     ) {
       result.skipped++;
       continue;
     }
     const key = `${row.execution_host ?? "local"}:${row.transcript_path}#${row.runtime_session_id}`;
     let stamp: string | undefined;
+    let ingesting = false;
     try {
       const runtime = hostRuntime(execHostFor(row.execution_host));
-      const database = isDatabaseTranscript(row.backend);
       const before = database ? null : await runtime.stat(row.transcript_path);
       if (!database && !before) {
         result.skipped++;
+        if (seen.delete(key)) changed = true;
         continue;
       }
+      present.add(key);
       const activity = Math.min(
         Date.now(),
         before ? before.mtimeMs : (row.last_activity_at ?? 0) * 1000,
@@ -173,6 +178,7 @@ async function scan(
         }
         continue;
       }
+      ingesting = true;
       const status = await svc.ingest({
         project: row.name,
         source_id: `orc-host:${row.execution_host ?? "local"}`,
@@ -198,6 +204,7 @@ async function scan(
       result.failed++;
       if (
         stamp &&
+        ingesting &&
         (error instanceof ValidationError ||
           error instanceof ZodError ||
           error instanceof ConflictError ||
@@ -209,6 +216,12 @@ async function scan(
     }
     await new Promise((resolve) => setImmediate(resolve));
   }
+  if (!projectId)
+    for (const key of seen.keys())
+      if (!present.has(key)) {
+        seen.delete(key);
+        changed = true;
+      }
   if (changed) {
     const file = join(svc.root, "scan-stamps.json");
     writeFileSync(`${file}.tmp`, JSON.stringify(Object.fromEntries(seen)), { mode: 0o600 });
@@ -217,16 +230,16 @@ async function scan(
   return result;
 }
 
-export function indexSessionsWhenEnabled(delayMs = 2_000) {
+export function scheduleSessionIndexing(delayMs = 2_000, settleMs = 120_000) {
   if (nextPass && nextPassAt <= Date.now() + delayMs) return;
   clearTimeout(nextPass);
   nextPassAt = Date.now() + delayMs;
   nextPass = setTimeout(() => {
     nextPass = undefined;
-    void indexDiscoveredSessions(undefined, { maxBytes: 16 * 1024 * 1024, settleMs: 120_000 })
+    void indexDiscoveredSessions(undefined, { maxBytes: 16 * 1024 * 1024, settleMs })
       .then((result) => {
-        if (result.deferred) indexSessionsWhenEnabled();
-        else if (result.settling) indexSessionsWhenEnabled(120_000);
+        if (result.deferred) scheduleSessionIndexing(delayMs, settleMs);
+        else if (result.settling) scheduleSessionIndexing(settleMs, settleMs);
       })
       .catch(() => {});
   }, delayMs);

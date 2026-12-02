@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrcConfigSchema } from "@orc/core/config";
@@ -11,7 +11,7 @@ import { getSqlite } from "@orc/db/client";
 import type { EmbeddingProvider } from "@orc/knowledge/embeddings";
 import { runSync } from "../session-watcher.js";
 import { closeSessionArchive, getSessionArchive, SessionArchive } from "../sessions/archive.js";
-import { indexDiscoveredSessions } from "../sessions/archive-local.js";
+import { indexDiscoveredSessions, scheduleSessionIndexing } from "../sessions/archive-local.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { withLifecycle } from "../sessions/lifecycle.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -133,7 +133,7 @@ describe("session archive storage and identities", () => {
   test("simultaneous indexing scans each requested project and coalesces only identical scopes", async () => {
     for (const project of ["pa", "pb"]) {
       const id = randomUUID();
-      const path = join(root, `${project}.jsonl`);
+      const path = join(root, `${id}.jsonl`);
       writeFileSync(path, `${meta.replaceAll(native, id)}\n${message("A local transcript")}\n`);
       getSqlite().run(
         "INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, transcript_path, project_id) VALUES (?, ?, 'codex', 'direct', ?, ?, ?)",
@@ -743,7 +743,7 @@ describe("sessions of every enabled provider", () => {
       providers: settings.providers.map((p) => (p.agent === "pi" ? { ...p, enabled: true } : p)),
     });
     const id = randomUUID();
-    const transcript = join(root, "pi-run.jsonl");
+    const transcript = join(root, `${id}.jsonl`);
     writeFileSync(transcript, piSession(id, "The beekeeper harvests clover honey"));
     const registry = join(root, "live");
     writeRegistration(
@@ -777,5 +777,112 @@ describe("sessions of every enabled provider", () => {
     await archive.idle();
     const result = await archive.search(search("beekeeper clover", { project_id: "pb" }));
     expect(result.sessions.map((s) => [s.agent, s.native_id])).toEqual([["pi", id]]);
+  });
+
+  test("gemini documents check identity, JSONL falls back, and rewrites become new revisions", async () => {
+    const gid = randomUUID();
+    const doc = (text: string, sessionId = gid) => ({
+      ...upload(),
+      agent: "gemini" as const,
+      session_id: gid,
+      bundle: {
+        version: 1 as const,
+        files: [
+          {
+            path: "session.jsonl",
+            content: JSON.stringify(
+              {
+                sessionId,
+                startTime: "2026-12-01T10:00:00.000Z",
+                lastUpdated: "2026-12-01T10:05:00.000Z",
+                messages: [
+                  { type: "user", content: "Track the comet" },
+                  { type: "gemini", content: text },
+                ],
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      },
+    });
+    await expect(svc.ingest(doc("The comet passes Jupiter", randomUUID()))).rejects.toThrow(
+      "Gemini session identity",
+    );
+    expect((await svc.ingest(doc("The comet passes Jupiter"))).outcome).toBe("created");
+    const rewritten = await svc.ingest(doc("The comet passes Saturn"));
+    expect([rewritten.outcome, rewritten.session.revision]).toEqual(["updated", 2]);
+    const fallback = randomUUID();
+    expect(
+      (
+        await svc.ingest({
+          ...upload(),
+          agent: "gemini",
+          session_id: fallback,
+          bundle: {
+            version: 1,
+            files: [{ path: "session.jsonl", content: cursorSession("The tundra hides lemmings") }],
+          },
+        })
+      ).outcome,
+    ).toBe("created");
+    await svc.idle();
+    expect(
+      (await svc.search(search("comet Saturn", { agent: "gemini" }))).sessions.map(
+        (s) => s.native_id,
+      ),
+    ).toEqual([gid]);
+    expect(
+      (await svc.search(search("Jupiter", { agent: "gemini" }))).sessions.map((s) => s.native_id),
+    ).toEqual([]);
+    expect((await svc.search(search("tundra lemmings"))).sessions.map((s) => s.native_id)).toEqual([
+      fallback,
+    ]);
+  });
+
+  test("read failures are retried, decode failures and unnamed files are not, and stamps of removed files are pruned", async () => {
+    const row = (name: string, id: string, bytes: Uint8Array | string) => {
+      const path = join(root, name);
+      writeFileSync(path, bytes);
+      getSqlite().run(
+        "INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, transcript_path, project_id) VALUES (?, ?, 'cursor', 'direct', ?, ?, 'pa')",
+        [id, LIVE_CHAT_ID, id, path],
+      );
+      return path;
+    };
+    const unreadable = randomUUID();
+    const undecodable = randomUUID();
+    row(`${unreadable}.jsonl.zst`, unreadable, "not zstd");
+    const broken = row(`${undecodable}.jsonl`, undecodable, new Uint8Array([0xff, 0xfe, 0x0a]));
+    row("unnamed.jsonl", randomUUID(), cursorSession("The fjord shelters seals"));
+    expect(await indexDiscoveredSessions()).toMatchObject({ indexed: 0, failed: 2, skipped: 1 });
+    expect(await indexDiscoveredSessions()).toMatchObject({ indexed: 0, failed: 1, skipped: 2 });
+    const archive = await getSessionArchive();
+    const stamps = () =>
+      Object.keys(JSON.parse(readFileSync(join(archive.root, "scan-stamps.json"), "utf8")));
+    expect(stamps().some((key) => key.includes(undecodable))).toBe(true);
+    expect(stamps().some((key) => key.includes(unreadable))).toBe(false);
+    rmSync(broken);
+    await indexDiscoveredSessions();
+    expect(stamps().some((key) => key.includes(undecodable))).toBe(false);
+  });
+
+  test("scheduled indexing waits for settling files and an earlier trigger replaces a later one", async () => {
+    const id = randomUUID();
+    const path = join(root, `${id}.jsonl`);
+    writeFileSync(path, cursorSession("The canyon echoes thunder"));
+    getSqlite().run(
+      "INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, transcript_path, project_id) VALUES (?, ?, 'cursor', 'direct', ?, ?, 'pa')",
+      [id, LIVE_CHAT_ID, id, path],
+    );
+    const archived = () =>
+      getSqlite().query("SELECT 1 FROM session_archives WHERE native_id = ?").get(id) !== null;
+    scheduleSessionIndexing(60_000);
+    scheduleSessionIndexing(20, 600);
+    await Bun.sleep(300);
+    expect(archived()).toBe(false);
+    for (let i = 0; i < 40 && !archived(); i++) await Bun.sleep(100);
+    expect(archived()).toBe(true);
   });
 });
