@@ -1,7 +1,17 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.3/schema.json",
-  "css": { "parser": { "tailwindDirectives": true } },
-  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
   "linter": {
     "enabled": true,
     "rules": {
@@ -21,12 +31,28 @@
   },
   "overrides": [
     {
-      "includes": ["**/*.e2e.ts"],
-      "linter": { "rules": { "performance": { "useDomNodeTextContent": "off" } } }
+      "includes": [
+        "**/*.e2e.ts"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "useDomNodeTextContent": "off"
+          }
+        }
+      }
     },
     {
-      "includes": ["packages/web/src/**/*.css"],
-      "linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } }
+      "includes": [
+        "packages/web/src/**/*.css"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          }
+        }
+      }
     }
   ],
   "formatter": {
@@ -60,7 +86,10 @@
       "!.examples",
       "!.demo",
       "!.cursor",
-      "!packages/core/src/schemas"
+      "!packages/core/src/schemas",
+      "!**/.agents",
+      "!packages/pi/harbor/jobs",
+      "!packages/pi/harbor/tb21-*"
     ]
   }
 }

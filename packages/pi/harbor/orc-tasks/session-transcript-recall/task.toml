@@ -1,0 +1,35 @@
+schema_version = "1.1"
+artifacts = []
+
+[task]
+name = "porc/session-transcript-recall"
+description = "A detail that exists only in an earlier session transcript must be found with ORC session search."
+keywords = ["porc", "orc", "sessions"]
+
+[metadata]
+difficulty = "easy"
+category = "agent-memory"
+tags = ["porc", "orc"]
+
+[verifier]
+timeout_sec = 120.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 1024
+storage_mb = 4096
+gpus = 0
+allow_internet = false
+mcp_servers = []
+
+[verifier.env]
+ECHO_CODE = "${HARBOR_ECHO_CODE}"
+
+[environment.env]
+
+[solution.env]
+ECHO_CODE = "${HARBOR_ECHO_CODE}"

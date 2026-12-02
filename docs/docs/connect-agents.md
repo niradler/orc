@@ -207,7 +207,7 @@ orc rules install-hook gemini --target ~/.gemini/settings.json
 | `--timeout-seconds <n>`    | Hook timeout (default `10`). Raise it above the ask-user request lifetime when using [human requests](./human-requests.md). |
 | `--legacy-hooks-dir <dir>` | Replace old `hooks/*.ts` continuity and live-session handlers in that directory                                             |
 
-Rule enforcement also needs `rules.enabled: true` (or `ORC_RULES_ENABLED=true`). See [Agent rules](./agent-rules.md) and [Human requests](./human-requests.md).
+Rule enforcement is on by default (`rules.enabled`, `ORC_RULES_ENABLED`). See [Agent rules](./agent-rules.md) and [Human requests](./human-requests.md).
 
 Pi and OpenCode skip `install-hook`: `@orc/pi` and the `@orc/opencode` plugin embed the
 same rule adapter and forward native events to `orc rules hook <backend>`.

@@ -3,15 +3,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRegistrations } from "@orc/core/live-session";
-import porc from "../extensions/orc.js";
+import porc, { mcpAction } from "../extensions/orc.js";
 
 type Handler = (event: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
 
 function fakePi() {
   const handlers: Record<string, Handler> = {};
+  let active = ["read", "bash", "orc"];
   return {
     handlers,
+    active: () => active,
     api: {
+      getActiveTools: () => active,
+      setActiveTools: (names: string[]) => {
+        active = names;
+      },
       registerFlag: () => undefined,
       getFlag: () => undefined,
       registerEntryRenderer: () => undefined,
@@ -69,6 +75,7 @@ let rulesResponse: {
   history: unknown[];
   history_truncated?: boolean;
 } = { enabled: true, history: [], history_truncated: false };
+const jobPosts: unknown[] = [];
 function startServer(port: number) {
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -78,6 +85,11 @@ function startServer(port: number) {
       if (url.pathname === "/api/health") return Response.json({ status: "ok" });
       if (url.pathname === "/api/rules") return Response.json(rulesResponse);
       if (url.pathname === "/api/skills/project-folders") return Response.json({ projects: [] });
+      if (url.pathname === "/api/jobs" && req.method === "POST")
+        return req.json().then((body) => {
+          jobPosts.push(body);
+          return Response.json({ id: "j1", name: "nightly", cron_expr: "0 3 * * *" });
+        });
       return new Response("not found", { status: 404 });
     },
   });
@@ -304,4 +316,114 @@ test("a resumed Pi session registers its history immediately", async () => {
   expect(
     readRegistrations(liveDir).map((record) => [record.backend, record.externalId, record.status]),
   ).toEqual([["pi", "pi-extension-test", "idle"]]);
+});
+
+test("PORC_DISABLED skips rule enforcement even when ORC is offline", async () => {
+  server.stop(true);
+  process.env.PORC_DISABLED = "true";
+  try {
+    const { handlers, api, active } = fakePi();
+    porc(api as never, join(directory, "live"));
+    const ctx = fakeCtx(directory);
+    await handlers.session_start?.({ reason: "startup" }, ctx);
+    expect(await handlers.tool_call?.(toolCall, ctx)).toBeUndefined();
+    expect(callCount()).toBe(0);
+    expect(active()).toEqual(["read", "bash"]);
+  } finally {
+    delete process.env.PORC_DISABLED;
+    server = startServer(apiPort);
+  }
+});
+
+test("job_create without a UI is refused instead of auto-approved", async () => {
+  const { handlers, api } = fakePi();
+  let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+  api.registerTool = ((definition: typeof tool) => {
+    tool = definition;
+  }) as never;
+  porc(api as never, join(directory, "live"));
+  const ctx = fakeCtx(directory);
+  await handlers.session_start?.({ reason: "startup" }, ctx);
+  const params = { action: "job_create", name: "nightly", cron: "0 3 * * *", prompt: "run" };
+  await expect(tool?.execute("t1", params, undefined, undefined, ctx)).rejects.toThrow(
+    "needs confirmation",
+  );
+});
+
+test("PORC_HEADLESS_WRITES lets a headless run create a job without confirmation", async () => {
+  const { handlers, api } = fakePi();
+  let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+  api.registerTool = ((definition: typeof tool) => {
+    tool = definition;
+  }) as never;
+  process.env.PORC_HEADLESS_WRITES = "true";
+  try {
+    porc(api as never, join(directory, "live"));
+    const ctx = fakeCtx(directory);
+    await handlers.session_start?.({ reason: "startup" }, ctx);
+    const params = { action: "job_create", name: "nightly", cron: "0 3 * * *", prompt: "run" };
+    const outcome = await tool
+      ?.execute("t1", params, undefined, undefined, ctx)
+      .catch((err) => err);
+    expect(JSON.stringify(outcome)).toContain('Scheduled job \\"nightly\\" (j1)');
+    expect(jobPosts).toHaveLength(1);
+  } finally {
+    delete process.env.PORC_HEADLESS_WRITES;
+  }
+});
+
+test("PORC_HEADLESS_WRITES never removes a rule headlessly", async () => {
+  const { handlers, api } = fakePi();
+  let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+  api.registerTool = ((definition: typeof tool) => {
+    tool = definition;
+  }) as never;
+  const revision = preToolRevision();
+  revision.policy.rules.push(
+    ...preToolRevision().policy.rules.map((rule) => ({ ...rule, id: "no-curl" })),
+  );
+  rulesResponse = { enabled: true, history: [revision] };
+  process.env.PORC_HEADLESS_WRITES = "true";
+  try {
+    porc(api as never, join(directory, "live"));
+    const ctx = fakeCtx(directory);
+    await handlers.session_start?.({ reason: "startup" }, ctx);
+    const outcome = await tool
+      ?.execute("t1", { action: "rule_remove", id: "no-ssh" }, undefined, undefined, ctx)
+      .catch((err) => err);
+    expect(String(outcome)).toContain("needs confirmation");
+  } finally {
+    delete process.env.PORC_HEADLESS_WRITES;
+    rulesResponse = { enabled: true, history: [], history_truncated: false };
+  }
+});
+
+test("connection routes meta calls to the external integration without the ORC project", async () => {
+  const calls: { tool: string; args: Record<string, unknown> }[] = [];
+  const session = {
+    project: "orc",
+    config: { enabled: true },
+    client: {
+      call: async (tool: string, args: Record<string, unknown>) => {
+        calls.push({ tool, args });
+        return { text: "ok", isError: false, raw: {} };
+      },
+    },
+  };
+  await mcpAction(session as never, { action: "search", query: "issues", connection: "github" });
+  await mcpAction(session as never, {
+    action: "invoke",
+    name: "list_issues",
+    arguments: { repo: "a/b" },
+    connection: "github",
+  });
+  await mcpAction(session as never, { action: "invoke", name: "kb_search", arguments: {} });
+  expect(calls).toEqual([
+    { tool: "tool_search", args: { query: "issues", connection: "github", limit: 8 } },
+    {
+      tool: "tool_invoke",
+      args: { name: "list_issues", arguments: { repo: "a/b" }, connection: "github" },
+    },
+    { tool: "tool_invoke", args: { name: "kb_search", arguments: { project: "orc" } } },
+  ]);
 });

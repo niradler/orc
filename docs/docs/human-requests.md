@@ -52,8 +52,8 @@ chat panel and select its saved conversation.
 ## Configure Rules
 
 Native questions and approvals do not require Rules. To customize when Rules ask
-for review, enable Rules (`rules.enabled: true` in the existing ORC JSON
-configuration) and add these catalog templates to the workspace policy:
+for review, add these catalog templates to the workspace policy (Rules are on
+by default; `rules.enabled` in the ORC JSON configuration):
 
 - **ORC · Agent questions**: managed Claude/Codex structured questions and supported
   non-secret MCP forms.

@@ -33,7 +33,7 @@ permission baseline through a session-scoped `OPENCODE_CONFIG_CONTENT` document,
 editing the user's global configuration. See
 [the ORC OpenCode guide](https://niradler.github.io/orc/opencode.html).
 
-Rules must be enabled in ORC settings (`rules.enabled: true` or `ORC_RULES_ENABLED=true`),
+Rules are on by default (`rules.enabled: false` or `ORC_RULES_ENABLED=false` turns them off),
 and a policy must cover the workspace. Manage policies on the ORC **Rules** page or with
 `orc rules activate`. No `install-hook` step is needed; OpenCode loads the plugin itself.
 

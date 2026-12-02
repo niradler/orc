@@ -70,7 +70,8 @@ function nodeCwd(taskId: string, nodeId: string): string | undefined {
 async function finish(taskId: string, nodeId: string): Promise<void> {
   const cwd = await until(() => nodeCwd(taskId, nodeId), `${nodeId} running`);
   await reportNodeOutcome({ taskId, nodeId, outcome: "ok" });
-  gates.get(cwd)?.();
+  (await until(() => gates.get(cwd), `${nodeId} session`))();
+  gates.delete(cwd);
   await until(
     () =>
       getLatestFlowRunForTask(taskId)?.nodes.find((node) => node.node_id === nodeId)?.status ===

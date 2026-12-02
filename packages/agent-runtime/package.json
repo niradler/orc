@@ -21,6 +21,6 @@
     "acpx": "^0.21.1"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.2"
+    "@earendil-works/pi-coding-agent": "1.7.0"
   }
 }

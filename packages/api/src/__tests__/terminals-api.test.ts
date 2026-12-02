@@ -459,6 +459,40 @@ describe("POST /terminals", () => {
       await req(app, "DELETE", `/terminals/${terminal.id}`);
     }
   });
+  test("a revision whose rules are all disabled does not block agent terminals", async () => {
+    const store = new RuleStore(getSqlite());
+    const revision = store.activate(
+      {
+        workspace: root,
+        project_id: null,
+        rules: [
+          {
+            id: "dormant",
+            kind: "event",
+            enabled: false,
+            reason: "Dormant fixture",
+            scope: { agents: "all", events: ["pre_tool"] },
+            filter: {
+              match: "all",
+              conditions: [{ predicate: { field: "tool", operator: "in", value: ["Bash"] } }],
+            },
+            target: { type: "block" },
+          },
+        ],
+      },
+      store.history(root).find((revision) => revision.current)?.id ?? null,
+      "Dormant terminal fixture",
+    );
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
+    try {
+      const res = await req(app, "POST", "/terminals", { kind: "claude", cwd: root });
+      expect(res.status).toBe(201);
+      await req(app, "DELETE", `/terminals/${(await res.json()).id}`);
+    } finally {
+      store.revert(revision.id, "End dormant terminal fixture");
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
+    }
+  });
   test("rejects unknown package configuration before spawning a PTY", async () => {
     const count = ptys.length;
     const res = await req(app, "POST", "/terminals", {

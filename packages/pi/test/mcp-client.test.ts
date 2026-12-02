@@ -276,6 +276,26 @@ describe("OrcMcpClient skills", () => {
   });
 });
 
+test("reconnects after the transport closes", async () => {
+  let opened = 0;
+  const orc = new OrcMcpClient(
+    { apiBase: "http://127.0.0.1:1", transport: "http", command: "orc", timeoutMs: 5000 },
+    "session-1",
+    process.cwd(),
+    undefined,
+    {
+      client: async () => {
+        opened += 1;
+        return (await fakeServer()).client;
+      },
+    },
+  );
+  const first = await orc.connect();
+  await first.close();
+  expect((await orc.call("memory_list")).text).toBe("sync result");
+  expect(opened).toBe(2);
+});
+
 test("CallToolResultSchema stays compatible with task payloads", () => {
   expect(CallToolResultSchema.parse({ content: [{ type: "text", text: "x" }] })).toBeTruthy();
   expect(GetTaskResultSchema.parse(task("t", "working")).status).toBe("working");
