@@ -53,3 +53,12 @@ test("a window at the utilization ceiling blocks before overage", () => {
     }),
   ).toBe(1796720400 * 1000);
 });
+
+test("the overage-inclusive window does not block", () => {
+  expect(
+    exhaustedUntil({
+      "anthropic-ratelimit-unified-status": "allowed",
+      "anthropic-ratelimit-unified-7d_oi-utilization": "1.0",
+    }),
+  ).toBeUndefined();
+});

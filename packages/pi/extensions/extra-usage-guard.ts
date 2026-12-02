@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const PREFIX = "anthropic-ratelimit-unified-";
-const MAX_UTILIZATION = Number(process.env.PI_EXTRA_USAGE_MAX_UTILIZATION ?? "0.98");
+const configured = Number(process.env.PI_EXTRA_USAGE_MAX_UTILIZATION);
+const MAX_UTILIZATION = Number.isFinite(configured) && configured > 0 ? configured : 0.98;
 
 export function guardFile(env: Record<string, string | undefined> = process.env): string {
   return (
@@ -18,7 +19,13 @@ export function exhaustedUntil(headers: Record<string, string | undefined>): num
     return Number(headers[`${PREFIX}reset`] ?? 0) * 1000 || Date.now() + 3_600_000;
   for (const [name, value] of Object.entries(headers)) {
     const window = name.match(/^anthropic-ratelimit-unified-(.+)-utilization$/)?.[1];
-    if (!window || window.startsWith("overage") || Number(value) < MAX_UTILIZATION) continue;
+    if (
+      !window ||
+      window.startsWith("overage") ||
+      window.endsWith("_oi") ||
+      Number(value) < MAX_UTILIZATION
+    )
+      continue;
     return Number(headers[`${PREFIX}${window}-reset`] ?? 0) * 1000 || Date.now() + 3_600_000;
   }
   return undefined;
@@ -41,11 +48,13 @@ export default function extraUsageGuard(pi: ExtensionAPI): void {
   pi.on("after_provider_response", (event, ctx) => {
     const until = exhaustedUntil(event.headers as Record<string, string | undefined>);
     if (until === undefined) return;
-    const file = guardFile();
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ until }));
-    process.stderr.write(`pi: ${message(until)}\n`);
     ctx.abort();
+    process.stderr.write(`pi: ${message(until)}\n`);
+    const file = guardFile();
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ until }));
+    } catch {}
   });
 
   pi.on("input", (event) => {
