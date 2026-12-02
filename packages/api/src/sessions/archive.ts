@@ -220,6 +220,25 @@ export class SessionArchive {
 
   bundle(id: string, revision?: number): ArchiveUpload {
     const row = this.revision(id, revision);
+    if (!row.blob) {
+      const latest = this.bundle(id);
+      const counts: Record<string, number> = JSON.parse(row.file_hashes);
+      return {
+        ...latest,
+        bundle: {
+          ...latest.bundle,
+          files: Object.entries(counts).map(([path, count]) => {
+            const lines = (latest.bundle.files.find((f) => f.path === path)?.content ?? "")
+              .split(/\r?\n/)
+              .filter((line) => line.trim())
+              .slice(0, count);
+            if (lines.length !== count)
+              throw new NotFoundError("Session revision", String(revision));
+            return { path, content: `${lines.join("\n")}\n` };
+          }),
+        },
+      };
+    }
     return ArchiveUploadSchema.parse(
       JSON.parse(readFileSync(join(this.root, "blobs", row.blob), "utf8")),
     );
@@ -244,7 +263,7 @@ export class SessionArchive {
     const digest = hash(canonical(files));
     const encoded = JSON.stringify(upload);
     const blob = `${hash(encoded)}.json`;
-    let superseded: { blob: string }[] = [];
+    const superseded: string[] = [];
     const result = this.db.transaction(() => {
       const old = this.db
         .query<Row, [string, string, string]>(
@@ -332,14 +351,26 @@ export class SessionArchive {
         ],
       );
       if (!rewritable.has(upload.agent))
-        superseded = this.db
-          .query<{ blob: string }, [string, number]>(
-            "DELETE FROM session_archive_revisions WHERE session_id = ? AND revision < ? AND conflict = 0 AND chunk_version = 2 RETURNING blob",
+        for (const stale of this.db
+          .query<Pick<Revision, "revision" | "file_hashes" | "blob">, [string, number]>(
+            "SELECT revision, file_hashes, blob FROM session_archive_revisions WHERE session_id = ? AND revision < ? AND conflict = 0 AND blob != ''",
           )
-          .all(id, revision);
+          .all(id, revision)) {
+          const counts = Object.fromEntries(
+            Object.entries(JSON.parse(stale.file_hashes) as FileHashes).map(([path, rows]) => [
+              path,
+              rows.length,
+            ]),
+          );
+          this.db.run(
+            "UPDATE session_archive_revisions SET blob = '', file_hashes = ? WHERE session_id = ? AND revision = ?",
+            [JSON.stringify(counts), id, stale.revision],
+          );
+          superseded.push(stale.blob);
+        }
       return { session: this.get(id), outcome: old ? ("updated" as const) : ("created" as const) };
     })();
-    for (const { blob: stale } of superseded)
+    for (const stale of superseded)
       if (!this.db.query("SELECT 1 FROM session_archive_revisions WHERE blob = ?").get(stale))
         rmSync(join(this.root, "blobs", stale), { force: true });
     this.kick();
@@ -419,7 +450,6 @@ export class SessionArchive {
           [row.revision, row.id, row.revision],
         );
       } catch {
-        if (this.get(row.id).revision !== row.revision) continue;
         this.db.run("UPDATE session_archives SET embedding_error = ? WHERE id = ?", [
           "Session indexing failed; retry indexing after checking the transcript",
           row.id,
@@ -576,16 +606,7 @@ export class SessionArchive {
     };
   }
 
-  async citation(id: string, requested: number, ordinal: number) {
-    const session = this.get(id);
-    const revision =
-      !rewritable.has(session.agent) &&
-      requested < session.revision &&
-      !this.db
-        .query("SELECT 1 FROM session_archive_revisions WHERE session_id = ? AND revision = ?")
-        .get(id, requested)
-        ? session.revision
-        : requested;
+  async citation(id: string, revision: number, ordinal: number) {
     const chunk = (
       await chunksOf(
         this.bundle(id, revision),

@@ -271,11 +271,11 @@ describe("session archive storage and identities", () => {
     const divergent = await svc.ingest(upload([message("A different first turn")]));
     expect(divergent.outcome).toBe("conflict");
     expect(svc.get(first.session.id).revision).toBe(2);
-    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3, 2]);
+    expect(svc.history(first.session.id)).toHaveLength(3);
     expect((await svc.ingest(upload([message("A different first turn")]))).outcome).toBe(
       "conflict",
     );
-    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3, 2]);
+    expect(svc.history(first.session.id)).toHaveLength(3);
     const staleWriter = await svc.ingest({
       ...upload([
         message("The plane takes off at sunrise"),
@@ -530,7 +530,7 @@ describe("session retrieval", () => {
     expect(citation?.citation).toBe(`session:${first.session.id}@1#0`);
     await svc.ingest(upload([message("The plane takes off at sunrise"), message("New message")]));
     expect((await svc.citation(first.session.id, 1, 0)).text).toContain("sunrise");
-    expect(() => svc.bundle(first.session.id, 1)).toThrow("Session revision");
+    expect(svc.bundle(first.session.id, 1).bundle.files[0]?.content).not.toContain("New message");
   });
 
   test("API reads pages and exports the pinned native bundle", async () => {
@@ -886,7 +886,7 @@ describe("sessions of every enabled provider", () => {
     expect(archived()).toBe(true);
   });
 
-  test("append-only revisions keep only the latest copy and old citations resolve against it; rewritable agents keep every revision", async () => {
+  test("append-only revisions keep one blob and old citations still read; rewritable agents keep every blob", async () => {
     const sessionId = randomUUID();
     const turn = (text: string, role = "user") =>
       JSON.stringify({ type: role, sessionId, message: { role, content: text } });
@@ -914,11 +914,11 @@ describe("sessions of every enabled provider", () => {
     const before = blobs();
     expect((await svc.ingest(claude(2))).outcome).toBe("updated");
     expect((await svc.ingest(claude(3))).outcome).toBe("updated");
-    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3]);
+    expect(svc.history(first.session.id).map((r) => r.revision)).toEqual([3, 2, 1]);
     expect(blobs()).toBe(before);
     const cited = await svc.citation(first.session.id, 1, 0);
     expect(cited.text).toContain("orchard blooms");
-    expect(cited.citation).toBe(`session:${first.session.id}@3#0`);
+    expect(cited.citation).toBe(`session:${first.session.id}@1#0`);
     await svc.idle();
     expect((await svc.search(search("harvest autumn"))).sessions[0]?.id).toBe(first.session.id);
     const opencode = (state: string): ArchiveUpload => ({
@@ -940,5 +940,73 @@ describe("sessions of every enabled provider", () => {
     await svc.ingest(opencode("draft three"));
     expect(svc.history(kept.session.id).map((r) => r.revision)).toEqual([3, 2, 1]);
     expect(svc.bundle(kept.session.id, 1).bundle.files[0]?.content).toContain("draft one");
+  });
+
+  test("a pruned revision rebuilds from the latest copy so citations, transcript, export and resume keep their original content", async () => {
+    const sessionId = randomUUID();
+    const row = (text: string, role = "user") =>
+      JSON.stringify({ type: role, sessionId, message: { role, content: text } });
+    const claude = (files: Record<string, string[]>): ArchiveUpload => ({
+      ...upload(),
+      agent: "claude",
+      session_id: sessionId,
+      bundle: {
+        version: 1,
+        files: Object.entries(files).map(([path, rows]) => ({
+          path,
+          content: `${rows.join("\n")}\n`,
+        })),
+      },
+    });
+    const main = [row("Plan the bridge inspection")];
+    const beta = [row("beta subagent measured the girders", "assistant")];
+    const first = await svc.ingest(
+      claude({ "session.jsonl": main, "subagents/agent-b.jsonl": beta }),
+    );
+    await svc.idle();
+    const hit = (await svc.search(search("girders"))).sessions[0]?.passages[0];
+    expect(hit?.file).toBe("subagents/agent-b.jsonl");
+    const ordinal = hit?.ordinal ?? -1;
+    const original = (await svc.citation(first.session.id, 1, ordinal)).text;
+    expect(original).toContain("girders");
+    const next = await svc.ingest(
+      claude({
+        "session.jsonl": [...main, row("Schedule the repaint")],
+        "subagents/agent-a.jsonl": [row("alpha subagent checked the cables", "assistant")],
+        "subagents/agent-b.jsonl": beta,
+      }),
+    );
+    expect(next.session.revision).toBe(2);
+    expect(readdirSync(join(root, "direct", "blobs"))).toHaveLength(1);
+    const cited = await svc.citation(first.session.id, 1, ordinal);
+    expect(cited.text).toBe(original);
+    expect(cited.citation).toBe(`session:${first.session.id}@1#${ordinal}`);
+    await svc.close();
+    svc = await getSessionArchive();
+    const sent = await svc.ingest({ ...claude({ "session.jsonl": main }), source_id: "api-pc" });
+    expect(sent.outcome).toBe("created");
+    await svc.ingest({
+      ...claude({ "session.jsonl": [...main, row("Schedule the repaint")] }),
+      source_id: "api-pc",
+    });
+    const id = sent.session.id;
+    const page = await req(app, "GET", `/sessions/archive/${id}/transcript?revision=1`);
+    expect(page.status).toBe(200);
+    expect(
+      (await page.json()).turns.map((t: { blocks: { text: string }[] }) => t.blocks[0]?.text),
+    ).toEqual(["Plan the bridge inspection"]);
+    const exported = await req(app, "GET", `/sessions/archive/${id}/export?revision=1`);
+    expect(exported.status).toBe(200);
+    expect((await exported.json<{ files: { content: string }[] }>()).files[0]?.content).toBe(
+      `${main.join("\n")}\n`,
+    );
+    const resumed = await req(app, "POST", `/sessions/archive/${id}/resume`, {
+      revision: 1,
+      repository: "https://github.com/example/bridge",
+      branch: "main",
+      commit: "a".repeat(40),
+    });
+    expect(resumed.status).toBe(400);
+    expect((await resumed.json()).error).toContain("folder scope");
   });
 });
