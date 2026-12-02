@@ -123,6 +123,8 @@ test("should serialize affected-file runs for packages whose test script seriali
   expect(mcp?.slice(0, 5)).toEqual(["bun", "--cwd", "packages/mcp", "test", "--max-concurrency=1"]);
   const api = steps.get("Test @orc/api affected files");
   expect(api?.[4]).not.toBe("--max-concurrency=1");
+  const knowledge = steps.get("Test @orc/knowledge affected files");
+  expect(knowledge?.slice(4, 6)).toEqual(["--timeout", "20000"]);
 });
 
 test("should skip a dependent package whose tests never import the change", () => {

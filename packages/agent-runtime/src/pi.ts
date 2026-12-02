@@ -86,7 +86,15 @@ export async function piCommand(
     }
     if (/\.[cm]?js$/i.test(script)) {
       const node = Bun.which("node");
-      if (!node) throw new Error("Pi requires Node.js 22.19 or newer on the execution host.");
+      const [, major = 99, minor = 99] =
+        (node
+          ? /^v(\d+)\.(\d+)\./.exec(
+              Bun.spawnSync([node, "--version"], { timeout: 5000 }).stdout.toString(),
+            )
+          : null
+        )?.map(Number) ?? [];
+      if (!node || major < 22 || (major === 22 && minor < 19))
+        throw new Error("Pi requires Node.js 22.19 or newer on the execution host.");
       return [node, script];
     }
   }

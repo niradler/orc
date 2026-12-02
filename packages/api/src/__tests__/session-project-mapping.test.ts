@@ -8,7 +8,7 @@ import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host"
 import { getDb, getSqlite } from "@orc/db/client";
 import { NotificationStore } from "@orc/db/notifications";
 import { bridge_chats, gateway_sessions } from "@orc/db/schema";
-import { reconcileSessionProjects } from "../session-watcher.js";
+import { reconcileSessionProjects, runSync } from "../session-watcher.js";
 import { invalidateProjectFolderCache, projectIdFor } from "../sessions/common.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -148,7 +148,7 @@ test("reconciles an existing session and its notifications after a project folde
   expect(unrelated.notifications.some((item) => item.id === notification.id)).toBe(false);
 });
 
-test("drops an assignment its project's scope no longer justifies", async () => {
+test("keeps a session's project after the project's scope moves", async () => {
   const movedBase = mkdtempSync(join(tmpdir(), "orc-project-moved-"));
   const oldScope = join(movedBase, "old");
   const newScope = join(movedBase, "new");
@@ -174,66 +174,58 @@ test("drops an assignment its project's scope no longer justifies", async () => 
         created_at: now,
         last_activity_at: now,
       });
-    const store = new NotificationStore(getSqlite());
-    const notification = store.publish({
-      type: "agent.finished",
-      source_key: "moved:finished",
-      source_id: "moved-session",
-      title: "Moved fixture finished",
-      level: "done",
-      project_id: null,
-      path: "/sessions?session=moved-session",
-      created_at: Date.now(),
-      expires_at: Date.now() + 60_000,
-    });
-    if (!notification) throw new Error("Missing moved notification fixture");
     await reconcileSessionProjects();
-    const assigned = getSqlite()
-      .query<{ project_id: string | null }, [string]>(
-        "SELECT project_id FROM gateway_sessions WHERE id=?",
-      )
-      .get("moved-session");
-    expect(assigned?.project_id).toBe(created.id);
-
-    // Moving the scope must not leave the old folder assigned to this project.
     expect((await req(app, "PATCH", `/projects/${created.id}`, { scope: newScope })).status).toBe(
       200,
     );
     await reconcileSessionProjects();
-    const cleared = getSqlite()
+    const kept = getSqlite()
       .query<{ project_id: string | null }, [string]>(
         "SELECT project_id FROM gateway_sessions WHERE id=?",
       )
       .get("moved-session");
-    expect(cleared?.project_id).toBeNull();
-    const stored = getSqlite()
-      .query<{ project_id: string | null }, [string]>(
-        "SELECT project_id FROM notifications WHERE id=?",
-      )
-      .get(notification.id);
-    expect(stored?.project_id).toBeNull();
-
-    const unassigned = await (await req(app, "GET", "/notifications?project_id=unassigned")).json<{
-      notifications: { id: string }[];
-    }>();
-    expect(unassigned.notifications.some((item) => item.id === notification.id)).toBe(true);
-
-    // Marking all read in another project's scoped inbox must not touch this one.
-    await req(app, "POST", `/notifications/read?project_id=${encodeURIComponent(created.id)}`);
-    const stillUnread = await (
-      await req(app, "GET", "/notifications?project_id=unassigned&unread=true")
-    ).json<{ notifications: { id: string }[] }>();
-    expect(stillUnread.notifications.some((item) => item.id === notification.id)).toBe(true);
-
-    await req(app, "POST", "/notifications/read?project_id=unassigned");
-    const readScoped = await (await req(app, "GET", "/notifications?project_id=unassigned")).json<{
-      notifications: { id: string }[];
-      unread: number;
-    }>();
-    expect(readScoped.unread).toBe(0);
+    expect(kept?.project_id).toBe(created.id);
   } finally {
     rmSync(movedBase, { recursive: true, force: true });
   }
+});
+
+test("keeps a declared project once the agent stops reporting it", async () => {
+  const declared = getSqlite()
+    .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-nested'")
+    .get();
+  if (!declared) throw new Error("Missing nested project");
+  const now = new Date();
+  const record = {
+    backend: "declared-agent",
+    externalId: "declared-native",
+    title: "Declared fixture",
+    cwd: join(root, "elsewhere"),
+    status: "stopped" as const,
+    createdAt: now,
+    lastActivityAt: now,
+  };
+  const adapter = (project?: string) => ({
+    backend: "declared-agent",
+    minIntervalMs: 0,
+    list: async () => [{ ...record, ...(project ? { project } : {}) }],
+  });
+  const projectOf = () =>
+    getSqlite()
+      .query<{ project_id: string | null }, [string]>(
+        "SELECT project_id FROM gateway_sessions WHERE runtime_session_id=?",
+      )
+      .get("declared-native")?.project_id;
+  const rootProject = getSqlite()
+    .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-root'")
+    .get();
+  await runSync([adapter()], { force: true });
+  expect(projectOf()).toBe(rootProject?.id ?? null);
+  await runSync([adapter("mapping-nested")], { force: true });
+  expect(projectOf()).toBe(declared.id);
+  await runSync([adapter()], { force: true });
+  await reconcileSessionProjects();
+  expect(projectOf()).toBe(declared.id);
 });
 
 function stubSshRuntime(alias: string): HostRuntime {

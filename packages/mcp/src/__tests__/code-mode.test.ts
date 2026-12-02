@@ -298,6 +298,7 @@ test("should overlap reads and serialize writes in one worker execution", async 
   let peak = 0;
   let writeOverlap = false;
   const events: string[] = [];
+  const readsOverlapping = Promise.withResolvers<void>();
   const outcome = await runCodeWorker(
     `return await Promise.all([
       tools.call("read1"), tools.call("read2"), tools.call("write"), tools.call("read3")
@@ -313,7 +314,9 @@ test("should overlap reads and serialize writes in one worker execution", async 
           peak = Math.max(peak, active);
           events.push(`start ${name}`);
           if (name === "write") writeOverlap = active !== 1;
-          await Bun.sleep(15);
+          if (active === 2) readsOverlapping.resolve();
+          if (name === "read1" || name === "read2") await readsOverlapping.promise;
+          else await Bun.sleep(15);
           events.push(`end ${name}`);
           active--;
           return JSON.stringify({ value: name });

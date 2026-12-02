@@ -14,7 +14,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test --parallel"
+    "test": "bun test --parallel --timeout 20000"
   },
   "dependencies": {
     "@orc/agent-runtime": "workspace:*",

@@ -989,12 +989,13 @@ app.openapi(
           ...(effortChoices ? { effortChoices } : {}),
         };
       })
-      .catch(
-        (): ChatModels => ({
+      .catch((error): ChatModels => {
+        logger.warn("Model discovery failed", { agent, providerId: selectedProvider, error });
+        return {
           models: [],
           warning: "Models could not be loaded from this agent. Choose a saved or custom model.",
-        }),
-      )
+        };
+      })
       .finally(() => {
         modelRequests--;
       });
