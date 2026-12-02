@@ -738,35 +738,37 @@ describe("native chat runtime", () => {
     const previous = process.env.ORC_RULES_ENABLED;
     process.env.ORC_RULES_ENABLED = "true";
     resetConfig();
+    const store = new RuleStore(getSqlite());
+    let head: string | null = null;
+    const policy = {
+      workspace: userHome(),
+      project_id: null,
+      rules: [
+        {
+          id: "pause",
+          kind: "event",
+          enabled: true,
+          reason: "Review",
+          scope: { agents: ["codex"], events: ["runtime:permission_request"] },
+          filter: { match: "all", conditions: [] },
+          target: { type: "ask_user", kind: "approval", prompt: "Review" },
+        },
+      ],
+    };
     try {
-      const store = new RuleStore(getSqlite());
-      const policy = {
-        workspace: userHome(),
-        project_id: null,
-        rules: [
-          {
-            id: "pause",
-            kind: "event",
-            enabled: true,
-            reason: "Review",
-            scope: { agents: ["codex"], events: ["runtime:permission_request"] },
-            filter: { match: "all", conditions: [] },
-            target: { type: "ask_user", kind: "approval", prompt: "Review" },
-          },
-        ],
-      };
       const revision = store.activate(policy, null, "Native pause policy");
+      head = revision.id;
       const result = await turn({
         messages: [{ role: "user", content: "protected native turn" }],
         agent: "codex",
       });
       expect(result.events.some((event) => event.type === "done")).toBe(true);
       const count = calls.length;
-      store.activate(
+      head = store.activate(
         { ...policy, rules: [{ ...policy.rules[0], target: { type: "block" } }] },
         revision.id,
         "Unsupported native policy",
-      );
+      ).id;
       const gap = await turn({
         messages: [{ role: "user", content: "unsupported policy" }],
         agent: "codex",
@@ -780,6 +782,12 @@ describe("native chat runtime", () => {
       // The turn still starts; the backend is not silently refused.
       expect(calls).toHaveLength(count + 1);
     } finally {
+      if (head)
+        store.activate(
+          { ...policy, rules: policy.rules.map((rule) => ({ ...rule, enabled: false })) },
+          head,
+          "End native pause policy fixture",
+        );
       if (previous === undefined) delete process.env.ORC_RULES_ENABLED;
       else process.env.ORC_RULES_ENABLED = previous;
       resetConfig();
