@@ -23,6 +23,7 @@ import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
+import { SessionProjectMenu } from "@/components/SessionProjectMenu";
 import {
   SessionRowContent,
   SessionRunChip,
@@ -933,6 +934,7 @@ export function HistoryRow({
             )}
           </button>
         </ActionHelp>
+        <SessionProjectMenu entry={entry} />
         {!(open && tab) && (
           <span aria-hidden className="size-8 shrink-0 max-sm:size-11 pointer-coarse:size-11" />
         )}

@@ -19,6 +19,7 @@ import { ArchiveResumeForm, ProjectGroup, SubagentList } from "@/components/Chat
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
+import { SessionProjectMenu } from "@/components/SessionProjectMenu";
 import { SessionModeIcon, SessionRunChip, SubagentChip } from "@/components/SessionRowContent";
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
@@ -604,6 +605,7 @@ function MobileHistoryRow({
           </span>
         )}
       </button>
+      <SessionProjectMenu entry={entry} />
       {!(open && tab) && <span aria-hidden className="size-11 shrink-0" />}
       {open && tab && (
         <ActionHelp

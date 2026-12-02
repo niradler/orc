@@ -579,6 +579,7 @@ export type SessionListResponse = z.infer<typeof SessionListResponseSchema>;
 export const SessionUpdateSchema = z
   .object({
     task_id: identity.nullable().optional(),
+    project_id: identity.optional(),
     title: z.string().trim().min(1).max(200).nullable().optional(),
     display_title: z.string().trim().min(1).max(200).nullable().optional(),
     hidden: z.boolean().optional(),
