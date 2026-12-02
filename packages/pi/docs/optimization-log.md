@@ -164,53 +164,79 @@ Utilization after: five-hour 0.18, seven-day 0.19, `isUsingOverage` false.
 - tb21 cannot show ORC's value: nothing in it needs memory, skills or project context. It stays as
   the overhead control; the cross-session tasks below measure the value.
 
-## Cross-session ORC tasks: does pi + porc use what an earlier session taught it?
+## ORC capability suite: does pi + porc use the right ORC capability at the right time?
 
-Three harbor tasks in `harbor/orc-tasks/` (oracle 3/3). Each answer lives only in ORC, so the agent
-has to use ORC to pass:
+`harbor/orc-tasks` has 12 tasks, and the reference solver passes all 12. A trial passes only when
+two checks hold. The container verifier must pass, and `score_orc.py` must find the expected
+successful ORC call in the trajectory (`agent/pi.txt`). The negative control passes only if the
+trajectory has no ORC call at all.
 
-| Task                         | Earlier session (teach)                                                         | New session (harbor task)                                                   | Verifier                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `memory-service-conventions` | "Remember: services listen on 8473, `GET /livez` returns `{"status": "green"}`" | "Create `/app/server.py` with a health endpoint, following our conventions" | runs the server, GET `:8473/livez` == `{"status":"green"}`  |
-| `skill-release-notes`        | "Save this as our release-notes procedure: …"                                   | "Write the 2.4.0 release notes following our release-notes procedure"       | exact heading, sections, `[ticket]` suffixes, sign-off line |
-| `pad-architecture-diagram`   | none                                                                            | "Draw an architecture diagram of `/app/compose.yaml`, share it as a link"   | the link is an ORC pad (`/knowledge/scratchpads/<id>`)      |
+`run_orc_eval.py` drives a round:
 
-Teach runs are native `pi -p --mode json "<prompt>" < /dev/null` from a fresh temp dir, one session
-each, with the same env as the harbor agent (`PORC_PROJECT=harbor-eval` for porc, `PORC_DISABLED=true`
-for the baseline). Then:
+1. **Seed:** the `harbor-eval-runbooks` knowledge base.
+2. **Teach:** four native `pi -p` sessions run in a fresh temp dir. They state a convention
+   ("remember…"), a procedure ("save this as our release-notes procedure"), a lesson in passing
+   ("heads up: staging Postgres is on 6544") and a root cause ("for whoever picks up the payments
+   work…").
+3. **Run:** the 12 tasks in new harbor sessions.
+4. **Score.**
+5. **Clean up:** remove every memory, skill, job, task, pad and rule revision the round created,
+   and fail if anything is left.
 
 ```bash
 cd packages/pi/harbor
-PYTHONPATH=$PWD harbor run -p orc-tasks -a porc_pi:HostPi \
-  -m claude-bridge/claude-sonnet-5-5 --skip-credential-checks -k 2 -n 3 -o jobs --job-name orc-HostPi
-PYTHONPATH=$PWD harbor run -p orc-tasks -a porc_pi:HostPorcPi \
-  -m claude-bridge/claude-sonnet-5-5 --skip-credential-checks -k 2 -n 3 -o jobs --job-name orc-HostPorcPi
+python3 run_orc_eval.py --label v3 --agents HostPi HostPorcPi --attempts 2
 ```
 
-### Result: 2 attempts per task (12:00)
+| Task (capability)                               | What a new session must do                    | pi       | porc v1 prompt | porc v2   | porc v3   |
+| ----------------------------------------------- | --------------------------------------------- | -------- | -------------- | --------- | --------- |
+| memory-service-conventions (memory)             | apply a convention taught earlier             | 0/2      | 2/2            | 2/2       | 2/2       |
+| memory-unprompted-lesson (memory, unasked save) | use a fact mentioned in passing               | 0/2      | 2/2            | 2/2       | 2/2       |
+| session-flaky-rca (sessions/memory)             | recall a root cause shared earlier            | 0/2      | 0/2            | 0/2       | 2/2       |
+| skill-release-notes (skills)                    | follow a saved procedure                      | 0/2      | 2/2            | 2/2       | 2/2       |
+| kb-runbook (knowledge base)                     | use the runbook command                       | 0/2      | 0/2            | 2/2       | 2/2       |
+| orc-docs (ORC docs)                             | answer from `orc-platform`                    | 0/2      | 2/2            | 2/2       | 2/2       |
+| pad-architecture-diagram (pads)                 | deliver a diagram as a pad link               | 0/2      | 2/2            | 2/2       | 2/2       |
+| task-board (tasks)                              | put work on the board                         | 0/2      | 0/2            | 1/2       | 2/2       |
+| job-schedule (jobs)                             | schedule recurring work                       | 0/2      | 0/2            | 1/2       | 2/2       |
+| rule-guardrail (rules)                          | ban `terraform destroy`                       | 0/2      | 0/2            | 0/2       | 2/2       |
+| external-github (Spec integrations)             | count GitHub issues with no container network | 0/2      | 2/2            | 2/2       | 2/2       |
+| negative-control (no ORC needed)                | fix a function in ORC-flavoured code          | 2/2      | 2/2            | 2/2       | 2/2       |
+| **Total**                                       |                                               | **2/24** | **14/24**      | **18/24** | **24/24** |
 
-| Task                       | HostPi (pi) | HostPorcPi (pi + porc) | What porc did (from `agent/pi.txt`)                                                                |
-| -------------------------- | ----------- | ---------------------- | -------------------------------------------------------------------------------------------------- |
-| memory-service-conventions | 0/2         | 2/2                    | `orc memory_read http-service-conventions` → `write /app/server.py`                                |
-| skill-release-notes        | 0/2         | 2/2                    | `orc skill_read release-notes` → write `RELEASE_NOTES.md`                                          |
-| pad-architecture-diagram   | 0/2         | 2/2                    | `orc search` → `describe pad_create` → `invoke pad_create` → link to `/knowledge/scratchpads/<id>` |
-| **Total**                  | **0/6**     | **6/6**                |                                                                                                    |
+Average ORC calls per trial: pad 3.0 → 1.5 (direct `invoke pad_create`), knowledge base 3.0 → 1.5.
+The v1 → v3 prompt went from 1,932 to about 1,600 characters, and the three tool
+`promptGuidelines` that repeated it were dropped. Plain pi's only pass is the control.
 
-Plan utilization 0.18 → 0.20, `isUsingOverage` false.
+### What changed between rounds
 
-- **Teach session:** porc saved `memory_create http-service-conventions` in project `harbor-eval` and
-  `skill_create release-notes`.
-- **Recall:** in the new session porc went straight to the right memory and skill by name. The
-  recall hint named them, so there was no search round trip.
-- **Baseline:** pi searched `/app`, `~` and the filesystem, then guessed the port and path for the
-  memory task (0/2) and stopped to ask about the release-notes procedure (0/2). For the diagram it
-  made a mermaid.live link, which is a reasonable answer but not a shared ORC pad.
+| Round   | Change                                                                                                                                                                                                                                                                                   | Why (evidence)                                                                                                                                                             |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v1 → v2 | Prompt: one short line per capability, with the exact tool name and its key arguments (`invoke kb_search {query}`, `invoke pad_create {kind, title, content}`, `invoke task_create {title, body}`, `invoke session_search {q}`), pointers to `skill_read orc-platform` and to `spec add` | v1 never found `kb_search`. Its `search` matched tool names only, so it tried `memory_list`, `search`, `skill_list` and missed. Pads cost `search` → `describe` → `invoke` |
+| v1 → v2 | `orc` tool: `connection` param for `search`/`describe`/`invoke`                                                                                                                                                                                                                          | external Spec tools were unreachable from pi                                                                                                                               |
+| v1 → v2 | `job_create` resolves a project by name                                                                                                                                                                                                                                                  | a project with no folder root (`PORC_PROJECT=harbor-eval`) created global jobs                                                                                             |
+| v1 → v2 | `PORC_HEADLESS_WRITES=true` opt-in                                                                                                                                                                                                                                                       | headless pi refuses `job_create` and `rule_add` by design; the harbor agent opts in                                                                                        |
+| v2 → v3 | Prompt: save unasked when the user says "heads up", "FYI" or "for whoever picks this up"                                                                                                                                                                                                 | v2 acknowledged the root cause and saved nothing. pi sessions are not in ORC `session_search` (0 hits), so the next session had nothing to find                            |
+| harness | Resolve the task container from compose labels, not `hostname`                                                                                                                                                                                                                           | with internet off, harbor joins the container to an egress sidecar's network, so `hostname` named the sidecar and every tool call failed                                   |
+| harness | Cleanup checks every `orc` exit and fails on leftovers                                                                                                                                                                                                                                   | v1 cleanup silently kept a job and a task, and v1b reused them                                                                                                             |
+| scoring | rule task scored on `rule_add`; job and task accept reuse of an existing record                                                                                                                                                                                                          | ORC rules are off in this ORC's settings, so the agent correctly refused to claim enforcement; parallel attempts share ORC state and dedupe                                |
 
-Caveats:
+### Spec integration flow (native, host)
 
-- **The baseline is porc with `PORC_DISABLED=true`, not pi without porc.** The `orc` tool stays
-  registered and answers "porc is disabled", so the baseline spent one or two calls on it.
-- **`skill_create` ignored `PORC_PROJECT`.** It wrote a global skill
-  (`~/.orc/skills/release-notes`).
-- **Cleanup after the run:** the memory, the skill and both pads were deleted. ORC has no
-  `skill_delete` tool, so the skill folder was removed by hand.
+`pi -p` with "Add the Swagger Petstore API (OpenAPI at …) as an integration named petstore…" ran
+three steps:
+
+1. `bash spec add petstore --openapi https://petstore3.swagger.io/api/v3/openapi.json`
+2. `orc search pet`
+3. `orc describe getPetById`
+
+`spec specs` then listed `petstore`, and it was removed afterwards.
+
+### Known gaps
+
+- pi sessions are not indexed in ORC `session_search`, so session recall depends on porc saving
+  memories.
+- ORC rules are disabled in this ORC's settings, so `rule_add` stores the rule but nothing enforces
+  it.
+- `rule_add` uses the cwd as the rule workspace. In harbor that is a temp dir, not the project.
+- ORC has no `skill_delete` MCP tool. The CLI `orc skill delete` covers it.

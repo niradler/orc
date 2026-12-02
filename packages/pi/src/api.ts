@@ -157,6 +157,11 @@ export class OrcApiClient {
     }
   }
 
+  async projectIdByName(name: string): Promise<string | undefined> {
+    const data = await this.json<{ projects: { id: string; name: string }[] }>("/projects");
+    return data.projects.find((project) => project.name === name)?.id;
+  }
+
   async projectRoots(): Promise<OrcProjectRoot[]> {
     const data = await this.json<{ projects: OrcProjectRoot[] }>("/skills/project-folders");
     return data.projects;

@@ -65,17 +65,23 @@ claude auth login
 
 ## Results
 
-| Benchmark                                                     | pi  | pi + porc                                 |
-| ------------------------------------------------------------- | --- | ----------------------------------------- |
-| Cross-session ORC tasks (memory, skill, pad; 2 attempts each) | 0/6 | 6/6                                       |
-| Terminal-Bench 2.1 code/debug, 8 tasks                        | 8/8 | 7/8, miss passed 3/3 on rerun             |
-| porc overhead on coding tasks                                 |     | about 780 tokens per request, 0 ORC calls |
+| Benchmark                                                                                                                                                               | pi                  | pi + porc                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
+| ORC capability suite: 12 tasks × 2 attempts (memory, unasked save, session recall, skills, KB, ORC docs, pads, tasks, jobs, rules, Spec integrations, negative control) | 2/24 (control only) | 24/24 after three prompt rounds (14 → 18 → 24) |
+| Terminal-Bench 2.1 code/debug, 8 tasks                                                                                                                                  | 8/8                 | 7/8, miss passed 3/3 on rerun                  |
+| porc overhead on coding tasks                                                                                                                                           |                     | about 780 tokens per request, 0 ORC calls      |
 
-The headline result: what one session teaches, the next one uses. A convention told to pi + porc
-in one session is read back with `memory_read` in a fresh session and applied. A procedure saved as
-an ORC skill is loaded with `skill_read` and followed exactly. A diagram request lands in an ORC pad
-and comes back as a link. Plain pi has to guess. On ordinary coding tasks porc stays out of the way.
-Details and commands are in `optimization-log.md`.
+The headline: what one session teaches, the next one uses, and porc reaches for each ORC
+capability only when it is needed. The prompt rounds that got there:
+
+- **Direct paths:** name the exact tool and its key arguments for the common calls, so pi skips
+  `search` → `describe`.
+- **Pointers for the long tail:** point to `orc-platform` and `spec add` instead of documenting
+  everything.
+- **Triggers for unasked saves:** list the trigger phrases that mean "save this", so pi saves without
+  being asked.
+
+Details are in `optimization-log.md`.
 
 ## Next steps
 

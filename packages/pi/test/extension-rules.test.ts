@@ -9,9 +9,15 @@ type Handler = (event: Record<string, unknown>, ctx: unknown) => Promise<unknown
 
 function fakePi() {
   const handlers: Record<string, Handler> = {};
+  let active = ["read", "bash", "orc"];
   return {
     handlers,
+    active: () => active,
     api: {
+      getActiveTools: () => active,
+      setActiveTools: (names: string[]) => {
+        active = names;
+      },
       registerFlag: () => undefined,
       getFlag: () => undefined,
       registerEntryRenderer: () => undefined,
@@ -310,12 +316,13 @@ test("PORC_DISABLED skips rule enforcement even when ORC is offline", async () =
   server.stop(true);
   process.env.PORC_DISABLED = "true";
   try {
-    const { handlers, api } = fakePi();
+    const { handlers, api, active } = fakePi();
     porc(api as never, join(directory, "live"));
     const ctx = fakeCtx(directory);
     await handlers.session_start?.({ reason: "startup" }, ctx);
     expect(await handlers.tool_call?.(toolCall, ctx)).toBeUndefined();
     expect(callCount()).toBe(0);
+    expect(active()).toEqual(["read", "bash"]);
   } finally {
     delete process.env.PORC_DISABLED;
     server = startServer(apiPort);
@@ -335,4 +342,25 @@ test("job_create without a UI is refused instead of auto-approved", async () => 
   await expect(tool?.execute("t1", params, undefined, undefined, ctx)).rejects.toThrow(
     "needs confirmation",
   );
+});
+
+test("PORC_HEADLESS_WRITES lets a headless run create a job without confirmation", async () => {
+  const { handlers, api } = fakePi();
+  let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+  api.registerTool = ((definition: typeof tool) => {
+    tool = definition;
+  }) as never;
+  process.env.PORC_HEADLESS_WRITES = "true";
+  try {
+    porc(api as never, join(directory, "live"));
+    const ctx = fakeCtx(directory);
+    await handlers.session_start?.({ reason: "startup" }, ctx);
+    const params = { action: "job_create", name: "nightly", cron: "0 3 * * *", prompt: "run" };
+    const outcome = await tool
+      ?.execute("t1", params, undefined, undefined, ctx)
+      .catch((err) => err);
+    expect(String(outcome)).not.toContain("needs confirmation");
+  } finally {
+    delete process.env.PORC_HEADLESS_WRITES;
+  }
 });

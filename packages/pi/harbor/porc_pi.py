@@ -18,7 +18,7 @@ class HostPi(Pi):
         return None
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
-        container = (await environment.exec("hostname")).stdout.strip()
+        container = await self._container(environment)
         workdir = (await environment.exec("pwd")).stdout.strip()
         env = {
             k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))
@@ -54,5 +54,22 @@ class HostPi(Pi):
             shutil.rmtree(cwd, ignore_errors=True)
 
 
+    async def _container(self, environment: BaseEnvironment) -> str:
+        from harbor.environments.docker.docker import _sanitize_docker_compose_project_name
+
+        project = _sanitize_docker_compose_project_name(environment.session_id)
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "ps", "-q",
+            "--filter", f"label=com.docker.compose.project={project}",
+            "--filter", "label=com.docker.compose.service=main",
+            stdout=asyncio.subprocess.PIPE,
+        )
+        out, _ = await proc.communicate()
+        ids = out.decode().split()
+        if len(ids) != 1:
+            raise RuntimeError(f"expected one main container for {project}, found {ids}")
+        return ids[0]
+
+
 class HostPorcPi(HostPi):
-    PORC_ENV = {"PORC_PROJECT": "harbor-eval"}
+    PORC_ENV = {"PORC_PROJECT": "harbor-eval", "PORC_HEADLESS_WRITES": "true"}
