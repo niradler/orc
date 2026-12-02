@@ -594,10 +594,12 @@ export function reconcileSessionProjects(): Promise<number> {
     for (const [index, row] of rows.entries()) {
       const projectId = mapped[index];
       if (!projectId) continue;
-      await db
+      const updated = await db
         .update(gateway_sessions)
         .set({ project_id: projectId, updated_at: new Date() })
-        .where(eq(gateway_sessions.id, row.id));
+        .where(and(eq(gateway_sessions.id, row.id), isNull(gateway_sessions.project_id)))
+        .returning({ id: gateway_sessions.id });
+      if (!updated.length) continue;
       changed++;
       notificationsChanged += notifications.assignProject(row.id, projectId, row.cwd);
     }
