@@ -465,7 +465,7 @@ const OrcParams = Type.Object({
         filter: Type.Optional(
           Type.Record(Type.String(), Type.Unknown(), {
             description:
-              "ORC rule filter {match, conditions:[{predicate:{field, operator, value}}]}; fields read the event, e.g. input.command",
+              "ORC rule filter {match: all|any, conditions:[{predicate:{field, operator, value}}]}; operator: equals|in|exists|contains|starts_with|ends_with|regex; field reads the event, e.g. input.command",
           }),
         ),
         target: Type.Optional(
