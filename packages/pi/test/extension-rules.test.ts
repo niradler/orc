@@ -305,3 +305,34 @@ test("a resumed Pi session registers its history immediately", async () => {
     readRegistrations(liveDir).map((record) => [record.backend, record.externalId, record.status]),
   ).toEqual([["pi", "pi-extension-test", "idle"]]);
 });
+
+test("PORC_DISABLED skips rule enforcement even when ORC is offline", async () => {
+  server.stop(true);
+  process.env.PORC_DISABLED = "true";
+  try {
+    const { handlers, api } = fakePi();
+    porc(api as never, join(directory, "live"));
+    const ctx = fakeCtx(directory);
+    await handlers.session_start?.({ reason: "startup" }, ctx);
+    expect(await handlers.tool_call?.(toolCall, ctx)).toBeUndefined();
+    expect(callCount()).toBe(0);
+  } finally {
+    delete process.env.PORC_DISABLED;
+    server = startServer(apiPort);
+  }
+});
+
+test("job_create without a UI is refused instead of auto-approved", async () => {
+  const { handlers, api } = fakePi();
+  let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+  api.registerTool = ((definition: typeof tool) => {
+    tool = definition;
+  }) as never;
+  porc(api as never, join(directory, "live"));
+  const ctx = fakeCtx(directory);
+  await handlers.session_start?.({ reason: "startup" }, ctx);
+  const params = { action: "job_create", name: "nightly", cron: "0 3 * * *", prompt: "run" };
+  await expect(tool?.execute("t1", params, undefined, undefined, ctx)).rejects.toThrow(
+    "needs confirmation",
+  );
+});

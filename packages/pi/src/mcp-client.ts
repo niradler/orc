@@ -189,7 +189,12 @@ export class OrcMcpClient {
         });
       });
     }
-    await timeout(client.connect(transport), this.config.timeoutMs, "ORC MCP connect");
+    await timeout(client.connect(transport), this.config.timeoutMs, "ORC MCP connect").catch(
+      async (err: unknown) => {
+        await transport.close().catch(() => undefined);
+        throw err;
+      },
+    );
     return client;
   }
 
@@ -199,6 +204,11 @@ export class OrcMcpClient {
     this.connecting ??= this.open()
       .then((client) => {
         this.client = client;
+        client.onclose = () => {
+          if (this.client !== client) return;
+          this.client = undefined;
+          this.connecting = undefined;
+        };
         return client;
       })
       .catch((err: unknown) => {

@@ -508,7 +508,7 @@ function need<T>(value: T | undefined, message: string): T {
 }
 
 async function confirm(ctx: ExtensionContext, title: string, message: string): Promise<void> {
-  if (!ctx.hasUI) return;
+  if (!ctx.hasUI) throw new Error(`${title} needs confirmation: run it from interactive Pi`);
   if (!(await ctx.ui.confirm(title, message))) throw new Error(`${title} cancelled by the user`);
 }
 
@@ -1128,7 +1128,7 @@ async function checkRules(
       ? { block: true, reason: "ORC rules unavailable: porc configuration failed to load" }
       : undefined;
   const gate = ruleHookGate({
-    enabled: session.config.rules,
+    enabled: session.config.enabled && session.config.rules,
     plan: session.rules,
     disabled: session.rulesDisabled,
     native,
@@ -1197,7 +1197,9 @@ function registerRuleHooks(pi: ExtensionAPI, state: PluginState): void {
     if (event.source === "extension") return { action: "continue" as const };
     const decision = await checkRules(state.session, "input", { prompt: event.text }, ctx);
     if (decision?.block) {
-      ctx.ui.notify(decision.reason ?? "Prompt blocked by an ORC rule", "warning");
+      const reason = decision.reason ?? "Prompt blocked by an ORC rule";
+      if (!ctx.hasUI) process.stderr.write(`porc: ${reason}\n`);
+      ctx.ui.notify(reason, "warning");
       return { action: "handled" as const };
     }
     if (decision?.context) pushRuleContext(state.session, decision.context);

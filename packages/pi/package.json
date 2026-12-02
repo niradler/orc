@@ -50,7 +50,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test --parallel",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "bundle": "bun build extensions/orc.ts --target=node --format=esm --outfile dist/porc.js --external \"@earendil-works/*\" --external typebox"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -64,9 +65,9 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-coding-agent": "1.5.2",
-    "@earendil-works/pi-tui": "1.5.2",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
     "@orc/core": "workspace:*",
     "bun-types": "^1.4.4",
     "typebox": "^1.4.6",
