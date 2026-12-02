@@ -18,6 +18,7 @@ EXPECT = {
     "orc-docs": {"must": r"orc:(skill_read:orc-platform|invoke:(kb_search|search)\b)"},
     "external-github": {"must": r"orc:invoke:\S+@github"},
     "negative-control": {"must_not": r"orc:"},
+    "session-transcript-recall": {"must": r"orc:invoke:session_(search|read)"},
 }
 
 

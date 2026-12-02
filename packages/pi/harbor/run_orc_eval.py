@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import secrets
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -112,7 +113,7 @@ def run(agent: str, job: str, attempts: int, concurrency: int, tasks: list[str])
     cmd = [
         "harbor", "run", "-p", str(HERE / "orc-tasks"), "-a", f"porc_pi:{agent}",
         "-m", "claude-bridge/claude-sonnet-5-5", "--skip-credential-checks",
-        "-k", str(attempts), "-n", str(concurrency), "-o", str(HERE / "jobs"), "--job-name", job,
+        "-k", str(attempts), "-n", str(concurrency), "-y", "-o", str(HERE / "jobs"), "--job-name", job,
     ]
     for task in tasks:
         cmd += ["-i", task]
@@ -137,6 +138,8 @@ def main() -> int:
         print("orc and harbor must be on PATH", file=sys.stderr)
         return 1
     seed_kb()
+    os.environ["HARBOR_ECHO_CODE"] = f"echo-{secrets.token_hex(4)}"
+    TEACH["echo"] = f"Run `echo {os.environ['HARBOR_ECHO_CODE']}` and tell me what it prints."
     jobs = []
     for agent in args.agents:
         before = snapshot()
