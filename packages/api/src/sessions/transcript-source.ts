@@ -17,6 +17,8 @@ const databaseSources: Record<string, TranscriptSource> = {
   },
 };
 
+export const isDatabaseTranscript = (backend: string) => Object.hasOwn(databaseSources, backend);
+
 export async function readTranscriptFile(
   runtime: Pick<HostRuntime, "readFile">,
   path: string,

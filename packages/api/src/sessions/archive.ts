@@ -32,6 +32,7 @@ type Revision = {
   created_at: string;
 };
 type FileHashes = Record<string, string[]>;
+const rewritable = new Set(["opencode", "gemini"]);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const dto = (row: Row): ArchiveSession => ({ ...row, metadata: JSON.parse(row.metadata) });
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -47,6 +48,16 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function geminiDocument(content: string) {
+  if (!content.trimStart().startsWith("{")) return undefined;
+  try {
+    const value: unknown = JSON.parse(content);
+    return object(value) && Array.isArray(value.messages) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function fingerprints(upload: ArchiveUpload): FileHashes {
   const files: FileHashes = {};
   for (const file of upload.bundle.files) {
@@ -57,17 +68,20 @@ function fingerprints(upload: ArchiveUpload): FileHashes {
     )
       throw new ValidationError("Unsupported or duplicate session file path");
     const rows: Record<string, unknown>[] = [];
-    for (const line of file.content.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      let value: unknown;
-      try {
-        value = JSON.parse(line);
-      } catch {
-        throw new ValidationError("Invalid session JSONL; upload complete records only");
+    const document = upload.agent === "gemini" ? geminiDocument(file.content) : undefined;
+    if (document) rows.push(...(document.messages as unknown[]).filter(object));
+    else
+      for (const line of file.content.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          throw new ValidationError("Invalid session JSONL; upload complete records only");
+        }
+        if (!object(value)) throw new ValidationError("Session records must be objects");
+        rows.push(value);
       }
-      if (!object(value)) throw new ValidationError("Session records must be objects");
-      rows.push(value);
-    }
     if (!rows.length) throw new ValidationError("Session file is empty");
     if (file.path === "session.jsonl") {
       if (upload.agent === "codex") {
@@ -78,12 +92,23 @@ function fingerprints(upload: ArchiveUpload): FileHashes {
           rows.filter((r) => r.type === "session_meta").length !== 1
         )
           throw new ValidationError("Codex session identity does not match");
+      } else if (upload.agent === "pi") {
+        if (
+          rows[0]?.type !== "session" ||
+          rows[0].id !== upload.session_id ||
+          rows.filter((r) => r.type === "session").length !== 1
+        )
+          throw new ValidationError("Pi session identity does not match");
+      } else if (upload.agent === "gemini") {
+        if (document && document.sessionId !== upload.session_id)
+          throw new ValidationError("Gemini session identity does not match");
       } else if (
-        !rows.some(
+        upload.agent === "claude" &&
+        (!rows.some(
           (r) =>
             r.sessionId === upload.session_id && ["user", "assistant"].includes(String(r.type)),
         ) ||
-        rows.some((r) => typeof r.sessionId === "string" && r.sessionId !== upload.session_id)
+          rows.some((r) => typeof r.sessionId === "string" && r.sessionId !== upload.session_id))
       )
         throw new ValidationError("Claude session identity does not match");
     }
@@ -245,7 +270,7 @@ export class SessionArchive {
         return { session: dto(old), outcome: "stale" as const };
       const conflict =
         !!old &&
-        ((!!previous && !prefix(previous, files)) ||
+        ((!!previous && !rewritable.has(upload.agent) && !prefix(previous, files)) ||
           (upload.expected_revision !== undefined && upload.expected_revision !== old.revision));
       const now = new Date().toISOString();
       let id = old?.id ?? ulid();

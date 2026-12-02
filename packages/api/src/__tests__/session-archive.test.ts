@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrcConfigSchema } from "@orc/core/config";
+import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { ArchiveSearchSchema, type ArchiveUpload } from "@orc/core/session-archive";
 import { getSqlite } from "@orc/db/client";
 import type { EmbeddingProvider } from "@orc/knowledge/embeddings";
 import { closeSessionArchive, getSessionArchive, SessionArchive } from "../sessions/archive.js";
-import { indexDiscoveredSessions } from "../sessions/archive-local.js";
+import { indexDiscoveredSessions, indexSessionsWhenEnabled } from "../sessions/archive-local.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -594,5 +595,122 @@ describe("session retrieval", () => {
     expect(fallback.sessions).toHaveLength(1);
     config.knowledge.session_embeddings = false;
     expect((await svc.search(search("sunrise"))).degraded).toBeUndefined();
+  });
+});
+
+const piSession = (id: string, text: string) =>
+  `${[
+    {
+      type: "session",
+      version: 3,
+      id,
+      timestamp: "2026-12-01T10:00:00.000Z",
+      cwd: "/local/project",
+    },
+    {
+      type: "message",
+      id: "e1",
+      parentId: null,
+      timestamp: "2026-12-01T10:00:01.000Z",
+      message: { role: "user", content: text },
+    },
+  ]
+    .map((row) => JSON.stringify(row))
+    .join("\n")}\n`;
+const cursorSession = (text: string) =>
+  `${JSON.stringify({ role: "user", message: { content: [{ type: "text", text }] } })}\n`;
+
+describe("sessions of every enabled provider", () => {
+  test("pi and opencode sessions ingest and search; opencode rewrites replace instead of conflicting", async () => {
+    const pi = randomUUID();
+    const piUpload: ArchiveUpload = {
+      ...upload(),
+      agent: "pi",
+      session_id: pi,
+      bundle: {
+        version: 1,
+        files: [
+          { path: "session.jsonl", content: piSession(pi, "The lighthouse keeper logs tides") },
+        ],
+      },
+    };
+    expect((await svc.ingest(piUpload)).outcome).toBe("created");
+    await expect(svc.ingest({ ...piUpload, session_id: randomUUID() })).rejects.toThrow(
+      "Pi session identity",
+    );
+    const line = (state: string) =>
+      JSON.stringify({
+        time: 1,
+        message: { role: "assistant" },
+        parts: [
+          { type: "text", text: "The glacier calves icebergs" },
+          { type: "tool", tool: "bash", state: { input: "ls", output: state } },
+        ],
+      });
+    const opencode = (state: string): ArchiveUpload => ({
+      ...upload(),
+      agent: "opencode",
+      session_id: "ses_e120eda67ffeIMXnWh9VWKgcab",
+      bundle: { version: 1, files: [{ path: "session.jsonl", content: `${line(state)}\n` }] },
+    });
+    expect((await svc.ingest(opencode("running"))).outcome).toBe("created");
+    expect((await svc.ingest(opencode("done"))).outcome).toBe("updated");
+    await svc.idle();
+    const tides = await svc.search(search("lighthouse tides"));
+    expect(tides.mode).toBe("lexical");
+    expect(tides.sessions.map((s) => [s.agent, s.native_id])).toEqual([["pi", pi]]);
+    const glacier = await svc.search(search("glacier icebergs", { agent: "opencode" }));
+    expect(glacier.sessions.map((s) => s.native_id)).toEqual(["ses_e120eda67ffeIMXnWh9VWKgcab"]);
+  });
+
+  test("auto-scan without session embeddings indexes only enabled providers, persists stamps and bounds each pass", async () => {
+    const add = (backend: string, id: string, content: string) => {
+      const path = join(root, `${id}.jsonl`);
+      writeFileSync(path, content);
+      getSqlite().run(
+        "INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, transcript_path, project_id) VALUES (?, ?, ?, 'direct', ?, ?, 'pa')",
+        [id, LIVE_CHAT_ID, backend, id, path],
+      );
+    };
+    const pi = randomUUID();
+    add("pi", pi, piSession(pi, "The lighthouse keeper logs tides"));
+    add("cursor", randomUUID(), cursorSession("The orchard ripens apricots"));
+    add("cursor", randomUUID(), cursorSession("The quarry yields marble"));
+    expect(await indexDiscoveredSessions(undefined, 1)).toEqual({
+      indexed: 1,
+      failed: 0,
+      skipped: 0,
+      deferred: 1,
+    });
+    indexSessionsWhenEnabled();
+    expect(await indexDiscoveredSessions(undefined, 256 * 1024 * 1024)).toEqual({
+      indexed: 1,
+      failed: 0,
+      skipped: 1,
+      deferred: 0,
+    });
+    const settings = readProviderSettings();
+    saveProviderSettings({
+      ...settings,
+      providers: settings.providers.map((p) => (p.agent === "pi" ? { ...p, enabled: true } : p)),
+    });
+    expect(await indexDiscoveredSessions()).toEqual({
+      indexed: 1,
+      failed: 0,
+      skipped: 2,
+      deferred: 0,
+    });
+    const archive = await getSessionArchive();
+    const stamps = JSON.parse(readFileSync(join(archive.root, "scan-stamps.json"), "utf8"));
+    expect(Object.keys(stamps)).toHaveLength(3);
+    await archive.idle();
+    for (const [q, agent] of [
+      ["lighthouse tides", "pi"],
+      ["orchard apricots", "cursor"],
+    ] as const) {
+      const result = await archive.search(search(q));
+      expect(result.mode).toBe("lexical");
+      expect(result.sessions.map((s) => s.agent)).toEqual([agent]);
+    }
   });
 });

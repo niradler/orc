@@ -41,8 +41,8 @@ export const ArchiveIdentitySchema = z
   .object({
     project: z.string().trim().min(1).max(200),
     source_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
-    agent: z.enum(["claude", "codex"]),
-    session_id: z.uuid(),
+    agent: CodingAgentIdSchema,
+    session_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
   })
   .strict();
 export const ArchiveUploadSchema = ArchiveIdentitySchema.extend({

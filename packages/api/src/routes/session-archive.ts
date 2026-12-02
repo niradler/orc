@@ -246,7 +246,7 @@ app.openapi(
     method: "post",
     path: "/sessions/archive/index",
     tags,
-    summary: "Index discovered Claude/Codex sessions assigned to projects",
+    summary: "Index discovered sessions of enabled providers assigned to projects",
     request: json(z.object({ project_id: z.string().max(100).optional() }).strict()),
     responses: ok,
   }),

@@ -1,24 +1,66 @@
-import { loadConfig } from "@orc/core/config";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { agentForSessionBackend, CodingAgentIdSchema, codingAgent } from "@orc/core/coding-agents";
+import { ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime } from "@orc/core/exec-host";
+import { storedProviderProfiles } from "@orc/core/provider-service";
+import { ArchiveIdentitySchema } from "@orc/core/session-archive";
 import { getSqlite } from "@orc/db/client";
+import { ZodError } from "zod";
 import { getSessionArchive } from "./archive.js";
 import { LIVE_CHAT_ID } from "./common.js";
-import { readTranscriptFile } from "./transcript-source.js";
+import { hasTranscriptReader } from "./transcript.js";
+import {
+  isDatabaseTranscript,
+  loadTranscriptBytes,
+  readTranscriptFile,
+} from "./transcript-source.js";
 
-type ScanResult = { indexed: number; failed: number; skipped: number };
+type ScanResult = { indexed: number; failed: number; skipped: number; deferred: number };
 let running = Promise.resolve();
-const pending = new Map<string | undefined, Promise<ScanResult>>();
-const stamps = new Map<string, string>();
+const pending = new Map<string, Promise<ScanResult>>();
+let stamps: { root: string; map: Map<string, string> } | undefined;
 
-export function indexDiscoveredSessions(projectId?: string) {
-  const existing = pending.get(projectId);
+const archiveAgent = (backend: string) =>
+  CodingAgentIdSchema.safeParse(agentForSessionBackend(backend)?.id ?? backend).data;
+
+function enabledBackends() {
+  return [
+    ...new Set(
+      storedProviderProfiles()
+        .filter((profile) => profile.enabled)
+        .flatMap((profile) => [
+          profile.agent,
+          ...(codingAgent(profile.agent)?.sessionBackends ?? []),
+        ]),
+    ),
+  ].filter((backend) => {
+    const agent = archiveAgent(backend);
+    return !!agent && hasTranscriptReader(agent);
+  });
+}
+
+function loadStamps(root: string) {
+  if (stamps?.root !== root) {
+    let saved: Record<string, string> = {};
+    try {
+      saved = JSON.parse(readFileSync(join(root, "scan-stamps.json"), "utf8"));
+    } catch {}
+    stamps = { root, map: new Map(Object.entries(saved)) };
+  }
+  return stamps.map;
+}
+
+export function indexDiscoveredSessions(projectId?: string, maxBytes = Number.POSITIVE_INFINITY) {
+  const key = `${projectId ?? ""}:${maxBytes}`;
+  const existing = pending.get(key);
   if (existing) return existing;
   const result = running
-    .then(() => scan(projectId))
+    .then(() => scan(projectId, maxBytes))
     .finally(() => {
-      pending.delete(projectId);
+      pending.delete(key);
     });
-  pending.set(projectId, result);
+  pending.set(key, result);
   running = result.then(
     () => {},
     () => {},
@@ -26,17 +68,22 @@ export function indexDiscoveredSessions(projectId?: string) {
   return result;
 }
 
-async function scan(projectId?: string) {
+async function scan(projectId: string | undefined, maxBytes: number) {
   const db = getSqlite();
   const svc = await getSessionArchive();
-  const result = { indexed: 0, failed: 0, skipped: 0 };
-  for (let offset = 0; ; offset += 100) {
+  const result = { indexed: 0, failed: 0, skipped: 0, deferred: 0 };
+  const backends = enabledBackends();
+  const seen = loadStamps(svc.root);
+  const stampCount = seen.size;
+  let changed = false;
+  let read = 0;
+  for (let offset = 0; backends.length; offset += 100) {
     const rows = db
       .query<
         {
           id: string;
           name: string;
-          backend: "claude" | "codex";
+          backend: string;
           runtime_session_id: string;
           transcript_path: string;
           title: string | null;
@@ -45,12 +92,16 @@ async function scan(projectId?: string) {
         },
         (string | number)[]
       >(
-        `SELECT g.*, p.name FROM gateway_sessions g JOIN projects p ON p.id = g.project_id WHERE g.chat_id = ? AND g.backend IN ('claude','codex') AND g.transcript_path IS NOT NULL ${projectId ? "AND g.project_id = ?" : ""} ORDER BY g.id LIMIT 100 OFFSET ?`,
+        `SELECT g.*, p.name FROM gateway_sessions g JOIN projects p ON p.id = g.project_id WHERE g.chat_id = ? AND g.backend IN (${backends.map(() => "?").join(",")}) AND g.transcript_path IS NOT NULL AND g.runtime_session_id IS NOT NULL ${projectId ? "AND g.project_id = ?" : ""} ORDER BY g.updated_at DESC, g.id LIMIT 100 OFFSET ?`,
       )
-      .all(LIVE_CHAT_ID, ...(projectId ? [projectId] : []), offset);
+      .all(LIVE_CHAT_ID, ...backends, ...(projectId ? [projectId] : []), offset);
     if (!rows.length) break;
     for (const row of rows) {
-      if (!/^[a-f0-9-]{36}$/i.test(row.runtime_session_id)) {
+      const agent = archiveAgent(row.backend);
+      if (
+        !agent ||
+        !ArchiveIdentitySchema.shape.session_id.safeParse(row.runtime_session_id).success
+      ) {
         result.skipped++;
         continue;
       }
@@ -61,41 +112,70 @@ async function scan(projectId?: string) {
           result.skipped++;
           continue;
         }
-        const key = `${row.execution_host ?? "local"}:${row.transcript_path}`;
+        const key = `${row.execution_host ?? "local"}:${row.transcript_path}#${row.runtime_session_id}`;
         const stamp = `${before.size}:${before.mtimeMs}`;
-        if (stamps.get(key) === stamp) {
+        if (seen.get(key) === stamp) {
           result.skipped++;
           continue;
         }
-        const bytes = await readTranscriptFile(runtime, row.transcript_path, 60 * 1024 * 1024);
+        const database = isDatabaseTranscript(row.backend);
+        if (!database && before.size > 60 * 1024 * 1024) {
+          result.skipped++;
+          seen.set(key, stamp);
+          changed = true;
+          continue;
+        }
+        if (read >= maxBytes) {
+          result.deferred++;
+          continue;
+        }
+        const bytes = database
+          ? await loadTranscriptBytes(
+              runtime,
+              row.backend,
+              row.transcript_path,
+              row.runtime_session_id,
+            )
+          : await readTranscriptFile(runtime, row.transcript_path, 60 * 1024 * 1024);
+        read += bytes.length;
         const after = await runtime.stat(row.transcript_path);
         if (!after || after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
           result.skipped++;
           continue;
         }
         const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        const status = await svc.ingest({
-          project: row.name,
-          source_id: `orc-host:${row.execution_host ?? "local"}`,
-          agent: row.backend,
-          session_id: row.runtime_session_id,
-          title: row.title || row.runtime_session_id,
-          metadata: { ...(row.cwd ? { cwd: row.cwd } : {}), subdirectory: "" },
-          bundle: { version: 1, files: [{ path: "session.jsonl", content }] },
-        });
-        if (status.outcome === "conflict") result.failed++;
-        else {
-          result.indexed++;
-          stamps.set(key, stamp);
-        }
+        const status = await svc
+          .ingest({
+            project: row.name,
+            source_id: `orc-host:${row.execution_host ?? "local"}`,
+            agent,
+            session_id: row.runtime_session_id,
+            title:
+              (row.title || row.runtime_session_id).trim().slice(0, 200) || row.runtime_session_id,
+            metadata: { ...(row.cwd ? { cwd: row.cwd } : {}), subdirectory: "" },
+            bundle: { version: 1, files: [{ path: "session.jsonl", content }] },
+          })
+          .catch((error) => {
+            if (error instanceof ValidationError || error instanceof ZodError)
+              return { outcome: "invalid" as const };
+            throw error;
+          });
+        if (status.outcome === "conflict" || status.outcome === "invalid") result.failed++;
+        else result.indexed++;
+        seen.set(key, stamp);
+        changed = true;
       } catch {
         result.failed++;
       }
     }
   }
+  if (changed || seen.size !== stampCount)
+    writeFileSync(join(svc.root, "scan-stamps.json"), JSON.stringify(Object.fromEntries(seen)), {
+      mode: 0o600,
+    });
   return result;
 }
 
 export function indexSessionsWhenEnabled() {
-  if (loadConfig().knowledge.session_embeddings) void indexDiscoveredSessions().catch(() => {});
+  void indexDiscoveredSessions(undefined, 256 * 1024 * 1024).catch(() => {});
 }
