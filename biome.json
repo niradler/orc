@@ -87,7 +87,9 @@
       "!.demo",
       "!.cursor",
       "!packages/core/src/schemas",
-      "!**/.agents"
+      "!**/.agents",
+      "!packages/pi/harbor/jobs",
+      "!packages/pi/harbor/tb21-*"
     ]
   }
 }

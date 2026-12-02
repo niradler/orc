@@ -28,7 +28,8 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/orc.ts"
+      "./extensions/orc.ts",
+      "./extensions/extra-usage-guard.ts"
     ],
     "themes": [
       "./themes/*.json"
