@@ -152,3 +152,9 @@ describe("resolveApiBase", () => {
     }
   });
 });
+
+test("rules are on by default and stay off when a config turns them off", () => {
+  expect(OrcConfigSchema.parse({}).rules.enabled).toBe(true);
+  expect(OrcConfigSchema.parse({ rules: {} }).rules.enabled).toBe(true);
+  expect(OrcConfigSchema.parse({ rules: { enabled: false } }).rules.enabled).toBe(false);
+});

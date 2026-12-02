@@ -7,8 +7,9 @@ absolute workspace directory and its descendants.
 
 ## Enable and manage policies
 
-Set `rules.enabled: true` in ORC configuration, or `ORC_RULES_ENABLED=true`, and restart
-the host to enable interception for ORC-managed sessions. Rule administration over
+Rules are on by default (`rules.enabled: true`); each rule has its own `enabled` switch.
+Set `rules.enabled: false`, or `ORC_RULES_ENABLED=false`, and restart the host to turn
+interception off for ORC-managed sessions. Rule administration over
 HTTP uses normal API authentication; configure `ORC_API_SECRET` to require a Bearer token.
 No policy is enabled or installed globally by upgrading ORC.
 

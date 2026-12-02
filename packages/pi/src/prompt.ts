@@ -2,7 +2,6 @@ export type PromptInput = {
   project?: string;
   apiBase: string;
   recall: boolean;
-  rules: boolean;
 };
 
 export function renderOrcPromptSection(input: PromptInput): string {
@@ -13,7 +12,7 @@ export function renderOrcPromptSection(input: PromptInput): string {
     `ORC is the system of record shared by every agent on this machine, reached with the \`orc\` tool. ${scope}`,
     "Use ORC when the answer may already exist (team conventions, past decisions, procedures, runbooks, earlier sessions) or the result should outlive this session. Skip it for self-contained coding.",
     "- Recall before guessing: `memory_list`/`memory_read`, `skill_list`/`skill_read`; docs and runbooks: `invoke kb_search {query}`; earlier sessions: `invoke session_search {q}`.",
-    '- Save without being asked: when the user shares a fact, decision, root cause or lesson for later ("heads up", "FYI", "for whoever picks this up") or you learn one, `memory_create` it in the same turn; a reusable procedure → `skill_create`.',
+    '- Save without being asked: when the user shares a fact, decision, root cause or lesson for later ("heads up", "FYI", "for whoever picks this up"), `memory_create` it in the same turn; a reusable procedure → `skill_create`.',
     "- Deliver plans, diagrams and reports as a pad: `invoke pad_create {kind: doc|diagram, title, content}`, then give its link.",
     "- Track work: `invoke task_create {title, body}`. Recurring work: `job_create`. Ban or gate agent behaviour: `rule_add`.",
     "- Anything else, including external integrations (GitHub, Slack, Datadog…): `search` → `describe` → `invoke`, with `connection` for external tools. Register a new integration for every agent with `spec add <name> --openapi <url>` (or `--mcp-http <url>`).",

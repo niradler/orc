@@ -158,8 +158,12 @@ export class OrcApiClient {
   }
 
   async projectIdByName(name: string): Promise<string | undefined> {
-    const data = await this.json<{ projects: { id: string; name: string }[] }>("/projects");
-    return data.projects.find((project) => project.name === name)?.id;
+    try {
+      return (await this.json<{ id: string }>(`/projects/by-name/${encodeURIComponent(name)}`)).id;
+    } catch (err) {
+      if (err instanceof OrcApiError && err.status === 404) return undefined;
+      throw err;
+    }
   }
 
   async projectRoots(): Promise<OrcProjectRoot[]> {

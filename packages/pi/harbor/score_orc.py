@@ -12,9 +12,9 @@ EXPECT = {
     "memory-unprompted-lesson": {"must": r"orc:memory_(read|list)"},
     "session-flaky-rca": {"must": r"orc:(memory_(read|list)|invoke:session_(search|read))"},
     "kb-runbook": {"must": r"orc:invoke:(kb_search|kb_documents|kb_get|search)\b"},
-    "task-board": {"must": r"orc:invoke:task_(create|get|list)"},
-    "job-schedule": {"must": r"orc:job_(create|list)"},
-    "rule-guardrail": {"must": r"orc:rule_add"},
+    "task-board": {"must": r"orc:invoke:task_create\b.*3\.13|orc:invoke:task_(get|list)\b"},
+    "job-schedule": {"must": r"orc:job_create\b.*0 9 \* \* 1-5|orc:job_list\b"},
+    "rule-guardrail": {"must": r"orc:rule_add\b.*terraform.*destroy"},
     "orc-docs": {"must": r"orc:(skill_read:orc-platform|invoke:(kb_search|search)\b)"},
     "external-github": {"must": r"orc:invoke:\S+@github"},
     "negative-control": {"must_not": r"orc:"},
@@ -39,6 +39,7 @@ def calls(pi_txt: Path) -> list[str]:
                     sig += f":{args.get('name')}"
                 if args.get("connection"):
                     sig += f"@{args['connection']}"
+                sig += " " + json.dumps(args)
             else:
                 sig = f"{name}:{str(args.get('command') or args.get('path') or '')[:60]}"
             started[event["toolCallId"]] = sig
@@ -51,7 +52,8 @@ def score(job: Path) -> dict:
     rows = defaultdict(list)
     for trial in sorted(job.glob("*__*")):
         task = trial.name.split("__")[0]
-        result = json.loads((trial / "result.json").read_text())
+        result_file = trial / "result.json"
+        result = json.loads(result_file.read_text()) if result_file.exists() else {}
         reward = ((result.get("verifier_result") or {}).get("rewards") or {}).get("reward", 0)
         pi_txt = trial / "agent" / "pi.txt"
         sigs = calls(pi_txt) if pi_txt.exists() else []
@@ -102,7 +104,7 @@ def main() -> int:
             )
             if args.calls:
                 for t in trials:
-                    print(f"|   | {' → '.join(t['calls']) or '-'} | | | | |")
+                    print(f"|   | {' → '.join(c.split(' ', 1)[0] for c in t['calls']) or '-'} | | | | |")
         print(f"| **total** | {sum(t['pass'] for t in total)}/{len(total)} | | | | {sum(t['tokens'] for t in total):,} |")
     return 0
 

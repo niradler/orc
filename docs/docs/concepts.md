@@ -158,7 +158,7 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 
 ## Rules
 
-Rules evaluate coding-agent events before selected tools run and return a deterministic decision (deny, or abstain and let the call proceed), add guidance, rewrite a command through a processor, or enqueue a job after a matching event. Policies are opt-in, scoped to a workspace folder, and versioned. Enable with `rules.enabled: true` or `ORC_RULES_ENABLED=true`.
+Rules evaluate coding-agent events before selected tools run and return a deterministic decision (deny, or abstain and let the call proceed), add guidance, rewrite a command through a processor, or enqueue a job after a matching event. Policies are opt-in, scoped to a workspace folder, and versioned. On by default; turn off with `rules.enabled: false` or `ORC_RULES_ENABLED=false`.
 
 See [Agent rules](./agent-rules.md).
 

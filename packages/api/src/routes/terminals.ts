@@ -358,7 +358,11 @@ app.openapi(createTerminalRoute, async (c) => {
   let deps = await launchDeps(config, host);
   const checkRules = (cwd: string | undefined | null): void => {
     if (!config.rules.enabled) return;
-    if (new RuleStore(getSqlite()).active(cwd ?? deps.home).length)
+    if (
+      new RuleStore(getSqlite())
+        .active(cwd ?? deps.home)
+        .some((revision) => revision.policy?.rules.some((rule) => rule.enabled))
+    )
       throw new ValidationError(
         "Protected workspace requires the Claude SDK adapter; native agent terminals have unverified hook coverage",
       );

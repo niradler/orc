@@ -1,10 +1,10 @@
 import argparse
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
-import secrets
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +36,7 @@ def orc_json(*args: str) -> dict:
 
 
 def orc(*args: str) -> None:
-    out = subprocess.run(["orc", *args], capture_output=True, text=True)
+    out = subprocess.run(["orc", *args], capture_output=True, text=True, check=False)
     if out.returncode or "not found" in (out.stdout + out.stderr).lower():
         raise RuntimeError(f"orc {' '.join(args)} failed: {out.stdout}{out.stderr}")
 
@@ -47,7 +47,7 @@ def snapshot() -> dict[str, set[str]]:
         "jobs": {j["id"] for j in orc_json("job", "list", "--no-project")["jobs"]},
         "tasks": {t["id"] for t in orc_json("task", "list", "--project", PROJECT)["tasks"]},
         "pads": {p["id"] for p in orc_json("pad", "ls", "-p", PROJECT)["scratchpads"]},
-        "skills": set(os.listdir(Path.home() / ".orc" / "skills")),
+        "skills": set(os.listdir(Path(os.environ.get("ORC_HOME", Path.home() / ".orc")) / "skills")),
         "rules": {r["id"] for r in orc_json("rules", "list").get("history", [])},
     }
 
@@ -100,7 +100,7 @@ def teach(agent: str, out_dir: Path) -> None:
                 subprocess.run(
                     ["fnm", "exec", "--using=24", "pi", "-p", "--mode", "json", prompt],
                     cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                    stderr=subprocess.STDOUT, timeout=600,
+                    stderr=subprocess.STDOUT, timeout=600, check=False,
                 )
         finally:
             shutil.rmtree(cwd, ignore_errors=True)

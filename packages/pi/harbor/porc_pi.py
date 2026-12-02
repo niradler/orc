@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import ClassVar
 
 from harbor.agents.installed.pi import Pi
 from harbor.environments.base import BaseEnvironment
@@ -12,7 +13,7 @@ DOCKER_TOOLS = Path(__file__).resolve().parent / "docker-tools.ts"
 
 
 class HostPi(Pi):
-    PORC_ENV = {"PORC_DISABLED": "true"}
+    PORC_ENV: ClassVar[dict[str, str]] = {"PORC_DISABLED": "true"}
 
     async def setup(self, environment: BaseEnvironment) -> None:
         return None
@@ -53,9 +54,10 @@ class HostPi(Pi):
                 proc.kill()
             shutil.rmtree(cwd, ignore_errors=True)
 
-
     async def _container(self, environment: BaseEnvironment) -> str:
-        from harbor.environments.docker.docker import _sanitize_docker_compose_project_name
+        from harbor.environments.docker.docker import (
+            _sanitize_docker_compose_project_name,
+        )
 
         project = _sanitize_docker_compose_project_name(environment.session_id)
         proc = await asyncio.create_subprocess_exec(
@@ -72,4 +74,4 @@ class HostPi(Pi):
 
 
 class HostPorcPi(HostPi):
-    PORC_ENV = {"PORC_PROJECT": "harbor-eval", "PORC_HEADLESS_WRITES": "true"}
+    PORC_ENV: ClassVar[dict[str, str]] = {"PORC_PROJECT": "harbor-eval", "PORC_HEADLESS_WRITES": "true"}

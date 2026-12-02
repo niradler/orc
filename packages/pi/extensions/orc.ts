@@ -513,9 +513,14 @@ function need<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-async function confirm(ctx: ExtensionContext, title: string, message: string): Promise<void> {
+async function confirm(
+  ctx: ExtensionContext,
+  title: string,
+  message: string,
+  headless = true,
+): Promise<void> {
   if (!ctx.hasUI) {
-    if (process.env.PORC_HEADLESS_WRITES === "true") return;
+    if (headless && process.env.PORC_HEADLESS_WRITES === "true") return;
     throw new Error(`${title} needs confirmation: run it from interactive Pi`);
   }
   if (!(await ctx.ui.confirm(title, message))) throw new Error(`${title} cancelled by the user`);
@@ -525,7 +530,7 @@ function ruleWorkspace(session: SessionState): string {
   return session.projectRoot || session.cwd;
 }
 
-async function mcpAction(
+export async function mcpAction(
   session: SessionState,
   params: OrcInput,
   signal?: AbortSignal,
@@ -777,7 +782,7 @@ async function restAction(
         throw new Error(
           `${id} is the last rule in ${workspace}; disable it or revert the revision in ORC's Rules page`,
         );
-      await confirm(ctx, "Remove ORC rule", `${id}\nWorkspace: ${workspace}`);
+      await confirm(ctx, "Remove ORC rule", `${id}\nWorkspace: ${workspace}`, false);
       const revision = await api.activateRules(next, current.id, `Pi: remove ${id}`);
       await refreshRules(session);
       setStatus(ctx, session);
@@ -1357,7 +1362,6 @@ export default function porc(
         ...(session.project ? { project: session.project } : {}),
         apiBase: config.apiBase,
         recall: config.recall.enabled,
-        rules: config.rules,
       });
     }
     const parts: string[] = [];

@@ -27,8 +27,9 @@ resolves a plugin directory through its `package.json`; a single `.js` file is i
 }
 ```
 
-Enable enforcement in ORC settings (`rules.enabled: true` or `ORC_RULES_ENABLED=true`) and
-activate a policy for the workspace on the **Rules** page or with `orc rules activate`.
+Enforcement is on by default (`rules.enabled`, `ORC_RULES_ENABLED`); with it on, every
+OpenCode session gets ORC's baseline ask-list (`rm -rf`, `kill`, `sudo`, daemon stop). Activate a policy for the workspace on the **Rules** page or with
+`orc rules activate`.
 There is no `install-hook` step; OpenCode loads the plugin itself.
 
 ## ORC-managed sessions
