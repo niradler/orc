@@ -11,7 +11,7 @@ import { getSqlite } from "@orc/db/client";
 import type { EmbeddingProvider } from "@orc/knowledge/embeddings";
 import { runSync } from "../session-watcher.js";
 import { closeSessionArchive, getSessionArchive, SessionArchive } from "../sessions/archive.js";
-import { indexDiscoveredSessions, indexSessionsWhenEnabled } from "../sessions/archive-local.js";
+import { indexDiscoveredSessions } from "../sessions/archive-local.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { withLifecycle } from "../sessions/lifecycle.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -227,6 +227,9 @@ describe("session archive storage and identities", () => {
       ((await listing.json()) as { projects: { id: string }[] }).projects.map((p) => p.id),
     ).toEqual(["pa"]);
     expect((await call("POST", `${base}/upload`, upload())).status).toBe(200);
+    expect(
+      (await call("POST", `${base}/upload`, { ...upload(), source_id: "orc-host:local" })).status,
+    ).toBe(400);
     expect(
       (await call("POST", `${base}/upload`, { ...upload(), project: "Project B" })).status,
     ).toBe(401);
@@ -658,6 +661,13 @@ describe("sessions of every enabled provider", () => {
     });
     expect((await svc.ingest(opencode("running"))).outcome).toBe("created");
     expect((await svc.ingest(opencode("done"))).outcome).toBe("updated");
+    const shrunk = opencode("done");
+    shrunk.bundle.files[0] = {
+      path: "session.jsonl",
+      content: `${JSON.stringify({ time: 1, message: { role: "user" }, parts: [{ type: "text", text: "The glacier calves icebergs" }] })}\n`,
+    };
+    expect((await svc.ingest(shrunk)).outcome).toBe("updated");
+    await expect(svc.ingest({ ...upload(), agent: "kiro" })).rejects.toThrow("cannot be archived");
     await svc.idle();
     const tides = await svc.search(search("lighthouse tides"));
     expect(tides.mode).toBe("lexical");
@@ -676,20 +686,28 @@ describe("sessions of every enabled provider", () => {
       );
     };
     const pi = randomUUID();
-    add("pi", pi, piSession(pi, "The lighthouse keeper logs tides"));
+    add("pi", pi, `${piSession(pi, "The lighthouse keeper logs tides")}{"type":"message","id":"e2`);
     add("cursor", randomUUID(), cursorSession("The orchard ripens apricots"));
     add("cursor", randomUUID(), cursorSession("The quarry yields marble"));
-    expect(await indexDiscoveredSessions(undefined, 1)).toEqual({
+    expect(await indexDiscoveredSessions(undefined, { maxBytes: 1, settleMs: 120_000 })).toEqual({
+      indexed: 0,
+      failed: 0,
+      skipped: 0,
+      settling: 2,
+      deferred: 0,
+    });
+    expect(await indexDiscoveredSessions(undefined, { maxBytes: 1 })).toEqual({
       indexed: 1,
       failed: 0,
       skipped: 0,
+      settling: 0,
       deferred: 1,
     });
-    indexSessionsWhenEnabled();
-    expect(await indexDiscoveredSessions(undefined, 256 * 1024 * 1024)).toEqual({
+    expect(await indexDiscoveredSessions(undefined, { maxBytes: 16 * 1024 * 1024 })).toEqual({
       indexed: 1,
       failed: 0,
       skipped: 1,
+      settling: 0,
       deferred: 0,
     });
     const settings = readProviderSettings();
@@ -701,6 +719,7 @@ describe("sessions of every enabled provider", () => {
       indexed: 1,
       failed: 0,
       skipped: 2,
+      settling: 0,
       deferred: 0,
     });
     const archive = await getSessionArchive();

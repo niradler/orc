@@ -19,7 +19,7 @@ import { splitPassageText } from "@orc/knowledge/chunker";
 import { embedPendingBatch } from "@orc/knowledge/embedding-batch";
 import { createEmbeddingProvider, type EmbeddingProvider } from "@orc/knowledge/embeddings";
 import { IndexDb } from "@orc/knowledge/index-db";
-import { parseTranscriptContent, type TranscriptTurn } from "./transcript.js";
+import { hasTranscriptReader, parseTranscriptContent, type TranscriptTurn } from "./transcript.js";
 
 type Row = Omit<ArchiveSession, "metadata"> & { metadata: string };
 type Revision = {
@@ -48,17 +48,9 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function geminiDocument(content: string) {
-  if (!content.trimStart().startsWith("{")) return undefined;
-  try {
-    const value: unknown = JSON.parse(content);
-    return object(value) && Array.isArray(value.messages) ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function fingerprints(upload: ArchiveUpload): FileHashes {
+  if (!hasTranscriptReader(upload.agent))
+    throw new ValidationError("Sessions of this agent cannot be archived");
   const files: FileHashes = {};
   for (const file of upload.bundle.files) {
     if (
@@ -68,7 +60,12 @@ function fingerprints(upload: ArchiveUpload): FileHashes {
     )
       throw new ValidationError("Unsupported or duplicate session file path");
     const rows: Record<string, unknown>[] = [];
-    const document = upload.agent === "gemini" ? geminiDocument(file.content) : undefined;
+    let document: Record<string, unknown> | undefined;
+    if (upload.agent === "gemini" && file.content.trimStart().startsWith("{"))
+      try {
+        const value: unknown = JSON.parse(file.content);
+        if (object(value) && Array.isArray(value.messages)) document = value;
+      } catch {}
     if (document) rows.push(...(document.messages as unknown[]).filter(object));
     else
       for (const line of file.content.split(/\r?\n/)) {
@@ -266,7 +263,7 @@ export class SessionArchive {
       const previous: FileHashes | null = old
         ? JSON.parse(this.revision(old.id).file_hashes)
         : null;
-      if (old && previous && prefix(files, previous))
+      if (old && previous && !rewritable.has(upload.agent) && prefix(files, previous))
         return { session: dto(old), outcome: "stale" as const };
       const conflict =
         !!old &&
