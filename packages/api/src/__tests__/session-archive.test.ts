@@ -878,10 +878,11 @@ describe("sessions of every enabled provider", () => {
     );
     const archived = () =>
       getSqlite().query("SELECT 1 FROM session_archives WHERE native_id = ?").get(id) !== null;
+    const pass = await indexDiscoveredSessions(undefined, { settleMs: 60_000 });
+    expect(pass.settling).toBeGreaterThan(0);
+    expect(archived()).toBe(false);
     scheduleSessionIndexing(60_000);
     scheduleSessionIndexing(20, 600);
-    await Bun.sleep(300);
-    expect(archived()).toBe(false);
     for (let i = 0; i < 40 && !archived(); i++) await Bun.sleep(100);
     expect(archived()).toBe(true);
   });
