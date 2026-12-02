@@ -1246,6 +1246,13 @@ app.openapi(liveUpdateRoute, async (c) => {
     updatedThread = updater(thread.id, body) ?? thread;
   }
 
+  if (body.project_id !== undefined) {
+    const notifications = new NotificationStore(getSqlite());
+    if (row) notifications.assignProject(row.id, body.project_id, row.cwd);
+    if (thread) notifications.assignProject(thread.id, body.project_id, thread.cwd);
+    changes.publish("notifications");
+  }
+
   if (row) {
     const patch: Partial<typeof gateway_sessions.$inferInsert> = {};
     if (body.task_id !== undefined) patch.task_id = body.task_id;
@@ -1258,10 +1265,6 @@ app.openapi(liveUpdateRoute, async (c) => {
         .update(gateway_sessions)
         .set({ ...patch, updated_at: new Date() })
         .where(eq(gateway_sessions.id, row.id));
-      if (body.project_id !== undefined) {
-        new NotificationStore(getSqlite()).assignProject(row.id, body.project_id, row.cwd);
-        changes.publish("notifications");
-      }
     }
     if (body.project_id !== undefined) changes.publish("sessions");
     const [dto] = await toLiveDtos([

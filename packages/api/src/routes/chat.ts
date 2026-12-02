@@ -4839,7 +4839,7 @@ registerChatControl({
     if (run) {
       run.thread.title = updated.title;
       run.thread.hidden = updated.hidden;
-      run.thread.projectId = updated.projectId;
+      if (patch.project_id !== undefined) run.thread.projectId = updated.projectId;
       run.thread.config = updated.config;
       run.thread.updatedAt = updated.updatedAt;
     }

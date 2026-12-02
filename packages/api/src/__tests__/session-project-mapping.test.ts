@@ -8,6 +8,7 @@ import { resetConfig } from "@orc/core/config";
 import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { publishNotification } from "@orc/db/notification-producers";
 import { NotificationStore } from "@orc/db/notifications";
 import { bridge_chats, gateway_sessions } from "@orc/db/schema";
 import { reconcileSessionProjects, runSync } from "../session-watcher.js";
@@ -228,6 +229,15 @@ test("keeps a declared project once the agent stops reporting it", async () => {
   await runSync([adapter()], { force: true });
   await reconcileSessionProjects();
   expect(projectOf()).toBe(declared.id);
+  const moved = getSqlite()
+    .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-worktree'")
+    .get();
+  getSqlite().run("UPDATE gateway_sessions SET project_id=? WHERE runtime_session_id=?", [
+    moved?.id ?? null,
+    "declared-native",
+  ]);
+  await runSync([adapter("mapping-nested")], { force: true });
+  expect(projectOf()).toBe(moved?.id ?? null);
 });
 
 test("moves a discovered session and a chat to another project", async () => {
@@ -279,10 +289,28 @@ test("moves a discovered session and a chat to another project", async () => {
     updatedAt: Date.now(),
   });
   new ChatStore(getSqlite()).save(thread);
+  publishNotification(getSqlite(), {
+    type: "chat.done",
+    source_key: `chat:${thread.id}`,
+    source_id: thread.id,
+    title: "Manual chat",
+    level: "done",
+    path: "/chat",
+    created_at: Date.now(),
+    expires_at: Date.now() + 60000,
+    cwd: root,
+  });
   const chat = await req(app, "PATCH", `/sessions/live/${thread.id}`, { project_id: target.id });
   expect(chat.status).toBe(200);
   expect((await chat.json<{ project_id: string | null }>()).project_id).toBe(target.id);
   expect(new ChatStore(getSqlite()).get(thread.id)?.projectId).toBe(target.id);
+  expect(
+    getSqlite()
+      .query<{ project_id: string | null }, [string]>(
+        "SELECT project_id FROM notifications WHERE source_id=?",
+      )
+      .get(thread.id)?.project_id,
+  ).toBe(target.id);
 
   expect(
     (await req(app, "PATCH", "/sessions/live/manual-session", { project_id: "missing" })).status,
