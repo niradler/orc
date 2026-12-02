@@ -232,9 +232,10 @@ export class OrcMcpClient {
     const forwarded = META_TOOLS.has(name)
       ? { name, arguments: args }
       : { name: "tool_invoke", arguments: { name, arguments: args } };
+    const limit = Math.max(this.config.timeoutMs, 30_000);
     const result = await timeout(
-      client.callTool(forwarded, undefined, { timeout: this.config.timeoutMs }),
-      this.config.timeoutMs,
+      client.callTool(forwarded, undefined, { timeout: limit }),
+      limit,
       `ORC tool ${name}`,
     );
     return {
