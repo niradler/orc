@@ -808,7 +808,10 @@ describe("CLI - agent and agent-package export/import", () => {
       const raw = "---\nname: CLI reviewer\ndescription: Reviews CLI changes\n---\nYou review.\n";
       writeFileSync(source, raw);
       const created = await cli("agent", "create", "cli-reviewer", "--file", source);
-      expect(created.exitCode).toBe(0);
+      expect({ exitCode: created.exitCode, stderr: created.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
       expect(created.stdout).toContain("Created shared agent cli-reviewer");
 
       const listed = await cli("agent", "list");
