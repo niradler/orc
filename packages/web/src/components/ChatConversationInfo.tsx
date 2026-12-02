@@ -5,6 +5,7 @@ import { ChatAgentOptionsEditor } from "@/components/ChatAgentOptionsEditor";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
 import { ChatSendModeSelect } from "@/components/ChatSendModeSelect";
 import { HelpPopover } from "@/components/HelpPopover";
+import { SessionProjectSelect } from "@/components/SessionProjectSelect";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
@@ -151,6 +152,7 @@ export function ChatConversationInfo({
                 <span className="font-mono text-xs">{thread.cwd}</span>
               </p>
             )}
+            {thread && <SessionProjectSelect thread={thread} />}
             <ChatPermissionSelect
               config={config}
               onChange={(next) => void changePermissions(next)}
