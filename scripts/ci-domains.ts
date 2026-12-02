@@ -43,6 +43,7 @@ export type PackageDomain = {
   hasTestScript: boolean;
   /** The package's test script pins --max-concurrency=1; per-file runs must honor it too. */
   serialTests: boolean;
+  testTimeout?: string;
 };
 
 export type DomainSelection = {
@@ -97,6 +98,8 @@ export function readPackageDomains(root: string): PackageDomain[] {
       folder,
       hasTestScript: typeof testScript === "string",
       serialTests: typeof testScript === "string" && testScript.includes("--max-concurrency=1"),
+      testTimeout:
+        typeof testScript === "string" ? testScript.match(/--timeout[= ](\d+)/)?.[1] : undefined,
     });
   }
   return domains;

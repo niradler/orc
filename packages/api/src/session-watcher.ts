@@ -227,15 +227,16 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
       hostCondition(executionHost),
     ),
   });
+  const declaredProject = r.project
+    ? getSqlite()
+        .query<{ id: string }, [string, string]>(
+          "SELECT id FROM projects WHERE lower(name) = lower(?) ORDER BY name = ? DESC, id LIMIT 1",
+        )
+        .get(r.project, r.project)?.id
+    : undefined;
   const mappedProject =
-    (r.project
-      ? getSqlite()
-          .query<{ id: string }, [string, string]>(
-            "SELECT id FROM projects WHERE lower(name) = lower(?) ORDER BY name = ? DESC, id LIMIT 1",
-          )
-          .get(r.project, r.project)?.id
-      : undefined) ??
-    (r.cwd !== undefined
+    declaredProject ??
+    (r.cwd !== undefined && !existing?.project_id
       ? await projectIdFor(r.cwd, hostRuntime(execHostFor(executionHost)))
       : undefined);
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
@@ -256,7 +257,7 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
     }),
     ...(r.model !== undefined && { model: r.model }),
     ...(r.tokensUsed !== undefined && { tokens_used: r.tokensUsed }),
-    ...(existing && mappedProject != null && existing.project_id == null
+    ...(existing && mappedProject != null && mappedProject !== existing.project_id
       ? { project_id: mappedProject }
       : {}),
   };

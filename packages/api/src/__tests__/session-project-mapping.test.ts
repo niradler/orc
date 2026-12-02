@@ -216,6 +216,11 @@ test("keeps a declared project once the agent stops reporting it", async () => {
         "SELECT project_id FROM gateway_sessions WHERE runtime_session_id=?",
       )
       .get("declared-native")?.project_id;
+  const rootProject = getSqlite()
+    .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-root'")
+    .get();
+  await runSync([adapter()], { force: true });
+  expect(projectOf()).toBe(rootProject?.id ?? null);
   await runSync([adapter("mapping-nested")], { force: true });
   expect(projectOf()).toBe(declared.id);
   await runSync([adapter()], { force: true });

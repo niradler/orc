@@ -87,7 +87,11 @@ export async function piCommand(
     if (/\.[cm]?js$/i.test(script)) {
       const node = Bun.which("node");
       const [major = 0, minor = 0] = node
-        ? Bun.spawnSync([node, "--version"]).stdout.toString().slice(1).split(".").map(Number)
+        ? Bun.spawnSync([node, "--version"], { timeout: 5000 })
+            .stdout.toString()
+            .slice(1)
+            .split(".")
+            .map(Number)
         : [];
       if (!node || major < 22 || (major === 22 && minor < 19))
         throw new Error("Pi requires Node.js 22.19 or newer on the execution host.");
