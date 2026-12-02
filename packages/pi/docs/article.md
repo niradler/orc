@@ -66,11 +66,11 @@ claude auth login
 
 ## Results
 
-| Benchmark                                                                                                                                                               | pi                  | pi + porc                                      |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
-| ORC capability suite: 12 tasks × 2 attempts (memory, unasked save, session recall, skills, KB, ORC docs, pads, tasks, jobs, rules, Spec integrations, negative control) | 2/24 (control only) | 24/24 after three prompt rounds (14 → 18 → 24) |
-| Terminal-Bench 2.1 code/debug, 8 tasks                                                                                                                                  | 8/8                 | 7/8, miss passed 3/3 on rerun                  |
-| porc overhead on coding tasks                                                                                                                                           |                     | about 780 tokens per request, 0 ORC calls      |
+| Benchmark                                                                                                                                                               | pi                  | pi + porc                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------ |
+| ORC capability suite: 12 tasks × 2 attempts (memory, unasked save, session recall, skills, KB, ORC docs, pads, tasks, jobs, rules, Spec integrations, negative control) | 2/24 (control only) | 24/24 after four rounds (6 → 18 → 20 → 24) |
+| Terminal-Bench 2.1 code/debug, 8 tasks                                                                                                                                  | 8/8                 | 7/8, miss passed 3/3 on rerun              |
+| porc overhead on coding tasks                                                                                                                                           |                     | about 780 tokens per request, 0 ORC calls  |
 
 The headline: what one session teaches, the next one uses, and porc reaches for each ORC
 capability only when it is needed. The prompt rounds that got there:

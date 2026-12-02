@@ -3,6 +3,7 @@ import json
 import re
 import sys
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 EXPECT = {
@@ -62,9 +63,22 @@ def score(job: Path) -> dict:
         used = bool(re.search(rule["must"], joined)) if "must" in rule else True
         if "must_not" in rule and re.search(rule["must_not"], joined):
             used = False
-        tokens = (result.get("agent_result") or {}).get("n_input_tokens") or 0
+        agent = result.get("agent_result") or {}
+        tokens = agent.get("n_input_tokens") or 0
+        timing = result.get("agent_execution") or {}
         rows[task].append(
             {
+                "job": job.name,
+                "task": task,
+                "trial": trial.name,
+                "started_at": result.get("started_at"),
+                "agent_seconds": round(
+                    (datetime.fromisoformat(timing["finished_at"]) - datetime.fromisoformat(timing["started_at"])).total_seconds(), 1
+                ) if timing.get("finished_at") else None,
+                "cache_tokens": agent.get("n_cache_tokens") or 0,
+                "output_tokens": agent.get("n_output_tokens") or 0,
+                "exception": (result.get("exception_info") or {}).get("exception_type"),
+                "tool_calls": len(sigs),
                 "reward": reward,
                 "used": used,
                 "pass": reward == 1 and used,
@@ -83,12 +97,18 @@ def main() -> int:
     )
     parser.add_argument("jobs", nargs="+", type=Path, help="harbor job directories")
     parser.add_argument("--calls", action="store_true", help="print each trial's ORC calls")
+    parser.add_argument("--jsonl", type=Path, help="also write one JSON row per trial to this file")
     args = parser.parse_args()
+    out = args.jsonl.open("w") if args.jsonl else None
     for job in args.jobs:
         if not job.is_dir():
             print(f"not a job directory: {job}", file=sys.stderr)
             return 1
         rows = score(job)
+        if out:
+            for trials in rows.values():
+                for t in trials:
+                    out.write(json.dumps(t) + "\n")
         total = [t for trials in rows.values() for t in trials]
         print(f"\n## {job.name}: {sum(t['pass'] for t in total)}/{len(total)} pass")
         print("| task | pass | reward | right ORC use | ORC calls | input tokens |")
