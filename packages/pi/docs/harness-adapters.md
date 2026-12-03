@@ -16,20 +16,20 @@ temperature 0.8. Baseline is the pi adapter under identical settings.
 | generated tokens / attempt (median) | 776        | 1,063          |
 | share of tool calls that go to ORC  | 0.58       | 0.65           |
 
-Paired over tasks: +0.136, 95% CI [+0.075, +0.200]. Without porc the same tasks go 0.114 → 0.211.
+Paired over tasks, 95% CI: +0.136 [+0.075, +0.200] on all 56; +0.067 [−0.008, +0.158] on the 24 held-out tasks never used to pick the checkpoint. Without porc the same tasks go 0.114 → 0.211 (+0.096), so part of the gain is not porc-specific.
 
-| What improved                               | pi adapter | porc fine-tune |
+| Per family (2–7 tasks each)                 | pi adapter | porc fine-tune |
 | ------------------------------------------- | ---------- | -------------- |
-| Following a procedure stored in an ORC task | 0.13       | **0.67**       |
-| Following a procedure stored in a KB doc    | 0.60       | **0.94**       |
-| Following a procedure stored in a skill     | 0.77       | **0.91**       |
-| Using a fact from the KB                    | 0.67       | **0.93**       |
-| Writing a guard rule                        | 0.60       | **0.80**       |
+| Following a procedure stored in an ORC task | 0.13       | 0.67           |
+| Following a procedure stored in a KB doc    | 0.60       | 0.94           |
+| Following a procedure stored in a skill     | 0.77       | 0.91           |
+| Using a fact from the KB                    | 0.67       | 0.93           |
+| Writing a guard rule                        | 0.60       | 0.80           |
 | Writing a task with the right fields        | 0.70       | 0.80           |
 | Applying a stored memory                    | 0.97       | 1.00           |
 | Plain coding, no ORC needed                 | 0.80       | 0.80           |
 
-The extra tokens are mostly the ORC lookups behind the gains. Reusing a decision from a past session stayed at 0.20.
+Reusing a decision from a past session stayed at 0.20.
 
 Sources: https://huggingface.co/blog/harness-hub/harness-adapters,
 https://huggingface.co/harness-hub/Qwen3.8-27B-pi-adapted
@@ -61,9 +61,9 @@ The adapter also generates about 4.5× fewer tokens and takes under half the tur
   to tool-schema changes is not reported.
 - Harbor is already the rollout runner: `harbor/porc_pi.py:PorcPi` produces ATIF trajectories with
   porc loaded, the same format the reference pipeline trains on.
-- Reward needs a porc term only if tasks depend on ORC state (memories, skills, project context).
-  Plain coding tasks reward correctness alone, which teaches the model to ignore `orc`.
+- The bench and train tasks depend on ORC state (memories, skills, KB, tasks, pads, rules), so the
+  verifier alone rewards using `orc`.
 
 ## Recipe
 
-GSPO with LoRA (r 96), continued from the pi adapter on 227 ORC train tasks disjoint from the bench. Stage 1: pass-only reward, lr 5e-6. Stage 2: groups of 6, mean-centred advantages, and a token-efficiency bonus of 0.1 on passing attempts only. The checkpoint was chosen on a dev split.
+GSPO with LoRA (r 96), continued from the pi adapter on ORC train tasks disjoint from the bench. Stage 1: 207 tasks, pass-only reward, lr 5e-6, 21 steps. Stage 2: 227 tasks, groups of 6, mean-centred advantages, a bonus of 0.1 × (1 − output tokens / 6000) on passing attempts and −0.1 for failing attempts with a turn ≥ 8,000 tokens, 3 steps. The checkpoint was chosen on a dev split.
