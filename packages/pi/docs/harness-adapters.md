@@ -1,7 +1,35 @@
-# Harness adapter for pi + porc (research, not started)
+# Harness adapter for pi + porc
 
-Idea: train a LoRA adapter so an open model drives pi + porc's tool surface well, the way
-`harness-hub/Qwen3.8-27B-pi-adapted` does for plain pi.
+A LoRA adapter, RL-trained from `harness-hub/Qwen3.8-27B-pi-adapted`, so Qwen3.8-27B drives pi + porc's
+tool surface well.
+
+## Result
+
+pi 1.7.0 + porc on ORC v0.1.75, 56 ORC-dependent tasks across 15 families, 5 attempts each, thinking off,
+temperature 0.8. Baseline is the pi adapter under identical settings.
+
+|                                     | pi adapter | porc fine-tune |
+| ----------------------------------- | ---------- | -------------- |
+| pass rate                           | 0.671      | **0.807**      |
+| tasks where all 5 attempts pass     | 24         | **37**         |
+| tasks with mixed results            | 23         | **15**         |
+| generated tokens / attempt (median) | 776        | 1,063          |
+| share of tool calls that go to ORC  | 0.58       | 0.65           |
+
+Paired over tasks: +0.136, 95% CI [+0.075, +0.200]. Without porc the same tasks go 0.114 → 0.211.
+
+| What improved                               | pi adapter | porc fine-tune |
+| ------------------------------------------- | ---------- | -------------- |
+| Following a procedure stored in an ORC task | 0.13       | **0.67**       |
+| Following a procedure stored in a KB doc    | 0.60       | **0.94**       |
+| Following a procedure stored in a skill     | 0.77       | **0.91**       |
+| Using a fact from the KB                    | 0.67       | **0.93**       |
+| Writing a guard rule                        | 0.60       | **0.80**       |
+| Writing a task with the right fields        | 0.70       | 0.80           |
+| Applying a stored memory                    | 0.97       | 1.00           |
+| Plain coding, no ORC needed                 | 0.80       | 0.80           |
+
+The extra tokens are mostly the ORC lookups behind the gains. Reusing a decision from a past session stayed at 0.20.
 
 Sources: https://huggingface.co/blog/harness-hub/harness-adapters,
 https://huggingface.co/harness-hub/Qwen3.8-27B-pi-adapted
@@ -36,13 +64,6 @@ The adapter also generates about 4.5× fewer tokens and takes under half the tur
 - Reward needs a porc term only if tasks depend on ORC state (memories, skills, project context).
   Plain coding tasks reward correctness alone, which teaches the model to ignore `orc`.
 
-## Plan when we pick it up
+## Recipe
 
-1. Finish the Sonnet 5.5 harbor baseline (pi vs PorcPi) in `optimization-log.md`; that sets the
-   target.
-2. Build ORC-dependent tasks with the `create-task` and `rewardkit` skills: a fix that needs a
-   saved memory, a convention only an ORC skill documents.
-3. Collect PorcPi trajectories on an open model served by vLLM (`api: openai-completions`, as the
-   reference requires), filter with atif-scan.
-4. GRPO LoRA with the reference recipe via TRL `examples/async_grpo_harbor`; evaluate on the
-   held-out tasks with paired pass@1.
+GSPO with LoRA (r 96), continued from the pi adapter on 227 ORC train tasks disjoint from the bench. Stage 1: pass-only reward, lr 5e-6. Stage 2: groups of 6, mean-centred advantages, and a token-efficiency bonus of 0.1 on passing attempts only. The checkpoint was chosen on a dev split.
