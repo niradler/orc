@@ -16,7 +16,7 @@ temperature 0.8. Baseline is the pi adapter under identical settings.
 | generated tokens / attempt (median) | 776        | 1,063          |
 | share of tool calls that go to ORC  | 0.58       | 0.65           |
 
-Paired over tasks, 95% CI: +0.136 [+0.075, +0.200] on all 56; +0.067 [−0.008, +0.158] on the 24 held-out tasks never used to pick the checkpoint. Without porc the same tasks go 0.114 → 0.211 (+0.096), so part of the gain is not porc-specific.
+Paired over tasks, 95% CI: +0.136 [+0.075, +0.200] on all 56; +0.067 [−0.008, +0.158] on the 24 test-split tasks (the final checkpoint was picked on the other 32, though the stage-1 checkpoint it continues from was picked on all 56). Without porc the same tasks go 0.114 → 0.211 (+0.096), so part of the gain is not porc-specific.
 
 | Per family (2–7 tasks each)                 | pi adapter | porc fine-tune |
 | ------------------------------------------- | ---------- | -------------- |
