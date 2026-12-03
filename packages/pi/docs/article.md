@@ -92,7 +92,7 @@ Details are in `optimization-log.md`.
    gotchas, jobs and rules, run 5 attempts each, and turn the teach step into a harbor multi-step
    task.
 3. **Harness adapter.** Train a LoRA so an open model drives pi + porc well, following
-   `harness-hub/Qwen3.8-27B-pi-adapted` (see `harness-adapters.md`): PorcPi trajectories in ATIF from
+   `harness-hub/Qwen3.8-27B-pi-adapted` (see `README.md`): PorcPi trajectories in ATIF from
    harbor, GRPO with a verifier reward plus an efficiency bonus.
 4. **Leftover porc issues.** The recall cap ignores names and headers; the context index is uncapped
    and re-injected after compaction.
