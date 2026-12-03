@@ -234,11 +234,15 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
         )
         .get(r.project, r.project)?.id
     : undefined;
-  const mappedProject =
-    declaredProject ??
-    (r.cwd !== undefined && !existing?.project_id
-      ? await projectIdFor(r.cwd, hostRuntime(execHostFor(executionHost)))
-      : undefined);
+  const cwdProject = () =>
+    r.cwd !== undefined ? projectIdFor(r.cwd, hostRuntime(execHostFor(executionHost))) : undefined;
+  const mappedProject = !existing?.project_id
+    ? (declaredProject ?? (await cwdProject()))
+    : declaredProject &&
+        declaredProject !== existing.project_id &&
+        existing.project_id === (await cwdProject())
+      ? declaredProject
+      : undefined;
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
   // every sync for an activity timestamp that only differs below a second.
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
@@ -590,10 +594,12 @@ export function reconcileSessionProjects(): Promise<number> {
     for (const [index, row] of rows.entries()) {
       const projectId = mapped[index];
       if (!projectId) continue;
-      await db
+      const updated = await db
         .update(gateway_sessions)
         .set({ project_id: projectId, updated_at: new Date() })
-        .where(eq(gateway_sessions.id, row.id));
+        .where(and(eq(gateway_sessions.id, row.id), isNull(gateway_sessions.project_id)))
+        .returning({ id: gateway_sessions.id });
+      if (!updated.length) continue;
       changed++;
       notificationsChanged += notifications.assignProject(row.id, projectId, row.cwd);
     }

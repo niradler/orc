@@ -1549,7 +1549,12 @@ export const api = {
     liveOne: (id: string) => req<LiveSession>("GET", `/sessions/live/${encodeURIComponent(id)}`),
     update: (
       id: string,
-      input: { task_id?: string | null; display_title?: string | null; hidden?: boolean },
+      input: {
+        task_id?: string | null;
+        project_id?: string;
+        display_title?: string | null;
+        hidden?: boolean;
+      },
     ) => req<LiveSession>("PATCH", `/sessions/live/${id}`, input),
     linkTask: (id: string, task_id: string | null) =>
       req<LiveSession>("PATCH", `/sessions/live/${id}`, { task_id }),

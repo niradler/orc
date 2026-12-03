@@ -3,9 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ChatSettingsSchema, ChatThreadSchema } from "@orc/core/chat";
 import { resetConfig } from "@orc/core/config";
 import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host";
+import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { publishNotification } from "@orc/db/notification-producers";
 import { NotificationStore } from "@orc/db/notifications";
 import { bridge_chats, gateway_sessions } from "@orc/db/schema";
 import { reconcileSessionProjects, runSync } from "../session-watcher.js";
@@ -226,6 +229,92 @@ test("keeps a declared project once the agent stops reporting it", async () => {
   await runSync([adapter()], { force: true });
   await reconcileSessionProjects();
   expect(projectOf()).toBe(declared.id);
+  const moved = getSqlite()
+    .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-worktree'")
+    .get();
+  getSqlite().run("UPDATE gateway_sessions SET project_id=? WHERE runtime_session_id=?", [
+    moved?.id ?? null,
+    "declared-native",
+  ]);
+  await runSync([adapter("mapping-nested")], { force: true });
+  expect(projectOf()).toBe(moved?.id ?? null);
+});
+
+test("moves a discovered session and a chat to another project", async () => {
+  const target = getSqlite()
+    .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-nested'")
+    .get();
+  if (!target) throw new Error("Missing nested project");
+  const now = new Date();
+  await getDb()
+    .insert(gateway_sessions)
+    .values({
+      id: "manual-session",
+      chat_id: "__live-sessions__",
+      backend: "mapping-agent",
+      mode: "direct",
+      runtime_session_id: "manual-native",
+      project_id: null,
+      cwd: join(root, "manual"),
+      status: "stopped",
+      title: "Manual fixture",
+      created_at: now,
+      last_activity_at: now,
+    });
+  await reconcileSessionProjects();
+  const moved = await req(app, "PATCH", "/sessions/live/manual-session", {
+    project_id: target.id,
+  });
+  expect(moved.status).toBe(200);
+  expect((await moved.json<{ project_id: string | null }>()).project_id).toBe(target.id);
+  await reconcileSessionProjects();
+  expect(
+    getSqlite()
+      .query<{ project_id: string | null }, [string]>(
+        "SELECT project_id FROM gateway_sessions WHERE id=?",
+      )
+      .get("manual-session")?.project_id,
+  ).toBe(target.id);
+
+  const thread = ChatThreadSchema.parse({
+    id: crypto.randomUUID(),
+    title: "Manual chat",
+    config: ChatSettingsSchema.parse({ agent: "codex" }),
+    cwd: root,
+    host: null,
+    runtimeId: null,
+    sourceId: null,
+    backend: "codex-cli",
+    messages: [],
+    updatedAt: Date.now(),
+  });
+  new ChatStore(getSqlite()).save(thread);
+  publishNotification(getSqlite(), {
+    type: "chat.done",
+    source_key: `chat:${thread.id}`,
+    source_id: thread.id,
+    title: "Manual chat",
+    level: "done",
+    path: "/chat",
+    created_at: Date.now(),
+    expires_at: Date.now() + 60000,
+    cwd: root,
+  });
+  const chat = await req(app, "PATCH", `/sessions/live/${thread.id}`, { project_id: target.id });
+  expect(chat.status).toBe(200);
+  expect((await chat.json<{ project_id: string | null }>()).project_id).toBe(target.id);
+  expect(new ChatStore(getSqlite()).get(thread.id)?.projectId).toBe(target.id);
+  expect(
+    getSqlite()
+      .query<{ project_id: string | null }, [string]>(
+        "SELECT project_id FROM notifications WHERE source_id=?",
+      )
+      .get(thread.id)?.project_id,
+  ).toBe(target.id);
+
+  expect(
+    (await req(app, "PATCH", "/sessions/live/manual-session", { project_id: "missing" })).status,
+  ).toBe(404);
 });
 
 function stubSshRuntime(alias: string): HostRuntime {

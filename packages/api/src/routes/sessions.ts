@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
+import { changes } from "@orc/core/changes";
 import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
 import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
@@ -17,6 +18,7 @@ import {
 import { SessionCacheUsageSchema } from "@orc/core/usage";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { NotificationStore } from "@orc/db/notifications";
 import { gateway_sessions, projects, session_handoffs, sessions, tasks } from "@orc/db/schema";
 import {
   and,
@@ -1187,12 +1189,13 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.send_while_running !== undefined;
   const hasAnyPatch =
     body.task_id !== undefined ||
+    body.project_id !== undefined ||
     nextTitle !== undefined ||
     body.hidden !== undefined ||
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, task_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, task_id, project_id, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1221,9 +1224,21 @@ app.openapi(liveUpdateRoute, async (c) => {
   if (body.task_id && !(await db.query.tasks.findFirst({ where: eq(tasks.id, body.task_id) }))) {
     throw new NotFoundError("Task", body.task_id);
   }
+  if (
+    body.project_id &&
+    !(await db.query.projects.findFirst({ where: eq(projects.id, body.project_id) }))
+  ) {
+    throw new NotFoundError("Project", body.project_id);
+  }
 
   let updatedThread: ChatThread | null = thread;
-  if (thread && (nextTitle !== undefined || body.hidden !== undefined || hasChatConfigPatch)) {
+  if (
+    thread &&
+    (nextTitle !== undefined ||
+      body.hidden !== undefined ||
+      body.project_id !== undefined ||
+      hasChatConfigPatch)
+  ) {
     const updater = chatControl().updateThread;
     if (!updater) {
       throw new ValidationError("Chat session updates are unavailable");
@@ -1231,9 +1246,17 @@ app.openapi(liveUpdateRoute, async (c) => {
     updatedThread = updater(thread.id, body) ?? thread;
   }
 
+  if (body.project_id !== undefined) {
+    const notifications = new NotificationStore(getSqlite());
+    if (row) notifications.assignProject(row.id, body.project_id, row.cwd);
+    if (thread) notifications.assignProject(thread.id, body.project_id, thread.cwd);
+    changes.publish("notifications");
+  }
+
   if (row) {
     const patch: Partial<typeof gateway_sessions.$inferInsert> = {};
     if (body.task_id !== undefined) patch.task_id = body.task_id;
+    if (body.project_id !== undefined) patch.project_id = body.project_id;
     if (nextTitle !== undefined) patch.display_title = nextTitle;
     if (body.hidden !== undefined)
       patch.hidden_at = body.hidden ? (row.hidden_at ?? new Date()) : null;
@@ -1243,10 +1266,12 @@ app.openapi(liveUpdateRoute, async (c) => {
         .set({ ...patch, updated_at: new Date() })
         .where(eq(gateway_sessions.id, row.id));
     }
+    if (body.project_id !== undefined) changes.publish("sessions");
     const [dto] = await toLiveDtos([
       {
         ...row,
         ...(body.task_id !== undefined ? { task_id: body.task_id } : {}),
+        ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
         ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
         ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
       },
@@ -1262,6 +1287,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
   }
   if (!updatedThread) throw new NotFoundError("Session", id);
+  if (body.project_id !== undefined) changes.publish("sessions");
   return c.json(threadToLiveDto(updatedThread), 200);
 });
 

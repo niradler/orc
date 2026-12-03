@@ -68,10 +68,12 @@ export function useUpdateLiveSession() {
       id: string;
       display_title?: string | null;
       hidden?: boolean;
+      project_id?: string;
     }) => api.sessions.update(id, patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sessions"] });
       qc.invalidateQueries({ queryKey: ["chat-resume-sessions"] });
+      qc.invalidateQueries({ queryKey: ["chat-threads"] });
     },
   });
 }

@@ -1029,6 +1029,15 @@ function useChatStore(desktopViewport: boolean) {
     [activate, isActiveElsewhere, mutate, update],
   );
 
+  const setThreadProject = useCallback(
+    (threadId: string, projectId: string) => {
+      for (const { key, thread } of tabsRef.current)
+        if (thread?.id === threadId)
+          update(key, () => ({ projectId, thread: { ...thread, projectId } }));
+    },
+    [update],
+  );
+
   const initialLinks = useRef(initialChatSurfaceLinks(pathname, search, desktopViewport));
   useEffect(() => {
     const stored = parseChatTabs(readStorage(CHAT_TABS_KEY));
@@ -1787,6 +1796,7 @@ function useChatStore(desktopViewport: boolean) {
     handoff,
     selectTab: activate,
     closeTab,
+    setThreadProject,
     newTab,
     startAgentConversation,
     selectProvider,
@@ -1971,6 +1981,7 @@ function useChatSurfaceController(
     activeKey,
     selectTab,
     closeTab: store.closeTab,
+    setThreadProject: store.setThreadProject,
     newTab,
     startAgentConversation,
     selectProvider,

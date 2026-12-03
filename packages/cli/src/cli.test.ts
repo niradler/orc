@@ -803,6 +803,8 @@ describe("CLI - channels send through a fake Telegram API", () => {
 describe("CLI - agent and agent-package export/import", () => {
   test("orc agent create, list, export writes the original definition once", async () => {
     const dir = scratch("orc-cli-agent-");
+    const home = process.env.HOME;
+    process.env.HOME = dir;
     try {
       const source = join(dir, "reviewer.agent.md");
       const raw = "---\nname: CLI reviewer\ndescription: Reviews CLI changes\n---\nYou review.\n";
@@ -827,6 +829,7 @@ describe("CLI - agent and agent-package export/import", () => {
         0,
       );
     } finally {
+      process.env.HOME = home;
       rmSync(dir, { recursive: true, force: true });
     }
   });
