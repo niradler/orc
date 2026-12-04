@@ -7,7 +7,7 @@ import {
 import { ChevronRight, CircleAlert, EyeOff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { SubagentList } from "@/components/ChatControls";
-import { ActivityRow } from "@/components/chat-ui/tool-renderers";
+import { ActivityRow, ToolImageFigure } from "@/components/chat-ui/tool-renderers";
 import { HelpPopover } from "@/components/HelpPopover";
 import { useNow } from "@/hooks/useNow";
 import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
@@ -27,6 +27,7 @@ import {
   parseActivityPrefs,
   windowChatItems,
 } from "@/lib/chat-activity";
+import { MAX_TOOL_IMAGES, type ToolImage, toolImages } from "@/lib/chat-tools";
 import { liveSubagentTree, type SubagentNode, subagentState } from "@/lib/subagent-links";
 import { formatTokenCount } from "@/lib/token-count";
 import { cn } from "@/lib/utils";
@@ -262,6 +263,17 @@ export function ChatActivityList({
     [items, start, end, durationMs],
   );
   const counts = useMemo(() => activityCounts(items), [items]);
+  const images = useMemo(() => {
+    const unique = new Map<string, ToolImage>();
+    for (const activity of stored.activity) {
+      if (activity.type !== "tool") continue;
+      for (const image of toolImages(activity.result)) {
+        unique.set(image.src, image);
+        if (unique.size === MAX_TOOL_IMAGES) return [...unique.values()];
+      }
+    }
+    return [...unique.values()];
+  }, [stored.activity]);
   const tree = useMemo(() => {
     const live = liveSubagentTree(stored.activity);
     if (live.length) return live;
@@ -286,7 +298,7 @@ export function ChatActivityList({
         data-testid="chat-turn-fold"
         data-live={live || undefined}
         data-failed={fold.failed > 0 || undefined}
-        className="group/fold mb-1 text-xs text-on-surface-variant"
+        className="group/fold peer mb-1 text-xs text-on-surface-variant"
       >
         <summary
           data-testid="chat-turn-fold-summary"
@@ -343,6 +355,16 @@ export function ChatActivityList({
           )}
         </section>
       </details>
+      {images.length > 0 && (
+        <div
+          data-testid="chat-inline-images"
+          className="flex flex-wrap items-start gap-x-3 peer-open:hidden"
+        >
+          {images.map((image, index) => (
+            <ToolImageFigure key={image.src} image={image} index={index} />
+          ))}
+        </div>
+      )}
       <SubagentTree roots={tree} />
     </>
   );

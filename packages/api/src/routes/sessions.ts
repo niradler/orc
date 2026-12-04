@@ -1155,8 +1155,9 @@ app.openapi(
             schema: z
               .object({
                 scratchpads: z.array(SessionArtifactLink),
-                tasks: z.array(SessionArtifactLink),
-                issues: z.array(z.object({ url: z.string().url(), title: z.string() })),
+                tasks: z.array(
+                  SessionArtifactLink.extend({ github_issue: z.string().url().nullable() }),
+                ),
               })
               .openapi("SessionArtifacts"),
           },
@@ -1165,7 +1166,7 @@ app.openapi(
       404: { description: "Session not found" },
     },
   }),
-  (c) => {
+  async (c) => {
     const { id } = c.req.valid("param");
     const session = resolveSessionRef(id);
     if (!session) throw new NotFoundError("Session", id);
@@ -1178,33 +1179,34 @@ app.openapi(
       .filter((pad) => !pad.archived_at)
       .sort((a, b) => b.updated_at - a.updated_at)
       .map(({ id, title }) => ({ id, title }));
-    const linkedTaskId = session.gateway?.task_id;
+    const linkedTaskId =
+      session.gateway?.task_id ??
+      (session.nativeId
+        ? (await bodyLinkIndex()).get(session.nativeId.toLowerCase())?.id
+        : undefined);
     const createdHere = inArray(tasks.origin_session_id, ids);
     const sessionTasks = getDb()
       .select({
         id: tasks.id,
         title: tasks.title,
-        origin: tasks.origin_session_id,
-        issue: tasks.github_issue,
+        github_issue: tasks.github_issue,
       })
       .from(tasks)
       .where(linkedTaskId ? or(createdHere, eq(tasks.id, linkedTaskId)) : createdHere)
       .orderBy(desc(tasks.updated_at), desc(tasks.id))
       .all();
-    const issues = new Map<string, { url: string; title: string }>();
-    for (const { issue, title } of sessionTasks) {
-      if (issue && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(issue)) {
-        const key = issue.toLowerCase();
-        if (!issues.has(key)) issues.set(key, { url: issue, title });
-      }
-    }
     return c.json(
       {
         scratchpads,
-        tasks: sessionTasks
-          .filter(({ origin }) => origin && ids.includes(origin))
-          .map(({ id, title }) => ({ id, title })),
-        issues: [...issues.values()],
+        tasks: sessionTasks.map(({ id, title, github_issue }) => ({
+          id,
+          title,
+          github_issue:
+            github_issue &&
+            /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(github_issue)
+              ? github_issue
+              : null,
+        })),
       },
       200,
     );

@@ -1,3 +1,4 @@
+import { displayPath } from "@orc/core/display-path";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
@@ -95,12 +96,10 @@ function ArtifactLinks({
   label,
   kind,
   items,
-  external = false,
 }: {
   label: string;
   kind: string;
-  items: { href: string; title: string }[];
-  external?: boolean;
+  items: { href: string; title: string; githubIssue?: string | null }[];
 }) {
   if (items.length === 0) return null;
   const linkClass =
@@ -119,22 +118,22 @@ function ArtifactLinks({
       </summary>
       <ul className="pl-6">
         {items.map((item) => (
-          <li key={item.href}>
-            {external ? (
+          <li key={item.href} className="flex items-start">
+            <Link to={item.href} className={`${linkClass} min-w-0 flex-1`} data-testid={linkTestId}>
+              <span className="min-w-0">{item.title}</span>
+            </Link>
+            {item.githubIssue && (
               <a
-                href={item.href}
+                href={item.githubIssue}
                 target="_blank"
                 rel="noreferrer"
-                className={linkClass}
-                data-testid={linkTestId}
+                aria-label={`Open ${item.title} on GitHub`}
+                title="Open issue on GitHub"
+                data-testid="session-inspector-task-github-link"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-high hover:text-foreground max-sm:size-11 pointer-coarse:size-11"
               >
-                <span className="min-w-0">{item.title}</span>
-                <ExternalLink size={12} className="shrink-0" aria-hidden="true" />
+                <ExternalLink size={13} aria-hidden="true" />
               </a>
-            ) : (
-              <Link to={item.href} className={linkClass} data-testid={linkTestId}>
-                <span className="min-w-0">{item.title}</span>
-              </Link>
             )}
           </li>
         ))}
@@ -162,7 +161,7 @@ function InspectorArtifacts({ sessionId }: { sessionId: string }) {
       </div>
     );
   }
-  if (!data || (!data.scratchpads.length && !data.tasks.length && !data.issues.length)) return null;
+  if (!data || (!data.scratchpads.length && !data.tasks.length)) return null;
   return (
     <nav aria-label="Session links" className="px-3 pt-2" data-testid="session-inspector-artifacts">
       <ArtifactLinks
@@ -171,15 +170,13 @@ function InspectorArtifacts({ sessionId }: { sessionId: string }) {
         items={data.scratchpads.map(({ id, title }) => ({ href: scratchpadPath(id), title }))}
       />
       <ArtifactLinks
-        label="Tasks created here"
-        kind="created-tasks"
-        items={data.tasks.map(({ id, title }) => ({ href: `/tasks/${id}`, title }))}
-      />
-      <ArtifactLinks
-        label="GitHub issues"
-        kind="issues"
-        external
-        items={data.issues.map(({ url, title }) => ({ href: url, title }))}
+        label="Tasks"
+        kind="tasks"
+        items={data.tasks.map(({ id, title, github_issue }) => ({
+          href: `/tasks/${id}`,
+          title,
+          githubIssue: github_issue,
+        }))}
       />
     </nav>
   );
@@ -210,7 +207,7 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
   const files = status.data?.files ?? [];
   const staged = files.filter((file) => fileChangeState(file).staged).length;
   const conflicts = files.filter((file) => fileChangeState(file).conflict).length;
-  const task = context.session?.task;
+  const folder = displayPath(context.cwd);
   const { data: workspace } = useWorkspaceByPath(context.cwd);
   const ports = workspace ? workspacePortRange(workspace) : null;
   const terminals = useTerminals();
@@ -249,7 +246,7 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
             {context.host ?? "local"}
           </OverviewRow>
           <OverviewRow label="Folder" testId="session-inspector-folder">
-            {context.cwd}
+            {folder}
           </OverviewRow>
         </dl>
       </div>
@@ -274,9 +271,9 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
             <p
               data-testid="session-inspector-folder"
               className="mt-0.5 truncate text-xs text-muted-foreground"
-              title={context.cwd ?? undefined}
+              title={folder || undefined}
             >
-              {context.cwd}
+              {folder}
               {context.host ? ` · ${context.host}` : ""}
             </p>
           </div>
@@ -406,13 +403,6 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
       <dl className="space-y-3 px-1 text-sm">
         <OverviewRow label="Host" testId="session-inspector-host">
           {context.host ?? "local"}
-        </OverviewRow>
-        <OverviewRow label="Task">
-          {task && (
-            <Link className="text-primary hover:underline" to={`/tasks/${task.id}`}>
-              {task.title}
-            </Link>
-          )}
         </OverviewRow>
         <OverviewRow label="Workspace ports">{ports}</OverviewRow>
         <OverviewRow label="Workspace setup">

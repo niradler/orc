@@ -29087,11 +29087,8 @@ export interface components {
             tasks: {
                 id: string;
                 title: string;
-            }[];
-            issues: {
                 /** Format: uri */
-                url: string;
-                title: string;
+                github_issue: string | null;
             }[];
         };
         Session: {

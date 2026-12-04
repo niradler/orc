@@ -92,6 +92,24 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     headers,
   );
   expect(pad.status).toBe(201);
+  const viaMcp = await req(app, "POST", `/mcp/tool?session=${chat.id}`, {
+    name: "pad_create",
+    args: { kind: "doc", title: "Agent pad", content: "agent notes" },
+  });
+  expect(viaMcp.status).toBe(200);
+  const unlinked = await req(
+    app,
+    "POST",
+    "/scratchpads",
+    {
+      kind: "doc",
+      title: "Unlinked pad",
+      content: "private notes",
+      session_id: null,
+    },
+    headers,
+  );
+  expect(unlinked.status).toBe(201);
 
   for (const id of [chat.id, "live-cart", "native-cart"]) {
     const path = `/sessions/live/${id}/artifacts`;
@@ -99,15 +117,24 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.scratchpads.map((pad: { title: string }) => pad.title).sort()).toEqual([
+      "Agent pad",
       "Chat notes",
       "Live notes",
       "Native notes",
     ]);
     expect(body.scratchpads[0]).not.toHaveProperty("content");
-    expect(body.tasks).toHaveLength(2);
-    expect(body.tasks).toContainEqual({ id: "created-cart", title: "Verify rounding" });
-    expect(body.tasks).toContainEqual({ id: taskId, title: "Check discounts" });
-    expect(body.issues.map((item: { url: string }) => item.url)).toEqual([issue]);
+    expect(body.tasks).toHaveLength(3);
+    expect(body.tasks).toContainEqual({
+      id: "created-cart",
+      title: "Verify rounding",
+      github_issue: issue,
+    });
+    expect(body.tasks).toContainEqual({
+      id: "linked-cart",
+      title: "Cart issue",
+      github_issue: issue,
+    });
+    expect(body.tasks).toContainEqual({ id: taskId, title: "Check discounts", github_issue: null });
   }
   expect((await app.request(`/api/sessions/live/${chat.id}/artifacts`)).status).toBe(401);
   expect((await req(app, "GET", "/sessions/live/missing/artifacts")).status).toBe(404);

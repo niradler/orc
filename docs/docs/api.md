@@ -334,7 +334,7 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 | `PATCH` | `/sessions/live/{id}` | Link a task, rename (`display_title`) or hide (`hidden`) a live session |
 | `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
 | `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
-| `GET` | `/sessions/live/{id}/artifacts` | Scratchpad, task and GitHub issue links for the session |
+| `GET` | `/sessions/live/{id}/artifacts` | Scratchpad and task links for the session, including each task’s GitHub issue URL |
 | `GET` | `/sessions/live/{id}/cache` | Recorded prompt-cache usage |
 | `GET` | `/sessions/live/{id}/subagents` | The subagents a session ran at any depth, in start order, each with `tool_call_id`: the tool call that started it (null for Cursor, which records none), and `parent_id`: the subagent that spawned it, or null when the session itself did |
 | `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |

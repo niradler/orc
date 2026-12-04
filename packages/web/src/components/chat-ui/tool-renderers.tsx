@@ -222,7 +222,7 @@ function sizeLabel(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-function ToolImageFigure({ image, index }: { image: ToolImage; index: number }) {
+export function ToolImageFigure({ image, index }: { image: ToolImage; index: number }) {
   const [full, setFull] = useState(false);
   return (
     <figure data-testid="chat-tool-image" className="my-2">

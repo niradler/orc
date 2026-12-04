@@ -504,7 +504,8 @@ for (const width of [1440, 390])
         data: { theme },
       });
       expect(settings.ok()).toBe(true);
-      await mockSessionHome(page);
+      const { chats } = await mockSessionHome(page);
+      chats[0].cwd = String.raw`\\?\C:\Projects\demo-shop`;
       await page.route(`**/api/sessions/live/${HOME.chatA}/artifacts`, (route) =>
         route.fulfill({
           json: {
@@ -512,11 +513,16 @@ for (const width of [1440, 390])
               { id: "rounding-notes", title: "Cart rounding notes" },
               { id: "checkout-diagram", title: "Checkout interaction diagram" },
             ],
-            tasks: [{ id: "rounding-test", title: "Cover rounding on discounted orders" }],
-            issues: [
+            tasks: [
               {
-                url: "https://github.com/demo/shop/issues/12",
+                id: "rounding-test",
+                title: "Cover rounding on discounted orders",
+                github_issue: null,
+              },
+              {
+                id: "cart-issue",
                 title: "Cart total differs at checkout",
+                github_issue: "https://github.com/demo/shop/issues/12",
               },
             ],
           },
@@ -526,22 +532,25 @@ for (const width of [1440, 390])
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const links = page.getByTestId("session-inspector-artifacts");
       await expect(links).toBeVisible();
+      await expect(page.getByTestId("session-inspector-folder")).toHaveText(
+        "C:/Projects/demo-shop",
+      );
       await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toBeHidden();
       await page.screenshot({
         path: test.info().outputPath(`session-links-collapsed-${theme}-${width}.png`),
       });
-      for (const kind of ["scratchpads", "created-tasks", "issues"]) {
+      for (const kind of ["scratchpads", "tasks"]) {
         await links.getByTestId(`session-inspector-${kind}`).locator("summary").click();
       }
       await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toHaveAttribute(
         "href",
         "/knowledge/scratchpads/rounding-notes",
       );
-      await expect(links.getByTestId("session-inspector-created-tasks-link")).toHaveAttribute(
+      await expect(links.getByTestId("session-inspector-tasks-link").first()).toHaveAttribute(
         "href",
         "/tasks/rounding-test",
       );
-      await expect(links.getByTestId("session-inspector-issues-link")).toHaveAttribute(
+      await expect(links.getByTestId("session-inspector-task-github-link")).toHaveAttribute(
         "href",
         "https://github.com/demo/shop/issues/12",
       );
@@ -553,3 +562,50 @@ for (const width of [1440, 390])
       });
     });
   }
+
+for (const width of [1440, 390]) {
+  test(`chat shows an inline tool screenshot at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const screenshot = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 360;
+      canvas.height = 200;
+      const preview = canvas.getContext("2d");
+      if (!preview) throw new Error("Could not create preview fixture");
+      preview.fillStyle = "#e9eff6";
+      preview.fillRect(0, 0, 360, 200);
+      preview.fillStyle = "#ffffff";
+      preview.fillRect(16, 16, 328, 168);
+      preview.fillStyle = "#1a2c47";
+      preview.font = "bold 24px sans-serif";
+      preview.fillText("Order summary", 36, 55);
+      preview.font = "16px sans-serif";
+      preview.fillText("Subtotal                $24.00", 36, 100);
+      preview.fillText("Total                       $24.00", 36, 140);
+      return canvas.toDataURL("image/png");
+    });
+    const { chats } = await mockSessionHome(page);
+    const reply = chats[0].messages[1];
+    reply.activity = [
+      {
+        type: "tool",
+        id: "order-summary-screenshot",
+        name: "browser_screenshot",
+        input: "",
+        result: JSON.stringify({
+          type: "image",
+          mimeType: "image/png",
+          data: screenshot.split(",")[1],
+        }),
+      },
+    ];
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    const inline = page.getByTestId("chat-inline-images");
+    await expect(inline.getByRole("img")).toBeVisible();
+    await expect
+      .poll(() => inline.getByRole("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBe(360);
+    await expect(page.getByTestId("chat-activity")).toBeHidden();
+    await page.screenshot({ path: test.info().outputPath(`inline-tool-screenshot-${width}.png`) });
+  });
+}

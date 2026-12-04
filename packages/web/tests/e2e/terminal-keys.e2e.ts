@@ -83,19 +83,30 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   const sleep = win ? "Start-Sleep -Seconds 30" : "sleep 30";
   const marker = (name: string) => (win ? `Write-Output ("${name}_" + "OK")` : `echo ${name}_''OK`);
 
+  const ready = "ORC_KEYS> ";
+  if (win) await runAndWait(page, output, "function prompt { 'ORC_' + 'KEYS> ' }", ready);
+  const interrupt = async () => {
+    const before = output().length;
+    await page.keyboard.press("Control+KeyC");
+    // ConPTY can consume input while PowerShell is still recovering from Ctrl+C.
+    if (win) await expect.poll(() => output().slice(before)).toContain(ready);
+  };
+
   // No selection: SIGINT must reach the PTY and return the prompt.
   const sleepOne = win ? `Write-Output ("SLEEP_" + "ONE"); ${sleep}` : `echo SLEEP_''ONE; ${sleep}`;
   await runAndWait(page, output, sleepOne, "SLEEP_ONE");
-  await page.keyboard.press("Control+KeyC");
+  await interrupt();
   // The marker only executes once the shell is back at a prompt; a swallowed SIGINT leaves
   // sleep in the foreground and the echo never runs.
+  const beforeFirst = output().length;
   await runAndWait(page, output, marker("FIRST"), "FIRST_OK");
+  if (win) await expect.poll(() => output().slice(beforeFirst)).toContain(ready);
 
   // With a selection: Ctrl+C is still SIGINT, never a copy that swallows the interrupt.
   const sleepTwo = win ? `Write-Output ("SLEEP_" + "TWO"); ${sleep}` : `echo SLEEP_''TWO; ${sleep}`;
   await runAndWait(page, output, sleepTwo, "SLEEP_TWO");
   await page.keyboard.press(selectAll);
-  await page.keyboard.press("Control+KeyC");
+  await interrupt();
   await runAndWait(page, output, marker("SECOND"), "SECOND_OK");
 });
 
