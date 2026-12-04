@@ -1154,6 +1154,7 @@ app.openapi(
           "application/json": {
             schema: z
               .object({
+                chat_thread_id: z.string().nullable(),
                 scratchpads: z.array(SessionArtifactLink),
                 tasks: z.array(
                   SessionArtifactLink.extend({
@@ -1201,6 +1202,7 @@ app.openapi(
       .all();
     return c.json(
       {
+        chat_thread_id: session.chatId,
         scratchpads,
         tasks: sessionTasks.map(({ id, title, github_issue, github_issue_id }) => ({
           source: github_issue_id ? ("github" as const) : ("orc" as const),

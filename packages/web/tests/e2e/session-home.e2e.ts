@@ -579,9 +579,21 @@ for (const width of [1440, 390])
   }
 
 for (const width of [1440, 390]) {
-  test(`chat shows an inline tool screenshot at ${width}px`, async ({ page }) => {
+  test(`chat and inspector share an image viewer at ${width}px`, async ({
+    page,
+    context,
+    request,
+  }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    const screenshot = await page.evaluate(() => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const theme = width === 1440 ? "dark" : "light";
+    const settings = await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { theme },
+    });
+    expect(settings.ok()).toBe(true);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const screenshots = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
       canvas.width = 360;
       canvas.height = 200;
@@ -597,9 +609,24 @@ for (const width of [1440, 390]) {
       preview.font = "16px sans-serif";
       preview.fillText("Subtotal                $24.00", 36, 100);
       preview.fillText("Total                       $24.00", 36, 140);
-      return canvas.toDataURL("image/png");
+      const first = canvas.toDataURL("image/png");
+      preview.fillStyle = "#cae8d5";
+      preview.fillRect(240, 110, 80, 35);
+      return [first, canvas.toDataURL("image/png")];
     });
     const { chats } = await mockSessionHome(page);
+    chats[0].messages[0].attachments = [
+      {
+        id: "report-file",
+        path: "/demo/uploads/report.png",
+        name: "report.png",
+        mimeType: "image/png",
+        size: 9400,
+      },
+    ];
+    await page.route("**/api/sessions/live/*/artifacts", (route) =>
+      route.fulfill({ json: { chat_thread_id: null, scratchpads: [], tasks: [] } }),
+    );
     const reply = chats[0].messages[1];
     reply.activity = [
       {
@@ -607,20 +634,78 @@ for (const width of [1440, 390]) {
         id: "order-summary-screenshot",
         name: "browser_screenshot",
         input: "",
-        result: JSON.stringify({
-          type: "image",
-          mimeType: "image/png",
-          data: screenshot.split(",")[1],
-        }),
+        result: JSON.stringify(
+          [...screenshots, screenshots[0]].map((screenshot) => ({
+            type: "image",
+            mimeType: "image/png",
+            data: screenshot.split(",")[1],
+          })),
+        ),
       },
     ];
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
     const inline = page.getByTestId("chat-inline-images");
-    await expect(inline.getByRole("img")).toBeVisible();
-    await expect
-      .poll(() => inline.getByRole("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
-      .toBe(360);
+    const first = inline.getByTestId("session-image-thumbnail").first();
+    await expect(inline.getByTestId("session-image-thumbnail")).toHaveCount(2);
+    await expect(first).toBeVisible();
     await expect(page.getByTestId("chat-activity")).toBeHidden();
     await page.screenshot({ path: test.info().outputPath(`inline-tool-screenshot-${width}.png`) });
+    await first.click();
+    const viewer = page.getByTestId("session-image-viewer");
+    await expect(viewer).toBeVisible();
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-full")
+          .evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBe(360);
+    await expect(viewer.getByRole("heading")).toHaveText("Image 1 of 2");
+    const actions = await Promise.all(
+      ["Previous image", "Next image", "Actual size", "Close viewer"].map((name) =>
+        viewer.getByRole("button", { name }).boundingBox(),
+      ),
+    );
+    expect(
+      actions.every(
+        (action) =>
+          action?.y === actions[0]?.y && (action?.height ?? 0) >= (width === 390 ? 44 : 32),
+      ),
+    ).toBe(true);
+    if (width === 1440) expect((await viewer.boundingBox())?.width).toBeLessThan(600);
+    await viewer.getByRole("button", { name: "Actual size" }).click();
+    await expect(viewer.getByRole("button", { name: "Fit to window" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await viewer.getByRole("button", { name: "Next image" }).click();
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await expect(viewer.getByRole("link", { name: "Download image" })).toHaveAttribute(
+      "download",
+      "session-image-2.png",
+    );
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-viewer-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(viewer).toBeHidden();
+    await expect(first).toBeFocused();
+
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    const gallery = page.getByTestId("session-inspector-images");
+    await expect(gallery).toBeVisible();
+    await expect(gallery.getByTestId("session-image-thumbnail").first()).toBeHidden();
+    await gallery.locator("summary").click();
+    await expect(gallery.getByTestId("session-image-thumbnail")).toHaveCount(2);
+    await gallery.getByTestId("session-inspector-image-copy-path").click();
+    await expect(gallery.getByRole("status")).toHaveText("Image path copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/uploads/report.png",
+    );
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-gallery-${width}.png`) });
+    await gallery.getByTestId("session-image-thumbnail").nth(1).click();
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatB}&inspector=overview`);
+    await expect(page.getByTestId("session-inspector-images")).toHaveCount(0);
   });
 }

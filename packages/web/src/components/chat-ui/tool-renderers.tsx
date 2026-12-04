@@ -35,7 +35,6 @@ import {
   resultFiles,
   stripInlineImages,
   type ToolFileChange,
-  type ToolImage,
   type ToolLink,
   type ToolQuestion,
   type ToolTodoEntry,
@@ -48,6 +47,7 @@ import {
 import { useDesktopPreview } from "@/lib/desktop-preview-context";
 import { diffLines } from "@/lib/git-diff";
 import { cn } from "@/lib/utils";
+import { ImagePreviews } from "./ImagePreviews";
 
 const rowSummary =
   "flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-1.5 hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-sm:min-h-11 [&::-webkit-details-marker]:hidden";
@@ -217,48 +217,13 @@ function FilePathLink({ path, line }: { path: string; line?: number }) {
   );
 }
 
-function sizeLabel(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-export function ToolImageFigure({ image, index }: { image: ToolImage; index: number }) {
-  const [full, setFull] = useState(false);
-  return (
-    <figure data-testid="chat-tool-image" className="my-2">
-      <img
-        src={image.src}
-        alt={`Tool output ${index + 1}`}
-        loading="lazy"
-        decoding="async"
-        className={`w-auto max-w-full rounded border border-outline-variant object-contain ${
-          full ? "max-h-[min(70vh,32rem)]" : "max-h-40"
-        }`}
-      />
-      <figcaption className="mt-1 flex items-center gap-2 text-xs">
-        <button
-          type="button"
-          aria-expanded={full}
-          onClick={() => setFull((value) => !value)}
-          className={quietButton}
-        >
-          {full ? "Show smaller" : "Show full size"}
-        </button>
-        <span className="text-on-surface-variant">{sizeLabel(image.bytes)}</span>
-      </figcaption>
-    </figure>
-  );
-}
-
 /** Inline images come from the tool result only; a remote URL is never loaded. */
 function ToolImages({ tool }: { tool: ChatTool }) {
   const images = useMemo(() => toolImages(tool.result), [tool.result]);
   if (!images.length) return null;
   return (
     <div data-testid="chat-tool-images">
-      {images.map((image, index) => (
-        <ToolImageFigure key={image.src} image={image} index={index} />
-      ))}
+      <ImagePreviews images={images} />
     </div>
   );
 }

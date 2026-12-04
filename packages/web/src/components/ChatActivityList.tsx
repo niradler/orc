@@ -7,7 +7,8 @@ import {
 import { ChevronRight, CircleAlert, EyeOff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { SubagentList } from "@/components/ChatControls";
-import { ActivityRow, ToolImageFigure } from "@/components/chat-ui/tool-renderers";
+import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
+import { ActivityRow } from "@/components/chat-ui/tool-renderers";
 import { HelpPopover } from "@/components/HelpPopover";
 import { useNow } from "@/hooks/useNow";
 import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
@@ -27,7 +28,7 @@ import {
   parseActivityPrefs,
   windowChatItems,
 } from "@/lib/chat-activity";
-import { MAX_TOOL_IMAGES, type ToolImage, toolImages } from "@/lib/chat-tools";
+import { activityImages, MAX_TOOL_IMAGES } from "@/lib/chat-tools";
 import { liveSubagentTree, type SubagentNode, subagentState } from "@/lib/subagent-links";
 import { formatTokenCount } from "@/lib/token-count";
 import { cn } from "@/lib/utils";
@@ -263,17 +264,7 @@ export function ChatActivityList({
     [items, start, end, durationMs],
   );
   const counts = useMemo(() => activityCounts(items), [items]);
-  const images = useMemo(() => {
-    const unique = new Map<string, ToolImage>();
-    for (const activity of stored.activity) {
-      if (activity.type !== "tool") continue;
-      for (const image of toolImages(activity.result)) {
-        unique.set(image.src, image);
-        if (unique.size === MAX_TOOL_IMAGES) return [...unique.values()];
-      }
-    }
-    return [...unique.values()];
-  }, [stored.activity]);
+  const images = useMemo(() => activityImages(stored.activity, MAX_TOOL_IMAGES), [stored.activity]);
   const tree = useMemo(() => {
     const live = liveSubagentTree(stored.activity);
     if (live.length) return live;
@@ -360,9 +351,7 @@ export function ChatActivityList({
           data-testid="chat-inline-images"
           className="flex flex-wrap items-start gap-x-3 peer-open:hidden"
         >
-          {images.map((image, index) => (
-            <ToolImageFigure key={image.src} image={image} index={index} />
-          ))}
+          <ImagePreviews images={images} />
         </div>
       )}
       <SubagentTree roots={tree} />

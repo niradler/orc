@@ -1,18 +1,22 @@
+import type { ChatThread } from "@orc/core/chat";
 import { displayPath } from "@orc/core/display-path";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
+  Copy,
   ExternalLink,
   FileDiff,
   GitBranch,
   GitPullRequest,
+  ImageIcon,
   RefreshCw,
   SquareTerminal,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
+import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
 import { SessionActions } from "@/components/SessionActions";
 import type { SessionContext } from "@/components/SessionHome";
@@ -23,6 +27,8 @@ import {
   workspaceSetupLabel,
 } from "@/components/WorkspaceStatus";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
+import { sessionImages } from "@/lib/chat-tools";
+import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
@@ -89,10 +95,42 @@ export function InspectorOverview({
     <>
       {context.sourceId && <InspectorSession sessionId={context.sourceId} />}
       {artifactSessionId && (
-        <InspectorArtifacts key={artifactSessionId} sessionId={artifactSessionId} />
+        <InspectorArtifacts
+          key={artifactSessionId}
+          sessionId={artifactSessionId}
+          activeThread={context.artifactThread}
+        />
       )}
       <OverviewBody context={context} home={home} />
     </>
+  );
+}
+
+function ArtifactSection({
+  label,
+  kind,
+  count,
+  children,
+}: {
+  label: string;
+  kind: string;
+  count: number;
+  children: ReactNode;
+}) {
+  if (!count) return null;
+  return (
+    <details className="group" data-testid={`session-inspector-${kind}`}>
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className="shrink-0 text-muted-foreground group-open:rotate-90"
+        />
+        <span>{label}</span>
+        <span className="ml-auto tabular-nums text-muted-foreground">{count}</span>
+      </summary>
+      {children}
+    </details>
   );
 }
 
@@ -110,16 +148,7 @@ function ArtifactLinks({
     "flex min-h-8 items-center gap-1.5 break-words rounded-md px-2 py-1 text-[13px] text-primary [overflow-wrap:anywhere] hover:underline max-sm:min-h-11 pointer-coarse:min-h-11";
   const linkTestId = `session-inspector-${kind}-link`;
   return (
-    <details className="group" data-testid={`session-inspector-${kind}`}>
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          size={14}
-          aria-hidden="true"
-          className="shrink-0 text-muted-foreground group-open:rotate-90"
-        />
-        <span>{label}</span>
-        <span className="ml-auto tabular-nums text-muted-foreground">{items.length}</span>
-      </summary>
+    <ArtifactSection label={label} kind={kind} count={items.length}>
       <ul className="pl-6">
         {items.map((item) => (
           <li key={item.href} data-task-source={item.source} className="flex items-start">
@@ -165,48 +194,127 @@ function ArtifactLinks({
           </li>
         ))}
       </ul>
-    </details>
+    </ArtifactSection>
   );
 }
 
-function InspectorArtifacts({ sessionId }: { sessionId: string }) {
+function InspectorImages({ images, attachments }: ReturnType<typeof sessionImages>) {
+  const [copyFeedback, setCopyFeedback] = useState("");
+  return (
+    <ArtifactSection label="Images" kind="images" count={images.length + attachments.length}>
+      <div className="pl-6 pr-2">
+        <ImagePreviews images={images} compact />
+        {attachments.length > 0 && (
+          <ul>
+            {attachments.map((file) => (
+              <li
+                key={file.id}
+                className="flex min-h-8 items-center gap-2 text-[13px] max-sm:min-h-11"
+              >
+                <ImageIcon
+                  size={14}
+                  aria-hidden="true"
+                  className="shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate" title={file.path}>
+                  {file.name}
+                </span>
+                <ActionHelp label="Copy image path">
+                  <button
+                    type="button"
+                    aria-label={`Copy path for ${file.name}`}
+                    data-testid="session-inspector-image-copy-path"
+                    className={inspectorIconAction}
+                    onClick={async () => {
+                      setCopyFeedback(
+                        (await copyText(file.path)) ? "Image path copied" : CLIPBOARD_ERROR,
+                      );
+                    }}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                  </button>
+                </ActionHelp>
+              </li>
+            ))}
+          </ul>
+        )}
+        {copyFeedback && (
+          <p role="status" className="py-1 text-xs text-muted-foreground">
+            {copyFeedback}
+          </p>
+        )}
+      </div>
+    </ArtifactSection>
+  );
+}
+
+function InspectorArtifacts({
+  sessionId,
+  activeThread,
+}: {
+  sessionId: string;
+  activeThread?: ChatThread | null;
+}) {
   const { data, error, refetch } = useQuery({
     queryKey: ["sessions", "artifacts", sessionId],
     queryFn: () => api.sessions.artifacts(sessionId),
     refetchInterval: 10_000,
     retry: false,
   });
-  if (error && !data) {
-    return (
-      <div className="flex items-center justify-between gap-2 px-3 text-xs">
-        <span role="alert" className="text-error">
-          Could not load session links.
-        </span>
-        <Button variant="outline" size="sm" onClick={() => void refetch()}>
-          Retry
-        </Button>
-      </div>
-    );
-  }
-  if (!data || (!data.scratchpads.length && !data.tasks.length)) return null;
+  const linkedThreadId = data?.chat_thread_id;
+  const linkedThread = useQuery({
+    queryKey: ["sessions", "artifact-thread", linkedThreadId],
+    queryFn: () => api.chat.get(linkedThreadId ?? ""),
+    enabled: !activeThread && !!linkedThreadId,
+    staleTime: 10_000,
+  });
+  const thread = activeThread ?? linkedThread.data;
+  const messages = thread?.messages;
+  const gallery = useMemo(() => sessionImages(messages ?? []), [messages]);
+  const galleryCount = gallery.images.length + gallery.attachments.length;
+  const failed = (error && !data) || linkedThread.isError;
+  if (!galleryCount && !data?.scratchpads.length && !data?.tasks.length && !failed) return null;
   return (
-    <nav aria-label="Session links" className="px-3 pt-2" data-testid="session-inspector-artifacts">
-      <ArtifactLinks
-        label="Scratchpads"
-        kind="scratchpads"
-        items={data.scratchpads.map(({ id, title }) => ({ href: scratchpadPath(id), title }))}
-      />
-      <ArtifactLinks
-        label="Tasks"
-        kind="tasks"
-        items={data.tasks.map(({ id, title, github_issue, source }) => ({
-          source,
-          href: `/tasks/${id}`,
-          title,
-          githubIssue: github_issue,
-        }))}
-      />
-    </nav>
+    <section
+      aria-label="Session artifacts"
+      className="px-3 pt-2"
+      data-testid="session-inspector-artifacts"
+    >
+      {failed ? (
+        <div className="flex items-center justify-between gap-2 px-3 text-xs">
+          <span role="alert" className="text-error">
+            Could not load session links.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void (linkedThread.isError ? linkedThread.refetch() : refetch())}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      {data && (
+        <>
+          <ArtifactLinks
+            label="Scratchpads"
+            kind="scratchpads"
+            items={data.scratchpads.map(({ id, title }) => ({ href: scratchpadPath(id), title }))}
+          />
+          <ArtifactLinks
+            label="Tasks"
+            kind="tasks"
+            items={data.tasks.map(({ id, title, github_issue, source }) => ({
+              source,
+              href: `/tasks/${id}`,
+              title,
+              githubIssue: github_issue,
+            }))}
+          />
+        </>
+      )}
+      {galleryCount > 0 && <InspectorImages key={thread?.id} {...gallery} />}
+    </section>
   );
 }
 

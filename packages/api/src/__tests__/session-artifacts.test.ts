@@ -116,6 +116,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     const res = await req(app, "GET", path);
     expect(res.status).toBe(200);
     const body = await res.json();
+    expect(body.chat_thread_id).toBe(chat.id);
     expect(body.scratchpads.map((pad: { title: string }) => pad.title).sort()).toEqual([
       "Agent pad",
       "Chat notes",

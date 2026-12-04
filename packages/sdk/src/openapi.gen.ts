@@ -29080,6 +29080,7 @@ export interface components {
             created_at: string;
         };
         SessionArtifacts: {
+            chat_thread_id: string | null;
             scratchpads: {
                 id: string;
                 title: string;
