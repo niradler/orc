@@ -1,7 +1,7 @@
 import { configuredApiSecret, loadConfig, resolveApiBase } from "@orc/core/config";
 import { shortId } from "@orc/core/ids";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonOut } from "../output.js";
 
 type SessionRow = {
   id: string;
@@ -199,10 +199,10 @@ export function sessionCommand() {
           headers: authHeaders(),
         });
       } catch {
-        return console.error("Cannot connect to orc API. Is it running? (orc api or orc daemon)");
+        return commandError("Cannot connect to orc API. Is it running? (orc api or orc daemon)");
       }
 
-      if (!res.ok) return console.error(`API error: ${res.status}`);
+      if (!res.ok) return commandError(`API error: ${res.status}`);
       const body = (await res.json()) as { sessions: SessionRow[] };
       const rows = body.sessions;
 
@@ -245,16 +245,16 @@ export function sessionCommand() {
           headers: authHeaders(),
         });
       } catch {
-        return console.error("Cannot connect to orc API.");
+        return commandError("Cannot connect to orc API.");
       }
 
       if (res.status === 404) {
         const liveShown = await showLiveSession(id);
         if (liveShown) return;
         process.exitCode = 1;
-        return console.error(`Session not found: ${id}`);
+        return commandError(`Session not found: ${id}`);
       }
-      if (!res.ok) return console.error(`API error: ${res.status}`);
+      if (!res.ok) return commandError(`API error: ${res.status}`);
 
       const s = (await res.json()) as SessionDetail;
 
@@ -336,7 +336,7 @@ export function sessionCommand() {
       });
 
       const body = (await res.json()) as { id?: string; error?: string };
-      if (!res.ok) return console.error("Error:", body.error);
+      if (!res.ok) return commandError("Error:", body.error);
       if (isJson()) return jsonOut(body);
       console.log(`Session logged: ${body.id}`);
     });

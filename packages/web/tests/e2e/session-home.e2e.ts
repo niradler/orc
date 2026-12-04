@@ -493,3 +493,63 @@ test("the inspector Refresh pulls a pull request opened after the card loaded", 
     .getByTestId("session-inspector")
     .screenshot({ path: test.info().outputPath("inspector-pr-refresh.png") });
 });
+
+for (const width of [1440, 390])
+  for (const theme of ["dark", "light"]) {
+    test(`inspector session links at ${width}px in ${theme} theme`, async ({ page, request }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await request.patch("/api/settings", {
+        headers: { Authorization: `Bearer ${API_SECRET}` },
+        data: { theme },
+      });
+      expect(settings.ok()).toBe(true);
+      await mockSessionHome(page);
+      await page.route(`**/api/sessions/live/${HOME.chatA}/artifacts`, (route) =>
+        route.fulfill({
+          json: {
+            scratchpads: [
+              { id: "rounding-notes", title: "Cart rounding notes" },
+              { id: "checkout-diagram", title: "Checkout interaction diagram" },
+            ],
+            tasks: [{ id: "rounding-test", title: "Cover rounding on discounted orders" }],
+            issues: [
+              {
+                url: "https://github.com/demo/shop/issues/12",
+                title: "Cart total differs at checkout",
+              },
+            ],
+          },
+        }),
+      );
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const links = page.getByTestId("session-inspector-artifacts");
+      await expect(links).toBeVisible();
+      await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toBeHidden();
+      await page.screenshot({
+        path: test.info().outputPath(`session-links-collapsed-${theme}-${width}.png`),
+      });
+      for (const kind of ["scratchpads", "created-tasks", "issues"]) {
+        await links.getByTestId(`session-inspector-${kind}`).locator("summary").click();
+      }
+      await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toHaveAttribute(
+        "href",
+        "/knowledge/scratchpads/rounding-notes",
+      );
+      await expect(links.getByTestId("session-inspector-created-tasks-link")).toHaveAttribute(
+        "href",
+        "/tasks/rounding-test",
+      );
+      await expect(links.getByTestId("session-inspector-issues-link")).toHaveAttribute(
+        "href",
+        "https://github.com/demo/shop/issues/12",
+      );
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await page.screenshot({
+        path: test.info().outputPath(`session-links-expanded-${theme}-${width}.png`),
+      });
+    });
+  }

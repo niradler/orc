@@ -5,7 +5,7 @@ import { shortId } from "@orc/core/ids";
 import { TaskStatusSchema } from "@orc/core/types";
 import { createOrcClient } from "@orc/sdk/client";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonOut } from "../output.js";
 
 export async function resolveProject(
   client: ReturnType<typeof createOrcClient>,
@@ -167,7 +167,7 @@ export function projectCommand() {
         limit: Number(opts.limit),
         offset: Number(opts.offset),
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       const projects = data?.projects ?? [];
       const nextOffset = data?.next_offset ?? null;
       if (isJson()) return jsonOut({ projects, next_offset: nextOffset });
@@ -198,7 +198,7 @@ export function projectCommand() {
     .option("--tags <csv>", "Comma-separated tags")
     .action(async (name: string, opts) => {
       if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
-        return console.error("Invalid project name: only [a-zA-Z0-9_-] characters allowed.");
+        return commandError("Invalid project name: only [a-zA-Z0-9_-] characters allowed.");
       }
 
       const client = createOrcClient();
@@ -210,7 +210,7 @@ export function projectCommand() {
         git_remote_url: opts.gitRemoteUrl,
         tags,
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
 
       const config = loadConfig();
@@ -230,11 +230,11 @@ export function projectCommand() {
       const client = createOrcClient();
       const projectName = name ?? loadConfig().activeProject;
       if (!projectName) {
-        return console.error("No project set. Use -p <name> or 'orc project use <name>'");
+        return commandError("No project set. Use -p <name> or 'orc project use <name>'");
       }
 
       const { data: project, error } = await client.projects.getByName(projectName);
-      if (error || !project) return console.error(`Project not found: ${projectName}`);
+      if (error || !project) return commandError(`Project not found: ${projectName}`);
 
       const [summaryRes, tasksRes, jobsRes, memoriesRes] = await Promise.all([
         client.projects.summary(project.id),
@@ -310,7 +310,7 @@ export function projectCommand() {
 
       const client = createOrcClient();
       const { data, error } = await client.projects.getByName(name);
-      if (error || !data) return console.error(`Project not found: ${name}`);
+      if (error || !data) return commandError(`Project not found: ${name}`);
 
       cfg.activeProject = name;
       writeConfigFile(cfg);
@@ -333,7 +333,7 @@ export function projectCommand() {
         throw new Error("Use either --git-remote-url or --clear-git-remote-url");
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
       const tags = opts.tags ? opts.tags.split(",").map((t: string) => t.trim()) : undefined;
       const { data, error } = await client.projects.update(project.id, {
@@ -344,7 +344,7 @@ export function projectCommand() {
         git_remote_url: opts.clearGitRemoteUrl ? null : opts.gitRemoteUrl,
         tags,
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Updated: ${data?.name} [${shortId(data?.id)}]`);
     });
@@ -355,12 +355,12 @@ export function projectCommand() {
     .action(async (name: string) => {
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
       const { data, error } = await client.projects.update(project.id, {
         status: "archived",
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Archived: ${data?.name} [${shortId(data?.id)}]`);
     });
@@ -371,10 +371,10 @@ export function projectCommand() {
     .action(async (name: string) => {
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
       const { data, error } = await client.projects.restore(project.id);
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Restored: ${data?.name} [${shortId(data?.id)}]`);
     });
@@ -386,10 +386,10 @@ export function projectCommand() {
     .action(async (name: string, opts: { now?: boolean }) => {
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
       const { data, error } = await client.projects.delete(project.id, opts.now ? 0 : 30);
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(opts.now ? { deleted: project.id, name } : data);
       if (opts.now) return console.log(`Deleted project: ${name} [${shortId(project.id)}]`);
       console.log(

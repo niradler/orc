@@ -47,7 +47,7 @@ import {
 import { createOrcClient } from "@orc/sdk/client";
 import { Command, InvalidArgumentError } from "commander";
 import { inheritLoginShellPath } from "../login-path.js";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonOut } from "../output.js";
 import { listAllJobs } from "./job.js";
 
 export const ORC_HOME = daemonHome();
@@ -615,7 +615,7 @@ export function daemonCommand() {
     .action(async () => {
       const client = createOrcClient();
       const { jobs, error } = await listAllJobs(client);
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
 
       const scheduled = jobs.filter(
         (j) => j.enabled && (j.trigger_type === "cron" || j.trigger_type === "watch"),

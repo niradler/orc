@@ -20,6 +20,7 @@ import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
 import { NotificationStore } from "@orc/db/notifications";
 import { gateway_sessions, projects, session_handoffs, sessions, tasks } from "@orc/db/schema";
+import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
   and,
   asc,
@@ -1132,6 +1133,79 @@ app.openapi(
         runtime_session_id: row?.runtime_session_id ?? thread.runtimeId ?? null,
         tokens_used: row?.tokens_used ?? null,
       }),
+      200,
+    );
+  },
+);
+
+const SessionArtifactLink = z.object({ id: z.string(), title: z.string() });
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/sessions/live/{id}/artifacts",
+    tags: ["Sessions"],
+    summary: "List scratchpad and task links attributed to this session",
+    request: { params: z.object({ id: z.string().min(1).max(200) }) },
+    responses: {
+      200: {
+        description: "Scratchpad and task links for the session",
+        content: {
+          "application/json": {
+            schema: z
+              .object({
+                scratchpads: z.array(SessionArtifactLink),
+                tasks: z.array(SessionArtifactLink),
+                issues: z.array(z.object({ url: z.string().url(), title: z.string() })),
+              })
+              .openapi("SessionArtifacts"),
+          },
+        },
+      },
+      404: { description: "Session not found" },
+    },
+  }),
+  (c) => {
+    const { id } = c.req.valid("param");
+    const session = resolveSessionRef(id);
+    if (!session) throw new NotFoundError("Session", id);
+    const ids = [...new Set([session.chatId, session.liveId, session.nativeId])].filter(
+      (value): value is string => value !== null,
+    );
+    const store = new ScratchpadStore(getSqlite());
+    const scratchpads = ids
+      .flatMap((session_id) => store.list({ session_id }))
+      .filter((pad) => !pad.archived_at)
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .map(({ id, title }) => ({ id, title }));
+    const linkedTaskId = session.gateway?.task_id;
+    const createdHere = inArray(tasks.origin_session_id, ids);
+    const sessionTasks = getDb()
+      .select({
+        id: tasks.id,
+        title: tasks.title,
+        origin: tasks.origin_session_id,
+        issue: tasks.github_issue,
+      })
+      .from(tasks)
+      .where(linkedTaskId ? or(createdHere, eq(tasks.id, linkedTaskId)) : createdHere)
+      .orderBy(desc(tasks.updated_at), desc(tasks.id))
+      .all();
+    const issues = new Map<string, { url: string; title: string }>();
+    for (const { issue, title } of sessionTasks) {
+      if (issue && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(issue)) {
+        const key = issue.toLowerCase();
+        if (!issues.has(key)) issues.set(key, { url: issue, title });
+      }
+    }
+    return c.json(
+      {
+        scratchpads,
+        tasks: sessionTasks
+          .filter(({ origin }) => origin && ids.includes(origin))
+          .map(({ id, title }) => ({ id, title })),
+        issues: [...issues.values()],
+      },
       200,
     );
   },

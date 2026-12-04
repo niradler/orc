@@ -43,6 +43,7 @@ export interface SessionContext {
   host: string | null;
   session?: LiveSession;
   sourceId: string | null;
+  artifactSessionId?: string | null;
   /** The checkout Git acts on: a running terminal in the folder, or the chat
    *  session's own folder when no terminal is running. */
   gitCheckout?: Terminal;
@@ -127,6 +128,7 @@ export function useSessionContext(
     host,
     session,
     sourceId: liveId,
+    artifactSessionId: terminalId || view ? liveId : (chat.thread?.id ?? null),
     gitCheckout:
       (terminal?.status === "running"
         ? terminal

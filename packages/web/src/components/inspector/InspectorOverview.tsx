@@ -21,6 +21,7 @@ import {
 } from "@/components/WorkspaceStatus";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { fileChangeState } from "@/lib/git-status";
+import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
 import { useTerminals } from "@/lib/terminals";
 import { cn } from "@/lib/utils";
@@ -78,11 +79,109 @@ export function InspectorOverview({
   context: SessionContext;
   home: SessionHomeNav;
 }) {
+  const artifactSessionId = context.artifactSessionId ?? context.sourceId;
   return (
     <>
       {context.sourceId && <InspectorSession sessionId={context.sourceId} />}
+      {artifactSessionId && (
+        <InspectorArtifacts key={artifactSessionId} sessionId={artifactSessionId} />
+      )}
       <OverviewBody context={context} home={home} />
     </>
+  );
+}
+
+function ArtifactLinks({
+  label,
+  kind,
+  items,
+  external = false,
+}: {
+  label: string;
+  kind: string;
+  items: { href: string; title: string }[];
+  external?: boolean;
+}) {
+  if (items.length === 0) return null;
+  const linkClass =
+    "flex min-h-8 items-center gap-1.5 break-words rounded-md px-2 py-1 text-[13px] text-primary [overflow-wrap:anywhere] hover:underline max-sm:min-h-11 pointer-coarse:min-h-11";
+  const linkTestId = `session-inspector-${kind}-link`;
+  return (
+    <details className="group" data-testid={`session-inspector-${kind}`}>
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className="shrink-0 text-muted-foreground group-open:rotate-90"
+        />
+        <span>{label}</span>
+        <span className="ml-auto tabular-nums text-muted-foreground">{items.length}</span>
+      </summary>
+      <ul className="pl-6">
+        {items.map((item) => (
+          <li key={item.href}>
+            {external ? (
+              <a
+                href={item.href}
+                target="_blank"
+                rel="noreferrer"
+                className={linkClass}
+                data-testid={linkTestId}
+              >
+                <span className="min-w-0">{item.title}</span>
+                <ExternalLink size={12} className="shrink-0" aria-hidden="true" />
+              </a>
+            ) : (
+              <Link to={item.href} className={linkClass} data-testid={linkTestId}>
+                <span className="min-w-0">{item.title}</span>
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function InspectorArtifacts({ sessionId }: { sessionId: string }) {
+  const { data, error, refetch } = useQuery({
+    queryKey: ["sessions", "artifacts", sessionId],
+    queryFn: () => api.sessions.artifacts(sessionId),
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  if (error && !data) {
+    return (
+      <div className="flex items-center justify-between gap-2 px-3 text-xs">
+        <span role="alert" className="text-error">
+          Could not load session links.
+        </span>
+        <Button variant="outline" size="sm" onClick={() => void refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (!data || (!data.scratchpads.length && !data.tasks.length && !data.issues.length)) return null;
+  return (
+    <nav aria-label="Session links" className="px-3 pt-2" data-testid="session-inspector-artifacts">
+      <ArtifactLinks
+        label="Scratchpads"
+        kind="scratchpads"
+        items={data.scratchpads.map(({ id, title }) => ({ href: scratchpadPath(id), title }))}
+      />
+      <ArtifactLinks
+        label="Tasks created here"
+        kind="created-tasks"
+        items={data.tasks.map(({ id, title }) => ({ href: `/tasks/${id}`, title }))}
+      />
+      <ArtifactLinks
+        label="GitHub issues"
+        kind="issues"
+        external
+        items={data.issues.map(({ url, title }) => ({ href: url, title }))}
+      />
+    </nav>
   );
 }
 

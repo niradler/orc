@@ -3,7 +3,7 @@ import { JobActionSchema } from "@orc/core/job-actions";
 import { createOrcClient } from "@orc/sdk/client";
 import type { Job } from "@orc/sdk/types";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";
 
 type OrcClient = ReturnType<typeof createOrcClient>;
@@ -58,7 +58,7 @@ export function jobCommand() {
         client,
         project ? { project_id: project.id } : {},
       );
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut({ jobs: rows });
       if (rows.length === 0) return console.log("No jobs found.");
       for (const j of rows) {
@@ -110,7 +110,7 @@ export function jobCommand() {
         max_retries: Number(opts.retries),
         notify_on: opts.notify as "never" | "failure" | "always",
       });
-      if (error || !data) return console.error("Error:", error);
+      if (error || !data) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Created job: ${data.name} [${shortId(data.id)}]`);
     });
@@ -127,20 +127,20 @@ export function jobCommand() {
 
       if (!opts.wait) {
         const { data, error } = await client.jobs.trigger(job.id);
-        if (error || !data) return console.error("Error:", error);
+        if (error || !data) return commandError("Error:", error);
         if (isJson()) return jsonOut(data);
         return console.log(`Triggered job ${job.name} → run: ${data.run_id}`);
       }
       const { data, error } = await client.jobs.triggerSync(job.id, Number(opts.waitSecs));
       if (error || !data) {
         process.exitCode = 1;
-        return console.error("Error:", error);
+        return commandError("Error:", error);
       }
       const finished = "result" in data;
       if (!finished || data.status !== "success") process.exitCode = 1;
       if (isJson()) return jsonOut(data);
       if (!finished)
-        return console.error(
+        return commandError(
           `Job ${job.name} is still ${data.status} → run: ${data.run_id} (see orc job show)`,
         );
       if (data.stdout) console.log(data.stdout);
@@ -160,7 +160,7 @@ export function jobCommand() {
       if (!job) return;
 
       const { data, error } = await client.jobs.get(job.id);
-      if (error || !data) return console.error("Error:", error);
+      if (error || !data) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
 
       const fields: [string, unknown][] = [
@@ -197,7 +197,7 @@ export function jobCommand() {
       if (!job) return;
 
       const { error } = await client.jobs.delete(job.id);
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut({ deleted: job.id, name: job.name });
       console.log(`Deleted job: ${job.name} [${shortId(job.id)}]`);
     });
@@ -233,7 +233,7 @@ export function jobCommand() {
       if (opts.disabled) input.enabled = false;
 
       const { data, error } = await client.jobs.update(job.id, input as never);
-      if (error || !data) return console.error("Error:", error);
+      if (error || !data) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Updated job: ${data.name} [${shortId(data.id)}]`);
     });
@@ -250,7 +250,7 @@ export function jobCommand() {
       if (!job) return;
 
       const { data, error } = await client.jobs.runs(job.id, Number(opts.limit));
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       const runs = data?.runs ?? [];
       if (isJson()) return jsonOut({ runs });
       if (runs.length === 0) return console.log("No runs yet.");

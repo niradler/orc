@@ -976,6 +976,10 @@ export interface paths {
                                         };
                                     } | {
                                         /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
                                         runtime: "pi";
                                         options: {
                                             /** @enum {string} */
@@ -1440,6 +1444,10 @@ export interface paths {
                                         };
                                     } | {
                                         /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
                                         runtime: "pi";
                                         options: {
                                             /** @enum {string} */
@@ -1836,6 +1844,10 @@ export interface paths {
                                         options: {
                                             effort?: string;
                                         };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
                                     } | {
                                         /** @enum {string} */
                                         runtime: "pi";
@@ -2237,6 +2249,10 @@ export interface paths {
                                         options: {
                                             effort?: string;
                                         };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
                                     } | {
                                         /** @enum {string} */
                                         runtime: "pi";
@@ -2928,6 +2944,10 @@ export interface paths {
                                         };
                                     } | {
                                         /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
                                         runtime: "pi";
                                         options: {
                                             /** @enum {string} */
@@ -3293,6 +3313,10 @@ export interface paths {
                                 };
                             } | {
                                 /** @enum {string} */
+                                runtime: "cursor";
+                                options: Record<string, never>;
+                            } | {
+                                /** @enum {string} */
                                 runtime: "pi";
                                 options: {
                                     /** @enum {string} */
@@ -3393,6 +3417,10 @@ export interface paths {
                                         options: {
                                             effort?: string;
                                         };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
                                     } | {
                                         /** @enum {string} */
                                         runtime: "pi";
@@ -3961,6 +3989,10 @@ export interface paths {
                                         };
                                     } | {
                                         /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
                                         runtime: "pi";
                                         options: {
                                             /** @enum {string} */
@@ -4415,6 +4447,10 @@ export interface paths {
                                         options: {
                                             effort?: string;
                                         };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
                                     } | {
                                         /** @enum {string} */
                                         runtime: "pi";
@@ -4971,6 +5007,10 @@ export interface paths {
                                 options: {
                                     effort?: string;
                                 };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "cursor";
+                                options: Record<string, never>;
                             } | {
                                 /** @enum {string} */
                                 runtime: "pi";
@@ -9995,6 +10035,10 @@ export interface paths {
                                     };
                                 } | {
                                     /** @enum {string} */
+                                    runtime: "cursor";
+                                    options: Record<string, never>;
+                                } | {
+                                    /** @enum {string} */
                                     runtime: "pi";
                                     options: {
                                         /** @enum {string} */
@@ -10085,6 +10129,10 @@ export interface paths {
                                 };
                             } | {
                                 /** @enum {string} */
+                                runtime: "cursor";
+                                options: Record<string, never>;
+                            } | {
+                                /** @enum {string} */
                                 runtime: "pi";
                                 options: {
                                     /** @enum {string} */
@@ -10168,6 +10216,10 @@ export interface paths {
                                     options: {
                                         effort?: string;
                                     };
+                                } | {
+                                    /** @enum {string} */
+                                    runtime: "cursor";
+                                    options: Record<string, never>;
                                 } | {
                                     /** @enum {string} */
                                     runtime: "pi";
@@ -10543,6 +10595,10 @@ export interface paths {
                                         };
                                     } | {
                                         /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
                                         runtime: "pi";
                                         options: {
                                             /** @enum {string} */
@@ -10701,6 +10757,10 @@ export interface paths {
                                     };
                                 } | {
                                     /** @enum {string} */
+                                    runtime: "cursor";
+                                    options: Record<string, never>;
+                                } | {
+                                    /** @enum {string} */
                                     runtime: "pi";
                                     options: {
                                         /** @enum {string} */
@@ -10847,6 +10907,10 @@ export interface paths {
                                         options: {
                                             effort?: string;
                                         };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
                                     } | {
                                         /** @enum {string} */
                                         runtime: "pi";
@@ -11614,6 +11678,10 @@ export interface paths {
                                         };
                                     } | {
                                         /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
                                         runtime: "pi";
                                         options: {
                                             /** @enum {string} */
@@ -11796,6 +11864,10 @@ export interface paths {
                                     };
                                 } | {
                                     /** @enum {string} */
+                                    runtime: "cursor";
+                                    options: Record<string, never>;
+                                } | {
+                                    /** @enum {string} */
                                     runtime: "pi";
                                     options: {
                                         /** @enum {string} */
@@ -11931,6 +12003,10 @@ export interface paths {
                                         options: {
                                             effort?: string;
                                         };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
                                     } | {
                                         /** @enum {string} */
                                         runtime: "pi";
@@ -21891,8 +21967,7 @@ export interface paths {
                         project: string;
                         source_id: string;
                         /** @enum {string} */
-                        agent: "claude" | "codex";
-                        /** Format: uuid */
+                        agent: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                         session_id: string;
                         title: string;
                         /**
@@ -21980,8 +22055,7 @@ export interface paths {
                             project: string;
                             source_id: string;
                             /** @enum {string} */
-                            agent: "claude" | "codex";
-                            /** Format: uuid */
+                            agent: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                             session_id: string;
                         }[];
                     };
@@ -22028,8 +22102,7 @@ export interface paths {
                         project: string;
                         source_id: string;
                         /** @enum {string} */
-                        agent: "claude" | "codex";
-                        /** Format: uuid */
+                        agent: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                         session_id: string;
                         title: string;
                         /**
@@ -22115,8 +22188,7 @@ export interface paths {
                             project: string;
                             source_id: string;
                             /** @enum {string} */
-                            agent: "claude" | "codex";
-                            /** Format: uuid */
+                            agent: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                             session_id: string;
                         }[];
                     };
@@ -22193,7 +22265,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Index discovered Claude/Codex sessions assigned to projects */
+        /** Index discovered sessions of enabled providers assigned to projects */
         post: {
             parameters: {
                 query?: never;
@@ -22673,6 +22745,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         task_id?: string | null;
+                        project_id?: string;
                         title?: string | null;
                         display_title?: string | null;
                         hidden?: boolean;
@@ -23001,6 +23074,51 @@ export interface paths {
                     };
                 };
                 /** @description Session, or its chat, not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/live/{id}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List scratchpad and task links attributed to this session */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Scratchpad and task links for the session */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionArtifacts"];
+                    };
+                };
+                /** @description Session not found */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -23354,6 +23472,8 @@ export interface paths {
                         commit: string;
                         title?: string;
                         briefing?: string;
+                        /** @enum {string} */
+                        permission_mode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                     };
                 };
             };
@@ -28959,6 +29079,21 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        SessionArtifacts: {
+            scratchpads: {
+                id: string;
+                title: string;
+            }[];
+            tasks: {
+                id: string;
+                title: string;
+            }[];
+            issues: {
+                /** Format: uri */
+                url: string;
+                title: string;
+            }[];
+        };
         Session: {
             id: string;
             agent: string;
@@ -29040,6 +29175,10 @@ export interface components {
                     options: {
                         effort?: string;
                     };
+                } | {
+                    /** @enum {string} */
+                    runtime: "cursor";
+                    options: Record<string, never>;
                 } | {
                     /** @enum {string} */
                     runtime: "pi";
@@ -29174,6 +29313,10 @@ export interface components {
                     options: {
                         effort?: string;
                     };
+                } | {
+                    /** @enum {string} */
+                    runtime: "cursor";
+                    options: Record<string, never>;
                 } | {
                     /** @enum {string} */
                     runtime: "pi";
@@ -29312,6 +29455,10 @@ export interface components {
                     options: {
                         effort?: string;
                     };
+                } | {
+                    /** @enum {string} */
+                    runtime: "cursor";
+                    options: Record<string, never>;
                 } | {
                     /** @enum {string} */
                     runtime: "pi";

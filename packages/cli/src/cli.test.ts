@@ -52,6 +52,18 @@ afterAll(() => {
   resetConfig();
 });
 
+test("skill create exits with an error when the server rejects the frontmatter", async () => {
+  const result = await cli(
+    "skill",
+    "create",
+    "deploy-check",
+    "--content",
+    "---\nname: deploy-check\ndescription: Run before deploy: checks the release notes\n---\nbody",
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("Invalid YAML frontmatter");
+});
+
 describe("CLI - job run --wait", () => {
   test("waits for the run, returns JSON output as result and fails on a failed run", async () => {
     const add = (name: string, command: string) =>
