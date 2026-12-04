@@ -36,7 +36,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
         origin_session_id: chat.id,
         github_issue: issue,
       },
-      { id: "linked-cart", title: "Cart issue", github_issue: issue },
+      { id: "linked-cart", title: "Cart issue", github_issue: issue, github_issue_id: "12" },
       {
         id: "other-task",
         title: "Unrelated task",
@@ -128,13 +128,20 @@ test("session artifact links resolve chat, live and native IDs and exclude other
       id: "created-cart",
       title: "Verify rounding",
       github_issue: issue,
+      source: "orc",
     });
     expect(body.tasks).toContainEqual({
       id: "linked-cart",
       title: "Cart issue",
       github_issue: issue,
+      source: "github",
     });
-    expect(body.tasks).toContainEqual({ id: taskId, title: "Check discounts", github_issue: null });
+    expect(body.tasks).toContainEqual({
+      id: taskId,
+      title: "Check discounts",
+      github_issue: null,
+      source: "orc",
+    });
   }
   expect((await app.request(`/api/sessions/live/${chat.id}/artifacts`)).status).toBe(401);
   expect((await req(app, "GET", "/sessions/live/missing/artifacts")).status).toBe(404);

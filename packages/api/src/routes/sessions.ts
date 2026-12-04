@@ -1156,7 +1156,10 @@ app.openapi(
               .object({
                 scratchpads: z.array(SessionArtifactLink),
                 tasks: z.array(
-                  SessionArtifactLink.extend({ github_issue: z.string().url().nullable() }),
+                  SessionArtifactLink.extend({
+                    github_issue: z.string().url().nullable(),
+                    source: z.enum(["orc", "github"]),
+                  }),
                 ),
               })
               .openapi("SessionArtifacts"),
@@ -1190,6 +1193,7 @@ app.openapi(
         id: tasks.id,
         title: tasks.title,
         github_issue: tasks.github_issue,
+        github_issue_id: tasks.github_issue_id,
       })
       .from(tasks)
       .where(linkedTaskId ? or(createdHere, eq(tasks.id, linkedTaskId)) : createdHere)
@@ -1198,7 +1202,8 @@ app.openapi(
     return c.json(
       {
         scratchpads,
-        tasks: sessionTasks.map(({ id, title, github_issue }) => ({
+        tasks: sessionTasks.map(({ id, title, github_issue, github_issue_id }) => ({
+          source: github_issue_id ? ("github" as const) : ("orc" as const),
           id,
           title,
           github_issue:

@@ -518,11 +518,13 @@ for (const width of [1440, 390])
                 id: "rounding-test",
                 title: "Cover rounding on discounted orders",
                 github_issue: null,
+                source: "orc",
               },
               {
                 id: "cart-issue",
                 title: "Cart total differs at checkout",
                 github_issue: "https://github.com/demo/shop/issues/12",
+                source: "github",
               },
             ],
           },
@@ -550,6 +552,8 @@ for (const width of [1440, 390])
         "href",
         "/tasks/rounding-test",
       );
+      await expect(links.locator('[data-task-source="orc"]')).toHaveCount(1);
+      await expect(links.locator('[data-task-source="github"]')).toHaveCount(1);
       await expect(links.getByTestId("session-inspector-task-github-link")).toHaveAttribute(
         "href",
         "https://github.com/demo/shop/issues/12",

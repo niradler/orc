@@ -80,7 +80,8 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   const { output } = await openTerminal(page, request, context);
   const mac = await page.evaluate(isMacPlatform);
   const selectAll = mac ? "Meta+KeyA" : "Control+Shift+KeyA";
-  const sleep = win ? "Start-Sleep -Seconds 30" : "sleep 30";
+  const runningCommand = (name: string) =>
+    `bun -e 'setTimeout(() => {}, 30000); console.log("SLEEP_" + "${name}")'`;
   const marker = (name: string) => (win ? `Write-Output ("${name}_" + "OK")` : `echo ${name}_''OK`);
 
   const ready = "ORC_KEYS> ";
@@ -93,8 +94,7 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   };
 
   // No selection: SIGINT must reach the PTY and return the prompt.
-  const sleepOne = win ? `Write-Output ("SLEEP_" + "ONE"); ${sleep}` : `echo SLEEP_''ONE; ${sleep}`;
-  await runAndWait(page, output, sleepOne, "SLEEP_ONE");
+  await runAndWait(page, output, runningCommand("ONE"), "SLEEP_ONE");
   await interrupt();
   // The marker only executes once the shell is back at a prompt; a swallowed SIGINT leaves
   // sleep in the foreground and the echo never runs.
@@ -103,8 +103,7 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   if (win) await expect.poll(() => output().slice(beforeFirst)).toContain(ready);
 
   // With a selection: Ctrl+C is still SIGINT, never a copy that swallows the interrupt.
-  const sleepTwo = win ? `Write-Output ("SLEEP_" + "TWO"); ${sleep}` : `echo SLEEP_''TWO; ${sleep}`;
-  await runAndWait(page, output, sleepTwo, "SLEEP_TWO");
+  await runAndWait(page, output, runningCommand("TWO"), "SLEEP_TWO");
   await page.keyboard.press(selectAll);
   await interrupt();
   await runAndWait(page, output, marker("SECOND"), "SECOND_OK");

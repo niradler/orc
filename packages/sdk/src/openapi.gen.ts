@@ -29089,6 +29089,8 @@ export interface components {
                 title: string;
                 /** Format: uri */
                 github_issue: string | null;
+                /** @enum {string} */
+                source: "orc" | "github";
             }[];
         };
         Session: {
