@@ -534,6 +534,17 @@ for (const width of [1440, 390])
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const links = page.getByTestId("session-inspector-artifacts");
       await expect(links).toBeVisible();
+      const prActions = await Promise.all(
+        ["review-pr", "open-pr", "pr-refresh"].map((action) =>
+          page.getByTestId(`session-inspector-${action}`).boundingBox(),
+        ),
+      );
+      const firstAction = prActions[0];
+      expect(firstAction).not.toBeNull();
+      for (const action of prActions) {
+        expect(action?.y).toBe(firstAction?.y);
+        expect(action?.height).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);
+      }
       await expect(page.getByTestId("session-inspector-folder")).toHaveText(
         "C:/Projects/demo-shop",
       );

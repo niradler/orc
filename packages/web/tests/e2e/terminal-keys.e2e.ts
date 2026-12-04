@@ -21,15 +21,19 @@ async function openTerminal(
   page: Parameters<typeof gotoView>[0],
   request: Parameters<typeof apiPost>[0],
   context: { grantPermissions: (permissions: string[]) => Promise<void> },
-): Promise<{ id: string; output: () => string }> {
+): Promise<{ id: string; output: () => string; interrupts: () => number }> {
   const terminal = await apiPost<{ id: string }>(request, "/terminals", {
     kind: "shell",
     host: null,
     cwd,
   });
   let output = "";
+  let interrupts = 0;
   page.on("websocket", (socket) => {
     if (!socket.url().includes(`/terminals/${terminal.id}/ws`)) return;
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string" && payload.toString() === "\u0003") interrupts++;
+    });
     socket.on("framereceived", ({ payload }) => {
       output += payload.toString();
     });
@@ -41,7 +45,7 @@ async function openTerminal(
   // replay-end marks the connection live and the shell prompt drawn, so input is not dropped.
   await expect.poll(() => output).toContain("replay-end");
   await page.locator("textarea[aria-label='Terminal input']").first().focus();
-  return { id: terminal.id, output: () => output };
+  return { id: terminal.id, output: () => output, interrupts: () => interrupts };
 }
 
 /** Run `command`, press Enter, then wait for the clean marker it prints once executed. */
@@ -77,7 +81,8 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   page,
   request,
 }) => {
-  const { output } = await openTerminal(page, request, context);
+  const { output, interrupts } = await openTerminal(page, request, context);
+  const input = page.locator("textarea[aria-label='Terminal input']").first();
   const mac = await page.evaluate(isMacPlatform);
   const selectAll = mac ? "Meta+KeyA" : "Control+Shift+KeyA";
   const runningCommand = (name: string) =>
@@ -88,7 +93,9 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   if (win) await runAndWait(page, output, "function prompt { 'ORC_' + 'KEYS> ' }", ready);
   const interrupt = async () => {
     const before = output().length;
-    await page.keyboard.press("Control+KeyC");
+    const sentBefore = interrupts();
+    await input.press("Control+KeyC");
+    await expect.poll(interrupts).toBe(sentBefore + 1);
     // ConPTY can consume input while PowerShell is still recovering from Ctrl+C.
     if (win) await expect.poll(() => output().slice(before)).toContain(ready);
   };

@@ -161,7 +161,7 @@ any other page.
 The phone inspector: branch and pull-request summary, the combined Changes tab
 (working-tree and PR review) and the file editor.
 
-<img src="/screens/session-inspector-phone.png" alt="Phone inspector overview with branch and pull request cards" width="260">
+<img src="/screens/session-inspector-phone.png" alt="Phone inspector with session links, branch and pull request" width="260">
 <img src="/screens/session-inspector-changes-phone.png" alt="Phone inspector Changes tab with the working-tree diff" width="260">
 <img src="/screens/session-inspector-pr-phone.png" alt="Phone inspector Changes tab in PR mode with the PR diff" width="260">
 <img src="/screens/session-inspector-files-phone.png" alt="Phone inspector Files tab with the file editor" width="260">

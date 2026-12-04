@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
   ExternalLink,
+  FileDiff,
   GitBranch,
   GitPullRequest,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
+import { ActionHelp } from "@/components/ActionHelp";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
 import { SessionActions } from "@/components/SessionActions";
 import type { SessionContext } from "@/components/SessionHome";
@@ -25,7 +27,6 @@ import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
 import { useTerminals } from "@/lib/terminals";
-import { cn } from "@/lib/utils";
 
 /** Git status + the branch's GitHub PR, shared by every inspector surface so
  *  the desktop panel and the phone page read (and cache) the same data. */
@@ -52,6 +53,9 @@ export function useInspectorGit(git: Terminal | undefined) {
     : undefined;
   return { status, github, branch, pr };
 }
+
+const inspectorIconAction =
+  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-high hover:text-foreground focus-visible:outline focus-visible:outline-primary disabled:opacity-50 max-sm:size-11 pointer-coarse:size-11";
 
 function OverviewRow({
   label,
@@ -153,7 +157,7 @@ function ArtifactLinks({
                 aria-label={`Open ${item.title} on GitHub`}
                 title="Open issue on GitHub"
                 data-testid="session-inspector-task-github-link"
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-high hover:text-foreground max-sm:size-11 pointer-coarse:size-11"
+                className={inspectorIconAction}
               >
                 <ExternalLink size={13} aria-hidden="true" />
               </a>
@@ -217,7 +221,7 @@ function InspectorSession({ sessionId }: { sessionId: string }) {
     <section
       data-testid="session-inspector-session"
       aria-label="Session"
-      className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 text-xs"
+      className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs"
     >
       <SessionActions session={session} />
     </section>
@@ -276,155 +280,147 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
       </div>
     );
   return (
-    <div className="space-y-4 p-3" data-testid="session-inspector-overview">
-      <section className="rounded-lg border border-border bg-surface p-3">
-        <div className="flex items-start gap-2.5">
-          <GitBranch
-            size={17}
-            className="mt-0.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <div className="min-w-0 flex-1">
-            <p
-              data-testid="session-inspector-branch"
-              className="truncate font-mono text-[13px] font-medium"
-              title={branch ?? undefined}
-            >
-              {status.isPending ? "Loading branch…" : (branch ?? "Detached HEAD")}
-            </p>
-            <p
-              data-testid="session-inspector-folder"
-              className="mt-0.5 truncate text-xs text-muted-foreground"
-              title={folder || undefined}
-            >
-              {folder}
-              {context.host ? ` · ${context.host}` : ""}
-            </p>
-          </div>
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="session-inspector-changes"
-            onClick={() => home.go({ inspector: "diff" }, { replace: true })}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-surface-highest px-3 text-[13px] hover:bg-surface-high"
+    <div className="px-3 py-2" data-testid="session-inspector-overview">
+      <section className="flex min-h-11 items-start gap-2 border-t border-border px-2 py-2">
+        <GitBranch size={14} className="mt-1 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p
+            data-testid="session-inspector-branch"
+            className="truncate font-mono text-[13px] font-medium"
+            title={branch ?? undefined}
           >
-            {files.length} {files.length === 1 ? "file" : "files"} changed
-            <ChevronRight size={13} aria-hidden="true" className="text-muted-foreground" />
-          </button>
-          {staged > 0 && <span className="text-xs text-muted-foreground">{staged} staged</span>}
-          {conflicts > 0 && <span className="text-xs text-error">{conflicts} conflicts</span>}
+            {status.isPending ? "Loading branch…" : (branch ?? "Detached HEAD")}
+          </p>
+          <p
+            data-testid="session-inspector-folder"
+            className="truncate text-xs text-muted-foreground"
+            title={folder || undefined}
+          >
+            {folder}
+            {context.host ? ` · ${context.host}` : ""}
+          </p>
+          {(staged > 0 || conflicts > 0) && (
+            <div className="mt-1 flex flex-wrap gap-x-2 text-xs">
+              {staged > 0 && <span className="text-muted-foreground">{staged} staged</span>}
+              {conflicts > 0 && <span className="text-error">{conflicts} conflicts</span>}
+            </div>
+          )}
         </div>
+        <button
+          type="button"
+          data-testid="session-inspector-changes"
+          aria-label={`Review ${files.length} changed ${files.length === 1 ? "file" : "files"}`}
+          onClick={() => home.go({ inspector: "diff" }, { replace: true })}
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface-high hover:text-foreground focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11"
+        >
+          {files.length} {files.length === 1 ? "file" : "files"}
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
       </section>
       <section
-        className="rounded-lg border border-border bg-surface p-3"
+        className="flex min-h-11 items-start gap-2 border-t border-border px-2 py-2"
         data-testid="session-inspector-pull-request-card"
       >
-        <div className="flex items-start gap-2.5">
-          <GitPullRequest
-            size={17}
-            className="mt-0.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <div className="min-w-0 flex-1">
-            {github.isPending ? (
-              <p className="text-sm text-muted-foreground">Checking pull requests…</p>
-            ) : github.error ? (
-              <>
-                <p role="alert" className="text-sm text-error">
-                  Could not check pull requests: {github.error.message}
-                </p>
+        <GitPullRequest
+          size={14}
+          className="mt-1 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1">
+          {github.isPending ? (
+            <p className="text-[13px] text-muted-foreground">Checking pull requests…</p>
+          ) : github.error ? (
+            <p role="alert" className="text-[13px] text-error">
+              Could not check pull requests: {github.error.message}
+            </p>
+          ) : pr ? (
+            <>
+              <p
+                data-testid="session-inspector-pull-request"
+                className="text-[13px] font-medium leading-snug"
+              >
+                #{pr.number} {pr.title}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <span className="min-w-0 truncate" title={pr.repo}>
+                  {pr.repo}
+                </span>
+                <span data-testid="session-inspector-pr-state" className={prStateTone(pr.state)}>
+                  {prStateLabel(pr.state)}
+                </span>
+                {pr.ci && <CiStatus ci={pr.ci} />}
+              </div>
+            </>
+          ) : (
+            <p
+              data-testid="session-inspector-pull-request-status"
+              className="text-[13px] text-muted-foreground"
+            >
+              {github.data?.unavailable_reason === "no_remote"
+                ? "This checkout has no GitHub origin remote."
+                : github.data?.unavailable_reason === "detached_head"
+                  ? "Detached HEAD: select a branch to find its pull request."
+                  : github.data?.auth === "none"
+                    ? "GitHub authentication is unavailable on this host. Authenticate gh there or configure a GitHub token."
+                    : "No open pull request for this branch."}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center">
+          {pr && (
+            <>
+              <ActionHelp label="Review diff">
                 <button
                   type="button"
-                  onClick={() => void github.refetch()}
-                  className="mt-2 inline-flex min-h-9 items-center rounded-md border border-control-border px-3 text-[13px] hover:bg-surface"
+                  aria-label="Review diff"
+                  data-testid="session-inspector-review-pr"
+                  onClick={() =>
+                    setParams(
+                      (current) =>
+                        pullRequestReviewParams(current, { terminalId: git.id, number: pr.number }),
+                      { replace: true },
+                    )
+                  }
+                  className={inspectorIconAction}
                 >
-                  Retry
+                  <FileDiff size={15} aria-hidden="true" />
                 </button>
-              </>
-            ) : pr ? (
-              <>
-                <p
-                  data-testid="session-inspector-pull-request"
-                  className="text-[13px] font-medium leading-snug"
+              </ActionHelp>
+              <ActionHelp label="Open on GitHub">
+                <a
+                  aria-label="Open on GitHub"
+                  data-testid="session-inspector-open-pr"
+                  href={pr.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={inspectorIconAction}
                 >
-                  <span className="font-normal text-muted-foreground">{pr.repo} · </span>#
-                  {pr.number} {pr.title}
-                </p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span
-                    data-testid="session-inspector-pr-state"
-                    className={cn("text-xs", prStateTone(pr.state))}
-                  >
-                    {prStateLabel(pr.state)}
-                  </span>
-                  {pr.ci && <CiStatus ci={pr.ci} />}
-                </div>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    data-testid="session-inspector-review-pr"
-                    onClick={() =>
-                      setParams(
-                        (current) =>
-                          pullRequestReviewParams(current, {
-                            terminalId: git.id,
-                            number: pr.number,
-                          }),
-                        { replace: true },
-                      )
-                    }
-                    className="inline-flex min-h-9 items-center rounded-md bg-primary px-3 text-[13px] font-medium text-primary-foreground"
-                  >
-                    Review diff
-                  </button>
-                  <a
-                    data-testid="session-inspector-open-pr"
-                    href={pr.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-control-border px-3 text-[13px] hover:bg-surface"
-                  >
-                    Open on GitHub
-                    <ExternalLink size={12} aria-hidden="true" />
-                  </a>
-                </div>
-              </>
-            ) : (
-              <p
-                data-testid="session-inspector-pull-request-status"
-                className="text-sm text-muted-foreground"
+                  <ExternalLink size={14} aria-hidden="true" />
+                </a>
+              </ActionHelp>
+            </>
+          )}
+          {!github.isPending && (
+            <ActionHelp label={github.error ? "Retry pull request lookup" : "Refresh pull request"}>
+              <button
+                type="button"
+                data-testid="session-inspector-pr-refresh"
+                aria-label={github.error ? "Retry pull request lookup" : "Refresh pull request"}
+                disabled={github.isFetching}
+                onClick={() => void github.refetch()}
+                className={inspectorIconAction}
               >
-                {github.data?.unavailable_reason === "no_remote"
-                  ? "This checkout has no GitHub origin remote."
-                  : github.data?.unavailable_reason === "detached_head"
-                    ? "Detached HEAD: select a branch to find its pull request."
-                    : github.data?.auth === "none"
-                      ? "GitHub authentication is unavailable on this host. Authenticate gh there or configure a GitHub token."
-                      : "No open pull request for this branch."}
-              </p>
-            )}
-          </div>
-          {!github.isPending && !github.error && (
-            <button
-              type="button"
-              data-testid="session-inspector-pr-refresh"
-              aria-label="Refresh pull request"
-              title="Refresh pull request"
-              disabled={github.isFetching}
-              onClick={() => void github.refetch()}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground pointer-coarse:size-11"
-            >
-              <RefreshCw
-                size={14}
-                aria-hidden="true"
-                className={github.isFetching ? "motion-safe:animate-spin" : undefined}
-              />
-            </button>
+                <RefreshCw
+                  size={14}
+                  aria-hidden="true"
+                  className={github.isFetching ? "motion-safe:animate-spin" : undefined}
+                />
+              </button>
+            </ActionHelp>
           )}
         </div>
       </section>
-      <dl className="space-y-3 px-1 text-sm">
+      <dl className="space-y-2 border-t border-border px-2 pt-2 text-sm">
         <OverviewRow label="Host" testId="session-inspector-host">
           {context.host ?? "local"}
         </OverviewRow>

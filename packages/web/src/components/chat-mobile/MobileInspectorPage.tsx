@@ -61,11 +61,11 @@ export function MobileInspectorPage({
         </button>
         <div className="min-w-0 flex-1 px-1">
           <h2 className="text-base font-medium leading-tight">Inspector</h2>
-          <p className="truncate text-xs text-muted-foreground">
-            {git
-              ? displayPath(status.data?.root ?? context.cwd) || "Git checkout"
-              : "Session details"}
-          </p>
+          {shown !== "overview" && (
+            <p className="truncate text-xs text-muted-foreground">
+              {displayPath(status.data?.root ?? context.cwd) || "Git checkout"}
+            </p>
+          )}
         </div>
       </header>
       <InspectorTabs
