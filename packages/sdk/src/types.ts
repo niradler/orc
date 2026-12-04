@@ -36,6 +36,7 @@ export type {
 import type { components } from "./openapi.gen.js";
 
 export type ProjectPage = components["schemas"]["ProjectPage"];
+export type SessionArtifacts = components["schemas"]["SessionArtifacts"];
 export type JobPage = components["schemas"]["JobPage"];
 
 export type SetupStatus = components["schemas"]["SetupStatus"];

@@ -1,5 +1,6 @@
 import { loadConfig, resolveApiBase } from "@orc/core/config";
 import { Command } from "commander";
+import { commandError } from "../output.js";
 
 const RESOURCES = [
   "task",
@@ -60,15 +61,15 @@ export function schemaCommand() {
           headers: authHeaders(),
         });
       } catch {
-        return console.error("Cannot connect to orc API. Is it running? (orc api or orc daemon)");
+        return commandError("Cannot connect to orc API. Is it running? (orc api or orc daemon)");
       }
 
-      if (!res.ok) return console.error(`API error: ${res.status}`);
+      if (!res.ok) return commandError(`API error: ${res.status}`);
       const spec = (await res.json()) as {
         components?: { schemas?: Record<string, unknown> };
       };
       const schemas = spec.components?.schemas;
-      if (!schemas) return console.error("No schemas found in OpenAPI spec.");
+      if (!schemas) return commandError("No schemas found in OpenAPI spec.");
 
       if (opts?.list || !resource) {
         console.log("Available schemas:");
@@ -81,7 +82,7 @@ export function schemaCommand() {
       const key = resource.toLowerCase();
       const names = SCHEMA_MAP[key];
       if (!names) {
-        return console.error(`Unknown resource: ${resource}. Available: ${RESOURCES.join(", ")}`);
+        return commandError(`Unknown resource: ${resource}. Available: ${RESOURCES.join(", ")}`);
       }
 
       const result: Record<string, unknown> = {};
@@ -90,7 +91,7 @@ export function schemaCommand() {
       }
 
       if (Object.keys(result).length === 0) {
-        return console.error(`No schemas found for: ${resource}`);
+        return commandError(`No schemas found for: ${resource}`);
       }
 
       console.log(JSON.stringify(result, null, 2));

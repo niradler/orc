@@ -217,6 +217,8 @@ See [Skills](./skills.md).
 | `orc skill projects <name>` | `--set <ids...>`, `--global` |
 | `orc skill visibility` | `--hidden-skills <names...>`, `--hidden-builtins <names...>` |
 
+`orc skill create` exits with status 1 when the server rejects the skill.
+
 ## Agents and packages
 
 See [Reusable agent packages](./agent-packages.md).

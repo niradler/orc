@@ -17,6 +17,7 @@ import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { auditActor } from "../lib/audit-actor.js";
 import { clientOrigin } from "../lib/client-origin.js";
 import { createRouter } from "../lib/router.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
@@ -117,7 +118,14 @@ app.openapi(
   }),
   (c) => {
     const input = c.req.valid("json");
-    return c.json(store().create({ ...input, author: input.author ?? API_AUTHOR }), 201);
+    return c.json(
+      store().create({
+        ...input,
+        author: input.author ?? API_AUTHOR,
+        session_id: input.session_id === undefined ? auditActor(c).session_id : input.session_id,
+      }),
+      201,
+    );
   },
 );
 

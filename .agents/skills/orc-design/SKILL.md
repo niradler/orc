@@ -26,7 +26,8 @@ audit on the result.
 ```text
 - [ ] 1. Scope: name the surfaces and the states you will inspect. No open-ended "whole app".
 - [ ] 2. Baseline: run the dev server with demo data; capture desktop 1440 dark, 1440 light
-         and phone 390 for every state you intend to change.
+         and phone 390 for every state you intend to change. For a requested reference
+         comparison, follow the comparative review in audit.md before proposing fixes.
 - [ ] 3. Evidence: read the rendered screenshots before the source. Every finding cites a
          visible symptom and a file:line. "Feels cheap" is not a finding.
 - [ ] 4. Findings: group by class (layout, hierarchy, density, type, motion, states, copy).

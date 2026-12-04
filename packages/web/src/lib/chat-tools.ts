@@ -1,4 +1,5 @@
-import type { ChatActivity } from "@orc/core/chat";
+import { type ChatActivity, type ChatMessage, readChatActivity } from "@orc/core/chat";
+import type { SessionFile } from "@orc/core/session-file-types";
 import { structuredPatch } from "diff";
 
 export type ChatTool = Extract<ChatActivity, { type: "tool" }>;
@@ -530,6 +531,35 @@ export function toolImages(result: string | undefined): ToolImage[] {
     collectImages(JSON.parse(result), seen, out);
   } catch {}
   return out.slice(0, MAX_TOOL_IMAGES);
+}
+
+export function activityImages(activities: readonly ChatActivity[], limit = Infinity): ToolImage[] {
+  const unique = new Map<string, ToolImage>();
+  for (const item of activities) {
+    if (item.type !== "tool") continue;
+    for (const image of toolImages(item.result)) {
+      unique.set(image.src, image);
+      if (unique.size === limit) return [...unique.values()];
+    }
+  }
+  return [...unique.values()];
+}
+
+export function sessionImages(messages: readonly ChatMessage[]): {
+  images: ToolImage[];
+  attachments: SessionFile[];
+} {
+  const images = new Map<string, ToolImage>();
+  const attachments = new Map<string, SessionFile>();
+  for (const message of messages) {
+    for (const image of activityImages(readChatActivity(message.activity).activity)) {
+      images.set(image.src, image);
+    }
+    for (const file of message.attachments ?? []) {
+      if (IMAGE_MIME.test(file.mimeType)) attachments.set(file.id, file);
+    }
+  }
+  return { images: [...images.values()], attachments: [...attachments.values()] };
 }
 
 /** Keeps a base64 image out of the readable result text once it renders as a figure. */

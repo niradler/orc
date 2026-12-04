@@ -143,14 +143,14 @@ export function padCommand() {
           ? await resolveProject(client, { project: opts.project })
           : undefined;
         if (opts.project && !project) fail(`Project not found: ${opts.project}`);
-        const session_id = opts.session ? sessionId() : undefined;
+        const session_id = opts.session ? sessionId() : null;
         const pad = unwrap(
           await client.scratchpads.create({
             kind: parseKind(kind),
             title,
             ...(opts.file ? { content: readFileSync(opts.file, "utf8") } : {}),
             ...(project ? { project_id: project.id } : {}),
-            ...(session_id ? { session_id } : {}),
+            session_id,
             ...(opts.tag.length ? { tags: opts.tag } : {}),
             author: AUTHOR,
           }),

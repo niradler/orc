@@ -153,6 +153,7 @@ test("product code resolves home through orcHome or userHome so tests and dev in
   const offenders = Array.from(
     new Bun.Glob("packages/*/src/**/*.{ts,tsx}").scanSync({ cwd: join(import.meta.dir, "..") }),
   )
+    .map((file) => file.replaceAll("\\", "/"))
     .filter(
       (file) =>
         !file.includes("__tests__") &&

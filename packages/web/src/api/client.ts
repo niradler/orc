@@ -110,6 +110,7 @@ import type {
   PullReview,
   RestartResponse,
   ScopeQuery,
+  SessionArtifacts,
   SkillChange,
   SkillDiscovery,
   SkillExportPlan,
@@ -1461,6 +1462,8 @@ export const api = {
   },
 
   sessions: {
+    artifacts: (id: string) =>
+      req<SessionArtifacts>("GET", `/sessions/live/${encodeURIComponent(id)}/artifacts`),
     cacheUsage: (id: string) =>
       req<SessionCacheUsage>("GET", `/sessions/live/${encodeURIComponent(id)}/cache`),
     analytics: (id: string) =>

@@ -198,6 +198,11 @@ the actual application with realistic data and preserve its working behavior.
   Use one neutral filled action per working area. Secondary actions are ghost or
   a restrained outline; use a contextual menu for infrequent row actions. Give
   icon actions an accessible name. Do not hide touch actions behind hover.
+  In a repeated-row group, align leading icons and text across rows. Keep
+  secondary controls in a fixed trailing group so changing labels and status
+  text do not move the actions. When pane space runs out, compact their labels
+  or use a menu and preserve steady hit targets. Verify at the actual pane width,
+  including a narrow docked pane on a wide screen.
 - **Headers and lists:** use `ViewHeader` for a compact title, concise count,
   optional title-adjacent help and main action. Dense list titles use16px; the
   standalone page-title token remains22px. Search/filter/view controls share one

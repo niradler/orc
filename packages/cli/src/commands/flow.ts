@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createOrcClient } from "@orc/sdk/client";
 import type { FlowRun } from "@orc/sdk/types";
 import { Command } from "commander";
-import { isJson, jsonErr, jsonOut } from "../output.js";
+import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
 
 /** Report a failure the way task.ts does: non-zero exit, --json aware. */
 function fail(message: string): void {
@@ -234,7 +234,7 @@ export function flowCommand() {
         try {
           definition = await readDefinition(opts);
         } catch (err) {
-          return console.error("Error:", err instanceof Error ? err.message : String(err));
+          return commandError("Error:", err instanceof Error ? err.message : String(err));
         }
       }
       const client = createOrcClient();

@@ -1,3 +1,4 @@
+import { displayPath } from "@orc/core/display-path";
 import { SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SessionContext } from "@/components/SessionHome";
@@ -21,7 +22,7 @@ export function SessionTerminalHeader({
   // itself may point at another terminal; name the one actually on screen.
   const terminal = context.shell ?? context.terminal;
   const status = terminal ? terminalStatus(terminal, connectionOf(terminal.id)) : null;
-  const location = `${context.cwd ?? "No folder"}${context.host ? ` · ${context.host}` : ""}`;
+  const location = `${displayPath(context.cwd) || "No folder"}${context.host ? ` · ${context.host}` : ""}`;
   return (
     <header
       data-testid="session-terminal-header"

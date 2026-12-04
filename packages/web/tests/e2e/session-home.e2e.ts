@@ -493,3 +493,219 @@ test("the inspector Refresh pulls a pull request opened after the card loaded", 
     .getByTestId("session-inspector")
     .screenshot({ path: test.info().outputPath("inspector-pr-refresh.png") });
 });
+
+for (const width of [1440, 390])
+  for (const theme of ["dark", "light"]) {
+    test(`inspector session links at ${width}px in ${theme} theme`, async ({ page, request }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await request.patch("/api/settings", {
+        headers: { Authorization: `Bearer ${API_SECRET}` },
+        data: { theme },
+      });
+      expect(settings.ok()).toBe(true);
+      const { chats } = await mockSessionHome(page);
+      chats[0].cwd = String.raw`\\?\C:\Projects\demo-shop`;
+      await page.route(`**/api/sessions/live/${HOME.chatA}/artifacts`, (route) =>
+        route.fulfill({
+          json: {
+            scratchpads: [
+              { id: "rounding-notes", title: "Cart rounding notes" },
+              { id: "checkout-diagram", title: "Checkout interaction diagram" },
+            ],
+            tasks: [
+              {
+                id: "rounding-test",
+                title: "Cover rounding on discounted orders",
+                github_issue: null,
+                source: "orc",
+              },
+              {
+                id: "cart-issue",
+                title: "Cart total differs at checkout",
+                github_issue: "https://github.com/demo/shop/issues/12",
+                source: "github",
+              },
+            ],
+          },
+        }),
+      );
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const links = page.getByTestId("session-inspector-artifacts");
+      await expect(links).toBeVisible();
+      const prActions = await Promise.all(
+        ["review-pr", "open-pr", "pr-refresh"].map((action) =>
+          page.getByTestId(`session-inspector-${action}`).boundingBox(),
+        ),
+      );
+      const firstAction = prActions[0];
+      expect(firstAction).not.toBeNull();
+      for (const action of prActions) {
+        expect(action?.y).toBe(firstAction?.y);
+        expect(action?.height).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);
+      }
+      await expect(page.getByTestId("session-inspector-folder")).toHaveText(
+        "C:/Projects/demo-shop",
+      );
+      await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toBeHidden();
+      await page.screenshot({
+        path: test.info().outputPath(`session-links-collapsed-${theme}-${width}.png`),
+      });
+      for (const kind of ["scratchpads", "tasks"]) {
+        await links.getByTestId(`session-inspector-${kind}`).locator("summary").click();
+      }
+      await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toHaveAttribute(
+        "href",
+        "/knowledge/scratchpads/rounding-notes",
+      );
+      await expect(links.getByTestId("session-inspector-tasks-link").first()).toHaveAttribute(
+        "href",
+        "/tasks/rounding-test",
+      );
+      await expect(links.locator('[data-task-source="orc"]')).toHaveCount(1);
+      await expect(links.locator('[data-task-source="github"]')).toHaveCount(1);
+      await expect(links.getByTestId("session-inspector-task-github-link")).toHaveAttribute(
+        "href",
+        "https://github.com/demo/shop/issues/12",
+      );
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await page.screenshot({
+        path: test.info().outputPath(`session-links-expanded-${theme}-${width}.png`),
+      });
+    });
+  }
+
+for (const width of [1440, 390]) {
+  test(`chat and inspector share an image viewer at ${width}px`, async ({
+    page,
+    context,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const theme = width === 1440 ? "dark" : "light";
+    const settings = await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { theme },
+    });
+    expect(settings.ok()).toBe(true);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const screenshots = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 360;
+      canvas.height = 200;
+      const preview = canvas.getContext("2d");
+      if (!preview) throw new Error("Could not create preview fixture");
+      preview.fillStyle = "#e9eff6";
+      preview.fillRect(0, 0, 360, 200);
+      preview.fillStyle = "#ffffff";
+      preview.fillRect(16, 16, 328, 168);
+      preview.fillStyle = "#1a2c47";
+      preview.font = "bold 24px sans-serif";
+      preview.fillText("Order summary", 36, 55);
+      preview.font = "16px sans-serif";
+      preview.fillText("Subtotal                $24.00", 36, 100);
+      preview.fillText("Total                       $24.00", 36, 140);
+      const first = canvas.toDataURL("image/png");
+      preview.fillStyle = "#cae8d5";
+      preview.fillRect(240, 110, 80, 35);
+      return [first, canvas.toDataURL("image/png")];
+    });
+    const { chats } = await mockSessionHome(page);
+    chats[0].messages[0].attachments = [
+      {
+        id: "report-file",
+        path: "/demo/uploads/report.png",
+        name: "report.png",
+        mimeType: "image/png",
+        size: 9400,
+      },
+    ];
+    await page.route("**/api/sessions/live/*/artifacts", (route) =>
+      route.fulfill({ json: { chat_thread_id: null, scratchpads: [], tasks: [] } }),
+    );
+    const reply = chats[0].messages[1];
+    reply.activity = [
+      {
+        type: "tool",
+        id: "order-summary-screenshot",
+        name: "browser_screenshot",
+        input: "",
+        result: JSON.stringify(
+          [...screenshots, screenshots[0]].map((screenshot) => ({
+            type: "image",
+            mimeType: "image/png",
+            data: screenshot.split(",")[1],
+          })),
+        ),
+      },
+    ];
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    const inline = page.getByTestId("chat-inline-images");
+    const first = inline.getByTestId("session-image-thumbnail").first();
+    await expect(inline.getByTestId("session-image-thumbnail")).toHaveCount(2);
+    await expect(first).toBeVisible();
+    await expect(page.getByTestId("chat-activity")).toBeHidden();
+    await page.screenshot({ path: test.info().outputPath(`inline-tool-screenshot-${width}.png`) });
+    await first.click();
+    const viewer = page.getByTestId("session-image-viewer");
+    await expect(viewer).toBeVisible();
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-full")
+          .evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBe(360);
+    await expect(viewer.getByRole("heading")).toHaveText("Image 1 of 2");
+    const actions = await Promise.all(
+      ["Previous image", "Next image", "Actual size", "Close viewer"].map((name) =>
+        viewer.getByRole("button", { name }).boundingBox(),
+      ),
+    );
+    expect(
+      actions.every(
+        (action) =>
+          action?.y === actions[0]?.y && (action?.height ?? 0) >= (width === 390 ? 44 : 32),
+      ),
+    ).toBe(true);
+    if (width === 1440) expect((await viewer.boundingBox())?.width).toBeLessThan(600);
+    await viewer.getByRole("button", { name: "Actual size" }).click();
+    await expect(viewer.getByRole("button", { name: "Fit to window" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await viewer.getByRole("button", { name: "Next image" }).click();
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await expect(viewer.getByRole("link", { name: "Download image" })).toHaveAttribute(
+      "download",
+      "session-image-2.png",
+    );
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-viewer-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(viewer).toBeHidden();
+    await expect(first).toBeFocused();
+
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    const gallery = page.getByTestId("session-inspector-images");
+    await expect(gallery).toBeVisible();
+    await expect(gallery.getByTestId("session-image-thumbnail").first()).toBeHidden();
+    await gallery.locator("summary").click();
+    await expect(gallery.getByTestId("session-image-thumbnail")).toHaveCount(2);
+    await gallery.getByTestId("session-inspector-image-copy-path").click();
+    await expect(gallery.getByRole("status")).toHaveText("Image path copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/uploads/report.png",
+    );
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-gallery-${width}.png`) });
+    await gallery.getByTestId("session-image-thumbnail").nth(1).click();
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatB}&inspector=overview`);
+    await expect(page.getByTestId("session-inspector-images")).toHaveCount(0);
+  });
+}

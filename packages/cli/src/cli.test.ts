@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createApp } from "@orc/api/server";
 import { resetConfig } from "@orc/core/config";
 import { getUserFlowsDir } from "@orc/core/flow-service";
+import { closeKnowledgeService } from "@orc/knowledge";
 
 const CLI = join(import.meta.dir, "index.ts");
 const SECRET = "cli-test-secret";
@@ -50,6 +51,18 @@ afterAll(() => {
   delete process.env.ORC_DB_PATH;
   delete process.env.ORC_API_SECRET;
   resetConfig();
+});
+
+test("skill create exits with an error when the server rejects the frontmatter", async () => {
+  const result = await cli(
+    "skill",
+    "create",
+    "deploy-check",
+    "--content",
+    "---\nname: deploy-check\ndescription: Run before deploy: checks the release notes\n---\nbody",
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("Invalid YAML frontmatter");
 });
 
 describe("CLI - job run --wait", () => {
@@ -502,6 +515,7 @@ describe("CLI - kb round-trip", () => {
         JSON.parse((await cli("--json", "kb", "docs", "cli-runbooks")).stdout).documents,
       ).toEqual([]);
     } finally {
+      await closeKnowledgeService();
       delete process.env.ORC_KNOWLEDGE_ROOT;
       resetConfig();
       rmSync(dir, { recursive: true, force: true });
@@ -886,7 +900,7 @@ describe("CLI - project archive", () => {
     expect(JSON.parse(restored.stdout).status).toBe("active");
   });
 
-  test.failing("orc project archive fails for an unknown project", async () => {
+  test("orc project archive fails for an unknown project", async () => {
     const result = await cli("project", "archive", "cli-no-such-project");
     expect(result.stderr).toContain("Project not found: cli-no-such-project");
     expect(result.exitCode).toBe(1);

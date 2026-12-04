@@ -13,6 +13,7 @@ import { withTaskAudit } from "@orc/db/task-audit";
 import { withTx } from "@orc/db/tx";
 import { addTaskComment, updateTaskStatus } from "@orc/task-service";
 import { and, desc, eq, isNull } from "drizzle-orm";
+import { auditActor } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 
 const logger = createLogger("api:tasks");
@@ -482,6 +483,7 @@ app.openapi(createRoute_, async (c) => {
         ...(body.due_at ? { due_at: new Date(body.due_at) } : {}),
         tags: body.tags,
         author: body.author,
+        origin_session_id: auditActor(c).session_id,
         skill_name: body.skill_name,
         required_review: body.required_review ?? true,
         agent_backend: body.agent_backend as string | undefined,
@@ -638,6 +640,7 @@ app.openapi(batchCreateRoute, async (c) => {
   const { tasks: items, project_id, author } = c.req.valid("json");
   const now = new Date();
   const mapping: Record<string, string> = {};
+  const { session_id } = auditActor(c);
 
   const taskRows = items.map((item) => {
     const id = ulid();
@@ -649,6 +652,7 @@ app.openapi(batchCreateRoute, async (c) => {
       project_id,
       priority: item.priority,
       author,
+      origin_session_id: session_id,
       status: "todo" as const,
       tags: item.tags,
       skill_name: item.skill_name,
