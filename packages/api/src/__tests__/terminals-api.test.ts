@@ -1011,6 +1011,7 @@ describe("terminal WebSocket", () => {
       '{"type":"replay-end"}',
     ]);
     pty.emit("live");
+    await until(() => viewer.frames.length > 6);
     expect(viewer.frames.at(-1)).toBe("live");
     terminalWebsocket.close?.(viewer.ws, 1000, "");
     manager.remove(info.id);
