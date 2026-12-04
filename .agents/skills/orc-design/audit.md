@@ -26,6 +26,32 @@ Rules of evidence:
 - If you cannot see it in a screenshot, it is not a finding yet.
 - Re-check a candidate in light mode and on phone before promoting it to a defect.
 
+## Comparative review
+
+When a user provides an example, inspect the comparable workflow in the example
+and in a populated ORC screen. Start with what each interface gives priority to
+while the user performs the same action. Then use source, component states, and
+measured dimensions to explain the difference. If only source is available for
+the reference, identify which observations come from code.
+
+- Check the actual pane width, including a narrow docked inspector inside a wide
+  desktop window. Look for aligned icon and text insets, shared text baselines,
+  stable trailing action positions, and repeated metadata.
+- Check the hierarchy of buttons and color in default, hover, keyboard-focus,
+  selected, disabled and warning states. Compare the resting view in both themes
+  and grayscale. Explain why an accent, fill, border or larger control is needed.
+- Inspect the computed font stack, size, weight and line height on the screenshot
+  platform. Check long titles with their real leading marks and trailing actions.
+  Preserve the full accessible label when visual text truncates. Report a typeface
+  change separately from changes to type scale, spacing or overflow.
+- Measure the actions that wrap or shift. Describe the visible problem and its
+  cause before proposing an ORC-native change. Carry the principle into a shared
+  pattern when several rows need it. Keep private reference names and assets out
+  of published work.
+- Recapture the same state after editing. When action alignment matters, verify
+  the shared row position, target size, accessible name and overflow at the
+  narrowest supported pane as well as on the phone.
+
 ## Severity
 
 - **defect** — broken behavior, unreadable text, clipped content, unreachable action,

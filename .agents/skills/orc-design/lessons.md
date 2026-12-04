@@ -18,6 +18,9 @@ the rule exists.
 | 2026-11-28 | visuals                    | AI-default imagery describes a category, not the product. A real product state or one concrete object says what the product does.      | this skill, audit.md                        | adopted  |
 | 2026-11-28 | copy                       | Greeting headlines, hype words and bare deltas state nothing. Name the page, the action and the baseline.                              | this skill, audit.md                        | adopted  |
 
+| 2026-12-04 | session inspector | At desktop dock width, boxed actions and changing text made rows wrap unevenly. Shared insets and one trailing action group kept both layouts aligned. | `DESIGN.md` Controls | codified |
+| 2026-12-04 | comparative design review | Reviewing matched work states and measuring pane width exposed button, color and alignment problems before choosing a design change. | this skill, audit.md | adopted |
+
 `open` means observed in an audit and awaiting approval. Do not describe an open
 row as a rule.
 

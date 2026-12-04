@@ -16,6 +16,7 @@ Authoritative contract: [DESIGN.md](../../../DESIGN.md). Runtime tokens live in 
 - **Control sizing**: `32px` desktop controls with `13px` labels; `44px` minimum touch hit area on phone/tablet (`34px` painted primary face inside the `44px` hit target is allowed); `16px` input font size on mobile to prevent iOS auto-zoom.
 - **Titles**: `16px` for dense list titles; `22px` for standalone page titles.
 - **Action hierarchy**: one neutral filled primary action per working area; secondary actions are ghost or restrained outline; infrequent row actions live in a contextual menu; destructive actions are explicit and visually separated.
+- **Narrow panes:** use the row alignment and action-group guidance in DESIGN.md. Inspect real docked and phone widths. Measure button alignment and hit targets when a row competes with long or changing content. The [comparative design audit](../orc-design/audit.md#comparative-review) covers review of examples, color states and side-by-side evidence.
 - **Focus**: visible `2px` focus outline independent of hover or color perception.
 
 ## Copy budget and `HelpPopover`
