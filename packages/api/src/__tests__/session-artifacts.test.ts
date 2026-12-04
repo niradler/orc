@@ -47,7 +47,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     .run();
   getDb()
     .insert(bridge_chats)
-    .values({ id: "artifacts-test", platform: "web", chat_id: "artifacts-test" })
+    .values({ id: "artifacts-test", platform: "telegram", chat_id: "artifacts-test" })
     .run();
   getDb()
     .insert(gateway_sessions)
