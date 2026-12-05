@@ -589,11 +589,18 @@ for (const width of [1440, 390]) {
     let opened = false;
     await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
       const path = new URL(route.request().url()).searchParams.get("path") ?? "";
-      if (path) opened = true;
+      if (path === "src/cart/total.ts") opened = true;
+      const next = (
+        {
+          "": { path: "src", name: "src", directory: true },
+          src: { path: "src/cart", name: "cart", directory: true },
+          "src/cart": { path: "src/cart/total.ts", name: "total.ts", directory: false },
+        } as Record<string, { path: string; name: string; directory: boolean }>
+      )[path];
       return route.fulfill({
-        json: path
-          ? { root, path, content: "export const total = 24;", entries: null, binary: false }
-          : { root, path, entries: [], content: null, binary: false },
+        json: next
+          ? { root, path, entries: [next], content: null, binary: false }
+          : { root, path, content: "export const total = 24;", entries: null, binary: false },
       });
     });
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
