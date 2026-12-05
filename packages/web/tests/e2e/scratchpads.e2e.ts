@@ -576,6 +576,43 @@ test.describe("Scratchpads", () => {
     }
   });
 
+  test("the download menu saves the original file, a PNG and a PDF", async ({ page, request }) => {
+    const pad = await createPad(request, {
+      kind: "doc",
+      content: "# Plan\n\nShip the scratchpad.\n",
+    });
+    try {
+      await openPad(page, pad.id);
+      const trigger = page.getByTestId("scratchpad-download");
+      const save = async (testId: string, extension: RegExp) => {
+        await trigger.click();
+        await expect(page.getByTestId("scratchpad-download-menu")).toBeVisible();
+        const download = page.waitForEvent("download");
+        await page.getByTestId(testId).click();
+        expect((await download).suggestedFilename()).toMatch(extension);
+      };
+
+      await save("scratchpad-download-original", /\.md$/);
+      await save("scratchpad-download-png", /\.png$/);
+      await save("scratchpad-download-pdf", /\.pdf$/);
+      await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
+
+      // The dark theme must reach the export: the reader flips to dark and the export frame
+      // gets the kit's .dark hook without scripts, so the render is themed, not print-white.
+      await apiPatch(request, "/settings", { theme: "dark" });
+      await openPad(page, pad.id);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      const png = page.waitForEvent("download");
+      await page.getByTestId("scratchpad-download").click();
+      await page.getByTestId("scratchpad-download-png").click();
+      expect((await png).suggestedFilename()).toMatch(/\.png$/);
+      await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
+    } finally {
+      await apiPatch(request, "/settings", { theme: "light" });
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
+    }
+  });
+
   test("properties link a pad to an existing session and back to no session", async ({
     page,
     request,

@@ -484,6 +484,13 @@ their own tab after Memories; their list and reader grammar is handled separatel
 
 Working documents, diagrams and HTML pages that you or an agent create and come back to. Agents use the `pad_*` MCP tools. Share one by copying its link. Under **Knowledge → Scratchpads**.
 
+The **Download** button opens a menu with three formats: the pad's **original file**
+(its stored Markdown, diagram JSON or HTML), a rendered **PNG image** and a rendered
+**PDF**. Rendering happens in your browser from the pad as you see it, following the
+current theme; the rendering libraries load only when you export, and a failed export
+shows an error above the pad instead of saving a partial file. Diagram pads keep
+their own toolbar exports (PNG, SVG and copy as image) in the diagram editor.
+
 Deleting a scratchpad is recoverable: it stays readable and listed with a **deletes in N days** marker, and is permanently removed after 30 days. Use **Restore** before then. This is the same archive-then-purge lifecycle as project deletion.
 
 Pads can also **expire**. Set an expiry in the pad's properties (or `ttl` / `expires_at` through the API and `pad_*` tools) for one-off drafts and intermediate reports; leave long-lived pads and human notes without one. When an expiry is due the pad is archived like a delete, shown with its delete deadline, and purged after a 7-day grace period. **Pin** a pad to exempt it, and pads referenced by another pad, task, comment, knowledge-base document or memory are kept with an **expiry skipped** note. `keep_alive` extends the expiry on every edit. The list filters **Expiring soon** and **Archived**, and each row shows its expiry or pin state.
