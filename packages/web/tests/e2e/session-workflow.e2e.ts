@@ -153,10 +153,15 @@ for (const width of [1440, 390]) {
       );
       await detail.getByTestId("link-task").click();
       await expect(picker.getByTestId("session-task-unlink")).toHaveCount(2);
+      await expect(picker.getByTestId("session-task-option")).toHaveCount(0);
+      await expect(picker.getByText("No recent tasks available to attach.")).toBeVisible();
       await picker.screenshot({
         path: testInfo.outputPath(`session-attachment-picker-${width}.png`),
       });
-      await picker.getByTestId("session-task-unlink").filter({ hasText: task.title }).click();
+      await picker
+        .getByTestId("session-task-unlink")
+        .and(picker.getByRole("button", { name: `Detach ${task.title}` }))
+        .click();
       await expect(picker).toBeHidden();
       await expect(firstTask).toHaveCount(0);
       // Keep the viewer open: the URL names it, and Escape would clear that.
