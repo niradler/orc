@@ -104,7 +104,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test --parallel",
+    "test": "bun test --parallel --path-ignore-patterns='src/primitives.test.ts' && bun test src/primitives.test.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {
