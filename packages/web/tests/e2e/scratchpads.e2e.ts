@@ -596,7 +596,19 @@ test.describe("Scratchpads", () => {
       await save("scratchpad-download-png", /\.png$/);
       await save("scratchpad-download-pdf", /\.pdf$/);
       await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
+
+      // The dark theme must reach the export: the reader flips to dark and the export frame
+      // gets the kit's .dark hook without scripts, so the render is themed, not print-white.
+      await apiPatch(request, "/settings", { theme: "dark" });
+      await openPad(page, pad.id);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      const png = page.waitForEvent("download");
+      await page.getByTestId("scratchpad-download").click();
+      await page.getByTestId("scratchpad-download-png").click();
+      expect((await png).suggestedFilename()).toMatch(/\.png$/);
+      await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
     } finally {
+      await apiPatch(request, "/settings", { theme: "light" });
       await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });

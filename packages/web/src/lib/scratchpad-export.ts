@@ -21,12 +21,37 @@ export function scratchpadExportName(title: string, kind: Scratchpad["kind"], ex
 
 const DOCUMENT_CSS = `
 * { box-sizing: border-box; }
-html { background: #ffffff; }
+:root {
+  --doc-bg: #ffffff;
+  --doc-fg: #1a1a1a;
+  --doc-muted: #62666e;
+  --doc-border: #dee0e4;
+  --doc-code-bg: #f3f3f5;
+  --doc-link: #315797;
+}
+/* The export frame runs no scripts, so the render() helper sets the same .dark class and
+   data-dark-background the ORC kit uses; these tokens mirror the kit's dark palette. */
+:root.dark {
+  --doc-bg: #1f1f1e;
+  --doc-fg: #eceae4;
+  --doc-muted: #a8a6a0;
+  --doc-border: #383835;
+  --doc-code-bg: #282826;
+  --doc-link: #9db8e8;
+}
+:root.dark[data-dark-background="black"] {
+  --doc-bg: #000000;
+  --doc-fg: #e5e5e5;
+  --doc-muted: #a3a3a3;
+  --doc-border: #262626;
+  --doc-code-bg: #141414;
+}
+html { background: var(--doc-bg); }
 body {
   margin: 0;
   padding: 32px 40px;
-  background: #ffffff;
-  color: #1a1a1a;
+  background: var(--doc-bg);
+  color: var(--doc-fg);
   font: 16px/1.65 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
 }
 h1, h2, h3, h4 { font-weight: 500; line-height: 1.3; margin: 1.4em 0 0.5em; }
@@ -36,17 +61,17 @@ h3 { font-size: 17px; }
 p, ul, ol, blockquote, pre, table { margin: 0 0 1em; }
 ul, ol { padding-left: 1.4em; }
 li { margin: 0.25em 0; }
-a { color: #315797; }
+a { color: var(--doc-link); }
 code, pre, kbd { font-family: "IBM Plex Mono", Consolas, monospace; font-size: 14px; }
-pre { background: #f3f3f5; border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
-code { background: #f3f3f5; border-radius: 4px; padding: 1px 4px; }
+pre { background: var(--doc-code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+code { background: var(--doc-code-bg); border-radius: 4px; padding: 1px 4px; }
 pre code { background: none; padding: 0; }
-blockquote { border-left: 3px solid #dee0e4; padding-left: 14px; color: #62666e; }
+blockquote { border-left: 3px solid var(--doc-border); padding-left: 14px; color: var(--doc-muted); }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #dee0e4; }
-th { font-weight: 500; font-size: 13px; color: #62666e; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--doc-border); }
+th { font-weight: 500; font-size: 13px; color: var(--doc-muted); }
 img, svg { max-width: 100%; height: auto; }
-hr { border: 0; border-top: 1px solid #dee0e4; margin: 1.5em 0; }
+hr { border: 0; border-top: 1px solid var(--doc-border); margin: 1.5em 0; }
 `;
 
 /** Markdown pads export as a plain document; the pad's own text is the source of truth. */
@@ -112,6 +137,12 @@ async function render(
     await loaded;
     const doc = frame.contentDocument;
     if (!doc) throw new Error("Export rendering is unavailable in this browser.");
+    // The frame runs no scripts, so apply the same theme hook the ORC kit's script would set:
+    // the .dark class and data-dark-background drive both the kit tokens and the print CSS.
+    if (theme === "dark") {
+      doc.documentElement.classList.add("dark");
+      doc.documentElement.dataset.darkBackground = darkBackground;
+    }
     await doc.fonts.ready;
     // The frame has no height of its own; give the content room so nothing is clipped.
     frame.style.height = `${Math.ceil(doc.body.scrollHeight) + 64}px`;
@@ -120,7 +151,8 @@ async function render(
     const dataUrl = await toPng(doc.body, {
       width: Math.ceil(width),
       height: Math.ceil(doc.body.scrollHeight),
-      backgroundColor: "#ffffff",
+      backgroundColor:
+        theme === "dark" ? (darkBackground === "black" ? "#000000" : "#1f1f1e") : "#ffffff",
       pixelRatio: 2,
     });
     return { dataUrl, width: Math.ceil(width), height: Math.ceil(doc.body.scrollHeight) };
