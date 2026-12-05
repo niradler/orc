@@ -97,7 +97,7 @@ describe("session lines in a task body", () => {
     expect((await live(`&task_id=${older.id}`)).map((r) => r.session_id)).toContain(C);
   });
 
-  test("a manual link beats the body line and leaves the other task's list alone", async () => {
+  test("a manual attachment keeps a session's existing task body references", async () => {
     const tasks = (await (await req(app, "GET", "/tasks?limit=100")).json()).tasks as {
       id: string;
       title: string;
@@ -107,8 +107,11 @@ describe("session lines in a task body", () => {
     const row = (await (await req(app, "GET", "/sessions/live?active=false")).json()).sessions.find(
       (r: { session_id: string }) => r.session_id === A,
     );
-    await req(app, "PATCH", `/sessions/live/${row.id}`, { task_id: manual.id });
-    expect((await live()).find((r) => r.session_id === A)?.task?.id).toBe(manual.id);
-    expect((await live(`&task_id=${goal?.id}`)).map((r) => r.session_id)).toEqual([B]);
+    expect(
+      (await req(app, "PATCH", `/sessions/live/${row.id}`, { task_link: { task_id: manual.id } }))
+        .status,
+    ).toBe(200);
+    expect((await live(`&task_id=${manual.id}`)).map((r) => r.session_id)).toContain(A);
+    expect((await live(`&task_id=${goal?.id}`)).map((r) => r.session_id).sort()).toEqual([A, B]);
   });
 });

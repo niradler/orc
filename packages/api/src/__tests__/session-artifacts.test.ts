@@ -130,18 +130,24 @@ test("session artifact links resolve chat, live and native IDs and exclude other
       title: "Verify rounding",
       github_issue: issue,
       source: "orc",
+      status: "todo",
+      attached: false,
     });
     expect(body.tasks).toContainEqual({
       id: "linked-cart",
       title: "Cart issue",
       github_issue: issue,
       source: "github",
+      status: "todo",
+      attached: false,
     });
     expect(body.tasks).toContainEqual({
       id: taskId,
       title: "Check discounts",
       github_issue: null,
       source: "orc",
+      status: "todo",
+      attached: false,
     });
   }
   expect((await app.request(`/api/sessions/live/${chat.id}/artifacts`)).status).toBe(401);
@@ -210,7 +216,14 @@ test("sessions and tasks can be attached and detached independently in both dire
   });
   expect(detached.status).toBe(200);
   expect((await artifacts()).tasks).toEqual([
-    { id: "review-taxes", title: "Review taxes", source: "orc", github_issue: null },
+    {
+      id: "review-taxes",
+      title: "Review taxes",
+      source: "orc",
+      github_issue: null,
+      status: "todo",
+      attached: true,
+    },
   ]);
   expect((await taskSessions()).sessions).toEqual([
     expect.objectContaining({ id: other.id, chat_thread_id: other.id }),

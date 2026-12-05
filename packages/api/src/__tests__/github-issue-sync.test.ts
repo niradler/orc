@@ -169,10 +169,9 @@ describe("GitHub issues as native tasks", () => {
       status: "stopped",
     });
     const linked = await req(app, "PATCH", "/sessions/live/linked-issue-session", {
-      task_id: task.id,
+      task_link: { task_id: task.id },
     });
     expect(linked.status).toBe(200);
-    expect((await linked.json()).task.id).toBe(task.id);
     const edited = await req(app, "PATCH", `/tasks/${task.id}`, {
       priority: "high",
       progress: 35,
@@ -216,14 +215,28 @@ describe("GitHub issues as native tasks", () => {
     expect(sessions.sessions).toHaveLength(1);
     expect(sessions.sessions[0]).toMatchObject({
       id: "linked-issue-session",
-      task: { id: task.id, title: primaryIssue.title },
     });
+    const artifacts = await (
+      await req(app, "GET", "/sessions/live/linked-issue-session/artifacts")
+    ).json();
+    expect(artifacts.tasks).toContainEqual(
+      expect.objectContaining({
+        id: task.id,
+        title: primaryIssue.title,
+        attached: true,
+        source: "github",
+      }),
+    );
     expect(
       (await (await req(app, "GET", `/tasks/${task.id}/comments`)).json()).comments[0].content,
     ).toBe("Local evidence stays attached");
     expect((await (await req(app, "GET", `/tasks/${task.id}/links`)).json()).links).toHaveLength(1);
     expect(
-      (await req(app, "PATCH", "/sessions/live/linked-issue-session", { task_id: null })).status,
+      (
+        await req(app, "PATCH", "/sessions/live/linked-issue-session", {
+          task_link: { task_id: task.id, action: "detach" },
+        })
+      ).status,
     ).toBe(200);
     expect(
       (await (await req(app, "GET", `/sessions/live?task_id=${task.id}&active=false`)).json())

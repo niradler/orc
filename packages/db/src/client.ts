@@ -528,6 +528,20 @@ function setupDb(sqlite: Database): void {
     }
   }
 
+  // Workflow-owned sessions use task_id for execution and review routing. Manual
+  // associations use session_meta and must not be restored after detaching.
+  sqlite
+    .transaction(() => {
+      sqlite.exec(`
+      INSERT OR IGNORE INTO session_meta(session_id, kind, target_id)
+        SELECT g.id, 'task', g.task_id FROM gateway_sessions g
+        JOIN tasks t ON t.id = g.task_id
+        WHERE g.chat_id IS NOT '__task-loop__';
+      UPDATE gateway_sessions SET task_id = NULL
+        WHERE task_id IS NOT NULL AND chat_id IS NOT '__task-loop__';
+    `);
+    })
+    .immediate();
   mergeDuplicateLiveSessions(sqlite);
   sqlite.exec(INDEXES);
   syncTaskSearchTrigger(sqlite);

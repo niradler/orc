@@ -1559,8 +1559,10 @@ export const api = {
         hidden?: boolean;
       },
     ) => req<LiveSession>("PATCH", `/sessions/live/${id}`, input),
-    linkTask: (id: string, task_id: string | null) =>
-      req<LiveSession>("PATCH", `/sessions/live/${id}`, { task_id }),
+    linkTask: (id: string, task_id: string, action: "attach" | "detach") =>
+      req<LiveSession>("PATCH", `/sessions/live/${encodeURIComponent(id)}`, {
+        task_link: { task_id, action },
+      }),
     lineage: (id: string) =>
       req<import("@orc/core/session-messages").SessionLineage>(
         "GET",

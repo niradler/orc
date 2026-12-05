@@ -384,8 +384,7 @@ const liveUpdateRoute = createRoute({
   path: "/sessions/live/{id}",
   tags: ["Sessions"],
   summary: "Update a chat or discovered session",
-  description:
-    "Update a session or add and remove task associations via task_link. task_id sets the primary task on discovered sessions.",
+  description: "Update session settings or attach and detach a task using task_link.",
   request: {
     params: z.object({ id: z.string() }),
     body: {
@@ -539,6 +538,30 @@ async function toLiveDtos(rows: GatewayRow[]) {
         })
       : [];
   const byId = new Map(linked.map((t) => [t.id, t]));
+  const associations = getDb()
+    .select({
+      sessionId: session_meta.session_id,
+      id: tasks.id,
+      title: tasks.title,
+      status: tasks.status,
+    })
+    .from(session_meta)
+    .innerJoin(tasks, eq(tasks.id, session_meta.target_id))
+    .where(
+      and(
+        eq(session_meta.kind, "task"),
+        inArray(
+          session_meta.session_id,
+          rows.map((row) => row.id),
+        ),
+      ),
+    )
+    .orderBy(desc(tasks.updated_at), desc(tasks.id))
+    .all();
+  const attached = new Map<string, (typeof associations)[number]>();
+  for (const task of associations) {
+    if (!attached.has(task.sessionId)) attached.set(task.sessionId, task);
+  }
   const fromBody = await bodyLinkIndex();
   const childWork = childWorkCountsMany(
     rows.map((r) => ({
@@ -554,7 +577,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
     const send = sendRow ? sendDto(sendRow) : null;
     const t = r.task_id
       ? byId.get(r.task_id)
-      : fromBody.get((r.runtime_session_id ?? "").toLowerCase());
+      : (attached.get(r.id) ?? fromBody.get((r.runtime_session_id ?? "").toLowerCase()));
     return {
       id: r.id,
       agent: r.backend,
@@ -1207,6 +1230,8 @@ app.openapi(
                   SessionArtifactLink.extend({
                     github_issue: z.string().url().nullable(),
                     source: z.enum(["orc", "github"]),
+                    status: z.string(),
+                    attached: z.boolean(),
                   }),
                 ),
               })
@@ -1247,11 +1272,15 @@ app.openapi(
             [session.chatId, session.liveId].filter((value): value is string => value !== null),
           ),
         ),
-      );
+      )
+      .all()
+      .map(({ id }) => id);
+    const attached = new Set(explicitLinks);
     const sessionTasks = getDb()
       .select({
         id: tasks.id,
         title: tasks.title,
+        status: tasks.status,
         github_issue: tasks.github_issue,
         github_issue_id: tasks.github_issue_id,
       })
@@ -1259,7 +1288,7 @@ app.openapi(
       .where(
         or(
           createdHere,
-          inArray(tasks.id, explicitLinks),
+          explicitLinks.length ? inArray(tasks.id, explicitLinks) : undefined,
           linkedTaskId ? eq(tasks.id, linkedTaskId) : undefined,
         ),
       )
@@ -1269,10 +1298,12 @@ app.openapi(
       {
         chat_thread_id: session.chatId,
         scratchpads,
-        tasks: sessionTasks.map(({ id, title, github_issue, github_issue_id }) => ({
+        tasks: sessionTasks.map(({ id, title, status, github_issue, github_issue_id }) => ({
           source: github_issue_id ? ("github" as const) : ("orc" as const),
           id,
           title,
+          status,
+          attached: attached.has(id),
           github_issue:
             github_issue &&
             /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(github_issue)
@@ -1336,7 +1367,6 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.permission_mode !== undefined ||
     body.send_while_running !== undefined;
   const hasAnyPatch =
-    body.task_id !== undefined ||
     body.task_link !== undefined ||
     body.project_id !== undefined ||
     nextTitle !== undefined ||
@@ -1344,7 +1374,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, task_id, task_link, project_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, task_link, project_id, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1405,12 +1435,6 @@ app.openapi(liveUpdateRoute, async (c) => {
       "model, effort, permission_mode and send_while_running can only be updated on ORC chat sessions",
     );
   }
-  if (body.task_id !== undefined && !row) {
-    throw new ValidationError("task_id can only be updated on discovered sessions");
-  }
-  if (body.task_id && !(await db.query.tasks.findFirst({ where: eq(tasks.id, body.task_id) }))) {
-    throw new NotFoundError("Task", body.task_id);
-  }
   if (
     body.project_id &&
     !(await db.query.projects.findFirst({ where: eq(projects.id, body.project_id) }))
@@ -1442,7 +1466,6 @@ app.openapi(liveUpdateRoute, async (c) => {
 
   if (row) {
     const patch: Partial<typeof gateway_sessions.$inferInsert> = {};
-    if (body.task_id !== undefined) patch.task_id = body.task_id;
     if (body.project_id !== undefined) patch.project_id = body.project_id;
     if (nextTitle !== undefined) patch.display_title = nextTitle;
     if (body.hidden !== undefined)
@@ -1453,11 +1476,10 @@ app.openapi(liveUpdateRoute, async (c) => {
         .set({ ...patch, updated_at: new Date() })
         .where(eq(gateway_sessions.id, row.id));
     }
-    if (body.project_id !== undefined || body.task_id !== undefined) changes.publish("sessions");
+    if (body.project_id !== undefined) changes.publish("sessions");
     const [dto] = await toLiveDtos([
       {
         ...row,
-        ...(body.task_id !== undefined ? { task_id: body.task_id } : {}),
         ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
         ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
         ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
@@ -1474,8 +1496,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
   }
   if (!updatedThread) throw new NotFoundError("Session", id);
-  if (!row && (body.project_id !== undefined || body.task_id !== undefined))
-    changes.publish("sessions");
+  if (!row && body.project_id !== undefined) changes.publish("sessions");
   return c.json(threadToLiveDto(updatedThread), 200);
 });
 

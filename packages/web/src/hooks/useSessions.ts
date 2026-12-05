@@ -46,11 +46,27 @@ export function useLiveSessions(active: boolean, projectId?: string, includeHidd
   });
 }
 
+export function useSessionArtifacts(sessionId: string) {
+  return useQuery({
+    queryKey: ["sessions", "artifacts", sessionId],
+    queryFn: () => api.sessions.artifacts(sessionId),
+    refetchInterval: 10_000,
+    retry: false,
+  });
+}
+
 export function useLinkSessionTask() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, taskId }: { id: string; taskId: string | null }) =>
-      api.sessions.linkTask(id, taskId),
+    mutationFn: ({
+      id,
+      taskId,
+      action,
+    }: {
+      id: string;
+      taskId: string;
+      action: "attach" | "detach";
+    }) => api.sessions.linkTask(id, taskId, action),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sessions"] });
       qc.invalidateQueries({ queryKey: ["chat-resume-sessions"] });

@@ -582,7 +582,6 @@ export const SessionTaskLinkSchema = z
 
 export const SessionUpdateSchema = z
   .object({
-    task_id: identity.nullable().optional(),
     task_link: SessionTaskLinkSchema.optional(),
     project_id: identity.optional(),
     title: z.string().trim().min(1).max(200).nullable().optional(),

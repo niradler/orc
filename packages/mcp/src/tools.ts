@@ -562,7 +562,7 @@ export const toolDefinitions = [
   {
     name: "session_update",
     description:
-      "Update a session's title, hidden state, primary task_id (discovered sessions), or ORC chat settings (model, effort, permission_mode, send_while_running). Use task_session_link to attach a session to one or more tasks.",
+      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use task_session_link to attach a session to a task.",
     inputSchema: sessionUpdateToolSchema,
   },
   {

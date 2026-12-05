@@ -461,8 +461,10 @@ fork is a separate terminal with no live-session link, so the source row, its ta
 link and any resume terminal stay untouched. Backends without a native CLI fork
 answer `400`; fork their conversation in chat instead.
 
-`PATCH /sessions/live/{id}` takes any of `task_id` (null unlinks),
-`display_title` (a trimmed name of 1–200 characters, or null to fall back to the
+`PATCH /sessions/live/{id}` accepts `task_link` with a `task_id` and an action of
+`attach` or `detach`. Send the association separately from session settings. A
+session can be attached to several tasks, and a task can include several sessions.
+For settings, the route accepts `display_title` (a trimmed name of 1–200 characters, or null to fall back to the
 agent's title) and `hidden` (true or false). `display_title` and `hidden_at` are
 stored on the session row, so a re-sync that rewrites the agent title or notices
 new activity keeps both. `GET /sessions/live` and `/sessions/live/search` omit

@@ -27,6 +27,7 @@ import {
   workspaceSetupLabel,
 } from "@/components/WorkspaceStatus";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
+import { useSessionArtifacts } from "@/hooks/useSessions";
 import { sessionImages } from "@/lib/chat-tools";
 import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { fileChangeState } from "@/lib/git-status";
@@ -255,12 +256,7 @@ function InspectorArtifacts({
   sessionId: string;
   activeThread?: ChatThread | null;
 }) {
-  const { data, error, refetch } = useQuery({
-    queryKey: ["sessions", "artifacts", sessionId],
-    queryFn: () => api.sessions.artifacts(sessionId),
-    refetchInterval: 10_000,
-    retry: false,
-  });
+  const { data, error, refetch } = useSessionArtifacts(sessionId);
   const linkedThreadId = data?.chat_thread_id;
   const linkedThread = useQuery({
     queryKey: ["sessions", "artifact-thread", linkedThreadId],

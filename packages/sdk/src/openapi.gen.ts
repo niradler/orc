@@ -22763,7 +22763,7 @@ export interface paths {
         head?: never;
         /**
          * Update a chat or discovered session
-         * @description Update a session or add and remove task associations via task_link. task_id sets the primary task on discovered sessions.
+         * @description Update session settings or attach and detach a task using task_link.
          */
         patch: {
             parameters: {
@@ -22777,7 +22777,6 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        task_id?: string | null;
                         task_link?: {
                             task_id: string;
                             /**
@@ -29135,6 +29134,8 @@ export interface components {
                 github_issue: string | null;
                 /** @enum {string} */
                 source: "orc" | "github";
+                status: string;
+                attached: boolean;
             }[];
         };
         Session: {

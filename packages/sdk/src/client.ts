@@ -1060,8 +1060,10 @@ export function createOrcClient(options?: OrcClientOptions) {
           params as Record<string, string | number | boolean | undefined>,
         ),
 
-      linkTask: (id: string, task_id: string | null) =>
-        c<LiveSession>("PATCH", `/sessions/live/${id}`, { task_id }),
+      linkTask: (id: string, task_id: string, action: "attach" | "detach" = "attach") =>
+        c<LiveSession>("PATCH", `/sessions/live/${e(id)}`, {
+          task_link: { task_id, action },
+        }),
 
       sendPreview: (id: string) =>
         c<SessionSendPreview>("GET", `/sessions/live/${e(id)}/send-preview`),
