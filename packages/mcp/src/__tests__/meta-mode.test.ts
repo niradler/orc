@@ -98,7 +98,9 @@ describe("meta mode", () => {
     for (const args of [{}, { query: "  " }, { query: "the a" }]) {
       const text = textOf(await client.callTool({ name: "tool_search", arguments: args }));
       const available = [...toolDefinitions, ...specToolDefinitions].filter(
-        (tool) => !tool.name.startsWith("preview_") && tool.name !== "speak",
+        (tool) =>
+          !tool.name.startsWith("preview_") &&
+          !["speak", "session_attach_image"].includes(tool.name),
       );
       expect(text).toStartWith(`${available.length} tools by toolset:`);
       expect(text).toMatch(/^memory \(\d+\): .*memory_list/m);
@@ -107,6 +109,7 @@ describe("meta mode", () => {
       for (const tool of toolDefinitions.filter((tool) => tool.name.startsWith("preview_")))
         expect(text).not.toContain(tool.name);
       expect(text).not.toMatch(/\bspeak\b/);
+      expect(text).not.toContain("session_attach_image");
     }
   });
 
