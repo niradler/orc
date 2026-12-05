@@ -163,6 +163,8 @@ export function createMcpServer({
     return exposedTools.filter(
       (tool) =>
         (!tool.name.startsWith("preview_") || available.has(tool.name)) &&
+        (tool.name !== "session_attach_image" ||
+          (options.agentSessionId && !options.coordinatorSessionId)) &&
         (tool.name !== "speak" || (options.agentSessionId && !options.coordinatorSessionId)),
     );
   }

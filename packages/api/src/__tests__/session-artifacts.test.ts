@@ -147,3 +147,47 @@ test("session artifact links resolve chat, live and native IDs and exclude other
   expect((await app.request(`/api/sessions/live/${chat.id}/artifacts`)).status).toBe(401);
   expect((await req(app, "GET", "/sessions/live/missing/artifacts")).status).toBe(404);
 });
+
+test("a chat can attach an existing task through the session API", async () => {
+  const chat = ChatThreadSchema.parse({
+    id: crypto.randomUUID(),
+    title: "Checkout review",
+    config: { agent: "claude" },
+    cwd: "/demo/shop",
+    host: null,
+    runtimeId: null,
+    sourceId: null,
+    backend: "claude",
+    updatedAt: Date.now(),
+    messages: [],
+  });
+  const store = new ChatStore(getSqlite());
+  store.save(chat);
+  getDb().insert(tasks).values({ id: "checkout-review", title: "Review checkout" }).run();
+
+  const route = `/sessions/live/${chat.id}`;
+  const forbidden = await req(
+    app,
+    "PATCH",
+    route,
+    { task_id: "checkout-review" },
+    { "X-ORC-Session": crypto.randomUUID() },
+  );
+  expect(forbidden.status).toBe(403);
+  const result = await req(
+    app,
+    "PATCH",
+    route,
+    { task_id: "checkout-review" },
+    { "X-ORC-Session": chat.id },
+  );
+  expect(result.status).toBe(200);
+  expect(store.get(chat.id)?.taskId).toBe("checkout-review");
+  const artifacts = async () => (await req(app, "GET", `${route}/artifacts`)).json();
+  expect((await artifacts()).tasks).toEqual([
+    { id: "checkout-review", title: "Review checkout", source: "orc", github_issue: null },
+  ]);
+  const detached = await req(app, "PATCH", route, { task_id: null });
+  expect(detached.status).toBe(200);
+  expect((await artifacts()).tasks).toEqual([]);
+});

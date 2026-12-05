@@ -223,6 +223,7 @@ const sessionUpdateToolSchema = SessionUpdateSchema.extend({
     .max(200)
     .describe("Session id from session_start, session_list or session_status."),
 });
+const sessionAttachmentToolSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
 const sessionOptionsToolSchema = z
   .object({
     agent: harnessParam,
@@ -557,8 +558,14 @@ export const toolDefinitions = [
   {
     name: "session_update",
     description:
-      "Update a session's title, hidden state, linked task_id (discovered sessions), or ORC chat settings (model, effort, permission_mode, send_while_running). Accepts chat id, live id, or unique native session id.",
+      "Update a session's title, hidden state, linked task_id, or ORC chat settings (model, effort, permission_mode, send_while_running). Accepts chat id, live id, or unique native session id. Set task_id to null to unlink.",
     inputSchema: sessionUpdateToolSchema,
+  },
+  {
+    name: "session_attach_image",
+    description:
+      "Attach an image up to 800 KB from this conversation's workspace to the current chat reply. The thumbnail opens the image viewer and also appears in the Inspector gallery.",
+    inputSchema: sessionAttachmentToolSchema,
   },
   {
     name: "session_options",
@@ -2220,6 +2227,15 @@ async function runTool(
         ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
       }),
     );
+  }
+  if (name === "session_attach_image") {
+    const session = options.agentSessionId;
+    if (!session || options.coordinatorSessionId)
+      throw new ForbiddenError("Attach images from a session-bound MCP connection");
+    const { path } = sessionAttachmentToolSchema.parse(args);
+    const query = new URLSearchParams({ session_id: session, target: path });
+    const result = await orcApi("GET", `/desktop-preview/image?${query}`);
+    return JSON.stringify({ session_id: session, status: "completed", result });
   }
   if (
     name === "session_start" ||

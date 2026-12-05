@@ -377,7 +377,7 @@ const liveUpdateRoute = createRoute({
   tags: ["Sessions"],
   summary: "Update a chat or discovered session",
   description:
-    "Update title/display_title, hidden, task_id (discovered sessions), or chat settings (model, effort, permission_mode, send_while_running).",
+    "Update title/display_title, hidden, linked task_id, or chat settings (model, effort, permission_mode, send_while_running).",
   request: {
     params: z.object({ id: z.string() }),
     body: {
@@ -711,6 +711,13 @@ function normalizeHost(host: string | null | undefined): string {
 
 function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> {
   const st = chatStatus(thread.id);
+  const task = thread.taskId
+    ? getDb()
+        .select({ id: tasks.id, title: tasks.title, status: tasks.status })
+        .from(tasks)
+        .where(eq(tasks.id, thread.taskId))
+        .get()
+    : undefined;
   const createdMs = thread.spawnedBy?.at ?? thread.messages[0]?.timestamp ?? thread.updatedAt;
   const liveStatus: "idle" | "running" | "stopped" | "error" =
     st.status === "running" || st.status === "waiting" || st.status === "queued"
@@ -751,7 +758,7 @@ function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> 
     project_id: thread.projectId ?? null,
     handoff: null,
     send: null,
-    task: null,
+    task: task ?? null,
     last_activity_at: new Date(st.last_activity_at ?? st.updated_at).toISOString(),
     created_at: new Date(createdMs).toISOString(),
   };
@@ -1184,10 +1191,12 @@ app.openapi(
       .sort((a, b) => b.updated_at - a.updated_at)
       .map(({ id, title }) => ({ id, title }));
     const linkedTaskId =
-      session.gateway?.task_id ??
-      (session.nativeId
-        ? (await bodyLinkIndex()).get(session.nativeId.toLowerCase())?.id
-        : undefined);
+      session.thread?.taskId !== undefined
+        ? session.thread.taskId
+        : (session.gateway?.task_id ??
+          (session.nativeId
+            ? (await bodyLinkIndex()).get(session.nativeId.toLowerCase())?.id
+            : undefined));
     const createdHere = inArray(tasks.origin_session_id, ids);
     const sessionTasks = getDb()
       .select({
@@ -1286,23 +1295,25 @@ app.openapi(liveUpdateRoute, async (c) => {
   const row = resolved.gateway;
   const thread = resolved.thread;
   const callerId = c.req.header("X-ORC-Session")?.trim();
-  if (callerId && body.hidden !== undefined) {
+  if (callerId && (body.hidden !== undefined || body.task_id !== undefined)) {
     const owned = thread
       ? thread.id === callerId ||
         thread.runtimeId === callerId ||
+        row?.id === callerId ||
         spawnChain(thread.id).includes(callerId)
       : !!row && (row.id === callerId || row.runtime_session_id === callerId);
     if (!owned) {
-      throw new ForbiddenError("Only a session or its ancestor can hide or unhide it");
+      throw new ForbiddenError(
+        body.hidden !== undefined
+          ? "Only a session or its ancestor can hide or unhide it"
+          : "Only a session or its ancestor can change its task link",
+      );
     }
   }
   if (hasChatConfigPatch && !thread) {
     throw new ValidationError(
       "model, effort, permission_mode and send_while_running can only be updated on ORC chat sessions",
     );
-  }
-  if (body.task_id !== undefined && !row) {
-    throw new ValidationError("task_id can only be updated on discovered sessions");
   }
   if (body.task_id && !(await db.query.tasks.findFirst({ where: eq(tasks.id, body.task_id) }))) {
     throw new NotFoundError("Task", body.task_id);
@@ -1319,6 +1330,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     thread &&
     (nextTitle !== undefined ||
       body.hidden !== undefined ||
+      body.task_id !== undefined ||
       body.project_id !== undefined ||
       hasChatConfigPatch)
   ) {
@@ -1349,7 +1361,7 @@ app.openapi(liveUpdateRoute, async (c) => {
         .set({ ...patch, updated_at: new Date() })
         .where(eq(gateway_sessions.id, row.id));
     }
-    if (body.project_id !== undefined) changes.publish("sessions");
+    if (body.project_id !== undefined || body.task_id !== undefined) changes.publish("sessions");
     const [dto] = await toLiveDtos([
       {
         ...row,
@@ -1370,7 +1382,8 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
   }
   if (!updatedThread) throw new NotFoundError("Session", id);
-  if (body.project_id !== undefined) changes.publish("sessions");
+  if (!row && (body.project_id !== undefined || body.task_id !== undefined))
+    changes.publish("sessions");
   return c.json(threadToLiveDto(updatedThread), 200);
 });
 

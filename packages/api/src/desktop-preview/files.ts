@@ -81,6 +81,14 @@ function imageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+export async function readPreviewImage(host: ExecHost, cwd: string, target: string) {
+  const { bytes } = await readPreviewData(host, cwd, target, 800_000);
+  const mimeType = imageMime(bytes);
+  if (!mimeType || mimeType === "image/x-icon")
+    throw new ValidationError("Choose a PNG, JPEG, GIF, WebP or BMP image");
+  return { type: "image" as const, mimeType, data: Buffer.from(bytes).toString("base64") };
+}
+
 export async function readPreviewData(
   host: ExecHost,
   cwd: string,

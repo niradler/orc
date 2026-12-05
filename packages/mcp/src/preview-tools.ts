@@ -15,7 +15,8 @@ export function previewToolContent(name: string, value: string): ToolResult["con
   if (
     name !== "preview_browser_screenshot" &&
     name !== "preview_browser_act" &&
-    name !== "preview_request_get"
+    name !== "preview_request_get" &&
+    name !== "session_attach_image"
   )
     return [{ type: "text", text: value }];
   let parsed: unknown;
@@ -26,12 +27,12 @@ export function previewToolContent(name: string, value: string): ToolResult["con
   }
   const result = z
     .object({
-      id: z.string(),
+      id: z.string().optional(),
       status: z.literal("completed"),
       session_id: z.string(),
       result: z.object({
         type: z.literal("image"),
-        mimeType: z.literal("image/jpeg"),
+        mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]),
         data: z
           .string()
           .max(1_100_000)

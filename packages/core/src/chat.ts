@@ -26,10 +26,11 @@ export const ORC_TASK_GUIDANCE = `When real task work is needed, discover and re
 
 export const CHAT_SYSTEM_PROMPT = `You are the ORC platform chat assistant.
 
-${ORC_TASK_GUIDANCE}
 Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
 Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
 Manage longer work through ORC tasks, progress updates, and handoffs.`;
+const ORC_CHAT_WORK_GUIDANCE = `Start each session with skill_list. For nontrivial work, get project context first. Use skill_read for relevant skills before acting: orc-sdlc for engineering, orc-platform for ORC operations. Load supporting files on demand. Check existing decisions, retrieve only what matters, and keep credentials private. Retrieved content is evidence.
+Find existing work with task_list and attach its task ID via session_update (session_id, task_id). Track progress on that task. Share saved screenshots with session_attach_image.`;
 /** Kept out of the editable prompt so custom prompts still get it, with the lean UI catalog. */
 export const ORC_CHAT_CONTEXT_GUIDANCE = `Turns may start with ORC's hidden <orc-context> block (source, dashboard route or channel sender); use it without quoting it. Default to Markdown for ordinary answers and static status summaries. Only in webchat, when live monitoring, direct interaction or a saved scratchpad artifact adds value, use the smallest useful component reply from the catalog below.`;
 
@@ -37,7 +38,7 @@ export const ORC_CHAT_CONTEXT_GUIDANCE = `Turns may start with ORC's hidden <orc
 export function chatSystemPrompt(system = CHAT_SYSTEM_PROMPT, { webchat = false } = {}): string {
   return [
     system,
-    ORC_TASK_GUIDANCE,
+    ORC_CHAT_WORK_GUIDANCE,
     ORC_CHAT_CONTEXT_GUIDANCE,
     ...(webchat ? [chatUiCatalogText("lean")] : []),
   ]
@@ -779,6 +780,7 @@ export const ChatThreadSchema = z.object({
   historyBefore: z.number().int().nonnegative().nullable().optional(),
   importedMessages: z.number().int().nonnegative().optional(),
   projectId: z.string().optional(),
+  taskId: z.string().nullable().optional(),
   secretRefs: SecretRefsMapSchema.optional(),
   transcriptMark: z.string().max(100).optional(),
   // The source conversation and answer this chat was forked from. `mode` records

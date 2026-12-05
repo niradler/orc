@@ -579,6 +579,33 @@ for (const width of [1440, 390])
   }
 
 for (const width of [1440, 390]) {
+  test(`@sanity a plain chat file path opens the Inspector Files tab at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { chats } = await mockSessionHome(page);
+    chats[0].messages[1].content = "The rounding logic is in src/cart/total.ts.";
+    const root = "/home/demo/acme-shop";
+    let opened = false;
+    await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
+      const path = new URL(route.request().url()).searchParams.get("path") ?? "";
+      if (path) opened = true;
+      return route.fulfill({
+        json: path
+          ? { root, path, content: "export const total = 24;", entries: null, binary: false }
+          : { root, path, entries: [], content: null, binary: false },
+      });
+    });
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    const link = page.getByTestId("chat-file-link");
+    await expect(link).toHaveText("src/cart/total.ts");
+    expect(opened).toBe(false);
+    await link.click();
+    await expect(page).toHaveURL(/inspector=files/);
+    await expect(page.getByTestId("file-editor-input")).toContainText("export const total = 24;");
+    await page.screenshot({ path: test.info().outputPath(`chat-file-inspector-${width}.png`) });
+  });
+
   test(`chat and inspector share an image viewer at ${width}px`, async ({
     page,
     context,
@@ -632,7 +659,7 @@ for (const width of [1440, 390]) {
       {
         type: "tool",
         id: "order-summary-screenshot",
-        name: "browser_screenshot",
+        name: "session_attach_image",
         input: "",
         result: JSON.stringify(
           [...screenshots, screenshots[0]].map((screenshot) => ({

@@ -10,7 +10,12 @@ import { ValidationError } from "@orc/core/errors";
 import { storeSessionFiles } from "@orc/core/session-files";
 import { bodyLimit } from "hono/body-limit";
 import { previewBroker } from "../desktop-preview/broker.js";
-import { readPreviewData, readPreviewFile, savePreviewFile } from "../desktop-preview/files.js";
+import {
+  readPreviewData,
+  readPreviewFile,
+  readPreviewImage,
+  savePreviewFile,
+} from "../desktop-preview/files.js";
 import { previewSession } from "../desktop-preview/session.js";
 import { createRouter } from "../lib/router.js";
 import { bearerAuth } from "../middleware/auth.js";
@@ -354,6 +359,23 @@ app.openapi(
     const input = c.req.valid("query");
     const session = await previewSession(input.session_id);
     return c.json(await readPreviewFile(session.host, session.cwd, input.target));
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/desktop-preview/image",
+    tags: ["Desktop preview"],
+    summary: "Read a bounded image from a session workspace",
+    request: { query: fileQuery },
+    responses: {
+      200: json(z.object({ type: z.literal("image"), mimeType: z.string(), data: z.string() })),
+    },
+  }),
+  async (c) => {
+    const input = c.req.valid("query");
+    const session = await previewSession(input.session_id);
+    return c.json(await readPreviewImage(session.host, session.cwd, input.target));
   },
 );
 const save = fileQuery

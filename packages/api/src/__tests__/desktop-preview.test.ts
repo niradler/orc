@@ -178,6 +178,27 @@ describe("desktop preview API", () => {
     expect((await req(app, "GET", `/sessions/${session}/files?path=../..`)).status).toBe(400);
     expect((await req(app, "GET", "/sessions/missing/files")).status).toBe(404);
   });
+  test("reads a bounded raster image only from the session workspace", async () => {
+    const image = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lK0AAAAASUVORK5CYII=",
+      "base64",
+    );
+    await writeFile(join(workspace, "cart.png"), image);
+    await writeFile(join(directory, "outside.png"), image);
+    await writeFile(join(workspace, "large.png"), Buffer.concat([image, Buffer.alloc(800_000)]));
+    const endpoint = `/desktop-preview/image?session_id=${session}&target=`;
+    expect((await app.request(`/api${endpoint}cart.png`)).status).toBe(401);
+    const found = await req(app, "GET", `${endpoint}cart.png`);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({
+      type: "image",
+      mimeType: "image/png",
+      data: image.toString("base64"),
+    });
+    for (const path of ["../outside.png", "readme.md", "large.png"]) {
+      expect((await req(app, "GET", endpoint + encodeURIComponent(path))).ok).toBe(false);
+    }
+  });
   test("should authenticate recording uploads, validate WebM and save only inside the resolved session workspace", async () => {
     const path = `/api/desktop-preview/recording?session_id=${session}`;
     const bytes = new Uint8Array(64);

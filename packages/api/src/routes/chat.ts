@@ -4801,6 +4801,7 @@ registerChatControl({
     if (typeof nextTitle === "string") updated.title = nextTitle;
     if (patch.hidden !== undefined) updated.hidden = patch.hidden;
     if (patch.project_id !== undefined) updated.projectId = patch.project_id;
+    if (patch.task_id !== undefined) updated.taskId = patch.task_id;
     if (patch.model !== undefined) updated.config.model = patch.model;
     if (patch.effort !== undefined) {
       const next = withChatEffort(
@@ -4840,6 +4841,7 @@ registerChatControl({
       run.thread.title = updated.title;
       run.thread.hidden = updated.hidden;
       if (patch.project_id !== undefined) run.thread.projectId = updated.projectId;
+      if (patch.task_id !== undefined) run.thread.taskId = updated.taskId;
       run.thread.config = updated.config;
       run.thread.updatedAt = updated.updatedAt;
     }
