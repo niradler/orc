@@ -256,6 +256,7 @@ export type LiveSession = {
   id: string;
   agent: string;
   session_id: string | null;
+  chat_thread_id?: string;
   parent_id?: string | null;
   spawned_from_id?: string | null;
   name: string | null;

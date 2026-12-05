@@ -128,9 +128,9 @@ describe("MCP coordinator identity", () => {
       ),
     );
     const bound = await connect({ session: id });
-    const updated = await call(bound, "session_update", { session_id: id, task_id: "review-cart" });
+    const updated = await call(bound, "task_session_link", { task_id: "review-cart" });
     expect(updated.isError).toBe(false);
-    expect(thread(id)?.taskId).toBe("review-cart");
+    expect(updated.data).toEqual({ session_id: id, task_id: "review-cart", action: "attach" });
 
     const attached = await bound.callTool({
       name: "session_attach_image",

@@ -19,7 +19,14 @@ import { SessionCacheUsageSchema } from "@orc/core/usage";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
 import { NotificationStore } from "@orc/db/notifications";
-import { gateway_sessions, projects, session_handoffs, sessions, tasks } from "@orc/db/schema";
+import {
+  gateway_sessions,
+  projects,
+  session_handoffs,
+  session_meta,
+  sessions,
+  tasks,
+} from "@orc/db/schema";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
   and,
@@ -84,6 +91,7 @@ const LiveSessionSchema = z
     id: z.string(),
     agent: z.string(),
     session_id: z.string().nullable(),
+    chat_thread_id: z.string().uuid().optional(),
     parent_id: z.string().nullable().default(null).openapi({
       description: "Live session id of the session that spawned this subagent",
     }),
@@ -377,7 +385,7 @@ const liveUpdateRoute = createRoute({
   tags: ["Sessions"],
   summary: "Update a chat or discovered session",
   description:
-    "Update title/display_title, hidden, linked task_id, or chat settings (model, effort, permission_mode, send_while_running).",
+    "Update a session or add and remove task associations via task_link. task_id sets the primary task on discovered sessions.",
   request: {
     params: z.object({ id: z.string() }),
     body: {
@@ -607,6 +615,14 @@ app.openapi(liveListRoute, async (c) => {
   const { agent, task_id, active, include_hidden, include_children, limit, project_id } =
     c.req.valid("query");
   const bodyIds = task_id ? await sessionIdsOfTask(task_id) : [];
+  const linkedIds = task_id
+    ? getDb()
+        .select({ id: session_meta.session_id })
+        .from(session_meta)
+        .where(and(eq(session_meta.kind, "task"), eq(session_meta.target_id, task_id)))
+        .all()
+        .map(({ id }) => id)
+    : [];
   const rows = await getDb().query.gateway_sessions.findMany({
     where: and(
       eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
@@ -675,7 +691,37 @@ app.openapi(liveListRoute, async (c) => {
       listed.add(nativeKey(row.backend, row.execution_host ?? null, row.runtime_session_id));
     children.push(...level);
   }
-  return c.json({ sessions: await toLiveDtos([...rows, ...children]) });
+  const results = await toLiveDtos([...rows, ...children]);
+  if (!task_id) return c.json({ sessions: results });
+  const linkedGateways: (typeof rows)[number][] = [];
+  const linkedChats: ReturnType<typeof threadToLiveDto>[] = [];
+  const linkedAliases = new Set<string>();
+  for (const id of linkedIds) {
+    const ref = resolveSessionRef(id);
+    if (!ref || linkedAliases.has(ref.canonicalId)) continue;
+    linkedAliases.add(ref.canonicalId);
+    if (ref.liveId) linkedAliases.add(ref.liveId);
+    const { thread, gateway } = ref;
+    const project = thread?.projectId ?? gateway?.project_id ?? "unassigned";
+    if (project_id && project !== project_id) continue;
+    if (agent && agent !== (thread?.config.agent ?? gateway?.backend)) continue;
+    if (!include_hidden && (thread?.hidden || gateway?.hidden_at)) continue;
+    if (thread) {
+      const dto = threadToLiveDto(thread);
+      if (!active || dto.status !== "stopped") linkedChats.push(dto);
+    } else if (gateway && (!active || gateway.status !== "stopped")) {
+      linkedGateways.push(gateway);
+    }
+  }
+  return c.json({
+    sessions: [
+      ...results.filter((session) => !linkedAliases.has(session.id)),
+      ...(await toLiveDtos(linkedGateways)),
+      ...linkedChats,
+    ]
+      .sort((a, b) => (b.last_activity_at ?? "").localeCompare(a.last_activity_at ?? ""))
+      .slice(0, limit),
+  });
 });
 
 app.openapi(liveSearchRoute, async (c) => {
@@ -711,13 +757,6 @@ function normalizeHost(host: string | null | undefined): string {
 
 function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> {
   const st = chatStatus(thread.id);
-  const task = thread.taskId
-    ? getDb()
-        .select({ id: tasks.id, title: tasks.title, status: tasks.status })
-        .from(tasks)
-        .where(eq(tasks.id, thread.taskId))
-        .get()
-    : undefined;
   const createdMs = thread.spawnedBy?.at ?? thread.messages[0]?.timestamp ?? thread.updatedAt;
   const liveStatus: "idle" | "running" | "stopped" | "error" =
     st.status === "running" || st.status === "waiting" || st.status === "queued"
@@ -731,6 +770,7 @@ function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> 
     id: thread.id,
     agent: thread.config.agent,
     session_id: thread.runtimeId ?? null,
+    chat_thread_id: thread.id,
     parent_id: null,
     spawned_from_id: thread.spawnedBy?.sessionId ?? null,
     name: thread.title,
@@ -758,7 +798,7 @@ function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> 
     project_id: thread.projectId ?? null,
     handoff: null,
     send: null,
-    task: task ?? null,
+    task: null,
     last_activity_at: new Date(st.last_activity_at ?? st.updated_at).toISOString(),
     created_at: new Date(createdMs).toISOString(),
   };
@@ -1191,13 +1231,23 @@ app.openapi(
       .sort((a, b) => b.updated_at - a.updated_at)
       .map(({ id, title }) => ({ id, title }));
     const linkedTaskId =
-      session.thread?.taskId !== undefined
-        ? session.thread.taskId
-        : (session.gateway?.task_id ??
-          (session.nativeId
-            ? (await bodyLinkIndex()).get(session.nativeId.toLowerCase())?.id
-            : undefined));
+      session.gateway?.task_id ??
+      (session.nativeId
+        ? (await bodyLinkIndex()).get(session.nativeId.toLowerCase())?.id
+        : undefined);
     const createdHere = inArray(tasks.origin_session_id, ids);
+    const explicitLinks = getDb()
+      .select({ id: session_meta.target_id })
+      .from(session_meta)
+      .where(
+        and(
+          eq(session_meta.kind, "task"),
+          inArray(
+            session_meta.session_id,
+            [session.chatId, session.liveId].filter((value): value is string => value !== null),
+          ),
+        ),
+      );
     const sessionTasks = getDb()
       .select({
         id: tasks.id,
@@ -1206,7 +1256,13 @@ app.openapi(
         github_issue_id: tasks.github_issue_id,
       })
       .from(tasks)
-      .where(linkedTaskId ? or(createdHere, eq(tasks.id, linkedTaskId)) : createdHere)
+      .where(
+        or(
+          createdHere,
+          inArray(tasks.id, explicitLinks),
+          linkedTaskId ? eq(tasks.id, linkedTaskId) : undefined,
+        ),
+      )
       .orderBy(desc(tasks.updated_at), desc(tasks.id))
       .all();
     return c.json(
@@ -1281,13 +1337,14 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.send_while_running !== undefined;
   const hasAnyPatch =
     body.task_id !== undefined ||
+    body.task_link !== undefined ||
     body.project_id !== undefined ||
     nextTitle !== undefined ||
     body.hidden !== undefined ||
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, task_id, project_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, task_id, task_link, project_id, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1295,7 +1352,7 @@ app.openapi(liveUpdateRoute, async (c) => {
   const row = resolved.gateway;
   const thread = resolved.thread;
   const callerId = c.req.header("X-ORC-Session")?.trim();
-  if (callerId && (body.hidden !== undefined || body.task_id !== undefined)) {
+  if (callerId && (body.hidden !== undefined || body.task_link !== undefined)) {
     const owned = thread
       ? thread.id === callerId ||
         thread.runtimeId === callerId ||
@@ -1310,10 +1367,46 @@ app.openapi(liveUpdateRoute, async (c) => {
       );
     }
   }
+  if (body.task_link) {
+    if (Object.keys(body).length !== 1)
+      throw new ValidationError("Send task_link separately from session settings");
+    const { task_id, action } = body.task_link;
+    const aliases = [resolved.chatId, resolved.liveId].filter(
+      (value): value is string => value !== null,
+    );
+    const links = and(
+      eq(session_meta.kind, "task"),
+      eq(session_meta.target_id, task_id),
+      inArray(session_meta.session_id, aliases),
+    );
+    getSqlite()
+      .transaction(() => {
+        const task = db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, task_id)).get();
+        if (!task) throw new NotFoundError("Task", task_id);
+        if (action === "detach") {
+          db.delete(session_meta).where(links).run();
+        } else if (!db.select().from(session_meta).where(links).get()) {
+          db.insert(session_meta)
+            .values({ kind: "task", target_id: task_id, session_id: resolved.canonicalId })
+            .run();
+        }
+      })
+      .immediate();
+    changes.publish("sessions");
+    if (thread) return c.json(threadToLiveDto(thread), 200);
+    if (row) {
+      const [dto] = await toLiveDtos([row]);
+      if (dto) return c.json(dto, 200);
+    }
+    throw new NotFoundError("Session", id);
+  }
   if (hasChatConfigPatch && !thread) {
     throw new ValidationError(
       "model, effort, permission_mode and send_while_running can only be updated on ORC chat sessions",
     );
+  }
+  if (body.task_id !== undefined && !row) {
+    throw new ValidationError("task_id can only be updated on discovered sessions");
   }
   if (body.task_id && !(await db.query.tasks.findFirst({ where: eq(tasks.id, body.task_id) }))) {
     throw new NotFoundError("Task", body.task_id);
@@ -1330,7 +1423,6 @@ app.openapi(liveUpdateRoute, async (c) => {
     thread &&
     (nextTitle !== undefined ||
       body.hidden !== undefined ||
-      body.task_id !== undefined ||
       body.project_id !== undefined ||
       hasChatConfigPatch)
   ) {

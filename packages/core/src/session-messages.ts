@@ -576,9 +576,14 @@ export const SessionListResponseSchema = z.object({
 });
 export type SessionListResponse = z.infer<typeof SessionListResponseSchema>;
 
+export const SessionTaskLinkSchema = z
+  .object({ task_id: identity, action: z.enum(["attach", "detach"]).default("attach") })
+  .strict();
+
 export const SessionUpdateSchema = z
   .object({
     task_id: identity.nullable().optional(),
+    task_link: SessionTaskLinkSchema.optional(),
     project_id: identity.optional(),
     title: z.string().trim().min(1).max(200).nullable().optional(),
     display_title: z.string().trim().min(1).max(200).nullable().optional(),

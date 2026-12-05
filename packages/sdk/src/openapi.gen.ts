@@ -1211,7 +1211,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -1679,7 +1678,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -2081,7 +2079,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -2486,7 +2483,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -3179,7 +3175,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -3654,7 +3649,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -4224,7 +4218,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -4684,7 +4677,6 @@ export interface paths {
                             historyBefore?: number | null;
                             importedMessages?: number;
                             projectId?: string;
-                            taskId?: string | null;
                             secretRefs?: {
                                 [key: string]: string;
                             };
@@ -22771,7 +22763,7 @@ export interface paths {
         head?: never;
         /**
          * Update a chat or discovered session
-         * @description Update title/display_title, hidden, linked task_id, or chat settings (model, effort, permission_mode, send_while_running).
+         * @description Update a session or add and remove task associations via task_link. task_id sets the primary task on discovered sessions.
          */
         patch: {
             parameters: {
@@ -22786,6 +22778,14 @@ export interface paths {
                 content: {
                     "application/json": {
                         task_id?: string | null;
+                        task_link?: {
+                            task_id: string;
+                            /**
+                             * @default attach
+                             * @enum {string}
+                             */
+                            action?: "attach" | "detach";
+                        };
                         project_id?: string;
                         title?: string | null;
                         display_title?: string | null;
@@ -29039,6 +29039,8 @@ export interface components {
             id: string;
             agent: string;
             session_id: string | null;
+            /** Format: uuid */
+            chat_thread_id?: string;
             /**
              * @description Live session id of the session that spawned this subagent
              * @default null

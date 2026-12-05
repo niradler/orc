@@ -148,7 +148,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
   expect((await req(app, "GET", "/sessions/live/missing/artifacts")).status).toBe(404);
 });
 
-test("a chat can attach an existing task through the session API", async () => {
+test("sessions and tasks can be attached and detached independently in both directions", async () => {
   const chat = ChatThreadSchema.parse({
     id: crypto.randomUUID(),
     title: "Checkout review",
@@ -163,31 +163,56 @@ test("a chat can attach an existing task through the session API", async () => {
   });
   const store = new ChatStore(getSqlite());
   store.save(chat);
-  getDb().insert(tasks).values({ id: "checkout-review", title: "Review checkout" }).run();
+  const other = { ...chat, id: crypto.randomUUID(), title: "Verify taxes" };
+  store.save(other);
+  getDb()
+    .insert(tasks)
+    .values([
+      { id: "checkout-review", title: "Review checkout" },
+      { id: "review-taxes", title: "Review taxes" },
+    ])
+    .run();
 
   const route = `/sessions/live/${chat.id}`;
   const forbidden = await req(
     app,
     "PATCH",
     route,
-    { task_id: "checkout-review" },
+    { task_link: { task_id: "checkout-review" } },
     { "X-ORC-Session": crypto.randomUUID() },
   );
   expect(forbidden.status).toBe(403);
-  const result = await req(
-    app,
-    "PATCH",
-    route,
-    { task_id: "checkout-review" },
-    { "X-ORC-Session": chat.id },
-  );
-  expect(result.status).toBe(200);
-  expect(store.get(chat.id)?.taskId).toBe("checkout-review");
+  const pairs = [
+    [chat.id, "checkout-review"],
+    [chat.id, "review-taxes"],
+    [other.id, "checkout-review"],
+    [chat.id, "checkout-review"],
+  ] as const;
+  for (const [session, task_id] of pairs) {
+    const result = await req(
+      app,
+      "PATCH",
+      `/sessions/live/${session}`,
+      {
+        task_link: { task_id },
+      },
+      { "X-ORC-Session": session },
+    );
+    expect(result.status).toBe(200);
+  }
   const artifacts = async () => (await req(app, "GET", `${route}/artifacts`)).json();
-  expect((await artifacts()).tasks).toEqual([
-    { id: "checkout-review", title: "Review checkout", source: "orc", github_issue: null },
-  ]);
-  const detached = await req(app, "PATCH", route, { task_id: null });
+  expect((await artifacts()).tasks).toHaveLength(2);
+  const taskSessions = async () =>
+    (await req(app, "GET", "/sessions/live?task_id=checkout-review&active=false")).json();
+  expect((await taskSessions()).sessions).toHaveLength(2);
+  const detached = await req(app, "PATCH", route, {
+    task_link: { task_id: "checkout-review", action: "detach" },
+  });
   expect(detached.status).toBe(200);
-  expect((await artifacts()).tasks).toEqual([]);
+  expect((await artifacts()).tasks).toEqual([
+    { id: "review-taxes", title: "Review taxes", source: "orc", github_issue: null },
+  ]);
+  expect((await taskSessions()).sessions).toEqual([
+    expect.objectContaining({ id: other.id, chat_thread_id: other.id }),
+  ]);
 });

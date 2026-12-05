@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
@@ -11,6 +11,15 @@ const win = process.platform === "win32";
 // A small empty cwd keeps the API's recursive resource watcher off the home directory,
 // which would otherwise exhaust inotify watches and stall the API mid-test.
 const cwd = mkdtempSync(join(tmpdir(), "orc-keys-"));
+if (win)
+  writeFileSync(
+    join(cwd, "foreground.cjs"),
+    `
+    process.once("SIGINT", () => process.exit(130));
+    setTimeout(() => {}, 30000);
+    console.log("SLEEP_" + process.argv[2]);
+  `,
+  );
 test.afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
 // Interactive shells with syntax highlighting redraw the echoed line in fragments, so the
@@ -86,7 +95,9 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   const mac = await page.evaluate(isMacPlatform);
   const selectAll = mac ? "Meta+KeyA" : "Control+Shift+KeyA";
   const runningCommand = (name: string) =>
-    `bun -e 'setTimeout(() => {}, 30000); console.log("SLEEP_" + "${name}")'`;
+    win
+      ? `node ./foreground.cjs ${name}`
+      : `bun -e 'setTimeout(() => {}, 30000); console.log("SLEEP_" + "${name}")'`;
   const marker = (name: string) => (win ? `Write-Output ("${name}_" + "OK")` : `echo ${name}_''OK`);
 
   const ready = "ORC_KEYS> ";

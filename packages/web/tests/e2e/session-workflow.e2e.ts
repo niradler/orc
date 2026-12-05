@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
 import { pauseBrowserClock } from "./_clock";
-import { apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
+import { apiDelete, apiGet, apiPatch, apiPost, gotoView, tid } from "./_helpers";
 
 for (const width of [1440, 390]) {
-  test(`agent journey preserves scope, task association and resume actions at ${width}px`, async ({
+  test(`@sanity agent journey preserves scope, task association and resume actions at ${width}px`, async ({
     page,
     request,
     context,
@@ -17,6 +17,7 @@ for (const width of [1440, 390]) {
     const externalId = crypto.randomUUID();
     let projectId: string | undefined;
     let taskId: string | undefined;
+    let secondTaskId: string | undefined;
     try {
       const projectName = tid("session-workflow");
       execFileSync("git", ["init", cwd], { timeout: 10000, stdio: "pipe" });
@@ -36,6 +37,11 @@ for (const width of [1440, 390]) {
         status: "blocked",
       });
       taskId = task.id;
+      const secondTask = await apiPost<{ id: string; title: string }>(request, "/tasks", {
+        title: "Verify restored session",
+        project_id: project.id,
+      });
+      secondTaskId = secondTask.id;
       const title = tid("Native conversation");
       const transcript = join(cwd, "session.jsonl");
       writeFileSync(
@@ -88,6 +94,25 @@ for (const width of [1440, 390]) {
       await expect(picker).toBeHidden();
       await expect(detail.getByTestId("detail-open-task")).toHaveText(task.title);
       await expect(detail).toContainText("Blocked");
+      await apiPatch(request, `/sessions/live/${session?.id}`, {
+        task_link: { task_id: secondTask.id },
+      });
+      await page.goto(`/chat?project=${project.id}&sessionView=${session?.id}&inspector=overview`);
+      const attached = page.getByTestId("session-inspector-tasks");
+      await attached.locator("summary").click();
+      await expect(attached.getByTestId("session-inspector-tasks-link")).toHaveCount(2);
+      await attached.screenshot({ path: testInfo.outputPath(`session-two-tasks-${width}.png`) });
+      await attached
+        .getByTestId("session-inspector-tasks-link")
+        .filter({ hasText: secondTask.title })
+        .click();
+      const linked = page.getByTestId("task-session-row").filter({ hasText: title });
+      await expect(linked).toBeVisible();
+      await page.getByTestId("task-sessions").screenshot({
+        path: testInfo.outputPath(`task-attached-session-${width}.png`),
+      });
+      await page.goto(`/chat?project=${project.id}&sessionView=${session?.id}`);
+      await expect(detail.getByTestId("detail-open-task")).toHaveText(task.title);
 
       let releaseTasks = () => {};
       const taskModule = new Promise<void>((resolve) => {
@@ -151,6 +176,7 @@ for (const width of [1440, 390]) {
     } finally {
       try {
         if (taskId) await apiDelete(request, `/tasks/${taskId}`);
+        if (secondTaskId) await apiDelete(request, `/tasks/${secondTaskId}`);
         if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
       } finally {
         try {

@@ -71,6 +71,7 @@ import {
   SessionMessageResultSchema,
   SessionSpawnSchema,
   SessionStatusSchema,
+  SessionTaskLinkSchema,
   SessionUpdateSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
@@ -216,12 +217,15 @@ const sessionListToolSchema = z
     offset: z.number().int().min(0).optional().default(0),
   })
   .strict();
-const sessionUpdateToolSchema = SessionUpdateSchema.extend({
+const sessionUpdateToolSchema = SessionUpdateSchema.omit({ task_link: true }).extend({
   session_id: z
     .string()
     .min(1)
     .max(200)
     .describe("Session id from session_start, session_list or session_status."),
+});
+const taskSessionLinkToolSchema = SessionTaskLinkSchema.extend({
+  session_id: z.string().min(1).max(200).optional().describe("Defaults to the calling session."),
 });
 const sessionAttachmentToolSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
 const sessionOptionsToolSchema = z
@@ -558,8 +562,14 @@ export const toolDefinitions = [
   {
     name: "session_update",
     description:
-      "Update a session's title, hidden state, linked task_id, or ORC chat settings (model, effort, permission_mode, send_while_running). Accepts chat id, live id, or unique native session id. Set task_id to null to unlink.",
+      "Update a session's title, hidden state, primary task_id (discovered sessions), or ORC chat settings (model, effort, permission_mode, send_while_running). Use task_session_link to attach a session to one or more tasks.",
     inputSchema: sessionUpdateToolSchema,
+  },
+  {
+    name: "task_session_link",
+    description:
+      "Attach this session to an existing task, or detach it. The same session can be attached to multiple tasks, and each task can include multiple sessions.",
+    inputSchema: taskSessionLinkToolSchema,
   },
   {
     name: "session_attach_image",
@@ -2227,6 +2237,20 @@ async function runTool(
         ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
       }),
     );
+  }
+  if (name === "task_session_link") {
+    const { session_id, ...task_link } = taskSessionLinkToolSchema.parse(args);
+    const session = session_id ?? (options.coordinatorSessionId ? null : options.agentSessionId);
+    if (!session) throw new ValidationError("Specify the session to attach to this task");
+    const linked = await orcApi<{ id: string }>(
+      "PATCH",
+      `/sessions/live/${encodeURIComponent(session)}`,
+      {
+        body: { task_link },
+        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
+      },
+    );
+    return JSON.stringify({ session_id: linked.id, ...task_link });
   }
   if (name === "session_attach_image") {
     const session = options.agentSessionId;
