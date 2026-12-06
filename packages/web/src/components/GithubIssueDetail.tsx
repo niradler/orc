@@ -570,7 +570,7 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
               </div>
             </div>
             {editor && (
-              <div className="mt-1 space-y-2 pb-2">
+              <div className="mt-1 ml-auto w-44 max-w-[55%] space-y-2 pb-2 md:w-52">
                 {options.isPending && (
                   <p role="status" className="text-xs text-outline">
                     Loading choices…
@@ -590,7 +590,7 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                       </p>
                     )}
                     {!multi && !query && (items.length > 0 || editor.values.length > 0) && (
-                      <label className="flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
+                      <label className="flex min-h-8 items-center gap-2 px-2.5 text-sm max-md:min-h-11">
                         <input
                           type="radio"
                           name={id}
@@ -605,7 +605,7 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                       return (
                         <label
                           key={optionId}
-                          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-1 text-sm hover:bg-surface-high max-md:min-h-11"
+                          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2.5 text-sm hover:bg-surface-high max-md:min-h-11"
                         >
                           <input
                             type={multi ? "checkbox" : "radio"}
@@ -630,7 +630,7 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                     })}
                   </fieldset>
                 )}
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-1">
                   <Button
                     type="submit"
                     size="sm"
