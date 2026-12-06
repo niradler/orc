@@ -2153,6 +2153,7 @@ app.openapi(
             schema: z.object({
               changed: z.boolean(),
               running: z.boolean(),
+              idleCompactionRunId: z.uuid().optional(),
               workingChildren: z.number().int(),
               waitingChildren: z.number().int(),
               stopping: z.boolean(),
@@ -2205,6 +2206,9 @@ app.openapi(
     return c.json({
       changed,
       running,
+      ...(thread.turn?.automation === "idle_compaction"
+        ? { idleCompactionRunId: thread.turn.runId }
+        : {}),
       workingChildren: childWork.working,
       waitingChildren: childWork.waiting,
       stopping: threadRun(thread.id)?.[1]?.stopping === true,
@@ -3444,6 +3448,7 @@ async function beginTurn(
     id: setup.messageId ?? crypto.randomUUID(),
     role: "user",
     content: input,
+    ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
     timestamp: Date.now(),
@@ -3467,7 +3472,7 @@ async function beginTurn(
         ? { model: thread.config.model }
         : {}),
     activity: [],
-    turn: { startedAt },
+    turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
   });
   let assistant: ChatMessage = newSegment();
   // A human interjection splits the turn: the prose so far becomes its own
@@ -3523,6 +3528,7 @@ async function beginTurn(
         runId,
         startedAt,
         status: "running",
+        ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
         host: hostname(),
         lastHeartbeatAt: startedAt,
@@ -3683,7 +3689,10 @@ async function beginTurn(
         thread: { ...thread, messages: thread.messages.slice(-1) },
         runId,
       });
-      await emit({ type: "turn", turn: { startedAt } });
+      await emit({
+        type: "turn",
+        turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
+      });
       // Say in the transcript that this turn continues on a fresh session, not
       // only in the prompt: the user must be able to see why the agent has the
       // history but not the session.
@@ -4239,6 +4248,9 @@ async function beginTurn(
         outcome: turnOutcome,
         ...(turnError ? { error: turnError } : {}),
         ...(frozenUsage ? { usage: frozenUsage } : {}),
+        ...(setup.idleCompaction
+          ? { idleCompaction: { cacheReadTokens: compactionCacheReadTokens } }
+          : {}),
       };
       if (thread.spawnedBy) {
         if (turnError) thread.spawnedBy.startError = turnError;
@@ -4350,7 +4362,7 @@ async function beginTurn(
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
         store().saveTurn(thread, leaseEpoch);
-        if (turnOutcome === "completed" && thread.issueOrigin && !mock) {
+        if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
           if (
             session &&
@@ -4400,6 +4412,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
+        if (setup.idleCompaction) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });

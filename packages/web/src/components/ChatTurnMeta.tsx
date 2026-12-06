@@ -1,4 +1,4 @@
-import { ChatTurnSchema } from "@orc/core/chat";
+import { type ChatTurn, ChatTurnSchema } from "@orc/core/chat";
 import { ArrowRightLeft, ChevronsDownUp } from "lucide-react";
 import { memo } from "react";
 import { foldTurn, formatDuration } from "@/lib/chat-activity";
@@ -7,6 +7,33 @@ import { formatTokenCount } from "@/lib/live-sessions";
 import { cn } from "@/lib/utils";
 
 const count = new Intl.NumberFormat();
+
+export function ChatIdleCompactionStatus({ turn }: { turn: ChatTurn }) {
+  const cached = turn.idleCompaction?.cacheReadTokens;
+  const label =
+    turn.outcome === "completed"
+      ? "Context compacted automatically"
+      : turn.outcome
+        ? "Automatic compaction did not finish"
+        : "Compacting before cache expiry…";
+  return (
+    <div
+      role="status"
+      data-testid="chat-idle-compaction-status"
+      className="mx-auto my-2 flex w-full max-w-(--chat-width) items-center gap-2 text-xs text-on-surface-variant"
+    >
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-outline-variant" />
+      <ChevronsDownUp aria-hidden="true" size={12} className="shrink-0" />
+      <span className="min-w-0 text-center">
+        {label}
+        {cached !== undefined && (
+          <span className="tabular-nums"> · {count.format(cached)} cached tokens read</span>
+        )}
+      </span>
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-outline-variant" />
+    </div>
+  );
+}
 
 export function ChatTurnDivider({
   divider,

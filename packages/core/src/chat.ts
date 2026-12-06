@@ -483,6 +483,21 @@ export function buildChatItems(message: {
   return items;
 }
 
+export const IDLE_COMPACTION_DEFAULTS = {
+  mode: "off",
+  min_cached_tokens: 200_000,
+  idle_seconds: 60,
+  lead_seconds: 45,
+} as const;
+
+export const IdleCompactionPolicySchema = z.object({
+  mode: z.enum(["off", "observe", "auto"]).optional(),
+  min_cached_tokens: z.number().int().min(1024).max(2_000_000).optional(),
+  idle_seconds: z.number().int().min(10).max(3600).optional(),
+  lead_seconds: z.number().int().min(15).max(600).optional(),
+});
+export type IdleCompactionPolicy = z.infer<typeof IdleCompactionPolicySchema>;
+
 export const ChatTurnSchema = z.object({
   startedAt: z.number().finite().nonnegative(),
   finishedAt: z.number().finite().nonnegative().optional(),
@@ -493,6 +508,9 @@ export const ChatTurnSchema = z.object({
   // off and that the conversation resumes where it left off.
   outcome: z.enum(["completed", "stopped", "failed", "interrupted"]).optional(),
   error: z.string().max(2000).optional(),
+  idleCompaction: z
+    .object({ cacheReadTokens: z.number().int().nonnegative().optional() })
+    .optional(),
   // Frozen at turn end so a finished turn's token figure does not keep drifting
   // as the session records later requests.
   usage: z
@@ -509,6 +527,7 @@ export type ChatTurn = z.infer<typeof ChatTurnSchema>;
 export const ChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant"]),
+  automation: z.literal("idle_compaction").optional(),
   content: z.string(),
   timestamp: z.number(),
   turn: ChatTurnSchema.optional(),
@@ -720,6 +739,7 @@ export const ChatTurnLeaseSchema = z.object({
   runId: z.string().uuid(),
   startedAt: z.number().finite().nonnegative(),
   status: ChatTurnLeaseStatusSchema,
+  automation: z.literal("idle_compaction").optional(),
   lastHeartbeatAt: z.number().finite().nonnegative().optional(),
   /** Daemon that owns the turn; with `pid` it proves or disproves liveness. */
   host: z.string().max(255).optional(),

@@ -1022,6 +1022,7 @@ export const api = {
       req<{
         changed: boolean;
         running: boolean;
+        idleCompactionRunId?: string;
         workingChildren: number;
         waitingChildren: number;
         stopping: boolean;

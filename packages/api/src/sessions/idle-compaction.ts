@@ -1,5 +1,5 @@
 import type { PromptCacheObservation } from "@orc/agent-runtime";
-import type { ChatThread } from "@orc/core/chat";
+import { type ChatThread, IDLE_COMPACTION_DEFAULTS } from "@orc/core/chat";
 import type { OrcConfig } from "@orc/core/config";
 
 export const IDLE_COMPACTION_DISPATCH_MARGIN_MS = 10_000;
@@ -15,10 +15,12 @@ export function idleCompactionPolicy(
     ...projects?.[thread.projectId ?? ""],
   };
   return {
-    mode: excluded_sessions?.includes(thread.id) ? "off" : (effective.mode ?? "off"),
-    min_cached_tokens: effective.min_cached_tokens ?? 200_000,
-    idle_seconds: effective.idle_seconds ?? 60,
-    lead_seconds: effective.lead_seconds ?? 45,
+    mode: excluded_sessions?.includes(thread.id)
+      ? "off"
+      : (effective.mode ?? IDLE_COMPACTION_DEFAULTS.mode),
+    min_cached_tokens: effective.min_cached_tokens ?? IDLE_COMPACTION_DEFAULTS.min_cached_tokens,
+    idle_seconds: effective.idle_seconds ?? IDLE_COMPACTION_DEFAULTS.idle_seconds,
+    lead_seconds: effective.lead_seconds ?? IDLE_COMPACTION_DEFAULTS.lead_seconds,
   };
 }
 

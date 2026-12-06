@@ -1090,6 +1090,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1099,6 +1101,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -1251,6 +1256,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -1563,6 +1570,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1572,6 +1581,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -1724,6 +1736,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -1970,6 +1984,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1979,6 +1995,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -2131,6 +2150,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -2380,6 +2401,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2389,6 +2412,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -2541,6 +2567,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -2849,6 +2877,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2858,6 +2888,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -3010,6 +3043,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -3265,6 +3300,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3274,6 +3311,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -3426,6 +3466,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -3519,6 +3561,8 @@ export interface paths {
                         "application/json": {
                             changed: boolean;
                             running: boolean;
+                            /** Format: uuid */
+                            idleCompactionRunId?: string;
                             workingChildren: number;
                             waitingChildren: number;
                             stopping: boolean;
@@ -3961,6 +4005,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3970,6 +4016,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -4122,6 +4171,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -4441,6 +4492,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4450,6 +4503,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -4602,6 +4658,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -4694,6 +4752,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4703,6 +4763,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -5016,6 +5079,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5025,6 +5090,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -5177,6 +5245,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -5481,6 +5551,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5490,6 +5562,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -5642,6 +5717,8 @@ export interface paths {
                                 startedAt: number;
                                 /** @enum {string} */
                                 status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 lastHeartbeatAt?: number;
                                 host?: string;
                                 pid?: number;
@@ -5748,6 +5825,8 @@ export interface paths {
                                 id: string;
                                 /** @enum {string} */
                                 role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5757,6 +5836,9 @@ export interface paths {
                                     /** @enum {string} */
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
+                                    idleCompaction?: {
+                                        cacheReadTokens?: number;
+                                    };
                                     usage?: {
                                         input_tokens: number;
                                         cached_input_tokens: number;
@@ -11669,6 +11751,13 @@ export interface paths {
                                  */
                                 mcp: "orc" | "native";
                             };
+                            idle_compaction?: {
+                                /** @enum {string} */
+                                mode?: "off" | "observe" | "auto";
+                                min_cached_tokens?: number;
+                                idle_seconds?: number;
+                                lead_seconds?: number;
+                            };
                             favorite_models?: {
                                 agent: string;
                                 id: string;
@@ -11830,6 +11919,13 @@ export interface paths {
                              */
                             mcp?: "orc" | "native";
                         };
+                        idle_compaction?: {
+                            /** @enum {string} */
+                            mode?: "off" | "observe" | "auto";
+                            min_cached_tokens?: number;
+                            idle_seconds?: number;
+                            lead_seconds?: number;
+                        };
                         favorite_models?: {
                             agent: string;
                             id: string;
@@ -11980,6 +12076,13 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                            };
+                            idle_compaction?: {
+                                /** @enum {string} */
+                                mode?: "off" | "observe" | "auto";
+                                min_cached_tokens?: number;
+                                idle_seconds?: number;
+                                lead_seconds?: number;
                             };
                             favorite_models?: {
                                 agent: string;

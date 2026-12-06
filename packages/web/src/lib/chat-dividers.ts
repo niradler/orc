@@ -1,3 +1,4 @@
+import type { ChatTurn } from "@orc/core/chat";
 import { formatTokenCount } from "./token-count";
 
 export type CompactionTrigger = "manual" | "auto" | null;
@@ -16,6 +17,7 @@ type DividerMessage = {
   role: "user" | "assistant";
   timestamp: number;
   model?: string | undefined;
+  turn?: ChatTurn | undefined;
 };
 
 type DividerCompaction = {
@@ -37,6 +39,7 @@ export function chatDividers(
 ): { byMessage: Map<string, ChatDivider[]>; trailing: ChatDivider[] } {
   const byMessage = new Map<string, ChatDivider[]>();
   const trailing: ChatDivider[] = [];
+  const automatic = messages.flatMap(({ turn }) => (turn?.idleCompaction ? [turn] : []));
   const push = (id: string | null, divider: ChatDivider) => {
     if (!id) trailing.push(divider);
     else byMessage.set(id, [...(byMessage.get(id) ?? []), divider]);
@@ -60,6 +63,8 @@ export function chatDividers(
   for (const compaction of compactions) {
     const at = compaction.recorded_at ? Date.parse(compaction.recorded_at) : Number.NaN;
     if (!Number.isFinite(at)) continue;
+    if (automatic.some((turn) => turn.startedAt <= at && at <= (turn.finishedAt ?? turn.startedAt)))
+      continue;
     push(messages.find((message) => message.timestamp >= at)?.id ?? null, {
       type: "compact",
       pre: compaction.pre_tokens,

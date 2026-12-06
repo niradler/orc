@@ -316,7 +316,13 @@ compaction count.
 
 ORC can run Claude's native `/compact` in a local, ORC-managed chat shortly
 before its prompt cache may expire. This is experimental and off by default.
-Set `idle_compaction` in [ORC's config file](#files-and-directories):
+Open **Settings → Agents → Chat → Idle compaction** to choose a mode and tune
+the idle delay, lead time, and minimum number of cached tokens. The chat
+timeline shows when automatic compaction runs and whether it finishes. It
+shows the number of cached tokens read when Claude exposes an attributable count.
+
+Provider and project overrides and individual chat exclusions are available
+under `idle_compaction` in [ORC's config file](#files-and-directories).
 
 ```json
 {
