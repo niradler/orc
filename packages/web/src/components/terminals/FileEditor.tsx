@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Save } from "lucide-react";
+import { Eye, Pencil, Save } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { CodeEditor } from "@/components/CodeEditor";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { Button } from "@/components/ui/button";
 import { isMarkdownFile } from "@/lib/file-kind";
 
 type Draft = { original: string; content: string };
@@ -23,6 +25,7 @@ export function FileEditor({
   content,
   readOnly,
   reader = false,
+  viewControlsTarget,
   onDirty,
 }: {
   terminalId: string;
@@ -30,6 +33,7 @@ export function FileEditor({
   content: string;
   readOnly: boolean;
   reader?: boolean;
+  viewControlsTarget?: HTMLElement | null;
   onDirty: (dirty: boolean) => void;
 }): ReactElement {
   const [params, setParams] = useSearchParams();
@@ -181,24 +185,30 @@ export function FileEditor({
       </button>
     </div>
   );
+  const toggleLabel = mode === "read" ? "Edit file" : "Read file";
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="file-editor">
-      {!markdown && reader && !readOnly && (
-        <div className="flex shrink-0 border-b border-outline-variant px-2">
-          <button
+      {!markdown &&
+        viewControlsTarget &&
+        !readOnly &&
+        createPortal(
+          <Button
             type="button"
+            size="icon"
+            variant="ghost"
             data-testid="file-edit-mode"
-            className="min-h-11 rounded px-2 text-sm hover:bg-surface-highest sm:min-h-8"
+            aria-label={toggleLabel}
+            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
             onClick={() => setMode(mode === "read" ? "edit" : "read")}
           >
-            {mode === "read" ? "Edit" : "Read"}
-          </button>
-          {mode !== "read" && (
-            <>
-              {saveButton}
-              <span className="self-center pl-2">{status}</span>
-            </>
-          )}
+            {mode === "read" ? <Pencil /> : <Eye />}
+          </Button>,
+          viewControlsTarget,
+        )}
+      {!markdown && reader && !readOnly && mode !== "read" && (
+        <div className="flex shrink-0 border-b border-outline-variant px-2">
+          {saveButton}
+          <span className="self-center pl-2">{status}</span>
         </div>
       )}
       {!markdown && !reader && toolbar}
@@ -214,6 +224,7 @@ export function FileEditor({
             height="100%"
             testId="file-editor-input"
             compact={reader}
+            viewControlsTarget={viewControlsTarget}
             header={reader ? undefined : toolbar}
             notice={saveError}
             actions={reader && mode !== "read" ? saveButton : undefined}

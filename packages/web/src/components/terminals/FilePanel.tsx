@@ -180,6 +180,7 @@ export function FilePanel({
   const [dirty, setDirty] = useState(false);
   const [rootOpen, setRootOpen] = useState(true);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [viewControlsTarget, setViewControlsTarget] = useState<HTMLSpanElement | null>(null);
   const [fileFeedback, setFileFeedback] = useState<{
     path: string;
     message: string;
@@ -494,7 +495,10 @@ export function FilePanel({
               }
             }}
           >
-            <header className="flex shrink-0 items-center gap-1 border-b border-outline-variant bg-background px-2 py-1">
+            <header
+              data-testid="file-preview-header"
+              className="flex shrink-0 items-center gap-1 border-b border-outline-variant bg-background px-2 py-1"
+            >
               {reader && (
                 <button
                   type="button"
@@ -524,6 +528,7 @@ export function FilePanel({
                   </p>
                 )}
               </div>
+              {reader && <span ref={setViewControlsTarget} className="contents" />}
               {reader && filePath && (
                 <button
                   type="button"
@@ -592,6 +597,7 @@ export function FilePanel({
                   content={preview.data.content}
                   readOnly={preview.data.truncated}
                   reader={reader}
+                  viewControlsTarget={viewControlsTarget}
                   onDirty={(changed) => {
                     setDirty(changed);
                     setDirtyFiles((current) => {

@@ -690,12 +690,21 @@ for (const width of [1440, 390]) {
     }
     expect(opened).toEqual(paths.map(() => "readme.md"));
     const preview = page.getByTestId("file-preview");
+    const fileHeader = page.getByTestId("file-preview-header");
+    await expect(fileHeader.getByTestId("markdown-mode-edit")).toBeVisible();
+    await expect(fileHeader.getByTestId("markdown-expand")).toBeVisible();
+    await expect(fileHeader.getByTestId("file-copy-path")).toBeVisible();
+    await expect(preview.getByTestId("markdown-expand")).toHaveCount(0);
     await expect(preview.getByTestId("markdown-preview")).toBeVisible();
     await expect(page.getByTestId("file-save")).toHaveCount(0);
     await expect(page.getByTestId("files-tree")).toBeHidden();
     const readable = preview.getByTestId("markdown-preview");
     expect(await readable.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect((await readable.boundingBox())?.height).toBeGreaterThan(400);
+    await page.evaluate(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "dark" }));
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.screenshot({
       path: test.info().outputPath(`chat-file-inspector-${width}.png`),
       animations: "disabled",
@@ -707,6 +716,10 @@ for (const width of [1440, 390]) {
     } else {
       await copy.click();
     }
+    await fileHeader.getByTestId("markdown-expand").click();
+    await expect(preview.getByTestId("markdown-editor")).toHaveAttribute("data-expanded", "true");
+    await preview.getByRole("button", { name: "Exit fullscreen" }).click();
+    await expect(fileHeader.getByTestId("markdown-expand")).toBeFocused();
     await expect(page.getByRole("status").filter({ hasText: "Path copied" })).toHaveText(
       "Path copied",
     );
@@ -728,7 +741,7 @@ for (const width of [1440, 390]) {
     await page.getByTestId("file-entry").filter({ hasText: "readme.md" }).click();
     await expect(page.getByTestId("files-tree")).toBeHidden();
     await expect(preview.getByTestId("markdown-preview")).toBeVisible();
-    await page.getByTestId("markdown-mode-edit").click();
+    await fileHeader.getByTestId("markdown-mode-edit").click();
     await expect(page.getByTestId("file-editor-input")).toBeVisible();
     await expect(page.getByTestId("file-save")).toBeVisible();
     await page.screenshot({
@@ -736,7 +749,7 @@ for (const width of [1440, 390]) {
       animations: "disabled",
     });
     if (width === 1440) {
-      await page.getByTestId("markdown-mode-read").click();
+      await fileHeader.getByTestId("markdown-mode-read").click();
       await page.evaluate(() => {
         window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" }));
       });
