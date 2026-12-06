@@ -1,4 +1,4 @@
-import { Code2, Eye, Maximize2, Minimize2, Pencil } from "lucide-react";
+import { Code2, Eye, Maximize2, Minimize2, Pencil, Type } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
@@ -107,10 +107,12 @@ export function MarkdownEditor({
   );
   const mode = normalizedMode(controlledMode ?? localMode);
   const [source, setSource] = useState(false);
+  const [formattingOpen, setFormattingOpen] = useState(false);
   useEffect(() => {
     if (line && line > 0) setLocalMode("edit");
   }, [line]);
   function setMode(next: Mode): void {
+    if (next === "read") setFormattingOpen(false);
     setLocalMode(next);
     onModeChange?.(next);
   }
@@ -263,6 +265,20 @@ export function MarkdownEditor({
                   {source ? "Live preview" : "Source"}
                 </Button>
               )}
+              {viewControlsTarget && mode === "edit" && !source && !readOnly && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-testid="markdown-formatting-toggle"
+                  className="min-h-11 sm:min-h-8"
+                  aria-expanded={formattingOpen}
+                  onClick={() => setFormattingOpen((open) => !open)}
+                >
+                  <Type size={14} />
+                  Formatting
+                </Button>
+              )}
             </fieldset>
           )}
           <span className="min-w-0 flex-1 truncate px-1 text-xs text-outline" title={path}>
@@ -319,6 +335,7 @@ export function MarkdownEditor({
               placeholder={placeholder}
               height={flowing ? undefined : "100%"}
               compact={compact}
+              showToolbar={!viewControlsTarget || formattingOpen}
               onUploadImage={onUploadImage}
               className={flowing ? "min-h-[50dvh]" : fill ? "h-full" : undefined}
             />

@@ -744,10 +744,26 @@ for (const width of [1440, 390]) {
     await fileHeader.getByTestId("markdown-mode-edit").click();
     await expect(page.getByTestId("file-editor-input")).toBeVisible();
     await expect(page.getByTestId("file-save")).toBeVisible();
+    const formatting = preview.getByTestId("markdown-formatting-toggle");
+    const toolbar = preview.getByTestId("markdown-toolbar");
+    await expect(formatting).toHaveAttribute("aria-expanded", "false");
+    await expect(toolbar).toHaveCount(0);
     await page.screenshot({
       path: test.info().outputPath(`chat-file-edit-${width}.png`),
       animations: "disabled",
     });
+    await formatting.click();
+    await expect(formatting).toHaveAttribute("aria-expanded", "true");
+    await expect(toolbar.getByRole("button", { name: "Bold" })).toBeVisible();
+    if (width === 390) {
+      await page.screenshot({
+        path: test.info().outputPath("chat-file-formatting-390.png"),
+        animations: "disabled",
+      });
+    }
+    await formatting.click();
+    await expect(toolbar).toHaveCount(0);
+    await expect(page.getByTestId("file-editor-input")).toContainText("Checkout guide");
     if (width === 1440) {
       await fileHeader.getByTestId("markdown-mode-read").click();
       await page.evaluate(() => {
