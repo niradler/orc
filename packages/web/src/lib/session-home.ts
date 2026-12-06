@@ -127,5 +127,6 @@ export function inspectorFileParams(
   next.set("pane", INSPECTOR_PANE_ID);
   next.set("paneTerminal", target.terminalId);
   next.set("file", target.path);
+  next.delete("editorMode");
   return next;
 }

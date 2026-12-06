@@ -55,6 +55,7 @@ export type MarkdownLiveEditorProps = {
   height?: number | string;
   className?: string;
   compact?: boolean;
+  showToolbar?: boolean;
   wikiLinks?: {
     slugs: string[];
     select: (key: string) => void;
@@ -546,6 +547,7 @@ export function MarkdownLiveEditor({
   height = "min(65dvh, 760px)",
   className,
   compact = false,
+  showToolbar = true,
   onUploadImage,
 }: MarkdownLiveEditorProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -885,7 +887,7 @@ export function MarkdownLiveEditor({
       )}
       style={height ? { height } : undefined}
     >
-      {!readOnly && (
+      {!readOnly && showToolbar && (
         <div
           data-testid="markdown-toolbar"
           className={cn(
