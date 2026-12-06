@@ -168,7 +168,7 @@ export function decodeClaudeQuota(body: unknown): UsageQuota["windows"] {
     });
   }
   const extra = limits.extra_usage;
-  if (extra?.is_enabled) {
+  if (extra?.is_enabled && extra.monthly_limit !== 0 && extra.monthly_limit !== null) {
     const used =
       extra.monthly_limit && extra.used_credits != null
         ? (extra.used_credits / extra.monthly_limit) * 100

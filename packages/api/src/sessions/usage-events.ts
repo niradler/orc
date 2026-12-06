@@ -221,7 +221,7 @@ export function writeSessionUsage(
   const sqlite = getSqlite();
   sqlite
     .transaction(() => {
-      if (usage.source === "lifetime") {
+      if (usage.source === "lifetime" || !events.length) {
         const previous = readSessionEvents(sessionId);
         if (previous.length) {
           const remaining = usage.tokens - previous.reduce((sum, event) => sum + total(event), 0);

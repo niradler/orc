@@ -307,6 +307,9 @@ export function parseCodexUsage(
   flush();
   const parsed: ParsedUsage = { ...finish(events, model), permissionMode };
   const expected = count(expectedTokens);
+  if (!parsed.events.length && expected > 0) {
+    return { ...lifetimeUsage(expected, fallbackTs || Date.now()), model, permissionMode };
+  }
   if (expected > parsed.tokens) {
     const remainder = emptyEvent("remainder", fallbackTs || Date.now());
     remainder.otherTokens = expected - parsed.tokens;

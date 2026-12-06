@@ -338,6 +338,7 @@ total grows, only the positive difference is added as an estimated, unknown-mode
 remainder; repeated or zero/missing fallback totals do not erase existing history.
 A lower fallback total also preserves the recorded history; correcting that
 breakdown requires the original transcript.
+A readable transcript with no usable request records also keeps the saved history.
 A session with no prior indexed usage keeps its known lifetime total as one
 estimated request and is settled once instead of staying pending forever. Claude output
 splits thinking tokens out of output, and cached input is counted once. Repeated
@@ -382,7 +383,8 @@ are not supported. Missing or expired logins show **Sign in required**, while de
 access, service failures and unsupported responses show **Unavailable**.
 Codex model allowances and Claude model-specific weekly limits are shown separately
 from shared account windows. Enabled Claude extra usage appears as its own monthly
-allowance when a percentage or budget is reported. Sign in again using the provider CLI
+allowance when a percentage or finite positive budget is reported. Explicit zero
+or uncapped spend budgets have no percentage meter. Sign in again using the provider CLI
 when access expires; ORC does not refresh or modify provider credentials.
 
 When the Bailian CLI (`bl`) is on the API host's `PATH`, Usage also shows an

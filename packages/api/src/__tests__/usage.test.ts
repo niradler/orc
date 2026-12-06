@@ -15,7 +15,7 @@ import { usageRouter } from "../routes/usage";
 import { LIVE_CHAT_ID, runSync } from "../session-watcher";
 import type { SessionAdapter } from "../sessions/types";
 import { maintainUsageRetention, writeSessionUsage } from "../sessions/usage-events";
-import { lifetimeUsage } from "../sessions/usage-parsers";
+import { lifetimeUsage, parseClaudeUsage, parseCodexUsage } from "../sessions/usage-parsers";
 import {
   createQuotaReader,
   createTargetQuotaReader,
@@ -557,6 +557,30 @@ test("should decode Claude HTTP scoped limits without duplicating legacy windows
   ]);
 });
 
+test("should not report remaining Claude spend capacity for zero or uncapped budgets", () => {
+  for (const monthlyLimit of [0, null]) {
+    expect(
+      decodeClaudeQuota({
+        five_hour: { utilization: 20 },
+        extra_usage: {
+          is_enabled: true,
+          monthly_limit: monthlyLimit,
+          used_credits: 0,
+          utilization: 0,
+        },
+      }),
+    ).toEqual([{ label: "5-hour window", used_percent: 20, resets_at: null }]);
+  }
+  expect(decodeClaudeQuota({ extra_usage: { is_enabled: true, utilization: 35 } })).toEqual([
+    { label: "Monthly extra usage", used_percent: 35, resets_at: null },
+  ]);
+  expect(
+    decodeClaudeQuota({
+      extra_usage: { is_enabled: true, monthly_limit: 1000, used_credits: 250, utilization: 20 },
+    }),
+  ).toEqual([{ label: "Monthly extra usage", used_percent: 25, resets_at: null }]);
+});
+
 test("should keep Codex model allowances separate from account windows", () => {
   expect(
     decodeCodexQuota({
@@ -907,4 +931,54 @@ test("should preserve historical model/day rows when reindexing falls back to li
       )
       .get(),
   ).toEqual({ model: "model-1", usage_version: USAGE_EVENT_VERSION });
+});
+
+test("should retain recorded consumption when a readable Claude or Codex transcript has no usable usage", () => {
+  const sqlite = getSqlite();
+  const now = Date.now();
+  const scans = [
+    { agent: "claude", usage: parseClaudeUsage("{broken transcript", now) },
+    { agent: "codex", usage: parseCodexUsage("{broken transcript", 300, now) },
+    { agent: "codex", usage: parseCodexUsage("", null, now) },
+  ];
+  for (const [index, scan] of scans.entries()) {
+    const id = `unusable-history-${index}`;
+    sqlite.run(
+      "INSERT INTO gateway_sessions (id, chat_id, backend, mode, created_at) VALUES (?, ?, ?, 'direct', ?)",
+      [id, LIVE_CHAT_ID, scan.agent, Math.floor(now / 1000)],
+    );
+    writeSessionUsage(
+      id,
+      scan.agent,
+      {
+        events: [
+          {
+            key: "known",
+            ts: now - 120 * 86_400_000,
+            model: "known-model",
+            inputTokens: 300,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+            otherTokens: 0,
+            estimated: false,
+          },
+        ],
+        tokens: 300,
+        model: "known-model",
+      },
+      USAGE_EVENT_VERSION - 1,
+      now,
+    );
+    const row = () =>
+      sqlite
+        .query<{ model: string; ts: number; requests: number; total_tokens: number }, [string]>(
+          "SELECT model, ts, requests, total_tokens FROM usage_events WHERE session_id = ?",
+        )
+        .all(id);
+    const original = row();
+    writeSessionUsage(id, scan.agent, scan.usage, USAGE_EVENT_VERSION, now);
+    expect(row()).toEqual(original);
+  }
 });
