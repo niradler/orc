@@ -122,8 +122,8 @@ for (const [width, theme] of [
             { name: "bug", color: "d73a4a" },
             { name: "documentation", color: "0075ca" },
           ],
-          assignees: [{ login: "demo" }],
-          types: [{ name: "Bug" }],
+          assignees: [{ login: "demo" }, { login: "reviewer" }],
+          types: [{ name: "Bug" }, { name: "Task" }],
           milestones: [{ number: 3, title: "Checkout reliability" }],
         },
       }),
@@ -172,11 +172,42 @@ for (const [width, theme] of [
       panel.getByRole("link", { name: "Validate orders before checkout" }),
     ).toBeVisible();
     await panel.getByTestId("github-issue-related").click();
-    await panel.getByTestId("github-edit-labels").click();
-    await panel.getByLabel("bug", { exact: true }).check();
+    await panel.getByRole("button", { name: "Add labels" }).click();
+    const searchLabels = panel.getByRole("searchbox", { name: "Search labels" });
+    await expect(searchLabels).toHaveAttribute("placeholder", "Search labels");
+    await expect(panel.getByRole("checkbox", { name: "documentation" })).toBeVisible();
+    await capture("labels-open");
+    await searchLabels.fill("unmatched");
+    await expect(panel.getByText("No matches")).toBeVisible();
+    await searchLabels.fill("bu");
+    const bug = panel.getByRole("checkbox", { name: "bug", exact: true });
+    await expect(panel.getByRole("checkbox", { name: "documentation" })).toHaveCount(0);
+    await bug.check();
+    await searchLabels.fill("doc");
+    await expect(panel.getByRole("checkbox", { name: "documentation" })).toBeVisible();
+    await searchLabels.fill("bu");
+    await expect(bug).toBeChecked();
+    await searchLabels.press("Enter");
+    await expect(searchLabels).toBeVisible();
     await capture("labels");
-    await panel.getByTestId("github-field-save").click();
+    await panel.getByRole("button", { name: "Save labels" }).click();
     await expect(panel.getByText("bug", { exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Manage labels" })).toBeVisible();
+    await panel.getByRole("button", { name: "Assign people" }).click();
+    await panel.getByRole("searchbox", { name: "Search people" }).fill("rev");
+    await panel.getByRole("checkbox", { name: "reviewer" }).check();
+    await expect(panel.getByRole("checkbox", { name: "demo", exact: true })).toHaveCount(0);
+    await capture("assignees");
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    await panel.getByRole("button", { name: "Set type" }).click();
+    await panel.getByRole("searchbox", { name: "Search types" }).fill("tas");
+    await panel.getByRole("radio", { name: "Task" }).check();
+    await expect(panel.getByRole("radio", { name: "Bug" })).toHaveCount(0);
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    await panel.getByRole("button", { name: "Set milestone" }).click();
+    await panel.getByRole("searchbox", { name: "Search milestones" }).fill("check");
+    await expect(panel.getByRole("radio", { name: "Checkout reliability" })).toBeChecked();
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
     await panel.getByRole("button", { name: "Add comment" }).click();
     await panel.getByTestId("github-issue-comment").fill("Added a checkout reproduction.");
     await panel.getByTestId("github-issue-post").click();

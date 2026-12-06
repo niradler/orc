@@ -5,7 +5,7 @@ import type {
   GithubIssueRelated,
 } from "@orc/sdk/types";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw, Search } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { GithubIssueSessions } from "@/components/GithubIssueSessions";
@@ -16,11 +16,11 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 
 type Issue = GithubIssueDiscussion["issue"];
 type Field = "assignees" | "labels" | "type" | "milestone";
-const fields: { id: Field; label: string }[] = [
-  { id: "assignees", label: "Assignees" },
-  { id: "labels", label: "Labels" },
-  { id: "type", label: "Type" },
-  { id: "milestone", label: "Milestone" },
+const fields: { id: Field; label: string; action: string; search: string }[] = [
+  { id: "assignees", label: "Assignees", action: "Assign people", search: "Search people" },
+  { id: "labels", label: "Labels", action: "Add labels", search: "Search labels" },
+  { id: "type", label: "Type", action: "Set type", search: "Search types" },
+  { id: "milestone", label: "Milestone", action: "Set milestone", search: "Search milestones" },
 ];
 
 export function GithubIssueDetail({
@@ -421,18 +421,28 @@ function fieldPatch(field: Field, values: string[]): GithubIssueEdit {
 function choices(
   options: GithubIssueOptions | undefined,
   field: Field,
-): { id: string; name: string }[] {
+): { id: string; name: string; color?: string }[] {
   if (!options) return [];
   switch (field) {
     case "assignees":
       return options.assignees.map(({ login }) => ({ id: login, name: login }));
     case "labels":
-      return options.labels.map(({ name }) => ({ id: name, name }));
+      return options.labels.map(({ name, color }) => ({ id: name, name, color }));
     case "type":
       return options.types.map(({ name }) => ({ id: name, name }));
     case "milestone":
       return options.milestones.map(({ number, title }) => ({ id: String(number), name: title }));
   }
+}
+
+function LabelDot({ color }: { color: string }) {
+  return (
+    <span
+      aria-hidden
+      className="size-2 shrink-0 rounded-full"
+      style={{ backgroundColor: `#${color}` }}
+    />
+  );
 }
 
 function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: boolean }) {
@@ -454,7 +464,7 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
       aria-label="GitHub issue fields"
       className="divide-y divide-border border-y border-border"
     >
-      {fields.map(({ id, label }) => {
+      {fields.map(({ id, label, action, search }) => {
         const values = selected(issue, id);
         const current = id === "milestone" ? issue.milestone?.title : values.join(", ");
         const editor = editing?.field === id ? editing : null;
@@ -467,19 +477,35 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
             });
         }
         const multi = id === "assignees" || id === "labels";
+        const query = filter.trim().toLowerCase();
+        const matches = items.filter(({ name }) => name.toLowerCase().includes(query));
+        const actionLabel =
+          values.length && (id === "assignees" || id === "labels")
+            ? `Manage ${label.toLowerCase()}`
+            : action;
         return (
           <div key={id} className="py-1.5">
             <div className="flex min-w-0 items-center gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium">{label}</p>
-                <p className="wrap-anywhere text-sm text-outline">{current || "None"}</p>
+                {id === "labels" && issue.labels.length ? (
+                  <ul className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                    {issue.labels.map(({ name, color }) => (
+                      <li key={name} className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
+                        <LabelDot color={color} />
+                        <span className="min-w-0">{name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="wrap-anywhere text-sm text-outline">{current || "None"}</p>
+                )}
               </div>
               <Button
                 variant="ghost"
                 size="sm"
                 className="max-md:min-h-11"
                 data-testid={`github-edit-${id}`}
-                aria-label={`Edit ${label.toLowerCase()}`}
                 aria-expanded={!!editor}
                 disabled={busy}
                 onClick={() => {
@@ -487,11 +513,12 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                   setEditing(editor ? null : { field: id, values, updatedAt: issue.updated_at });
                 }}
               >
-                Edit
+                {actionLabel}
               </Button>
             </div>
             {editor && (
               <form
+                aria-label={`Choose ${label.toLowerCase()}`}
                 className="mt-1 space-y-2 pb-2"
                 onSubmit={async (event) => {
                   event.preventDefault();
@@ -504,6 +531,24 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                   }
                 }}
               >
+                <div className="relative">
+                  <Search
+                    size={14}
+                    aria-hidden
+                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-outline"
+                  />
+                  <Input
+                    type="search"
+                    aria-label={search}
+                    placeholder={search}
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.preventDefault();
+                    }}
+                    className="pl-8 max-md:min-h-11 max-md:text-base"
+                  />
+                </div>
                 {options.isPending && (
                   <p role="status" className="text-xs text-outline">
                     Loading choices…
@@ -514,71 +559,54 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                     {options.error.message}
                   </p>
                 )}
-                {options.data && !items.length && (
-                  <p className="text-xs text-outline">No choices available for this repository.</p>
-                )}
-                {options.data && multi && items.length > 0 && (
-                  <>
-                    {items.length > 6 && (
-                      <Input
-                        aria-label={`Find ${label.toLowerCase()}`}
-                        value={filter}
-                        onChange={(event) => setFilter(event.target.value)}
-                        className="max-md:min-h-11 max-md:text-base"
-                      />
+                {options.data && (
+                  <fieldset disabled={busy} className="max-h-48 min-w-0 overflow-y-auto">
+                    <legend className="sr-only">{label}</legend>
+                    {!matches.length && (
+                      <p role="status" className="py-1.5 text-sm text-outline">
+                        {query ? "No matches" : "No choices available for this repository"}
+                      </p>
                     )}
-                    <div className="max-h-48 overflow-y-auto">
-                      {items
-                        .filter(({ name }) =>
-                          name.toLowerCase().includes(filter.trim().toLowerCase()),
-                        )
-                        .map((option) => (
-                          <label
-                            key={option.id}
-                            className="flex min-h-8 items-center gap-2 text-sm max-md:min-h-11"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={editor.values.includes(option.id)}
-                              disabled={
-                                id === "assignees" &&
-                                editor.values.length >= 10 &&
-                                !editor.values.includes(option.id)
-                              }
-                              onChange={(event) =>
-                                setEditing({
-                                  ...editor,
-                                  values: event.target.checked
-                                    ? [...editor.values, option.id]
-                                    : editor.values.filter((value) => value !== option.id),
-                                })
-                              }
-                            />
-                            {option.name}
-                          </label>
-                        ))}
-                    </div>
-                  </>
-                )}
-                {options.data && !multi && items.length > 0 && (
-                  <select
-                    aria-label={label}
-                    value={editor.values[0] ?? ""}
-                    className="form-control form-control-single w-full max-md:min-h-11 max-md:text-base"
-                    onChange={(event) =>
-                      setEditing({
-                        ...editor,
-                        values: event.target.value ? [event.target.value] : [],
-                      })
-                    }
-                  >
-                    <option value="">None</option>
-                    {items.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.name}
-                      </option>
-                    ))}
-                  </select>
+                    {!multi && !query && (items.length > 0 || editor.values.length > 0) && (
+                      <label className="flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
+                        <input
+                          type="radio"
+                          name={id}
+                          checked={!editor.values.length}
+                          onChange={() => setEditing({ ...editor, values: [] })}
+                        />
+                        None
+                      </label>
+                    )}
+                    {matches.map(({ id: optionId, name, color }) => {
+                      const checked = editor.values.includes(optionId);
+                      return (
+                        <label
+                          key={optionId}
+                          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-1 text-sm hover:bg-surface-high max-md:min-h-11"
+                        >
+                          <input
+                            type={multi ? "checkbox" : "radio"}
+                            name={id}
+                            checked={checked}
+                            disabled={id === "assignees" && editor.values.length >= 10 && !checked}
+                            onChange={() =>
+                              setEditing({
+                                ...editor,
+                                values: !multi
+                                  ? [optionId]
+                                  : checked
+                                    ? editor.values.filter((value) => value !== optionId)
+                                    : [...editor.values, optionId],
+                              })
+                            }
+                          />
+                          {color && <LabelDot color={color} />}
+                          <span className="wrap-anywhere">{name}</span>
+                        </label>
+                      );
+                    })}
+                  </fieldset>
                 )}
                 <div className="flex gap-2">
                   <Button
@@ -588,7 +616,7 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                     disabled={!options.data || busy}
                     className="max-md:min-h-11"
                   >
-                    Save
+                    Save {label.toLowerCase()}
                   </Button>
                   <Button
                     type="button"
