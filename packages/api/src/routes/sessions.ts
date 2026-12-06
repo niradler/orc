@@ -7,7 +7,12 @@ import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
 import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime, resolveExecHost } from "@orc/core/exec-host";
-import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
+import {
+  GithubPullUrlSchema,
+  githubIssueReference,
+  githubIssueWebUrl,
+  githubPullReference,
+} from "@orc/core/github-sync";
 import { ulid } from "@orc/core/ids";
 import {
   type SessionListItem,
@@ -45,6 +50,15 @@ import {
 import { previewSession } from "../desktop-preview/session.js";
 import { checkoutFiles } from "../git/files.js";
 import { gitStatus } from "../git/panel.js";
+import {
+  LinkedPullStatusSchema,
+  linkedPullDeps,
+  PullCommentInputSchema,
+  PullReviewSchema,
+  postPullComment,
+  readLinkedPullStatus,
+  readPullReview,
+} from "../git/pull-review.js";
 import { latestSendsFor, sendDto } from "../handoffs/send.js";
 import { createRouter } from "../lib/router.js";
 import { LIVE_CHAT_ID, liveRunFields, syncNow } from "../session-watcher.js";
@@ -1217,7 +1231,7 @@ app.openapi(
     method: "get",
     path: "/sessions/live/{id}/artifacts",
     tags: ["Sessions"],
-    summary: "List scratchpads, tasks and GitHub issues associated with this session",
+    summary: "List scratchpads, tasks and GitHub links associated with this session",
     request: { params: z.object({ id: z.string().min(1).max(200) }) },
     responses: {
       200: {
@@ -1228,6 +1242,7 @@ app.openapi(
               .object({
                 chat_thread_id: z.string().nullable(),
                 scratchpads: z.array(SessionArtifactLink),
+                github_pulls: z.array(z.object({ url: z.string().url() })),
                 github_issues: z.array(
                   z.object({
                     reference: z.string(),
@@ -1329,6 +1344,9 @@ app.openapi(
       {
         chat_thread_id: session.chatId,
         scratchpads,
+        github_pulls: associations
+          .filter(({ kind }) => kind === "github_pr")
+          .map(({ id }) => ({ url: id })),
         github_issues: [...issueReferences].map((reference) => ({
           reference,
           url: githubIssueWebUrl(reference),
@@ -1349,6 +1367,111 @@ app.openapi(
     );
   },
 );
+
+function sessionLinkedPull(id: string, url: string) {
+  const session = resolveSessionRef(id);
+  if (!session) throw new NotFoundError("Session", id);
+  const pull = githubPullReference(url);
+  if (!pull) throw new ValidationError("Enter a GitHub pull request URL");
+  if (
+    !listSessionAssociations(session).some(
+      (link) => link.kind === "github_pr" && link.id === pull.url,
+    )
+  ) {
+    throw new NotFoundError("Linked pull request", pull.url);
+  }
+  const deps = linkedPullDeps(session.thread?.host ?? session.gateway?.execution_host ?? null);
+  return { pull, deps };
+}
+
+const linkedPullRequest = {
+  params: z.object({ id: z.string().min(1).max(200) }),
+  query: z.object({ url: GithubPullUrlSchema }),
+};
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/sessions/live/{id}/pull-status",
+    tags: ["GitHub"],
+    summary: "Read GitHub status for a pull request linked to the session",
+    request: linkedPullRequest,
+    responses: {
+      200: {
+        description: "Current pull request status",
+        content: { "application/json": { schema: LinkedPullStatusSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const { pull, deps } = sessionLinkedPull(c.req.valid("param").id, c.req.valid("query").url);
+    c.header("Cache-Control", "no-store");
+    return c.json(await readLinkedPullStatus(pull, deps), 200);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/sessions/live/{id}/pull-review",
+    tags: ["GitHub"],
+    summary: "Read files and discussion for a pull request linked to the session",
+    request: linkedPullRequest,
+    responses: {
+      200: {
+        description: "Pull request review",
+        content: { "application/json": { schema: PullReviewSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const { pull, deps } = sessionLinkedPull(c.req.valid("param").id, c.req.valid("query").url);
+    c.header("Cache-Control", "no-store");
+    return c.json(await readPullReview(pull.repo, null, pull.number, deps), 200);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/sessions/live/{id}/pull-review/comments",
+    tags: ["GitHub"],
+    summary: "Post an explicit comment on a pull request linked to the session",
+    request: {
+      ...linkedPullRequest,
+      body: { required: true, content: { "application/json": { schema: PullCommentInputSchema } } },
+    },
+    responses: {
+      204: { description: "Comment posted" },
+      409: { description: "Pull request changed or closed" },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid("param");
+    const callerId = c.req.header("X-ORC-Session")?.trim();
+    if (callerId) {
+      const session = resolveSessionRef(id);
+      if (!session) throw new NotFoundError("Session", id);
+      if (!canChangeSessionAssociations(session, callerId))
+        throw new ForbiddenError(
+          "Only a session or its ancestor can comment on its linked pull requests",
+        );
+    }
+    const { pull, deps } = sessionLinkedPull(id, c.req.valid("query").url);
+    await postPullComment(pull.repo, null, pull.number, c.req.valid("json"), deps);
+    return c.body(null, 204);
+  },
+);
+
+function canChangeSessionAssociations(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+  callerId: string,
+): boolean {
+  const { thread, gateway } = session;
+  return thread
+    ? thread.id === callerId ||
+        thread.runtimeId === callerId ||
+        gateway?.id === callerId ||
+        spawnChain(thread.id).includes(callerId)
+    : !!gateway && (gateway.id === callerId || gateway.runtime_session_id === callerId);
+}
 
 app.openapi(liveTranscriptRoute, async (c) => {
   const { id } = c.req.valid("param");
@@ -1417,13 +1540,7 @@ app.openapi(liveUpdateRoute, async (c) => {
   const thread = resolved.thread;
   const callerId = c.req.header("X-ORC-Session")?.trim();
   if (callerId && (body.hidden !== undefined || body.association !== undefined)) {
-    const owned = thread
-      ? thread.id === callerId ||
-        thread.runtimeId === callerId ||
-        row?.id === callerId ||
-        spawnChain(thread.id).includes(callerId)
-      : !!row && (row.id === callerId || row.runtime_session_id === callerId);
-    if (!owned) {
+    if (!canChangeSessionAssociations(resolved, callerId)) {
       throw new ForbiddenError(
         body.hidden !== undefined
           ? "Only a session or its ancestor can hide or unhide it"

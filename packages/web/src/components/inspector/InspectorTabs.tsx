@@ -19,6 +19,7 @@ export const INSPECTOR_TAB_DEFS: {
 
 export function InspectorTabs({
   git,
+  linkedReview = false,
   browser = false,
   shown,
   onSelect,
@@ -26,6 +27,7 @@ export function InspectorTabs({
 }: {
   /** Git-backed tabs read the session's folder, terminal or not. */
   git: boolean;
+  linkedReview?: boolean;
   /** The Electron desktop app adds the Browser tab. */
   browser?: boolean;
   shown: InspectorTab;
@@ -40,7 +42,7 @@ export function InspectorTabs({
     >
       {INSPECTOR_TAB_DEFS.filter((tab) => browser || !tab.desktopOnly).map(
         ({ id, label, Icon }) => {
-          const disabled = id !== "overview" && id !== "browser" && !git;
+          const disabled = !git && (id === "files" || (id === "diff" && !linkedReview));
           return (
             <button
               key={id}
@@ -49,7 +51,10 @@ export function InspectorTabs({
               data-testid={`session-inspector-tab-${id}`}
               aria-selected={shown === id}
               disabled={disabled}
-              onClick={() => onSelect(id)}
+              onClick={() => {
+                if (linkedReview && id === "diff") return;
+                onSelect(id);
+              }}
               className={cn(
                 "inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium sm:px-3 sm:text-sm",
                 shown === id

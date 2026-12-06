@@ -1,5 +1,5 @@
 import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { githubIssueReference } from "@orc/core/github-sync";
+import { githubIssueReference, githubPullReference } from "@orc/core/github-sync";
 import type { SessionAssociation } from "@orc/core/session-messages";
 import { getDb, getSqlite } from "@orc/db/client";
 import { session_meta, tasks } from "@orc/db/schema";
@@ -28,8 +28,13 @@ export function updateSessionAssociation(
   { target, action = "attach" }: SessionAssociation,
 ): void {
   const db = getDb();
-  const targetId = target.kind === "task" ? target.id : githubIssueReference(target.url);
-  if (!targetId) throw new ValidationError("Enter a GitHub issue URL");
+  const targetId =
+    target.kind === "task"
+      ? target.id
+      : target.kind === "github_pr"
+        ? githubPullReference(target.url)?.url
+        : githubIssueReference(target.url);
+  if (!targetId) throw new ValidationError("Enter a valid GitHub URL");
   const matchingAssociation = and(
     eq(session_meta.kind, target.kind),
     eq(session_meta.target_id, targetId),

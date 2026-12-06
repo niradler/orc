@@ -22840,6 +22840,10 @@ export interface paths {
                                 id: string;
                             } | {
                                 /** @enum {string} */
+                                kind: "github_pr";
+                                url: string;
+                            } | {
+                                /** @enum {string} */
                                 kind: "github_issue";
                                 url: string;
                             };
@@ -23196,7 +23200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List scratchpads, tasks and GitHub issues associated with this session */
+        /** List scratchpads, tasks and GitHub links associated with this session */
         get: {
             parameters: {
                 query?: never;
@@ -23228,6 +23232,135 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/live/{id}/pull-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read GitHub status for a pull request linked to the session */
+        get: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current pull request status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LinkedPullStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/live/{id}/pull-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read files and discussion for a pull request linked to the session */
+        get: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pull request review */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PullReview"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/live/{id}/pull-review/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post an explicit comment on a pull request linked to the session */
+        post: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PullCommentInput"];
+                };
+            };
+            responses: {
+                /** @description Comment posted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Pull request changed or closed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -29236,6 +29369,10 @@ export interface components {
                 id: string;
                 title: string;
             }[];
+            github_pulls: {
+                /** Format: uri */
+                url: string;
+            }[];
             github_issues: {
                 reference: string;
                 /** Format: uri */
@@ -29253,6 +29390,115 @@ export interface components {
                 status: string;
                 attached: boolean;
             }[];
+        };
+        LinkedPullStatus: {
+            title: string;
+            /** @enum {string} */
+            state: "open" | "closed" | "merged" | "draft";
+            branch: string;
+            head: string;
+            /** @enum {string|null} */
+            decision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
+            ci: {
+                /** @enum {string} */
+                state: "success" | "failure" | "pending" | "none";
+                total: number;
+                /** Format: uri */
+                url: string;
+            };
+        };
+        PullReview: {
+            repo: string;
+            number: number;
+            title: string;
+            body: string;
+            state: string;
+            /** Format: uri */
+            url: string;
+            author: string;
+            head: string;
+            branch: string;
+            base: string;
+            changed_files: number;
+            files: {
+                filename: string;
+                previous_filename?: string;
+                status: string;
+                additions: number;
+                deletions: number;
+                patch?: string;
+                patch_truncated: boolean;
+            }[];
+            comments: {
+                id: number;
+                body: string | null;
+                user: {
+                    login: string;
+                } | null;
+                /** Format: uri */
+                html_url: string;
+                created_at: string;
+                path?: string;
+                line?: number | null;
+                original_line?: number | null;
+                side?: string;
+                in_reply_to_id?: number;
+                state?: string;
+            }[];
+            discussion: {
+                id: number;
+                body: string | null;
+                user: {
+                    login: string;
+                } | null;
+                /** Format: uri */
+                html_url: string;
+                created_at: string;
+                path?: string;
+                line?: number | null;
+                original_line?: number | null;
+                side?: string;
+                in_reply_to_id?: number;
+                state?: string;
+            }[];
+            reviews: {
+                id: number;
+                body: string | null;
+                user: {
+                    login: string;
+                } | null;
+                /** Format: uri */
+                html_url: string;
+                created_at: string;
+                path?: string;
+                line?: number | null;
+                original_line?: number | null;
+                side?: string;
+                in_reply_to_id?: number;
+                state?: string;
+            }[];
+            truncated: boolean;
+        };
+        PullCommentInput: {
+            /** @enum {string} */
+            kind: "discussion";
+            head: string;
+            body: string;
+        } | {
+            /** @enum {string} */
+            kind: "inline";
+            head: string;
+            body: string;
+            path: string;
+            line: number;
+            /** @enum {string} */
+            side: "LEFT" | "RIGHT";
+        } | {
+            /** @enum {string} */
+            kind: "reply";
+            head: string;
+            body: string;
+            comment_id: number;
         };
         Session: {
             id: string;
@@ -29832,99 +30078,6 @@ export interface components {
             default_branch: string | null;
             local: string[];
             remote: string[];
-        };
-        PullReview: {
-            repo: string;
-            number: number;
-            title: string;
-            body: string;
-            state: string;
-            /** Format: uri */
-            url: string;
-            author: string;
-            head: string;
-            branch: string;
-            base: string;
-            changed_files: number;
-            files: {
-                filename: string;
-                previous_filename?: string;
-                status: string;
-                additions: number;
-                deletions: number;
-                patch?: string;
-                patch_truncated: boolean;
-            }[];
-            comments: {
-                id: number;
-                body: string | null;
-                user: {
-                    login: string;
-                } | null;
-                /** Format: uri */
-                html_url: string;
-                created_at: string;
-                path?: string;
-                line?: number | null;
-                original_line?: number | null;
-                side?: string;
-                in_reply_to_id?: number;
-                state?: string;
-            }[];
-            discussion: {
-                id: number;
-                body: string | null;
-                user: {
-                    login: string;
-                } | null;
-                /** Format: uri */
-                html_url: string;
-                created_at: string;
-                path?: string;
-                line?: number | null;
-                original_line?: number | null;
-                side?: string;
-                in_reply_to_id?: number;
-                state?: string;
-            }[];
-            reviews: {
-                id: number;
-                body: string | null;
-                user: {
-                    login: string;
-                } | null;
-                /** Format: uri */
-                html_url: string;
-                created_at: string;
-                path?: string;
-                line?: number | null;
-                original_line?: number | null;
-                side?: string;
-                in_reply_to_id?: number;
-                state?: string;
-            }[];
-            truncated: boolean;
-        };
-        PullCommentInput: {
-            /** @enum {string} */
-            kind: "discussion";
-            head: string;
-            body: string;
-        } | {
-            /** @enum {string} */
-            kind: "inline";
-            head: string;
-            body: string;
-            path: string;
-            line: number;
-            /** @enum {string} */
-            side: "LEFT" | "RIGHT";
-        } | {
-            /** @enum {string} */
-            kind: "reply";
-            head: string;
-            body: string;
-            comment_id: number;
         };
     };
     responses: never;
