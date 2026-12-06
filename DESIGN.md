@@ -673,6 +673,10 @@ Avoid a border around every assistant paragraph or a new card for each chunk.
 The composer is a recognizable working area with clear send/cancel states.
 Keep assistant-ui integration, Codex as initial default and saved agent choice.
 
+In Inspector Files, an opened file starts in reading mode and owns the pane.
+Open the file tree on demand. Keep file actions beside the filename, and show
+the editing toolbar only after an explicit edit action.
+
 Terminal output retains a dark, ANSI-readable canvas in either theme. Surrounding
 chrome follows the app theme. Match file/editor/diff toolbars to shared variants;
 do not add another permanent navigation column. Changes to layout must preserve

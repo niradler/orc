@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { showSessionSection } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
+import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 const rowIds = [
@@ -648,6 +649,8 @@ for (const width of [1440, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    if (width === 1440) await mockPreviewBridge(page);
     const { chats, terminal } = await mockSessionHome(page);
     const root = width === 1440 ? "C:/project" : "/home/demo/acme-shop";
     chats[0].cwd = root;
@@ -661,7 +664,14 @@ for (const width of [1440, 390]) {
       const entry = { path: "readme.md", name: "readme.md", directory: false };
       return route.fulfill({
         json: path
-          ? { root, path, content: "# Checkout guide", entries: null, binary: false }
+          ? {
+              root,
+              path,
+              content:
+                "# Checkout guide\n\nFollow these steps to validate the checkout flow before a release.\n\n## Before you start\n\n- Run the local tests.\n- Check the cart total, tax and shipping.\n\n## What to record\n\nWrite down the build number and the expected total.",
+              entries: null,
+              binary: false,
+            }
           : { root, path, entries: [entry], content: null, binary: false },
       });
     });
@@ -679,10 +689,63 @@ for (const width of [1440, 390]) {
       await expect(page.getByTestId("file-preview")).toContainText("Checkout guide");
     }
     expect(opened).toEqual(paths.map(() => "readme.md"));
+    const preview = page.getByTestId("file-preview");
+    await expect(preview.getByTestId("markdown-preview")).toBeVisible();
+    await expect(page.getByTestId("file-save")).toHaveCount(0);
+    await expect(page.getByTestId("files-tree")).toBeHidden();
+    const readable = preview.getByTestId("markdown-preview");
+    expect(await readable.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await readable.boundingBox())?.height).toBeGreaterThan(400);
     await page.screenshot({
       path: test.info().outputPath(`chat-file-inspector-${width}.png`),
       animations: "disabled",
     });
+    const copy = page.getByTestId("file-copy-path");
+    if (width === 1440) {
+      await copy.focus();
+      await copy.press("Alt+Shift+C");
+    } else {
+      await copy.click();
+    }
+    await expect(page.getByRole("status").filter({ hasText: "Path copied" })).toHaveText(
+      "Path copied",
+    );
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      width === 1440 ? "C:\\project\\readme.md" : `${root}/readme.md`,
+    );
+    if (width === 1440) {
+      await page.getByTestId("file-open-in-editor").click();
+      expect(await page.evaluate(() => Reflect.get(window, "__externalFile"))).toEqual({
+        path: `${root}/readme.md`,
+        host: null,
+      });
+    } else {
+      await expect(page.getByTestId("file-open-in-editor")).toHaveCount(0);
+      expect((await copy.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.getByTestId("file-preview-browse").click();
+    await expect(page.getByTestId("files-tree")).toBeVisible();
+    await page.getByTestId("file-entry").filter({ hasText: "readme.md" }).click();
+    await expect(page.getByTestId("files-tree")).toBeHidden();
+    await expect(preview.getByTestId("markdown-preview")).toBeVisible();
+    await page.getByTestId("markdown-mode-edit").click();
+    await expect(page.getByTestId("file-editor-input")).toBeVisible();
+    await expect(page.getByTestId("file-save")).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath(`chat-file-edit-${width}.png`),
+      animations: "disabled",
+    });
+    if (width === 1440) {
+      await page.getByTestId("markdown-mode-read").click();
+      await page.evaluate(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" }));
+      });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await page.screenshot({
+        path: test.info().outputPath("chat-file-inspector-1440-light.png"),
+        animations: "disabled",
+      });
+    }
   });
 
   test(`@sanity chat and inspector share an image viewer at ${width}px`, async ({

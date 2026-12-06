@@ -22,17 +22,25 @@ export function FileEditor({
   path,
   content,
   readOnly,
+  reader = false,
   onDirty,
 }: {
   terminalId: string;
   path: string;
   content: string;
   readOnly: boolean;
+  reader?: boolean;
   onDirty: (dirty: boolean) => void;
 }): ReactElement {
   const [params, setParams] = useSearchParams();
   const requestedMode = params.get("editorMode");
-  const mode = requestedMode === "read" || requestedMode === "split" ? requestedMode : "edit";
+  const mode =
+    requestedMode === "read" || requestedMode === "split" || requestedMode === "edit"
+      ? requestedMode
+      : reader
+        ? "read"
+        : "edit";
+  const markdown = isMarkdownFile(path);
   const draftKey = `${terminalId}:${path}`;
   const initial = useRef(drafts.get(draftKey) ?? { original: content, content });
   const original = useRef(initial.current.original);
@@ -128,47 +136,75 @@ export function FileEditor({
       );
   }
 
+  function setMode(nextMode: "read" | "edit" | "split"): void {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set("editorMode", nextMode);
+      return next;
+    });
+  }
+
+  const saveButton = (
+    <button
+      type="button"
+      data-testid="file-save"
+      disabled={!dirty || saving || readOnly}
+      onClick={() => void save()}
+      className="flex min-h-11 items-center gap-1 rounded px-2 text-sm text-primary hover:bg-surface-highest disabled:opacity-40 sm:min-h-8"
+      title="Save (Ctrl/Cmd+S)"
+    >
+      <Save size={14} />
+      {saving ? "Saving…" : "Save"}
+    </button>
+  );
+  const status = (
+    <span
+      role="status"
+      data-testid="file-save-status"
+      className="min-w-0 flex-1 truncate text-sm text-on-surface-variant"
+    >
+      {readOnly ? "Read-only preview" : dirty ? "Unsaved changes" : "Saved"}
+    </span>
+  );
+
   const toolbar = (
-    <>
-      <div className="flex shrink-0 items-center gap-1 border-b border-surface-highest px-2 py-1">
-        <button
-          type="button"
-          data-testid="file-save"
-          disabled={!dirty || saving || readOnly}
-          onClick={() => void save()}
-          className="flex min-h-11 items-center gap-1 rounded px-2 py-1 text-sm text-primary hover:bg-surface-highest disabled:opacity-40"
-          title="Save (Ctrl/Cmd+S)"
-        >
-          <Save size={14} />
-          {saving ? "Saving…" : "Save"}
-        </button>
-        <span
-          data-testid="file-save-status"
-          className="min-w-0 flex-1 truncate text-sm text-on-surface-variant"
-        >
-          {readOnly ? "Read-only preview" : dirty ? "Unsaved changes" : "Saved"}
-        </span>
-      </div>
-      {error && (
-        <div role="alert" className="shrink-0 border-b border-error/30 p-2 text-xs text-error">
-          {error}
-          <button
-            type="button"
-            data-testid="file-reload"
-            onClick={reload}
-            className="ml-2 underline"
-          >
-            Reload from disk
-          </button>
-        </div>
-      )}
-    </>
+    <div className="flex shrink-0 items-center gap-1 border-b border-surface-highest px-2 py-1">
+      {saveButton}
+      {status}
+    </div>
+  );
+  const saveError = error && (
+    <div role="alert" className="shrink-0 border-b border-error/30 p-2 text-xs text-error">
+      {error}
+      <button type="button" data-testid="file-reload" onClick={reload} className="ml-2 underline">
+        Reload from disk
+      </button>
+    </div>
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="file-editor">
-      {!isMarkdownFile(path) && toolbar}
+      {!markdown && reader && !readOnly && (
+        <div className="flex shrink-0 border-b border-outline-variant px-2">
+          <button
+            type="button"
+            data-testid="file-edit-mode"
+            className="min-h-11 rounded px-2 text-sm hover:bg-surface-highest sm:min-h-8"
+            onClick={() => setMode(mode === "read" ? "edit" : "read")}
+          >
+            {mode === "read" ? "Edit" : "Read"}
+          </button>
+          {mode !== "read" && (
+            <>
+              {saveButton}
+              <span className="self-center pl-2">{status}</span>
+            </>
+          )}
+        </div>
+      )}
+      {!markdown && !reader && toolbar}
+      {!markdown && saveError}
       <div data-testid="file-preview" className="min-h-0 flex-1 overflow-hidden">
-        {isMarkdownFile(path) ? (
+        {markdown ? (
           <MarkdownEditor
             path={path}
             value={text}
@@ -177,15 +213,12 @@ export function FileEditor({
             readOnly={readOnly}
             height="100%"
             testId="file-editor-input"
-            header={toolbar}
+            compact={reader}
+            header={reader ? undefined : toolbar}
+            notice={saveError}
+            actions={reader && mode !== "read" ? saveButton : undefined}
             mode={mode}
-            onModeChange={(nextMode) =>
-              setParams((current) => {
-                const next = new URLSearchParams(current);
-                next.set("editorMode", nextMode);
-                return next;
-              })
-            }
+            onModeChange={setMode}
           />
         ) : (
           <CodeEditor
@@ -193,7 +226,8 @@ export function FileEditor({
             value={text}
             onChange={change}
             onSave={() => saveAction.current()}
-            readOnly={readOnly}
+            readOnly={readOnly || (reader && mode === "read")}
+            defaultWrap={reader}
             height="100%"
             testId="file-editor-input"
           />
