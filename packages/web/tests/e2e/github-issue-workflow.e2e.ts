@@ -140,6 +140,9 @@ for (const [width, theme] of [
     if (width === 390) {
       expect((await start.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       expect(
+        (await start.getByTestId("github-start-label").boundingBox())?.height,
+      ).toBeLessThanOrEqual(28);
+      expect(
         (await issue.getByTestId("github-show-sessions").boundingBox())?.width,
       ).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
