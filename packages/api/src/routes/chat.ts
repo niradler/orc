@@ -966,12 +966,17 @@ app.openapi(
       throw new ValidationError("A conversation owns its execution host and working directory.");
     if (!supportsModelDiscovery(agent)) return c.json({ models: [], warning: null });
     const { host, cwd } = await chatTarget(thread, requestedHost, requestedCwd);
+    const options =
+      agent === "codex" && thread && selectedProvider === thread.config.providerId
+        ? thread.config.agentOptions.codex
+        : undefined;
     const key = JSON.stringify([
       agent,
       host.kind === "ssh" ? host.alias : null,
       cwd,
       selectedProvider,
       providerRevision(),
+      options,
     ]);
     const cached = modelCatalogs.get(key);
     if (cached && Date.now() - cached.at < 120_000) return c.json(await cached.result);
@@ -981,7 +986,7 @@ app.openapi(
         warning: "Model discovery is busy. Saved and custom models are still available.",
       });
     modelRequests++;
-    const result = discoverAgentModels(agent, host, cwd, selectedProvider)
+    const result = discoverAgentModels(agent, host, cwd, selectedProvider, options)
       .then(async (models): Promise<ChatModels> => {
         // OpenCode's effort levels are model-dependent and only readable over a
         // live ACP handshake; probe them alongside the catalog for a new chat.

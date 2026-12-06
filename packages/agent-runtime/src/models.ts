@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
+import type { ChatAgentOptions } from "@orc/core/chat-options";
 import { supportsModelDiscovery } from "@orc/core/coding-agents";
 import { loadConfig } from "@orc/core/config";
 import {
@@ -27,7 +28,7 @@ import {
   probeOpenCodeEffortChoices,
 } from "./acp.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
-import { resolveCodexLaunch } from "./codex.js";
+import { buildCodexEnv, codexCommand } from "./codex.js";
 import { endStdin, writeToStdin } from "./io.js";
 import { piCommand } from "./pi.js";
 import { PiRpc } from "./pi-rpc.js";
@@ -311,6 +312,7 @@ export async function discoverAgentModels(
   host: ExecHost,
   cwd: string,
   providerId?: string,
+  options?: ChatAgentOptions,
 ): Promise<AgentModel[]> {
   if (!supportsModelDiscovery(agent)) return [];
   const profile = providerForAgent(agent, providerId, true);
@@ -359,13 +361,11 @@ export async function discoverAgentModels(
   // `opencode models` prints a plain `provider/model` list; no protocol handshake exists.
   if (agent === "opencode")
     return readTextModelCatalog(host, [...command, "models"], cwd, environment);
-  return readAgentModelCatalog(
-    agent,
-    host,
-    [...command, ...agentProtocolArgs(agent)],
-    cwd,
-    environment,
-  );
+  const launchOptions = options ?? profile?.options;
+  const protocolArgs = agentProtocolArgs(agent);
+  if (agent === "codex" && launchOptions?.runtime === "codex")
+    protocolArgs.push(...launchOptions.args);
+  return readAgentModelCatalog(agent, host, [...command, ...protocolArgs], cwd, environment);
 }
 
 async function agentCommand(
@@ -374,10 +374,10 @@ async function agentCommand(
   profile: ReturnType<typeof providerForAgent>,
 ): Promise<string[]> {
   const custom = host.kind === "local" ? providerExecutable(profile) : undefined;
+  if (agent === "codex") return codexCommand(host, custom);
   const binary = custom ? Bun.which(custom) : await hostBinary(host, agent);
   if (!binary) throw new Error("The selected agent is not installed on its execution host.");
   if (host.kind !== "local" || agent === "opencode") return [binary];
-  if (agent === "codex") return resolveCodexLaunch(binary);
   const launch = resolveClaudeSdkLaunch(true, (name) =>
     name === "claude" ? binary : Bun.which(name),
   );
@@ -612,7 +612,8 @@ export async function readAgentCatalog(
   cwd: string,
   environment: Record<string, string> = {},
 ): Promise<AgentModel[] | ChatAgentCommand[]> {
-  const effectiveEnv = providerProcessEnvironment(environment);
+  const effectiveEnv =
+    agent === "codex" ? buildCodexEnv(environment) : providerProcessEnvironment(environment);
   const child = await hostSpawn(host, command, {
     cwd,
     stdin: "pipe",
