@@ -2,11 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NotificationPage } from "@orc/core/notifications";
 import { expect, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
 import { pauseBrowserClock } from "./_clock";
-import { API_BASE, AUTH_HEADERS, apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
+import { apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
 for (const width of [1440, 390]) {
   test(`@sanity agent journey preserves scope, task association and resume actions at ${width}px`, async ({
@@ -186,22 +185,6 @@ for (const width of [1440, 390]) {
       await expect(detail.getByTestId("transcript-turn")).toContainText(
         "Inspect the terminal workflow",
       );
-      // The native observer publishes completion after a delay. Dismiss this
-      // fixture's notification before another test measures the inbox count.
-      await expect
-        .poll(async () => {
-          const inbox = await apiGet<NotificationPage>(request, "/notifications?limit=100");
-          const completion = inbox.notifications.find(
-            (item) => item.type === "agent.finished" && item.source_id === session?.id,
-          );
-          if (!completion) return false;
-          const response = await request.patch(`${API_BASE}/notifications/${completion.id}`, {
-            headers: AUTH_HEADERS,
-            data: { dismissed: true },
-          });
-          return response.ok();
-        })
-        .toBe(true);
     } finally {
       try {
         if (taskId) await apiDelete(request, `/tasks/${taskId}`);
