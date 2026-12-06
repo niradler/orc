@@ -26,7 +26,7 @@ import {
   withAgentEffort,
   withPermissionMode,
 } from "@/lib/composer-chips";
-import { useFolderHistory } from "@/lib/folder-history";
+import { folderHistory } from "@/lib/folder-history";
 import { isRemoteHost } from "@/lib/host-labels";
 import { cn } from "@/lib/utils";
 
@@ -41,8 +41,8 @@ export function ChatAgentModelPicker() {
   const picked = workspace?.host === undefined ? (ssh?.host ?? null) : workspace.host;
   const remote = isRemoteHost(picked);
   const host = remote ? null : picked;
-  const history = useFolderHistory(picked);
-  const cwd = thread || remote ? undefined : (workspace?.cwd ?? history.last ?? undefined);
+  const cwd =
+    thread || remote ? undefined : (workspace?.cwd ?? folderHistory(host).last).trim() || undefined;
   const agents = Array.from(new Set([...useEnabledAgents(), config.agent]));
   const providerSettings = useProviders();
   const providers =

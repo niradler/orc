@@ -204,6 +204,23 @@ for (const width of [1440, 390]) {
   });
 }
 
+test("Codex composer uses the host default with no folder history", async ({ page }) => {
+  await page.route("**/api/ssh", (route) =>
+    route.fulfill({ json: { host: "new-host", hosts: ["new-host"], supported: true } }),
+  );
+  await page.route("**/api/chat/models?**", (route) => {
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.get("host") !== "new-host" || searchParams.has("cwd"))
+      return route.fulfill({ status: 400, json: { error: "Expected the host's default folder" } });
+    return route.fulfill({
+      json: { models: [{ id: "codex-host-default", label: "Host catalog model" }], warning: null },
+    });
+  });
+  await openChat(page);
+  await page.getByTestId("chat-agent-model-button").click();
+  await expect(page.getByTestId("chat-model-option-codex-host-default")).toBeVisible();
+});
+
 const MODEL_SCENARIOS = [
   {
     agent: "claude",
