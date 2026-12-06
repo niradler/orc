@@ -1070,7 +1070,8 @@ export const api = {
       model?: string;
       project_id?: string;
     }) => req<UsageReport>("GET", "/usage/report", undefined, params),
-    usageQuotas: () => req<{ accounts: UsageQuota[] }>("GET", "/usage/quotas"),
+    usageQuotas: (refresh = false) =>
+      req<{ accounts: UsageQuota[] }>("GET", `/usage/quotas${refresh ? "?refresh=true" : ""}`),
     mcp: {
       get: () => req<McpServerSettings>("GET", "/settings/mcp"),
       save: (settings: McpServerSettings) =>

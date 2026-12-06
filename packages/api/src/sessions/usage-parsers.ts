@@ -112,8 +112,7 @@ export type ClaudeUsageScanner = {
 };
 
 export function claudeUsageScanner(): ClaudeUsageScanner {
-  const seen = new Set<string>();
-  const events: UsageEventInput[] = [];
+  const events = new Map<string, UsageEventInput>();
   let model: string | null = null;
   let permissionMode: string | null = null;
   let index = 0;
@@ -131,24 +130,40 @@ export function claudeUsageScanner(): ClaudeUsageScanner {
       }
       const message = parsed.message as Json | undefined;
       const usage = message?.usage as Json | undefined;
-      if (!message || !usage) return;
-      const id = text(message.id) ?? `claude-${index}`;
-      if (seen.has(id)) return;
-      seen.add(id);
+      if (parsed.type !== "assistant" || !message || !usage || message.model === "<synthetic>")
+        return;
+      const messageId = text(message.id);
+      const requestId = text(parsed.requestId);
+      const id = requestId
+        ? JSON.stringify([messageId, requestId])
+        : (messageId ?? `claude-${index}`);
+      const previous = events.get(id);
       const outputDetails = usage.output_tokens_details as Json | undefined;
-      const reasoning = count(outputDetails?.thinking_tokens);
-      const output = count(usage.output_tokens);
-      const event = emptyEvent(id, timestamp(parsed.timestamp, fallbackTs));
-      event.model = text(message.model);
-      event.inputTokens = count(usage.input_tokens);
+      const reasoning = Math.max(
+        previous?.reasoningTokens ?? 0,
+        count(outputDetails?.thinking_tokens),
+      );
+      const output = Math.max(
+        (previous?.outputTokens ?? 0) + (previous?.reasoningTokens ?? 0),
+        count(usage.output_tokens),
+      );
+      const event = emptyEvent(id, previous?.ts ?? timestamp(parsed.timestamp, fallbackTs));
+      event.model = text(message.model) ?? previous?.model ?? null;
+      event.inputTokens = Math.max(previous?.inputTokens ?? 0, count(usage.input_tokens));
       event.outputTokens = Math.max(0, output - reasoning);
       event.reasoningTokens = Math.min(output, reasoning);
-      event.cacheReadTokens = count(usage.cache_read_input_tokens);
-      event.cacheWriteTokens = count(usage.cache_creation_input_tokens);
+      event.cacheReadTokens = Math.max(
+        previous?.cacheReadTokens ?? 0,
+        count(usage.cache_read_input_tokens),
+      );
+      event.cacheWriteTokens = Math.max(
+        previous?.cacheWriteTokens ?? 0,
+        count(usage.cache_creation_input_tokens),
+      );
       model = event.model ?? model;
-      events.push(event);
+      events.set(id, event);
     },
-    result: () => ({ ...finish(events, model), permissionMode }),
+    result: () => ({ ...finish([...events.values()], model), permissionMode }),
   };
 }
 
@@ -169,6 +184,31 @@ function claudePermissionMode(line: string, index: number): string | null {
   }
 }
 
+function codexEvent(
+  usage: Json,
+  key: string,
+  ts: number,
+  model: string | null,
+  includesReasoning: boolean,
+): UsageEventInput {
+  const event = emptyEvent(key, ts);
+  const input = count(usage.input_tokens);
+  const cached = Math.min(input, count(usage.cached_input_tokens));
+  const cacheWrite = Math.min(input - cached, count(usage.cache_write_input_tokens));
+  const output = count(usage.output_tokens);
+  const reasoning = count(usage.reasoning_output_tokens);
+  event.model = model;
+  event.inputTokens = input - cached - cacheWrite;
+  event.cacheReadTokens = cached;
+  event.cacheWriteTokens = cacheWrite;
+  event.outputTokens = includesReasoning ? Math.max(0, output - reasoning) : output;
+  event.reasoningTokens = includesReasoning ? Math.min(output, reasoning) : reasoning;
+  const reported = count(usage.total_tokens);
+  const split = eventTotal(event);
+  if (reported > split) event.otherTokens = reported - split;
+  return event;
+}
+
 /**
  * Codex records per-turn usage as `token_count` events. `last_token_usage` is that
  * turn's delta; cached input is inside `input_tokens`, and with reasoning enabled
@@ -183,9 +223,23 @@ export function parseCodexUsage(
   let model: string | null = null;
   let permissionMode: string | null = null;
   let index = 0;
+  let previousCumulative: string | null = null;
+  const seenEvents = new Set<string>();
+  let turnEvents: UsageEventInput[] = [];
+  let requestEvents: UsageEventInput[] = [];
+  const flush = () => {
+    events.push(...(requestEvents.length ? requestEvents : turnEvents));
+    turnEvents = [];
+    requestEvents = [];
+  };
   for (const line of content.split("\n")) {
     index += 1;
-    if (!line.includes('"model"') && !line.includes('"token_count"')) continue;
+    if (
+      !line.includes('"model"') &&
+      !line.includes('"token_count"') &&
+      !line.includes('"token_usage_record"')
+    )
+      continue;
     let parsed: Json;
     try {
       parsed = JSON.parse(line) as Json;
@@ -194,6 +248,7 @@ export function parseCodexUsage(
     }
     const payload = parsed.payload as Json | undefined;
     if (parsed.type === "session_meta" || parsed.type === "turn_context") {
+      if (parsed.type === "turn_context") flush();
       const settings = payload?.settings as Json | undefined;
       model = text(payload?.model) ?? text(settings?.model) ?? model;
       const sandbox = payload?.sandbox_policy as Json | string | undefined;
@@ -204,27 +259,48 @@ export function parseCodexUsage(
       if (scope) permissionMode = `${text(payload?.approval_policy) ?? "default"}/${scope}`;
       continue;
     }
+    if (parsed.type === "token_usage_record") {
+      const usage = payload?.usage as Json | undefined;
+      const id = text(payload?.response_id);
+      if (usage && id)
+        requestEvents.push(
+          codexEvent(usage, `request:${id}`, timestamp(parsed.timestamp, fallbackTs), model, true),
+        );
+      continue;
+    }
     if (parsed.type !== "event_msg" || payload?.type !== "token_count") continue;
     const info = payload.info as Json | undefined;
     const last = info?.last_token_usage as Json | undefined;
     if (!last) continue;
-    const input = count(last.input_tokens);
-    const cached = Math.min(input, count(last.cached_input_tokens));
-    const output = count(last.output_tokens);
-    const reasoning = count(last.reasoning_output_tokens);
-    const includesReasoning = info?.last_usage_includes_reasoning !== false;
-    const event = emptyEvent(`codex-${index}`, timestamp(parsed.timestamp, fallbackTs));
-    event.model = model;
-    event.inputTokens = Math.max(0, input - cached);
-    event.cacheReadTokens = cached;
-    event.cacheWriteTokens = count(last.cache_write_input_tokens);
-    event.outputTokens = includesReasoning ? Math.max(0, output - reasoning) : output;
-    event.reasoningTokens = includesReasoning ? Math.min(output, reasoning) : reasoning;
-    const reported = count(last.total_tokens);
-    const split = eventTotal(event);
-    if (reported > split) event.otherTokens = reported - split;
-    events.push(event);
+    const cumulative = info?.total_token_usage as Json | undefined;
+    const fields = [
+      "input_tokens",
+      "cached_input_tokens",
+      "cache_write_input_tokens",
+      "output_tokens",
+      "reasoning_output_tokens",
+      "total_tokens",
+    ];
+    const signature = JSON.stringify(fields.map((field) => count(last[field])));
+    const identity = JSON.stringify([parsed.timestamp ?? index, signature]);
+    if (seenEvents.has(identity)) continue;
+    seenEvents.add(identity);
+    if (cumulative) {
+      const current = JSON.stringify(fields.map((field) => count(cumulative[field])));
+      if (current === previousCumulative) continue;
+      previousCumulative = current;
+    }
+    turnEvents.push(
+      codexEvent(
+        last,
+        `codex-${index}`,
+        timestamp(parsed.timestamp, fallbackTs),
+        model,
+        info?.last_usage_includes_reasoning !== false,
+      ),
+    );
   }
+  flush();
   const parsed: ParsedUsage = { ...finish(events, model), permissionMode };
   const expected = count(expectedTokens);
   if (expected > parsed.tokens) {
