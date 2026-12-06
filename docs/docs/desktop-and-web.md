@@ -832,7 +832,8 @@ itself is fixed for the session.
 Changing agent after launch starts a separate session. The model picker disables
 changes during a response or when the backend selects its own model. For Codex,
 **Agent default** follows the selected Codex profile’s native configuration.
-The picker gets model IDs and effort levels from that profile’s Codex executable
+Sending a message to an existing Codex session saved with a blank model restores
+its model in the same session. The picker gets model IDs and effort levels from that profile’s Codex executable
 in the selected folder on the ORC server or its SSH host. Different Codex versions
 can report different catalogs. On the ORC server, **Settings → Agents → Providers**
 lets you set the Codex executable for a profile. Effort stays

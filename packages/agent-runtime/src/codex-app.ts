@@ -83,6 +83,7 @@ export class CodexAppSession implements AgentSession {
   private nativeMode: string | undefined;
   private threadMode: LivePermissionMode | undefined;
   private nativeModel: string | undefined;
+  private recoveredModel: string | undefined;
 
   constructor(
     private readonly opts: SessionOpts,
@@ -730,6 +731,12 @@ export class CodexAppSession implements AgentSession {
       const nativeMode = object(result.collaborationMode).mode;
       this.nativeMode = typeof nativeMode === "string" ? nativeMode : undefined;
       this.nativeModel = typeof result.model === "string" ? result.model : undefined;
+      // Older Codex versions persisted ORC's empty override in the native thread.
+      // A turn-level model override updates that thread while preserving its identity.
+      if (this.nativeModel === "" && !compact) {
+        this.recoveredModel = this.opts.model || (await this.configuredDefaultModel());
+        this.nativeModel = this.recoveredModel;
+      }
       if (this.nativeModel) this.push({ type: "model", data: this.nativeModel });
     }
     this.activeTurnId = undefined;
@@ -742,6 +749,7 @@ export class CodexAppSession implements AgentSession {
     }
     const started = await this.call("turn/start", {
       threadId: this.runtimeId,
+      ...(this.recoveredModel ? { model: this.recoveredModel } : {}),
       ...this.collaborationMode(),
       input: [
         { type: "text", text: prompt },
@@ -752,6 +760,18 @@ export class CodexAppSession implements AgentSession {
       ],
     });
     this.adoptStartedTurn(started);
+  }
+
+  private async configuredDefaultModel(): Promise<string> {
+    const { config } = await this.call("config/read", { cwd: this.opts.cwd, includeLayers: false });
+    const configured = object(config).model;
+    if (typeof configured === "string" && configured.trim()) return configured;
+    const { data } = await this.call("model/list", { limit: 100, includeHidden: false });
+    const model = Array.isArray(data)
+      ? object(data.find((entry) => object(entry).isDefault === true)).model
+      : undefined;
+    if (typeof model === "string" && model.trim()) return model;
+    throw new Error("Codex did not report a default model. Select a model in the composer.");
   }
 
   private collaborationMode(): Record<string, unknown> {
