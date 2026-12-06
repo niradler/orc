@@ -1,5 +1,6 @@
-import { Code2, Maximize2, Minimize2 } from "lucide-react";
+import { Code2, Eye, Maximize2, Minimize2, Pencil, Type } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownLiveEditor } from "@/components/MarkdownLiveEditor";
 import { SourceCodeEditor } from "@/components/SourceCodeEditor";
@@ -35,6 +36,8 @@ export type MarkdownEditorProps = {
   layout?: "frame" | "page";
   /** Controls placed at the end of the toolbar, such as save state. */
   actions?: ReactNode;
+  /** The file header can own view controls while the document is docked. */
+  viewControlsTarget?: HTMLElement | null;
   /** Messages about the toolbar's actions, such as a failed save, shown right under it. */
   notice?: ReactNode;
   /** The title the page already shows; a leading H1 repeating it is not rendered again. */
@@ -83,6 +86,7 @@ export function MarkdownEditor({
   onExpandedChange,
   layout = "frame",
   actions,
+  viewControlsTarget,
   notice,
   pageTitle,
   hideFrontmatter = false,
@@ -103,16 +107,24 @@ export function MarkdownEditor({
   );
   const mode = normalizedMode(controlledMode ?? localMode);
   const [source, setSource] = useState(false);
+  const [formattingOpen, setFormattingOpen] = useState(false);
   useEffect(() => {
     if (line && line > 0) setLocalMode("edit");
   }, [line]);
   function setMode(next: Mode): void {
+    if (next === "read") setFormattingOpen(false);
     setLocalMode(next);
     onModeChange?.(next);
   }
   const [localExpanded, setLocalExpanded] = useState(false);
   const expanded = controlledExpanded ?? localExpanded;
   const root = useRef<HTMLElement>(null);
+  const expandControl = useRef<HTMLButtonElement>(null);
+  const wasExpanded = useRef(expanded);
+  useEffect(() => {
+    if (viewControlsTarget && wasExpanded.current !== expanded) expandControl.current?.focus();
+    wasExpanded.current = expanded;
+  }, [expanded, viewControlsTarget]);
   useEffect(() => {
     if (!expanded || !root.current) return;
     const changed: Array<{ element: HTMLElement; inert: boolean }> = [];
@@ -164,6 +176,24 @@ export function MarkdownEditor({
     modeTestIdPrefix
       ? `${modeTestIdPrefix}-${item === "read" ? "preview" : "edit"}`
       : `markdown-mode-${item}`;
+  const dockedControls = !expanded && viewControlsTarget;
+  const nextMode = mode === "read" ? "edit" : "read";
+  const nextModeLabel = nextMode === "read" ? "Read file" : readOnly ? "View source" : "Edit file";
+  const expandButton = (
+    <Button
+      ref={expandControl}
+      type="button"
+      size="icon"
+      variant="ghost"
+      data-testid="markdown-expand"
+      aria-label={expanded ? "Exit fullscreen" : "Expand editor"}
+      aria-pressed={expanded}
+      className={viewControlsTarget ? "min-h-11 min-w-11 sm:min-h-8 sm:min-w-8" : undefined}
+      onClick={() => setExpanded(!expanded)}
+    >
+      {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+    </Button>
+  );
   return (
     <section
       ref={root}
@@ -182,62 +212,87 @@ export function MarkdownEditor({
       }}
     >
       {header && <div className="shrink-0 border-b border-surface-highest p-3">{header}</div>}
-      <div
-        className={`flex shrink-0 flex-wrap items-center ${compact ? "gap-1" : "gap-2"} border-b border-surface-highest ${flowing ? "sticky top-0 z-10 bg-background py-2" : compact ? "px-2 py-1" : "p-2"}`}
-      >
-        {markdown && (
-          <fieldset className="flex gap-1" aria-label="Document mode">
-            {(["read", "edit"] as const).map((item) => (
-              <Button
-                key={item}
-                type="button"
-                size="sm"
-                variant={!compact && mode === item ? "default" : "ghost"}
-                className={`${compact && mode === item ? "bg-surface-highest text-on-surface" : ""}`}
-                data-testid={modeId(item)}
-                aria-pressed={mode === item}
-                onClick={() => setMode(item)}
-              >
-                {item === "read" ? "Read" : readOnly ? "Source" : "Edit"}
-              </Button>
-            ))}
-            {mode === "edit" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                data-testid="markdown-mode-source"
-                aria-pressed={source}
-                className={compact && source ? "bg-surface-highest text-on-surface" : ""}
-                onClick={() => setSource(!source)}
-              >
-                <Code2 size={13} />
-                {source ? "Live preview" : "Source"}
-              </Button>
-            )}
-          </fieldset>
+      {dockedControls &&
+        createPortal(
+          <>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              data-testid={modeId(nextMode)}
+              aria-label={nextModeLabel}
+              className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+              onClick={() => setMode(nextMode)}
+            >
+              {nextMode === "read" ? <Eye /> : readOnly ? <Code2 /> : <Pencil />}
+            </Button>
+            {expandButton}
+          </>,
+          dockedControls,
         )}
-        <span className="min-w-0 flex-1 truncate px-1 text-xs text-outline" title={path}>
-          {layout === "page" || compact ? "" : path}
-        </span>
-        {actions}
-        {expanded && onSave && !header && !actions && (
-          <Button type="button" data-testid="markdown-save" disabled={readOnly} onClick={onSave}>
-            Save
-          </Button>
-        )}
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid="markdown-expand"
-          aria-label={expanded ? "Exit fullscreen" : "Expand editor"}
-          aria-pressed={expanded}
-          onClick={() => setExpanded(!expanded)}
+      {(!dockedControls || mode === "edit" || actions) && (
+        <div
+          className={`flex shrink-0 flex-wrap items-center ${compact ? "gap-1" : "gap-2"} border-b border-surface-highest ${flowing ? "sticky top-0 z-10 bg-background py-2" : compact ? "px-2 py-1" : "p-2"}`}
         >
-          {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-        </Button>
-      </div>
+          {markdown && (
+            <fieldset className="flex gap-1" aria-label="Document mode">
+              {!dockedControls &&
+                (["read", "edit"] as const).map((item) => (
+                  <Button
+                    key={item}
+                    type="button"
+                    size="sm"
+                    variant={!compact && mode === item ? "default" : "ghost"}
+                    className={`${compact && mode === item ? "bg-surface-highest text-on-surface" : ""}`}
+                    data-testid={modeId(item)}
+                    aria-pressed={mode === item}
+                    onClick={() => setMode(item)}
+                  >
+                    {item === "read" ? "Read" : readOnly ? "Source" : "Edit"}
+                  </Button>
+                ))}
+              {mode === "edit" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-testid="markdown-mode-source"
+                  aria-pressed={source}
+                  className={compact && source ? "bg-surface-highest text-on-surface" : ""}
+                  onClick={() => setSource(!source)}
+                >
+                  <Code2 size={13} />
+                  {source ? "Live preview" : "Source"}
+                </Button>
+              )}
+              {viewControlsTarget && mode === "edit" && !source && !readOnly && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-testid="markdown-formatting-toggle"
+                  className="min-h-11 sm:min-h-8"
+                  aria-expanded={formattingOpen}
+                  onClick={() => setFormattingOpen((open) => !open)}
+                >
+                  <Type size={14} />
+                  Formatting
+                </Button>
+              )}
+            </fieldset>
+          )}
+          <span className="min-w-0 flex-1 truncate px-1 text-xs text-outline" title={path}>
+            {layout === "page" || compact ? "" : path}
+          </span>
+          {actions}
+          {expanded && onSave && !header && !actions && (
+            <Button type="button" data-testid="markdown-save" disabled={readOnly} onClick={onSave}>
+              Save
+            </Button>
+          )}
+          {!dockedControls && expandButton}
+        </div>
+      )}
       {notice && (
         <div
           className={`shrink-0 space-y-1 border-b border-surface-highest ${flowing ? "py-2" : "p-3"}`}
@@ -280,6 +335,7 @@ export function MarkdownEditor({
               placeholder={placeholder}
               height={flowing ? undefined : "100%"}
               compact={compact}
+              showToolbar={!viewControlsTarget || formattingOpen}
               onUploadImage={onUploadImage}
               className={flowing ? "min-h-[50dvh]" : fill ? "h-full" : undefined}
             />

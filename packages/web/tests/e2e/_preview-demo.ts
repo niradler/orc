@@ -49,7 +49,12 @@ export async function mockPreviewBridge(page: Page) {
           upload: async () => ({}),
           pageDialog: async () => {},
           externalUrl: async () => {},
-          externalFile: async () => {},
+          externalFile: async (path: string, host: string | null) => {
+            const win = window as Window & {
+              __externalFile?: { path: string; host: string | null };
+            };
+            win.__externalFile = { path, host };
+          },
         },
       },
     });

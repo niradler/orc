@@ -2,21 +2,28 @@ import { pathLabel } from "@orc/core/display-path";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Braces,
+  Check,
   ChevronRight,
   ChevronsDownUp,
+  Copy,
+  ExternalLink,
   File,
   FileCode2,
   FileImage,
   FileText,
   Folder,
   FolderOpen,
+  FolderTree,
   RefreshCw,
   X,
 } from "lucide-react";
 import { type KeyboardEvent, lazy, type ReactElement, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type GitStatus, type Terminal } from "@/api/client";
+import { api, type GitStatus, getApiUrl, type Terminal } from "@/api/client";
+import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
+import { desktopBridge } from "@/lib/desktop-bridge";
 import { fileChangeState } from "@/lib/git-status";
+import { INSPECTOR_PANE_ID } from "@/lib/session-home";
 import "./FilePanel.css";
 
 const FileEditor = lazy(() =>
@@ -30,6 +37,8 @@ type FileView = {
   expanded: Set<string>;
 };
 const fileViews = new Map<string, FileView>();
+const fileAction =
+  "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus sm:min-h-8 sm:min-w-8";
 
 function fileIcon(name: string): typeof File {
   const extension = name.split(".").pop()?.toLowerCase();
@@ -152,6 +161,7 @@ export function FilePanel({
   paneId: string;
 }): ReactElement {
   const viewKey = `${terminal.id}:${paneId}`;
+  const reader = paneId === INSPECTOR_PANE_ID;
   const remembered = fileViews.get(viewKey);
   const [params, setParams] = useSearchParams();
   const requestedFile =
@@ -170,7 +180,18 @@ export function FilePanel({
   const [dirty, setDirty] = useState(false);
   const [rootOpen, setRootOpen] = useState(true);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [viewControlsTarget, setViewControlsTarget] = useState<HTMLSpanElement | null>(null);
+  const [fileFeedback, setFileFeedback] = useState<{
+    path: string;
+    message: string;
+    error?: boolean;
+  }>();
   const [expanded, setExpanded] = useState(remembered?.expanded ?? new Set<string>());
+  useEffect(() => {
+    if (!fileFeedback || fileFeedback.error) return;
+    const timeout = window.setTimeout(() => setFileFeedback(undefined), 2500);
+    return () => window.clearTimeout(timeout);
+  }, [fileFeedback]);
   useEffect(() => {
     fileViews.delete(viewKey);
     fileViews.set(viewKey, { selected, openFiles, dirtyFiles, expanded });
@@ -185,6 +206,7 @@ export function FilePanel({
     if (requestedFile !== selected) {
       setSelected(requestedFile);
       setDirty(false);
+      setBrowserOpen(false);
     }
     if (requestedFile) {
       setOpenFiles((current) =>
@@ -218,8 +240,42 @@ export function FilePanel({
     queryFn: () => api.git.status(terminal.id),
   });
   const rootName = pathLabel(rootPath) || "Files";
+  const file = preview.data;
+  const openInEditor = reader ? desktopBridge()?.preview?.externalFile : undefined;
+  const localApi = ["127.0.0.1", "localhost", "[::1]"].includes(
+    new URL(getApiUrl(), window.location.href).hostname,
+  );
+  const canOpenInEditor = !!openInEditor && (localApi || !!terminal.host);
+  const filePath =
+    file && file.entries === null ? `${file.root.replace(/[\\/]$/, "")}/${file.path}` : null;
+  const feedback = fileFeedback?.path === filePath ? fileFeedback : undefined;
+  async function copyFilePath(): Promise<void> {
+    if (!filePath) return;
+    const path = /^[a-z]:|^\\\\/i.test(filePath) ? filePath.replace(/\//g, "\\") : filePath;
+    const copied = await copyText(path);
+    setFileFeedback({
+      path: filePath,
+      message: copied ? "Path copied" : CLIPBOARD_ERROR,
+      error: !copied,
+    });
+  }
+  async function openFileInEditor(): Promise<void> {
+    if (!filePath || !openInEditor || !canOpenInEditor) return;
+    try {
+      await openInEditor(filePath, terminal.host);
+    } catch (cause) {
+      setFileFeedback({
+        path: filePath,
+        message: cause instanceof Error ? cause.message : "Could not open file in VS Code",
+        error: true,
+      });
+    }
+  }
   function selectFile(path: string | null): void {
-    if (path === selected) return;
+    if (path === selected) {
+      setBrowserOpen(false);
+      return;
+    }
     if (
       dirty &&
       !window.confirm("Leave this file with unsaved changes? Your draft will be kept in this page.")
@@ -233,6 +289,7 @@ export function FilePanel({
       const next = new URLSearchParams(current);
       next.set("view", "files");
       next.set("paneTerminal", terminal.id);
+      if (reader) next.delete("editorMode");
       if (path === null) next.delete("file");
       else next.set("file", path);
       return next;
@@ -253,6 +310,7 @@ export function FilePanel({
       setSelected(nextFile);
       setParams((current) => {
         const next = new URLSearchParams(current);
+        if (reader) next.delete("editorMode");
         if (nextFile) next.set("file", nextFile);
         else next.delete("file");
         return next;
@@ -293,48 +351,53 @@ export function FilePanel({
   return (
     <div
       data-testid="file-panel"
+      data-reader={reader}
       className="file-panel flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden text-sm"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b border-surface-highest px-3 py-2">
-        <span className="min-w-0 flex-1 text-xs font-medium text-on-surface-variant">Explorer</span>
-        {selected !== null && (
+      {(!reader || selected === null || browserOpen) && (
+        <header className="flex shrink-0 items-center gap-2 border-b border-surface-highest px-3 py-2">
+          <span className="min-w-0 flex-1 text-xs font-medium text-on-surface-variant">
+            Explorer
+          </span>
+          {selected !== null && (
+            <button
+              type="button"
+              data-testid="files-browser-toggle"
+              aria-expanded={browserOpen}
+              onClick={() => setBrowserOpen(!browserOpen)}
+              className={`min-h-11 rounded-md px-2 text-sm text-primary hover:bg-surface ${reader ? "sm:min-h-8" : "md:hidden"}`}
+            >
+              {browserOpen ? "Show document" : "Browse files"}
+            </button>
+          )}
           <button
             type="button"
-            data-testid="files-browser-toggle"
-            aria-expanded={browserOpen}
-            onClick={() => setBrowserOpen(!browserOpen)}
-            className="md:hidden min-h-11 rounded-md px-2 text-sm text-primary hover:bg-surface"
+            data-testid="files-collapse"
+            aria-label="Collapse all folders"
+            title="Collapse all folders"
+            disabled={expanded.size === 0}
+            onClick={() => setExpanded(new Set())}
+            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-md p-1 text-on-surface-variant hover:bg-surface hover:text-primary disabled:opacity-30 disabled:hover:bg-transparent"
           >
-            {browserOpen ? "Show document" : "Browse files"}
+            <ChevronsDownUp size={14} />
           </button>
-        )}
-        <button
-          type="button"
-          data-testid="files-collapse"
-          aria-label="Collapse all folders"
-          title="Collapse all folders"
-          disabled={expanded.size === 0}
-          onClick={() => setExpanded(new Set())}
-          className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-md p-1 text-on-surface-variant hover:bg-surface hover:text-primary disabled:opacity-30 disabled:hover:bg-transparent"
-        >
-          <ChevronsDownUp size={14} />
-        </button>
-        <button
-          type="button"
-          data-testid="files-refresh"
-          aria-label="Refresh files"
-          title="Refresh files"
-          onClick={() =>
-            void queryClient.invalidateQueries({
-              queryKey: ["checkout-files", terminal.id],
-            })
-          }
-          className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-md p-1 text-on-surface-variant hover:bg-surface hover:text-primary"
-        >
-          <RefreshCw size={14} className={root.isFetching ? "animate-spin" : ""} />
-        </button>
-      </header>
-      {openFiles.length > 0 && (
+          <button
+            type="button"
+            data-testid="files-refresh"
+            aria-label="Refresh files"
+            title="Refresh files"
+            onClick={() =>
+              void queryClient.invalidateQueries({
+                queryKey: ["checkout-files", terminal.id],
+              })
+            }
+            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-md p-1 text-on-surface-variant hover:bg-surface hover:text-primary"
+          >
+            <RefreshCw size={14} className={root.isFetching ? "animate-spin" : ""} />
+          </button>
+        </header>
+      )}
+      {openFiles.length > (reader && selected !== null ? 1 : 0) && (
         <nav
           data-testid="file-tabs"
           aria-label="Open files"
@@ -421,11 +484,37 @@ export function FilePanel({
           )}
         </nav>
         {selected !== null && (
-          <section aria-label="File preview" className="file-panel-preview flex flex-col">
-            <header className="flex shrink-0 items-center gap-2 bg-background px-3 py-1.5">
+          <section
+            aria-label="File preview"
+            className="file-panel-preview flex flex-col"
+            onKeyDown={(event) => {
+              if (!reader || !filePath || !event.altKey || !event.shiftKey || event.repeat) return;
+              if (event.code === "KeyC") {
+                event.preventDefault();
+                void copyFilePath();
+              }
+            }}
+          >
+            <header
+              data-testid="file-preview-header"
+              className="flex shrink-0 items-center gap-1 border-b border-outline-variant bg-background px-2 py-1"
+            >
+              {reader && (
+                <button
+                  type="button"
+                  data-testid="file-preview-browse"
+                  aria-label={browserOpen ? "Hide files" : "Browse files"}
+                  title={browserOpen ? "Hide files" : "Browse files"}
+                  aria-expanded={browserOpen}
+                  className={fileAction}
+                  onClick={() => setBrowserOpen((open) => !open)}
+                >
+                  <FolderTree size={16} />
+                </button>
+              )}
               <File size={14} className="shrink-0 text-primary" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium">
+                <p title={selected} className="truncate text-sm font-medium">
                   {selected.split("/").pop()}
                   {dirty && (
                     <span className="ml-2 text-primary" title="Unsaved changes">
@@ -433,20 +522,57 @@ export function FilePanel({
                     </span>
                   )}
                 </p>
-                <p title={selected} className="truncate pt-0.5 text-xs text-on-surface-variant">
-                  {selected}
-                </p>
+                {(!reader || selected.includes("/")) && (
+                  <p title={selected} className="truncate text-xs text-on-surface-variant">
+                    {reader ? selected.slice(0, selected.lastIndexOf("/")) : selected}
+                  </p>
+                )}
               </div>
+              {reader && <span ref={setViewControlsTarget} className="contents" />}
+              {reader && filePath && (
+                <button
+                  type="button"
+                  data-testid="file-copy-path"
+                  aria-label="Copy file path"
+                  aria-keyshortcuts="Alt+Shift+C"
+                  title="Copy file path (Alt+Shift+C)"
+                  className={fileAction}
+                  onClick={() => void copyFilePath()}
+                >
+                  {feedback && !feedback.error ? <Check size={16} /> : <Copy size={16} />}
+                </button>
+              )}
+              {reader && filePath && canOpenInEditor && (
+                <button
+                  type="button"
+                  data-testid="file-open-in-editor"
+                  aria-label="Open in VS Code"
+                  title="Open in VS Code"
+                  className={fileAction}
+                  onClick={() => void openFileInEditor()}
+                >
+                  <ExternalLink size={16} />
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="file-preview-close"
                 aria-label="Close file preview"
                 onClick={() => selectFile(null)}
-                className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-md p-1 text-on-surface-variant hover:bg-surface"
+                className={fileAction}
               >
                 <X size={14} />
               </button>
             </header>
+            {feedback?.error ? (
+              <p role="alert" className="px-3 py-1 text-xs text-error">
+                {feedback.message}
+              </p>
+            ) : (
+              <span role="status" className="sr-only">
+                {feedback?.message}
+              </span>
+            )}
             {preview.isPending && (
               <p className="p-3 text-xs text-on-surface-variant">Loading preview…</p>
             )}
@@ -470,6 +596,8 @@ export function FilePanel({
                   path={selected}
                   content={preview.data.content}
                   readOnly={preview.data.truncated}
+                  reader={reader}
+                  viewControlsTarget={viewControlsTarget}
                   onDirty={(changed) => {
                     setDirty(changed);
                     setDirtyFiles((current) => {
