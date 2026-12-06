@@ -71,6 +71,46 @@ export const GithubIssueEditSchema = z
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0);
+export const GithubIssueCreateSchema = z
+  .object({
+    repo: z
+      .string()
+      .trim()
+      .max(140)
+      .refine(
+        (repo) => githubIssueReference(`https://github.com/${repo}/issues/1`) !== null,
+        "Choose a GitHub repository.",
+      ),
+    project_id: z.string().max(256).optional(),
+    title: z.string().trim().min(1).max(256),
+    body: z.string().max(65_536),
+  })
+  .strict();
+export const GithubIssueRepositoriesSchema = z.object({ repositories: z.array(z.string()) });
+
+export async function issueRepositories(projectId?: string) {
+  const { repos } = await githubScope(projectId);
+  return { repositories: [...new Set([...repos.keys()].map((repo) => repo.toLowerCase()))].sort() };
+}
+
+export async function createIssue(
+  input: z.infer<typeof GithubIssueCreateSchema>,
+  deps = defaults(),
+) {
+  const token = await requireToken(deps);
+  const repo = input.repo.toLowerCase();
+  const { repositories } = await issueRepositories(input.project_id);
+  if (!repositories.includes(repo))
+    throw new ValidationError("Choose a repository in the current project.");
+  const { data } = await request(deps, token, `/repos/${repo}/issues`, {
+    method: "POST",
+    body: { title: input.title, body: input.body },
+  });
+  const { number } = rawIssue.pick({ number: true }).parse(data);
+  const target = issueTarget(githubIssueWebUrl(`${repo}#${number}`));
+  return parsedIssue(target, data);
+}
+
 export const GithubIssueCommentSchema = comment;
 export const GithubIssueSearchSchema = z.object({
   items: z.array(

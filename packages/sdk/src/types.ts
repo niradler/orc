@@ -36,6 +36,11 @@ export type {
 import type { components, paths } from "./openapi.gen.js";
 
 export type ProjectPage = components["schemas"]["ProjectPage"];
+export type GithubIssueCreate = NonNullable<
+  paths["/api/github/new-issue"]["post"]["requestBody"]
+>["content"]["application/json"];
+export type GithubIssueRepositories =
+  paths["/api/github/issue-repositories"]["get"]["responses"][200]["content"]["application/json"];
 export type GithubIssueDiscussion =
   paths["/api/github/issue-detail"]["get"]["responses"][200]["content"]["application/json"];
 export type GithubIssueRelated =

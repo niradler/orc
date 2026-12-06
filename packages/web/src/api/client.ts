@@ -77,10 +77,12 @@ import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/cor
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
 import type {
   GithubIssueComment,
+  GithubIssueCreate,
   GithubIssueDiscussion,
   GithubIssueEdit,
   GithubIssueOptions,
   GithubIssueRelated,
+  GithubIssueRepositories,
   GithubIssueSearch,
   LinkedPullStatus,
   SessionArtifacts,
@@ -2155,6 +2157,16 @@ export const api = {
         undefined,
         { url },
       ),
+    issueRepositories: (project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueRepositories>(
+        "GET",
+        "/github/issue-repositories",
+        undefined,
+        { project_id },
+        { signal },
+      ),
+    createIssue: (input: GithubIssueCreate) =>
+      req<GithubIssueDiscussion["issue"]>("POST", "/github/new-issue", input),
     searchGithubIssues: (q: string, project_id: string | undefined, signal: AbortSignal) =>
       req<GithubIssueSearch>(
         "GET",

@@ -5,6 +5,7 @@ import {
   Ellipsis,
   GitPullRequest,
   GitPullRequestDraft,
+  Plus,
   RefreshCw,
   Search,
   X,
@@ -12,6 +13,7 @@ import {
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type GithubItem } from "@/api/client";
+import { GithubIssueCreate } from "@/components/GithubIssueCreate";
 import { GithubIssueDetail } from "@/components/GithubIssueDetail";
 import { GithubIssueSessions, IssueStartPreference } from "@/components/GithubIssueSessions";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
@@ -23,6 +25,7 @@ import { cn } from "@/lib/utils";
 
 export function GithubBoard({ projectId, active }: { projectId?: string; active: boolean }) {
   const [filter, setFilter] = useState("relevant");
+  const [creating, setCreating] = useState(false);
   const [params, setParams] = useSearchParams();
   const term = (params.get("issueSearch") ?? "").trim().slice(0, 150);
   const [searchDraft, setSearchDraft] = useState({ term, text: term });
@@ -157,6 +160,23 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
             />
           </Button>
           <IssueStartPreference />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label="New GitHub issue"
+            title="New issue"
+            data-testid="github-new-issue"
+            className="px-0 hover:bg-transparent max-md:min-h-11 max-md:min-w-11"
+            onClick={(event) => {
+              source.current = event.currentTarget;
+              setCreating(true);
+            }}
+          >
+            <span className="inline-flex h-7 items-center gap-1 rounded-md border border-control-border px-1.5 text-xs sm:px-2">
+              <Plus size={14} aria-hidden /> <span className="hidden sm:inline">New issue</span>
+            </span>
+          </Button>
         </div>
       </div>
       {results.isFetching && (
@@ -209,6 +229,19 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
           />
         ))}
       </div>
+      {creating && active && (
+        <GithubIssueCreate
+          projectId={projectId}
+          onClose={() => {
+            setCreating(false);
+            requestAnimationFrame(() => source.current?.focus());
+          }}
+          onCreated={(url) => {
+            setCreating(false);
+            update("githubIssue", url);
+          }}
+        />
+      )}
       {selectedUrl && active && (
         <GithubIssueDetail
           key={selectedUrl}

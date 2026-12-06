@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { loadConfig, resetConfig } from "@orc/core/config";
 import type { GithubDeps } from "../git/github.js";
 import {
+  createIssue,
   editIssue,
   postIssueComment,
   readIssueDiscussion,
@@ -8,6 +10,7 @@ import {
   readIssueRelated,
   searchGithubIssues,
 } from "../git/issue-management.js";
+import { createGithubRouter } from "../routes/github.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const url = "https://github.com/demo/shop/issues/48";
@@ -174,4 +177,60 @@ test("keeps linked pull requests visible when GitHub denies Projects access", as
     pullRequests: [link],
     projects: null,
   });
+});
+
+test("creates an issue only in a configured repository for the selected project", async () => {
+  const createdProject = await req(app, "POST", "/projects", {
+    name: "github-create",
+    git_remote_url: "https://github.com/demo/shop",
+  });
+  expect(createdProject.status).toBe(201);
+  const { id } = await createdProject.json();
+  const base = {
+    project_id: id,
+    title: "Improve order notes",
+    body: "Support short delivery notes.",
+  };
+  let posts = 0;
+  const deps = github((path, init) => {
+    posts++;
+    expect(path.pathname).toBe("/repos/demo/shop/issues");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ title: base.title, body: base.body });
+    return Response.json(
+      { ...issue, number: 59, title: base.title, body: base.body },
+      { status: 201 },
+    );
+  });
+  await expect(createIssue({ ...base, repo: "outside/repo" }, deps)).rejects.toThrow(
+    "current project",
+  );
+  expect(posts).toBe(0);
+  expect(await createIssue({ ...base, repo: "Demo/Shop" }, deps)).toMatchObject({
+    number: 59,
+    repo: "demo/shop",
+    url: "https://github.com/demo/shop/issues/59",
+  });
+  expect(posts).toBe(1);
+});
+
+test("keeps the GitHub feed usable with terminals disabled", async () => {
+  const previous = process.env.ORC_TERMINALS_ENABLED;
+  process.env.ORC_TERMINALS_ENABLED = "0";
+  resetConfig();
+  try {
+    expect(loadConfig().terminals.enabled).toBe(false);
+    const router = createGithubRouter(async () => ({
+      auth: "none",
+      login: null,
+      errors: [],
+      truncated: false,
+      items: [],
+    }));
+    expect((await router.request("/github/items")).status).toBe(200);
+  } finally {
+    if (previous === undefined) delete process.env.ORC_TERMINALS_ENABLED;
+    else process.env.ORC_TERMINALS_ENABLED = previous;
+    resetConfig();
+  }
 });

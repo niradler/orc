@@ -28928,6 +28928,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/issue-repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    project_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            repositories: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/new-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        repo: string;
+                        project_id?: string;
+                        title: string;
+                        body: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description GitHub response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            number: number;
+                            title: string;
+                            body: string | null;
+                            /** @enum {string} */
+                            state: "open" | "closed";
+                            state_reason?: string | null;
+                            user: {
+                                login: string;
+                            } | null;
+                            assignees: {
+                                login: string;
+                            }[];
+                            labels: {
+                                name: string;
+                                color: string;
+                            }[];
+                            type?: {
+                                name: string;
+                                color?: string;
+                                is_enabled?: boolean;
+                            } | null;
+                            milestone: {
+                                number: number;
+                                title: string;
+                            } | null;
+                            updated_at: string;
+                            comments: number;
+                            locked: boolean;
+                            url: string;
+                            repo: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/items": {
         parameters: {
             query?: never;

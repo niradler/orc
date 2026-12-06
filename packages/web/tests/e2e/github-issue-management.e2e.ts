@@ -11,7 +11,7 @@ for (const [width, theme] of [
   [1440, "light"],
   [390, "dark"],
 ] as const) {
-  test(`search, read and manage a live GitHub issue at ${width}px ${theme}`, async ({
+  test(`${width === 390 ? "@sanity " : ""}search, read and manage a live GitHub issue at ${width}px ${theme}`, async ({
     page,
     request,
   }) => {
@@ -66,6 +66,30 @@ for (const [width, theme] of [
         json: { auth: "gh", login: "demo", errors: [], items: [item], truncated: false },
       }),
     );
+    const createdUrl = "https://github.com/demo/shop/issues/49";
+    const createdTitle = "Preserve delivery instructions";
+    await page.route(/\/api\/github\/issue-repositories(?:\?|$)/, (route) =>
+      route.fulfill({ json: { repositories: ["demo/shop"] } }),
+    );
+    await page.route("**/api/github/new-issue", (route) => {
+      const input = route.request().postDataJSON();
+      expect(input).toMatchObject({
+        repo: "demo/shop",
+        title: createdTitle,
+        body: "Keep notes with the order.",
+      });
+      return route.fulfill({
+        status: 201,
+        json: {
+          ...issue,
+          title: createdTitle,
+          number: 49,
+          url: createdUrl,
+          comments: 0,
+          body: input.body,
+        },
+      });
+    });
     await page.route("**/api/github/issue-search?*", (route) => {
       const params = new URL(route.request().url()).searchParams;
       expect(params.get("q")).toBe("delivery addresses");
@@ -73,6 +97,15 @@ for (const [width, theme] of [
     });
     await page.route("**/api/github/issue-detail?*", (route) => {
       const params = new URL(route.request().url()).searchParams;
+      if (params.get("url") === createdUrl)
+        return route.fulfill({
+          json: {
+            issue: { ...issue, title: createdTitle, number: 49, url: createdUrl, comments: 0 },
+            comments: [],
+            page: 1,
+            truncated: false,
+          },
+        });
       expect(params.get("url")).toBe(url);
       if (route.request().method() === "PATCH") {
         expect(params.get("expected")).toBe(initialTime);
@@ -151,5 +184,13 @@ for (const [width, theme] of [
     await panel.getByTestId("sheet-close").click();
     await expect(panel).toHaveCount(0);
     await expect(page.getByTestId("github-read-issue")).toBeFocused();
+    await page.getByTestId("github-new-issue").click();
+    const newIssue = page.getByTestId("github-new-issue-dialog");
+    await expect(newIssue.getByTestId("github-new-issue-repository")).toHaveValue("demo/shop");
+    await newIssue.getByTestId("github-new-issue-title").fill(createdTitle);
+    await newIssue.getByTestId("github-new-issue-body").fill("Keep notes with the order.");
+    await capture("new-issue");
+    await newIssue.getByTestId("github-new-issue-submit").click();
+    await expect(panel.getByTestId("github-detail-title")).toHaveText(createdTitle);
   });
 }

@@ -1,5 +1,4 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
 import { NotFoundError } from "@orc/core/errors";
 import { GithubIssueUrlSchema, GithubSyncStateSchema } from "@orc/core/github-sync";
 import { getDb } from "@orc/db/client";
@@ -8,14 +7,18 @@ import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { githubFeed, readGithubIssue } from "../git/github.js";
 import {
+  createIssue,
   editIssue,
   GithubIssueCommentSchema,
+  GithubIssueCreateSchema,
   GithubIssueDiscussionSchema,
   GithubIssueEditSchema,
   GithubIssueOptionsSchema,
   GithubIssueRelatedSchema,
+  GithubIssueRepositoriesSchema,
   GithubIssueSearchSchema,
   GithubManageIssueSchema,
+  issueRepositories,
   postIssueComment,
   readIssueDiscussion,
   readIssueOptions,
@@ -24,7 +27,6 @@ import {
 } from "../git/issue-management.js";
 import { syncGithubProject } from "../git/issue-sync.js";
 import { createRouter } from "../lib/router.js";
-import { requireTerminals } from "../terminals/service.js";
 
 export function createGithubRouter(
   readFeed: typeof githubFeed = githubFeed,
@@ -87,6 +89,7 @@ export function createGithubRouter(
     description: "GitHub response",
     content: { "application/json": { schema } },
   });
+  app.use("/github/new-issue", bodyLimit({ maxSize: 400_000 }));
   app.use("/github/issue-detail", bodyLimit({ maxSize: 400_000 }));
   app.use("/github/issue-detail/comment", bodyLimit({ maxSize: 400_000 }));
   app.openapi(
@@ -192,6 +195,27 @@ export function createGithubRouter(
       c.json(await postIssueComment(c.req.valid("query").url, c.req.valid("json").body), 201),
   );
 
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue-repositories",
+      tags: ["GitHub"],
+      request: { query: z.object({ project_id: z.string().max(256).optional() }) },
+      responses: { 200: result(GithubIssueRepositoriesSchema) },
+    }),
+    async (c) => c.json(await issueRepositories(c.req.valid("query").project_id), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/github/new-issue",
+      tags: ["GitHub"],
+      request: { body: { content: { "application/json": { schema: GithubIssueCreateSchema } } } },
+      responses: { 201: result(GithubManageIssueSchema) },
+    }),
+    async (c) => c.json(await createIssue(c.req.valid("json")), 201),
+  );
+
   const GithubItemSchema = z.object({
     repo: z.string(),
     number: z.number().int(),
@@ -236,7 +260,6 @@ export function createGithubRouter(
       },
     }),
     async (c) => {
-      requireTerminals(loadConfig());
       const query = c.req.valid("query");
       return c.json(await readFeed(query.project_id, query.filter), 200);
     },
