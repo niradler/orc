@@ -78,6 +78,13 @@ export function GithubIssueDetail({
         defaultWidth={680}
         resizeKey="github-issue-detail"
         aria-describedby={undefined}
+        onEscapeKeyDown={(event) => {
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.closest("[data-issue-field-editor]")
+          )
+            event.preventDefault();
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           heading.current?.focus();
@@ -477,14 +484,40 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
             });
         }
         const multi = id === "assignees" || id === "labels";
-        const query = filter.trim().toLowerCase();
-        const matches = items.filter(({ name }) => name.toLowerCase().includes(query));
+        const query = editor ? filter.trim().toLowerCase() : "";
+        const matches = editor
+          ? items.filter(({ name }) => name.toLowerCase().includes(query))
+          : [];
         const actionLabel =
           values.length && (id === "assignees" || id === "labels")
             ? `Manage ${label.toLowerCase()}`
             : action;
         return (
-          <div key={id} className="py-1.5">
+          <form
+            key={id}
+            aria-label={label}
+            className="py-1.5"
+            data-issue-field-editor={editor ? "" : undefined}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !editor) return;
+              event.preventDefault();
+              setEditing(null);
+              event.currentTarget.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+            }}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!editor || busy || !options.data) return;
+              const input =
+                event.currentTarget.querySelector<HTMLInputElement>("input[type=search]");
+              try {
+                await save(fieldPatch(id, editor.values), editor.updatedAt);
+                setEditing(null);
+                input?.focus();
+              } catch {
+                // Keep the field selections for recovery.
+              }
+            }}
+          >
             <div className="flex min-w-0 items-center gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium">{label}</p>
@@ -501,54 +534,43 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                   <p className="wrap-anywhere text-sm text-outline">{current || "None"}</p>
                 )}
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="max-md:min-h-11"
-                data-testid={`github-edit-${id}`}
-                aria-expanded={!!editor}
-                disabled={busy}
-                onClick={() => {
-                  setFilter("");
-                  setEditing(editor ? null : { field: id, values, updatedAt: issue.updated_at });
-                }}
-              >
-                {actionLabel}
-              </Button>
+              <div className="relative w-44 max-w-[55%] shrink-0 md:w-52">
+                <Search
+                  size={14}
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-outline"
+                />
+                <Input
+                  type="search"
+                  aria-label={editor ? search : actionLabel}
+                  data-testid={`github-edit-${id}`}
+                  placeholder={editor ? search : actionLabel}
+                  value={editor ? filter : ""}
+                  disabled={busy}
+                  onClick={() => {
+                    if (editor) return;
+                    setFilter("");
+                    setEditing({ field: id, values, updatedAt: issue.updated_at });
+                  }}
+                  onChange={(event) => {
+                    if (!editor) setEditing({ field: id, values, updatedAt: issue.updated_at });
+                    setFilter(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || (event.key === "ArrowDown" && !editor)) {
+                      event.preventDefault();
+                      if (!editor) {
+                        setFilter("");
+                        setEditing({ field: id, values, updatedAt: issue.updated_at });
+                      }
+                    }
+                  }}
+                  className={`w-full pl-8 max-md:min-h-11 max-md:text-base ${editor ? "" : "border-transparent bg-transparent hover:border-control-border"}`}
+                />
+              </div>
             </div>
             {editor && (
-              <form
-                aria-label={`Choose ${label.toLowerCase()}`}
-                className="mt-1 space-y-2 pb-2"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  if (busy || !options.data) return;
-                  try {
-                    await save(fieldPatch(id, editor.values), editor.updatedAt);
-                    setEditing(null);
-                  } catch {
-                    // Keep the field selections for recovery.
-                  }
-                }}
-              >
-                <div className="relative">
-                  <Search
-                    size={14}
-                    aria-hidden
-                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-outline"
-                  />
-                  <Input
-                    type="search"
-                    aria-label={search}
-                    placeholder={search}
-                    value={filter}
-                    onChange={(event) => setFilter(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.preventDefault();
-                    }}
-                    className="pl-8 max-md:min-h-11 max-md:text-base"
-                  />
-                </div>
+              <div className="mt-1 space-y-2 pb-2">
                 {options.isPending && (
                   <p role="status" className="text-xs text-outline">
                     Loading choices…
@@ -623,14 +645,19 @@ function IssueFields({ issue, save, busy }: { issue: Issue; save: Save; busy: bo
                     variant="ghost"
                     size="sm"
                     className="max-md:min-h-11"
-                    onClick={() => setEditing(null)}
+                    onClick={(event) => {
+                      setEditing(null);
+                      event.currentTarget.form
+                        ?.querySelector<HTMLInputElement>("input[type=search]")
+                        ?.focus();
+                    }}
                   >
                     Cancel
                   </Button>
                 </div>
-              </form>
+              </div>
             )}
-          </div>
+          </form>
         );
       })}
     </section>
