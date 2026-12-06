@@ -505,6 +505,14 @@ export class ApiError extends Error {
   }
 }
 
+export type IssueSession = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  status: string;
+  kind: "chat" | "live";
+};
+
 // ---- Memories: short per-project facts; identity is (project_id, name) ----
 
 export const MEMORY_DESCRIPTION_MAX = 300;
@@ -982,6 +990,22 @@ export const api = {
     cancel: (runId: string) =>
       req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/cancel`),
     get: (id: string) => req<ChatThread>("GET", `/chat/threads/${encodeURIComponent(id)}`),
+    issueSessions: (url: string, projectId?: string) =>
+      req<{ sessions: IssueSession[] }>("GET", "/chat/github-issue/sessions", undefined, {
+        url,
+        projectId,
+      }),
+    startIssue: (input: {
+      url: string;
+      title?: string | undefined;
+      projectId?: string | undefined;
+      taskId?: string | undefined;
+      cwd?: string | undefined;
+      delaySeconds?: number;
+      fresh?: boolean;
+    }) => req<ChatThread>("POST", "/chat/github-issue/start", input),
+    issueStartAction: (id: string, action: "edit" | "send") =>
+      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/issue-start`, { action }),
     analytics: (id: string) =>
       req<ChatAnalytics>("GET", `/chat/threads/${encodeURIComponent(id)}/analytics`),
     byMessage: (messageId: string, signal?: AbortSignal) =>
@@ -1473,10 +1497,13 @@ export const api = {
   },
 
   sessions: {
-    pullStatus: (id: string, url: string) =>
+    pullStatus: (id: string, url: string, signal?: AbortSignal) =>
       req<LinkedPullStatus>(
         "GET",
         `/sessions/live/${encodeURIComponent(id)}/pull-status?${new URLSearchParams({ url })}`,
+        undefined,
+        undefined,
+        { signal },
       ),
     pullReview: (id: string, url: string) =>
       req<PullReview>(

@@ -1405,7 +1405,7 @@ app.openapi(
   async (c) => {
     const { pull, deps } = sessionLinkedPull(c.req.valid("param").id, c.req.valid("query").url);
     c.header("Cache-Control", "no-store");
-    return c.json(await readLinkedPullStatus(pull, deps), 200);
+    return c.json(await readLinkedPullStatus(pull, deps, c.req.raw.signal), 200);
   },
 );
 app.openapi(

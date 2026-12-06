@@ -121,6 +121,16 @@ export class ChatStore {
       .all()
       .flatMap((row) => this.get(row.id) ?? []);
   }
+  pendingIssueStarts(): ChatThread[] {
+    return this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM chat_threads WHERE json_valid(data)
+          AND json_type(data, '$.issueStart.sendAt') = 'integer'
+          ORDER BY json_extract(data, '$.issueStart.sendAt') ASC LIMIT 4`,
+      )
+      .all()
+      .flatMap((row) => this.get(row.id) ?? []);
+  }
   byMessage(messageId: string): ChatThread | null {
     const row = this.db
       .query<{ id: string }, [string]>(
