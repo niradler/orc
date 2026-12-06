@@ -6,6 +6,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 import {
   API_BASE,
   AUTH_HEADERS,
+  apiDelete,
   apiGet,
   apiPost,
   gotoView,
@@ -54,6 +55,9 @@ test("desktop snooze menu, bell unread drop, Snoozed group, Escape cancel, Wake 
   request,
 }) => {
   const createdIds: string[] = [];
+  const project = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("snooze-notifications"),
+  });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await request.patch(`${API_BASE}/settings`, { headers: AUTH_HEADERS, data: { theme: "dark" } });
@@ -61,6 +65,7 @@ test("desktop snooze menu, bell unread drop, Snoozed group, Escape cancel, Wake 
 
     const first = await apiPost<HumanRequest>(request, "/human-requests", {
       kind: "question",
+      project_id: project.id,
       title: "Choose staging rollout window",
       prompt: "Should we deploy the billing worker at 14:00 or wait until tomorrow?",
       choices: ["Deploy at 14:00", "Wait until tomorrow"],
@@ -70,6 +75,7 @@ test("desktop snooze menu, bell unread drop, Snoozed group, Escape cancel, Wake 
 
     const second = await apiPost<HumanRequest>(request, "/human-requests", {
       kind: "approval",
+      project_id: project.id,
       title: "Run database migration check",
       prompt: "Approve read-only migration dry-run on staging?",
       origin: { backend: "claude", session_id: tid("snooze-desk-2"), request_id: "migration-dry" },
@@ -83,6 +89,7 @@ test("desktop snooze menu, bell unread drop, Snoozed group, Escape cancel, Wake 
     createdIds.push(second.id);
 
     await gotoView(page, "tasks");
+    await page.goto(`/tasks?project=${project.id}`);
     const bell = page.locator('[data-testid="notification-bell"]:visible').last();
     await expect(bell).toHaveAccessibleName("Notifications: 2 unread");
     await bell.click();
@@ -189,7 +196,7 @@ test("desktop snooze menu, bell unread drop, Snoozed group, Escape cancel, Wake 
     await expect(page.getByTestId("notifications-snoozed-section")).toHaveCount(0);
   } finally {
     await cancelPendingRequests(request, createdIds);
-    await dismissNotifications(request);
+    await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
   }
 });
 

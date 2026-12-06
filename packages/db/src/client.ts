@@ -70,6 +70,19 @@ function setupDb(sqlite: Database): void {
 
     CREATE INDEX IF NOT EXISTS comments_resource_idx ON comments(resource_type, resource_id);
 
+    CREATE TABLE IF NOT EXISTS session_meta (
+      session_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      PRIMARY KEY (session_id, kind, target_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS session_meta_target_idx ON session_meta(kind, target_id);
+    CREATE TRIGGER IF NOT EXISTS session_meta_task_delete
+    AFTER DELETE ON tasks BEGIN
+      DELETE FROM session_meta WHERE kind = 'task' AND target_id = OLD.id;
+    END;
+
     CREATE TABLE IF NOT EXISTS task_links (
       id TEXT PRIMARY KEY,
       from_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -515,6 +528,20 @@ function setupDb(sqlite: Database): void {
     }
   }
 
+  // Workflow-owned sessions use task_id for execution and review routing. Manual
+  // associations use session_meta and must not be restored after detaching.
+  sqlite
+    .transaction(() => {
+      sqlite.exec(`
+      INSERT OR IGNORE INTO session_meta(session_id, kind, target_id)
+        SELECT g.id, 'task', g.task_id FROM gateway_sessions g
+        JOIN tasks t ON t.id = g.task_id
+        WHERE g.chat_id IS NOT '__task-loop__';
+      UPDATE gateway_sessions SET task_id = NULL
+        WHERE task_id IS NOT NULL AND chat_id IS NOT '__task-loop__';
+    `);
+    })
+    .immediate();
   mergeDuplicateLiveSessions(sqlite);
   sqlite.exec(INDEXES);
   syncTaskSearchTrigger(sqlite);
@@ -556,6 +583,8 @@ const LIVE_SESSION_REFERENCES = [
   "UPDATE OR IGNORE notification_session_sources SET source_id=$keep WHERE source_id=$drop",
   "DELETE FROM notification_session_sources WHERE source_id=$drop",
   "UPDATE tasks SET origin_session_id=$keep WHERE origin_session_id=$drop",
+  "UPDATE OR IGNORE session_meta SET session_id=$keep WHERE session_id=$drop",
+  "DELETE FROM session_meta WHERE session_id=$drop",
   "UPDATE session_messages SET target_session_id=$keep WHERE target_session_id=$drop",
   "UPDATE session_messages SET sender_session_id=$keep WHERE sender_session_id=$drop",
   `UPDATE chat_threads SET data=json_set(data, '$.sourceId', $keep)

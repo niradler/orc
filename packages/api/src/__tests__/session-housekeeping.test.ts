@@ -129,9 +129,12 @@ describe("session rename and hide", () => {
   test("a task link still updates through the same route", async () => {
     const row = await bySession(A);
     const task = await (await req(app, "POST", "/tasks", { title: "housekeeping" })).json();
-    const linked = await (
-      await req(app, "PATCH", `/sessions/live/${row?.id}`, { task_id: task.id })
-    ).json();
-    expect(linked.task?.id).toBe(task.id);
+    const path = `/sessions/live/${row?.id}`;
+    expect(
+      (await req(app, "PATCH", path, { association: { target: { kind: "task", id: task.id } } }))
+        .status,
+    ).toBe(200);
+    const linked = await (await req(app, "GET", `${path}/artifacts`)).json();
+    expect(linked.tasks).toContainEqual(expect.objectContaining({ id: task.id, attached: true }));
   });
 });

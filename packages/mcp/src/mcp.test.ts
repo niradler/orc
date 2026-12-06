@@ -1,10 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getUserAgentsDir } from "@orc/core/agent-service";
 import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
 import { ConflictError } from "@orc/core/errors";
+import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
 import { shortId, ulid } from "@orc/core/ids";
 import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
 import { toolListing } from "./server.js";
@@ -32,7 +40,8 @@ afterAll(() => {
   resetConfig();
   delete process.env.ORC_API_SECRET;
   delete process.env.ORC_DB_PATH;
-  rmSync(testOrcHome, { recursive: true, force: true });
+  removeTreeBestEffort(testOrcHome);
+  expect(existsSync(testOrcHome)).toBe(false);
 });
 
 // ── Task tools ────────────────────────────────────────────────────────────────

@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChatThreadSchema } from "@orc/core/chat";
+import { LOCAL_HOST } from "@orc/core/exec-host";
+import { storeSessionFiles } from "@orc/core/session-files";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { z } from "zod";
@@ -178,6 +180,66 @@ describe("desktop preview API", () => {
     expect((await req(app, "GET", `/sessions/${session}/files?path=../..`)).status).toBe(400);
     expect((await req(app, "GET", "/sessions/missing/files")).status).toBe(404);
   });
+  test("reads a bounded raster image only from the session workspace", async () => {
+    const image = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lK0AAAAASUVORK5CYII=",
+      "base64",
+    );
+    await writeFile(join(workspace, "cart.png"), image);
+    await writeFile(join(directory, "outside.png"), image);
+    await writeFile(join(workspace, "large.png"), Buffer.concat([image, Buffer.alloc(800_000)]));
+    const endpoint = `/desktop-preview/image?session_id=${session}&target=`;
+    expect((await app.request(`/api${endpoint}cart.png`)).status).toBe(401);
+    const found = await req(app, "GET", `${endpoint}cart.png`);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({
+      type: "image",
+      mimeType: "image/png",
+      data: image.toString("base64"),
+    });
+    for (const path of ["../outside.png", "readme.md", "large.png"]) {
+      expect((await req(app, "GET", endpoint + encodeURIComponent(path))).ok).toBe(false);
+    }
+  });
+  test("only previews a retained image by ID in its own conversation", async () => {
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lK0AAAAASUVORK5CYII=",
+      "base64",
+    );
+    const store = new ChatStore(getSqlite());
+    const original = store.get(session);
+    if (!original) throw new Error("Expected a preview session");
+    const id = crypto.randomUUID();
+    const uploads = await storeSessionFiles({
+      host: LOCAL_HOST,
+      cwd: workspace,
+      directory: join(directory, "custom-uploads"),
+      sessionId: id,
+      files: [{ name: "checkout.png", mimeType: "image/png", data: bytes }],
+    });
+    store.save({
+      ...original,
+      id,
+      messages: [
+        {
+          id: "image-message",
+          role: "user",
+          timestamp: Date.now(),
+          content: "",
+          attachments: uploads,
+        },
+      ],
+    });
+    const query = new URLSearchParams({ session_id: id, attachment_id: uploads[0]?.id ?? "" });
+    const endpoint = `/desktop-preview/attachment-image?${query}`;
+    expect((await app.request(`/api${endpoint}`)).status).toBe(401);
+    const response = await req(app, "GET", endpoint);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: bytes.toString("base64") });
+    query.set("session_id", session);
+    expect((await req(app, "GET", `/desktop-preview/attachment-image?${query}`)).status).toBe(404);
+  });
+
   test("should authenticate recording uploads, validate WebM and save only inside the resolved session workspace", async () => {
     const path = `/api/desktop-preview/recording?session_id=${session}`;
     const bytes = new Uint8Array(64);

@@ -56,6 +56,27 @@ export const GithubTaskSyncSchema = z.object({
 });
 export type GithubTaskSync = z.infer<typeof GithubTaskSyncSchema>;
 
+const githubIssueUrl =
+  /^https:\/\/github\.com\/([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9_.-]{1,100})\/issues\/([1-9][0-9]{0,15})\/?$/i;
+
+export function githubIssueReference(value: string): string | null {
+  const [, owner, repo, issue] = githubIssueUrl.exec(value.trim()) ?? [];
+  if (!owner || !repo || repo === "." || repo === ".." || !Number.isSafeInteger(Number(issue))) {
+    return null;
+  }
+  return `${owner.toLowerCase()}/${repo.toLowerCase()}#${issue}`;
+}
+
+export const GithubIssueUrlSchema = z
+  .string()
+  .trim()
+  .max(200)
+  .refine((url) => githubIssueReference(url) !== null, "Enter a GitHub issue URL");
+
+export function githubIssueWebUrl(reference: string): string {
+  return `https://github.com/${reference.replace("#", "/issues/")}`;
+}
+
 export function githubRepository(remote: string | null | undefined): string | null {
   const match =
     /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(

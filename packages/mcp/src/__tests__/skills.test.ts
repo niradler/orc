@@ -65,7 +65,7 @@ describe("skill_list", () => {
   });
 
   test("reload rebuilds cache", async () => {
-    const result = await executeTool("skill_list", { reload: true });
+    const result = await executeTool("skill_list", { reload: true, q: "orc-sdlc" });
     expect(result).toContain("orc-sdlc");
   });
 });
@@ -118,7 +118,7 @@ MCP test body.`;
   });
 
   test("created skill appears in skill_list", async () => {
-    const result = await executeTool("skill_list", { reload: true });
+    const result = await executeTool("skill_list", { reload: true, q: TEST_NAME });
     expect(result).toContain(TEST_NAME);
   });
 

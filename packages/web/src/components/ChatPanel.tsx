@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentMessageText, AgentTextStreamProvider } from "@/components/AgentMessageText";
@@ -138,8 +138,11 @@ import {
   composerHandoff,
   composerHandoffTransform,
 } from "@/lib/composer-handoff";
+import { ChatFilePreviewContext } from "@/lib/desktop-preview-context";
 import { THIS_SERVER } from "@/lib/host-labels";
+import { checkoutRelativeFile } from "@/lib/markdown-preview-links";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
+import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 import { matchSubagents } from "@/lib/subagent-links";
 import { cn } from "@/lib/utils";
@@ -619,6 +622,25 @@ export function ChatPanel({
     terminalCenter ? home.terminalId : null,
     viewId ? { id: viewId, session: viewed } : undefined,
   );
+  const [, setSearchParams] = useSearchParams();
+  const checkout = fullscreen && thread ? context.gitCheckout : undefined;
+  const openChatFile = useCallback(
+    async (target: string) => {
+      if (!checkout?.cwd) return;
+      const location = window.location.href;
+      const { root } = await queryClient.fetchQuery({
+        queryKey: ["checkout-files", checkout.id, ""],
+        queryFn: () => api.git.files(checkout.id, ""),
+      });
+      const path = checkoutRelativeFile(checkout.cwd, root, target);
+      if (!path) throw new Error("Choose a file inside this session's checkout.");
+      if (window.location.href === location)
+        setSearchParams((current) =>
+          inspectorFileParams(current, { terminalId: checkout.id, path }),
+        );
+    },
+    [checkout, queryClient, setSearchParams],
+  );
   // The drawer can take the conversation's space; collapsing or closing it
   // returns the column to the chat instead of leaving a half-empty screen.
   const [drawerExpanded, setDrawerExpanded] = useState(false);
@@ -1029,7 +1051,7 @@ export function ChatPanel({
     </ActionHelp>
   ) : null;
   if (!open) return <div data-testid="chat-panel-collapsed" className="hidden" />;
-  return (
+  const panelContent = (
     <ThreadPrimitive.Root
       data-testid="chat-panel"
       data-chat-surface={surface}
@@ -2189,6 +2211,11 @@ export function ChatPanel({
         </DialogContent>
       </Dialog>
     </ThreadPrimitive.Root>
+  );
+  return (
+    <ChatFilePreviewContext.Provider value={checkout ? openChatFile : null}>
+      {panelContent}
+    </ChatFilePreviewContext.Provider>
   );
 }
 

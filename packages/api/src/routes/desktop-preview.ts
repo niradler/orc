@@ -1,3 +1,4 @@
+import { basename, dirname, isAbsolute, posix } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import {
@@ -6,14 +7,21 @@ import {
   PreviewClientSchema,
   PreviewOpenSchema,
 } from "@orc/core/desktop-preview";
-import { ValidationError } from "@orc/core/errors";
+import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { UPLOAD_MAX_BYTES } from "@orc/core/session-file-types";
 import { storeSessionFiles } from "@orc/core/session-files";
 import { bodyLimit } from "hono/body-limit";
 import { previewBroker } from "../desktop-preview/broker.js";
-import { readPreviewData, readPreviewFile, savePreviewFile } from "../desktop-preview/files.js";
+import {
+  readPreviewData,
+  readPreviewFile,
+  readPreviewImage,
+  savePreviewFile,
+} from "../desktop-preview/files.js";
 import { previewSession } from "../desktop-preview/session.js";
 import { createRouter } from "../lib/router.js";
 import { bearerAuth } from "../middleware/auth.js";
+import { resolveSessionRef } from "../sessions/resolve.js";
 
 const app = createRouter();
 app.use("/desktop-preview/*", (c, next) =>
@@ -52,6 +60,11 @@ const fileResult = z.object({
 const params = z.object({ id: z.string().uuid() });
 const sessionQuery = z.object({ session_id: z.string().min(1).max(200) });
 const fileQuery = sessionQuery.extend({ target: z.string().min(1).max(4096) });
+const imageResult = z.object({
+  type: z.literal("image"),
+  mimeType: z.string(),
+  data: z.string(),
+});
 app.openapi(
   createRoute({
     method: "post",
@@ -356,6 +369,55 @@ app.openapi(
     return c.json(await readPreviewFile(session.host, session.cwd, input.target));
   },
 );
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/desktop-preview/image",
+    tags: ["Desktop preview"],
+    summary: "Read a bounded image from a session workspace",
+    request: { query: fileQuery },
+    responses: {
+      200: json(imageResult),
+    },
+  }),
+  async (c) => {
+    const input = c.req.valid("query");
+    const session = await previewSession(input.session_id);
+    return c.json(await readPreviewImage(session.host, session.cwd, input.target));
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/desktop-preview/attachment-image",
+    tags: ["Desktop preview"],
+    summary: "Preview an image retained by a specific conversation",
+    request: { query: sessionQuery.extend({ attachment_id: z.string().min(1).max(200) }) },
+    responses: { 200: json(imageResult), 404: { description: "Attachment not found" } },
+  }),
+  async (c) => {
+    const { session_id, attachment_id } = c.req.valid("query");
+    const thread = resolveSessionRef(session_id)?.thread;
+    const attachment = thread?.messages
+      .flatMap((message) => message.attachments ?? [])
+      .find((file) => file.id === attachment_id);
+    if (!thread || !attachment) throw new NotFoundError("Attachment", attachment_id);
+    const { host } = await previewSession(thread.id);
+    const paths = host.kind === "ssh" ? posix : { basename, dirname, isAbsolute };
+    const folder = paths.dirname(attachment.path);
+    if (
+      !paths.isAbsolute(attachment.path) ||
+      paths.basename(folder) !== attachment.id ||
+      paths.basename(paths.dirname(folder)) !== "uploads"
+    ) {
+      throw new ValidationError("Invalid retained attachment path");
+    }
+    return c.json(
+      await readPreviewImage(host, folder, paths.basename(attachment.path), UPLOAD_MAX_BYTES, true),
+    );
+  },
+);
+
 const save = fileQuery
   .extend({ content: z.string().max(200_000), original: z.string().max(200_000) })
   .strict();

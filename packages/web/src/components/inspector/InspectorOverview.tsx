@@ -1,18 +1,18 @@
 import type { ChatThread } from "@orc/core/chat";
 import { displayPath } from "@orc/core/display-path";
+import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
+import type { SessionArtifacts } from "@orc/sdk/types";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
-  Copy,
   ExternalLink,
   FileDiff,
   GitBranch,
   GitPullRequest,
-  ImageIcon,
   RefreshCw,
   SquareTerminal,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
@@ -21,14 +21,15 @@ import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStat
 import { SessionActions } from "@/components/SessionActions";
 import type { SessionContext } from "@/components/SessionHome";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   useWorkspaceByPath,
   workspacePortRange,
   workspaceSetupLabel,
 } from "@/components/WorkspaceStatus";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
+import { useSessionArtifacts, useSessionAssociation } from "@/hooks/useSessions";
 import { sessionImages } from "@/lib/chat-tools";
-import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
@@ -117,7 +118,6 @@ function ArtifactSection({
   count: number;
   children: ReactNode;
 }) {
-  if (!count) return null;
   return (
     <details className="group" data-testid={`session-inspector-${kind}`}>
       <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
@@ -198,49 +198,171 @@ function ArtifactLinks({
   );
 }
 
-function InspectorImages({ images, attachments }: ReturnType<typeof sessionImages>) {
-  const [copyFeedback, setCopyFeedback] = useState("");
+function InspectorIssues({
+  sessionId,
+  issues,
+}: {
+  sessionId: string;
+  issues: SessionArtifacts["github_issues"];
+}) {
+  const mutation = useSessionAssociation();
+  const [url, setUrl] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [activeIssue, setActiveIssue] = useState<string | null>(null);
+  const reference = githubIssueReference(url);
+  const selected = issues.find((issue) => issue.url === activeIssue);
+  const detail = useQuery({
+    queryKey: ["github", "issue", selected?.url],
+    queryFn: () => api.git.githubIssue(selected?.url ?? ""),
+    enabled: !!selected,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  function update(value: string, action: "attach" | "detach"): void {
+    mutation.mutate(
+      { id: sessionId, association: { target: { kind: "github_issue", url: value }, action } },
+      {
+        onSuccess: () => {
+          if (action === "attach") {
+            if (reference) setActiveIssue(githubIssueWebUrl(reference));
+            setUrl("");
+            setShowForm(false);
+          }
+        },
+      },
+    );
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (reference && !mutation.isPending) update(url.trim(), "attach");
+  }
+
   return (
-    <ArtifactSection label="Images" kind="images" count={images.length + attachments.length}>
-      <div className="pl-6 pr-2">
-        <ImagePreviews images={images} compact />
-        {attachments.length > 0 && (
-          <ul>
-            {attachments.map((file) => (
-              <li
-                key={file.id}
-                className="flex min-h-8 items-center gap-2 text-[13px] max-sm:min-h-11"
-              >
-                <ImageIcon
-                  size={14}
-                  aria-hidden="true"
-                  className="shrink-0 text-muted-foreground"
-                />
-                <span className="min-w-0 flex-1 truncate" title={file.path}>
-                  {file.name}
-                </span>
-                <ActionHelp label="Copy image path">
-                  <button
-                    type="button"
-                    aria-label={`Copy path for ${file.name}`}
-                    data-testid="session-inspector-image-copy-path"
+    <ArtifactSection label="GitHub issues" kind="github-issues" count={issues.length}>
+      <div className="space-y-1 pl-6 pr-2">
+        <ul>
+          {issues.map((issue) => (
+            <li key={issue.reference}>
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-expanded={selected?.url === issue.url}
+                  onClick={() => setActiveIssue(selected?.url === issue.url ? null : issue.url)}
+                  className="min-h-8 min-w-0 flex-1 truncate rounded px-2 text-left text-[13px] hover:bg-surface-high max-sm:min-h-11 pointer-coarse:min-h-11"
+                  data-testid="session-inspector-github-issue"
+                  title={issue.reference}
+                >
+                  {issue.title ?? issue.reference}
+                </button>
+                <ActionHelp label="Open on GitHub">
+                  <a
+                    href={issue.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Open ${issue.reference} on GitHub`}
                     className={inspectorIconAction}
-                    onClick={async () => {
-                      setCopyFeedback(
-                        (await copyText(file.path)) ? "Image path copied" : CLIPBOARD_ERROR,
-                      );
-                    }}
                   >
-                    <Copy size={14} aria-hidden="true" />
-                  </button>
+                    <ExternalLink size={14} aria-hidden="true" />
+                  </a>
                 </ActionHelp>
-              </li>
-            ))}
-          </ul>
+              </div>
+              {selected?.url === issue.url && (
+                <div className="space-y-1 px-2 pb-2 text-xs">
+                  <p className="break-words text-muted-foreground">{issue.reference}</p>
+                  {detail.isPending && <p role="status">Loading issue…</p>}
+                  {detail.data && (
+                    <div>
+                      {detail.data.title !== issue.title && (
+                        <p className="break-words text-sm font-medium">{detail.data.title}</p>
+                      )}
+                      <p className="text-muted-foreground">
+                        {detail.data.state === "open"
+                          ? "Open"
+                          : detail.data.state_reason === "not_planned"
+                            ? "Closed as not planned"
+                            : "Closed"}
+                      </p>
+                    </div>
+                  )}
+                  {detail.isError && (
+                    <p role="status" className="text-muted-foreground">
+                      Issue details unavailable.
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {issue.task_id && (
+                      <Link
+                        to={`/tasks/${encodeURIComponent(issue.task_id)}`}
+                        aria-label={`Open ORC task for ${issue.reference}`}
+                        className="flex min-h-8 items-center text-primary hover:underline max-sm:min-h-11 pointer-coarse:min-h-11"
+                      >
+                        Open ORC task
+                      </Link>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={mutation.isPending}
+                      className="max-sm:min-h-11 pointer-coarse:min-h-11"
+                      aria-label={`Detach ${issue.reference}`}
+                      onClick={() => update(issue.url, "detach")}
+                    >
+                      Detach
+                    </Button>
+                    {detail.isError && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void detail.refetch()}
+                        className="max-sm:min-h-11 pointer-coarse:min-h-11"
+                      >
+                        Retry
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        {showForm ? (
+          <form onSubmit={submit} className="flex flex-wrap items-center gap-1 pb-1">
+            <Input
+              type="url"
+              aria-label="GitHub issue URL"
+              name="github-issue-url"
+              className="min-w-0 flex-1 max-sm:min-h-11 max-sm:text-base"
+              value={url}
+              maxLength={200}
+              placeholder="GitHub issue URL"
+              onChange={(event) => setUrl(event.target.value)}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!reference || mutation.isPending}
+              className="max-sm:min-h-11 pointer-coarse:min-h-11"
+            >
+              Attach
+            </Button>
+          </form>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setShowForm(true)}
+            className="max-sm:min-h-11 pointer-coarse:min-h-11"
+          >
+            Attach issue
+          </Button>
         )}
-        {copyFeedback && (
-          <p role="status" className="py-1 text-xs text-muted-foreground">
-            {copyFeedback}
+        {mutation.error && (
+          <p role="alert" className="px-2 text-xs text-error">
+            {mutation.error.message}
           </p>
         )}
       </div>
@@ -255,12 +377,7 @@ function InspectorArtifacts({
   sessionId: string;
   activeThread?: ChatThread | null;
 }) {
-  const { data, error, refetch } = useQuery({
-    queryKey: ["sessions", "artifacts", sessionId],
-    queryFn: () => api.sessions.artifacts(sessionId),
-    refetchInterval: 10_000,
-    retry: false,
-  });
+  const { data, error, refetch } = useSessionArtifacts(sessionId);
   const linkedThreadId = data?.chat_thread_id;
   const linkedThread = useQuery({
     queryKey: ["sessions", "artifact-thread", linkedThreadId],
@@ -273,7 +390,9 @@ function InspectorArtifacts({
   const gallery = useMemo(() => sessionImages(messages ?? []), [messages]);
   const galleryCount = gallery.images.length + gallery.attachments.length;
   const failed = (error && !data) || linkedThread.isError;
-  if (!galleryCount && !data?.scratchpads.length && !data?.tasks.length && !failed) return null;
+  if (!galleryCount && !data && !failed) return null;
+  const issues = data?.github_issues ?? [];
+  const explicitIssueUrls = new Set(issues.map(({ reference }) => reference));
   return (
     <section
       aria-label="Session artifacts"
@@ -283,7 +402,7 @@ function InspectorArtifacts({
       {failed ? (
         <div className="flex items-center justify-between gap-2 px-3 text-xs">
           <span role="alert" className="text-error">
-            Could not load session links.
+            Could not load session artifacts.
           </span>
           <Button
             variant="outline"
@@ -308,12 +427,22 @@ function InspectorArtifacts({
               source,
               href: `/tasks/${id}`,
               title,
-              githubIssue: github_issue,
+              githubIssue:
+                github_issue && !explicitIssueUrls.has(githubIssueReference(github_issue) ?? "")
+                  ? github_issue
+                  : null,
             }))}
           />
+          <InspectorIssues sessionId={sessionId} issues={issues} />
         </>
       )}
-      {galleryCount > 0 && <InspectorImages key={thread?.id} {...gallery} />}
+      {galleryCount > 0 && (
+        <ArtifactSection label="Images" kind="images" count={galleryCount}>
+          <div className="pl-6 pr-2">
+            <ImagePreviews key={thread?.id} sessionId={thread?.id} {...gallery} compact />
+          </div>
+        </ArtifactSection>
+      )}
     </section>
   );
 }
@@ -331,7 +460,7 @@ function InspectorSession({ sessionId }: { sessionId: string }) {
       aria-label="Session"
       className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs"
     >
-      <SessionActions session={session} />
+      <SessionActions session={session} showArtifacts={false} />
     </section>
   );
 }

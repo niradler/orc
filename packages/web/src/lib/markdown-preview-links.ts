@@ -1,6 +1,10 @@
 import { previewLink } from "@orc/core/desktop-preview";
 
 const PREFIX = "#orc-preview-file=";
+const appRoute =
+  /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/;
+const pathPattern =
+  /(?<![\w:/\\@])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/|[\w.-]+[\\/])[\w.@%~+\\/-][\w.@%~+\\/-]*\.[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)?(?![\w/\\])/g;
 type MarkdownNode = {
   type: string;
   url?: string;
@@ -8,6 +12,32 @@ type MarkdownNode = {
   value?: string;
   children?: MarkdownNode[];
 };
+
+function fileAnchor(path: string): string | null {
+  if (appRoute.test(path) || previewLink(path)?.kind !== "file") return null;
+  try {
+    return PREFIX + encodeURIComponent(path);
+  } catch {
+    return null;
+  }
+}
+
+function autoLinkText(node: MarkdownNode): MarkdownNode[] {
+  if (!node.value) return [node];
+  const parts: MarkdownNode[] = [];
+  let end = 0;
+  for (const match of node.value.matchAll(pathPattern)) {
+    const path = match[0];
+    const url = fileAnchor(path);
+    if (!url) continue;
+    if (match.index > end) parts.push({ type: "text", value: node.value.slice(end, match.index) });
+    parts.push({ type: "link", url, children: [{ type: "text", value: path }] });
+    end = match.index + path.length;
+  }
+  if (!parts.length) return [node];
+  if (end < node.value.length) parts.push({ type: "text", value: node.value.slice(end) });
+  return parts;
+}
 
 export function previewFileDestination(href: string): string | null {
   if (!href.startsWith(PREFIX)) return null;
@@ -18,29 +48,56 @@ export function previewFileDestination(href: string): string | null {
   }
 }
 
+export function checkoutRelativeFile(cwd: string, root: string, target: string): string | null {
+  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/$/, "");
+  const folder = normalize(cwd);
+  const checkout = normalize(root);
+  let input = normalize(target);
+  if (input.startsWith("file:")) {
+    try {
+      const url = new URL(input);
+      if (url.hostname || url.search || url.hash) return null;
+      input = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, "");
+    } catch {
+      return null;
+    }
+  }
+  if (input.startsWith("//") || input.includes("\0")) return null;
+  const path = /^(?:[a-z]:)?\//i.test(input) ? input : `${folder}/${input}`;
+  const segments: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "..") {
+      if (segments.length < 2) return null;
+      segments.pop();
+    } else if (part !== ".") segments.push(part);
+  }
+  const resolved = segments.join("/");
+  const prefix = `${checkout}/`;
+  const windows = /^[a-z]:\//i.test(prefix);
+  const inside = windows
+    ? resolved.toLowerCase().startsWith(prefix.toLowerCase())
+    : resolved.startsWith(prefix);
+  return inside && resolved.length > prefix.length ? resolved.slice(prefix.length) : null;
+}
+
 /** File destinations become inert internal anchors before URL hardening runs. */
 export function remarkPreviewFiles() {
   return (tree: MarkdownNode): void => {
-    function visit(node: MarkdownNode): void {
+    function visit(node: MarkdownNode): MarkdownNode[] {
+      if (node.type === "text") return autoLinkText(node);
       if (node.url && ["link", "definition", "image"].includes(node.type)) {
-        const file = previewLink(node.url);
-        const route =
-          /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/.test(
-            node.url,
-          );
-        if (file?.kind === "file" && !route) {
-          try {
-            node.url = PREFIX + encodeURIComponent(node.url);
-          } catch {
-            return;
-          }
+        const url = fileAnchor(node.url);
+        if (url) {
+          node.url = url;
           if (node.type === "image") {
             node.type = "link";
             node.children = [{ type: "text", value: node.alt || "Open image" }];
           }
         }
       }
-      for (const child of node.children ?? []) visit(child);
+      if (node.children && !["link", "linkReference"].includes(node.type))
+        node.children = node.children.flatMap(visit);
+      return [node];
     }
     visit(tree);
   };

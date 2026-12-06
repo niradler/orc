@@ -9,11 +9,13 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
+  useContext,
+  useState,
 } from "react";
 import { defaultRemarkPlugins, Streamdown } from "streamdown";
 import { MarkdownLinkDialog } from "@/components/MarkdownLinkDialog";
 import { desktopBridge } from "@/lib/desktop-bridge";
-import { useDesktopPreview } from "@/lib/desktop-preview-context";
+import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
 import { imageRendering } from "@/lib/markdown-images";
 import { previewFileDestination, remarkPreviewFiles } from "@/lib/markdown-preview-links";
 import { useTheme } from "@/lib/theme";
@@ -60,6 +62,34 @@ function PreviewMarkdownLink({
   children?: ReactNode;
 }) {
   const preview = useDesktopPreview();
+  const openChatFile = useContext(ChatFilePreviewContext);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const file = href ? previewFileDestination(href) : null;
+  const path = file ? previewLink(file) : null;
+  if (openChatFile && files && path?.kind === "file") {
+    return (
+      <>
+        <button
+          type="button"
+          data-testid="chat-file-link"
+          className={cn(LINK, "inline text-left break-all")}
+          onClick={() => {
+            setFileError(null);
+            void openChatFile(path.target).catch((error: unknown) =>
+              setFileError(error instanceof Error ? error.message : "Could not open file"),
+            );
+          }}
+        >
+          {children}
+        </button>
+        {fileError && (
+          <span role="alert" className="ml-2 text-xs text-error">
+            {fileError}
+          </span>
+        )}
+      </>
+    );
+  }
   const destination = href ? (previewFileDestination(href) ?? href) : undefined;
   return (
     <a
@@ -154,6 +184,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 }) {
   const { theme } = useTheme();
   const preview = useDesktopPreview();
+  const filePreview = useContext(ChatFilePreviewContext);
+  const linkPreview = preview || filePreview;
   return (
     <Streamdown
       mode="static"
@@ -165,7 +197,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       components={{
         img: MarkdownImage,
         li: MarkdownListItem,
-        ...(wikiLinks || preview
+        ...(wikiLinks || linkPreview
           ? {
               a: (props: ComponentProps<"a"> | Record<string, unknown>) => {
                 const href = typeof props.href === "string" ? props.href : undefined;
@@ -194,10 +226,10 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
             }
           : {}),
       }}
-      {...(wikiLinks || preview
+      {...(wikiLinks || linkPreview
         ? {
             remarkPlugins: [
-              ...(preview && previewLinks ? [remarkPreviewFiles] : []),
+              ...(linkPreview && previewLinks ? [remarkPreviewFiles] : []),
               ...Object.values(defaultRemarkPlugins),
               ...(wikiLinks ? [remarkWikiLinks] : []),
             ],

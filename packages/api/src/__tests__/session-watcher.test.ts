@@ -122,26 +122,27 @@ describe("claude adapter: live registry", () => {
   test("links a task and unlinks it", async () => {
     const task = await (await req(app, "POST", "/tasks", { title: "link me" })).json();
     const [row] = await live();
-    const linked = await req(app, "PATCH", `/sessions/live/${row?.id}`, {
-      task_id: task.id,
+    const path = `/sessions/live/${row?.id}`;
+    const linked = await req(app, "PATCH", path, {
+      association: { target: { kind: "task", id: task.id } },
     });
     expect(linked.status).toBe(200);
-    expect((await linked.json()).task).toMatchObject({
-      id: task.id,
-      title: "link me",
-    });
     await runSync([claude()], { force: true });
-    expect((await live())[0]?.task?.id).toBe(task.id);
+    const overview = await (await req(app, "GET", `${path}/artifacts`)).json();
+    expect(overview.tasks).toContainEqual(
+      expect.objectContaining({ id: task.id, title: "link me", attached: true }),
+    );
     const byTask = await (
       await req(app, "GET", `/sessions/live?task_id=${task.id}&active=false`)
     ).json();
     expect(byTask.sessions.map((r: { id: string }) => r.id)).toEqual([row?.id]);
     const other = await (await req(app, "GET", "/sessions/live?task_id=nope&active=false")).json();
     expect(other.sessions).toEqual([]);
-    const cleared = await req(app, "PATCH", `/sessions/live/${row?.id}`, {
-      task_id: null,
+    const cleared = await req(app, "PATCH", path, {
+      association: { target: { kind: "task", id: task.id }, action: "detach" },
     });
-    expect((await cleared.json()).task).toBeNull();
+    expect(cleared.status).toBe(200);
+    expect((await (await req(app, "GET", `${path}/artifacts`)).json()).tasks).toEqual([]);
   });
 
   test("rejects an unknown task and an unknown session", async () => {
@@ -149,11 +150,17 @@ describe("claude adapter: live registry", () => {
     expect(
       (
         await req(app, "PATCH", `/sessions/live/${row?.id}`, {
-          task_id: "nope",
+          association: { target: { kind: "task", id: "nope" } },
         })
       ).status,
     ).toBe(404);
-    expect((await req(app, "PATCH", "/sessions/live/nope", { task_id: null })).status).toBe(404);
+    expect(
+      (
+        await req(app, "PATCH", "/sessions/live/nope", {
+          association: { target: { kind: "task", id: "missing" } },
+        })
+      ).status,
+    ).toBe(404);
   });
 
   test("removing the registry file stops the session", async () => {
