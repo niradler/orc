@@ -11,6 +11,7 @@ import {
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
+  type PromptCacheObservation,
   type RuleGap,
   type SessionOpts,
   SteerNotConsumedError,
@@ -124,6 +125,7 @@ import { renderSkillInstructions } from "@orc/core/skill-service";
 import { AgentCapabilitiesSchema } from "@orc/core/types";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { notificationProjectLabel } from "@orc/db/notification-producers";
 import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
@@ -162,6 +164,11 @@ import {
   requireAncestor,
   spawnChain,
 } from "../sessions/control.js";
+import {
+  IDLE_COMPACTION_DISPATCH_MARGIN_MS,
+  idleCompactionPolicy,
+  idleCompactionWindow,
+} from "../sessions/idle-compaction.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
 import { resolveSessionRef } from "../sessions/resolve.js";
@@ -285,6 +292,7 @@ type ResidentSessionEntry = {
   model: string;
   idleSince: number;
   unsubExit: () => void;
+  idleCompaction?: { timer: ReturnType<typeof setTimeout>; dueAt: number };
 };
 
 const MAX_RESIDENT_SESSIONS = 16;
@@ -320,7 +328,11 @@ function ensureResidentReaper(): void {
         residentSessions.delete(threadId);
         continue;
       }
-      if (now - entry.idleSince < turnLimits.residentIdleMs) continue;
+      if (
+        now - entry.idleSince < turnLimits.residentIdleMs ||
+        (entry.idleCompaction && now < entry.idleCompaction.dueAt)
+      )
+        continue;
       if (entry.session.canStopRuntime?.() === false) continue;
       entry.unsubExit();
       residentSessions.delete(threadId);
@@ -419,16 +431,112 @@ function parkResidentSession(
     }
     if (oldestKey) void evictResidentSession(oldestKey, true);
   }
-  const unsubExit =
+  const unsubscribe =
     session.onUnexpectedExit?.((info) => handleIdleResidentExit(threadId, info)) ?? (() => {});
-  residentSessions.set(threadId, {
+  const entry: ResidentSessionEntry = {
     session,
     fingerprint,
     model,
     idleSince: Date.now(),
-    unsubExit,
-  });
+    unsubExit: () => {
+      clearTimeout(entry.idleCompaction?.timer);
+      unsubscribe();
+    },
+  };
+  residentSessions.set(threadId, entry);
   ensureResidentReaper();
+}
+
+function idleCompactionBlocked(thread: ChatThread): boolean {
+  const options = thread.config.agentOptions.claude;
+  if (
+    !thread.runtimeId ||
+    thread.hidden ||
+    thread.host ||
+    thread.backend !== "claude" ||
+    thread.handoffBriefing ||
+    thread.forkPending ||
+    thread.providerSwitch ||
+    thread.lostBackgroundWork ||
+    thread.spawnedBy ||
+    (options?.runtime === "claude-sdk" &&
+      options.options.extraArgs?.["disable-slash-commands"] === null)
+  )
+    return true;
+  const children = childWorkCounts(thread.id);
+  const ids = [thread.id, thread.sourceId, thread.runtimeId].filter((id) => id !== null);
+  const sqlite = getSqlite();
+  return (
+    children.working > 0 ||
+    children.waiting > 0 ||
+    new HumanRequestStore(sqlite).hasUnresolvedForSession(ids) ||
+    new SessionMessageStore(sqlite).hasPendingForSession(ids) ||
+    Boolean(
+      thread.sourceId &&
+        sqlite
+          .query("SELECT 1 FROM session_handoffs WHERE live_session_id = ? AND status <> 'resumed'")
+          .get(thread.sourceId),
+    )
+  );
+}
+
+function armIdleCompaction(thread: ChatThread, cache: PromptCacheObservation | undefined): void {
+  if (thread.backend !== "claude" || thread.host) return;
+  const policy = idleCompactionPolicy(loadConfig().idle_compaction, thread);
+  if (policy.mode === "off") return;
+  const entry = residentSessions.get(thread.id);
+  const window = idleCompactionWindow(policy, cache, entry?.idleSince ?? Date.now());
+  const fields = { threadId: thread.id, turnId: thread.turn?.runId, cache };
+  if (
+    "reason" in window ||
+    entry?.session.canStopRuntime?.() !== true ||
+    idleCompactionBlocked(thread)
+  ) {
+    logger.info("Idle compaction skipped", { ...fields, reason: window.reason ?? "blocked" });
+    return;
+  }
+  logger.info("Idle compaction eligible", { ...fields, ...window, mode: policy.mode });
+  if (policy.mode === "observe") return;
+  const dispatch = async () => {
+    const current = store().get(thread.id);
+    const policy = current ? idleCompactionPolicy(loadConfig().idle_compaction, current) : null;
+    const currentWindow = policy && idleCompactionWindow(policy, cache, entry.idleSince);
+    if (
+      !current ||
+      residentSessions.get(thread.id) !== entry ||
+      current.turn?.runId !== thread.turn?.runId ||
+      current.runtimeId !== thread.runtimeId ||
+      current.updatedAt !== thread.updatedAt ||
+      entry.session.canStopRuntime?.() !== true ||
+      policy?.mode !== "auto" ||
+      !currentWindow ||
+      "reason" in currentWindow ||
+      Date.now() < currentWindow.dispatchAt ||
+      Date.now() >= window.expiresAt - IDLE_COMPACTION_DISPATCH_MARGIN_MS ||
+      idleCompactionBlocked(current)
+    ) {
+      logger.info("Idle compaction skipped", { ...fields, reason: "session or cache changed" });
+      return;
+    }
+    const { done } = await beginTurn(current, "/compact", {
+      idleCompaction: { entry, expiresAt: window.expiresAt },
+    });
+    await done;
+  };
+  const timer = setTimeout(
+    () => {
+      delete entry.idleCompaction;
+      void dispatch().catch((error) => {
+        logger.info("Idle compaction stopped", {
+          ...fields,
+          reason: error instanceof OrcError ? error.code : "dispatch-failed",
+        });
+      });
+    },
+    Math.max(0, window.dispatchAt - Date.now()),
+  );
+  timer.unref();
+  entry.idleCompaction = { timer, dueAt: window.dispatchAt };
 }
 
 async function takeResidentSession(
@@ -2786,6 +2894,11 @@ async function openChat(
   spawnedBy?: ChatSpawn,
   toolAllowlist?: string[],
 ): Promise<ChatRun> {
+  const pending = body.threadId ? residentSessions.get(body.threadId) : undefined;
+  if (pending?.idleCompaction) {
+    clearTimeout(pending.idleCompaction.timer);
+    delete pending.idleCompaction;
+  }
   const configuredHost =
     !body.threadId && body.projectId && body.workspace?.host === undefined
       ? projectConfiguredHost(body.projectId)
@@ -2967,6 +3080,7 @@ type TurnSetup = {
   recoveryNotice?: boolean | undefined;
   deliveries?: SessionDelivery[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
+  idleCompaction?: { entry: ResidentSessionEntry; expiresAt: number };
 };
 
 async function beginTurn(
@@ -3090,6 +3204,8 @@ async function beginTurn(
     attachments = (await setup.prepare?.()) ?? [];
     if (thread.transcriptMark)
       synced = (await transcriptMark(thread).catch(() => null)) === thread.transcriptMark;
+    if (setup.idleCompaction && !synced)
+      throw new ConflictError("The native session changed before idle compaction.");
     // Report an unenforceable protected workspace instead of refusing the turn.
     ruleGap = await workspaceRuleGap(thread);
   } catch (error) {
@@ -3187,7 +3303,7 @@ async function beginTurn(
       },
       observedEpoch,
     );
-    retireChatNotifications(thread);
+    if (!setup.idleCompaction) retireChatNotifications(thread);
     changes.publish("sessions");
   } catch (error) {
     active.delete(key);
@@ -3206,6 +3322,9 @@ async function beginTurn(
   /** This turn continued on a fresh session because the old one was gone. */
   let handedOff = false;
   let agentContextWindow: number | undefined;
+  let promptCache: PromptCacheObservation | undefined;
+  let compacted = false;
+  let compactionCacheReadTokens: number | undefined;
   const execute = async () => {
     // Activity watchdog: a quiet turn is stopped, but a turn waiting for a
     // human answer, a running tool call, subagent, or background task is re-checked instead of killed.
@@ -3507,7 +3626,11 @@ async function beginTurn(
             : null;
           if (pooled) {
             run.session = pooled;
+            if (setup.idleCompaction && pooled !== setup.idleCompaction.entry.session)
+              throw new ConflictError("The warm Claude runtime changed before idle compaction.");
           } else {
+            if (setup.idleCompaction)
+              throw new ConflictError("The warm Claude runtime is no longer available.");
             const resumeId = thread.runtimeId;
             if (resumeId) {
               try {
@@ -3569,6 +3692,19 @@ async function beginTurn(
           backend.capabilities ?? { ...UNKNOWN_CAPABILITIES };
         await emit({ type: "capabilities", capabilities: thread.capabilities });
         const consumeSessionEvents = async (promptToSend: string) => {
+          if (setup.idleCompaction) {
+            await emit({
+              type: "system_status",
+              text: "Compacting before the prompt cache expires…",
+            });
+            if (
+              Date.now() >= setup.idleCompaction.expiresAt - IDLE_COMPACTION_DISPATCH_MARGIN_MS ||
+              run.session?.canStopRuntime?.() !== true ||
+              idleCompactionPolicy(loadConfig().idle_compaction, thread).mode !== "auto" ||
+              idleCompactionBlocked(thread)
+            )
+              throw new ConflictError("Idle compaction is no longer eligible.");
+          }
           await run.session?.send(promptToSend);
           let outputBytes = 0;
           for await (const event of run.session?.events() ?? []) {
@@ -3579,6 +3715,9 @@ async function beginTurn(
                 agentDurationMs = duration;
               agentOutcome = event.data.outcome;
               agentContextWindow = event.data.contextWindow;
+              promptCache = event.data.promptCache;
+              compacted = event.data.compacted === true;
+              compactionCacheReadTokens = event.data.compactionCacheReadTokens;
               noResumableSession = event.data.resumable === false;
               if (event.data.model) await recordObservedModel(event.data.model);
               if (agentOutcome === "stopped") stopped = true;
@@ -3743,7 +3882,7 @@ async function beginTurn(
           sealedSegments.length === 0 &&
           run.backgroundTasks.size === 0;
 
-        if (isEmptyTurn() && runtimeIdAtStart && !handedOff) {
+        if (isEmptyTurn() && runtimeIdAtStart && !handedOff && !setup.idleCompaction) {
           logger.warn(
             "Resumed turn completed with empty output; retrying once via transcript handoff",
             {
@@ -3795,6 +3934,9 @@ async function beginTurn(
         // persists a session once its transcript has a message). That is a valid
         // completion: there is no native history to lose, so the next send starts fresh.
         completed = receivedResult && (!!thread.runtimeId || noResumableSession) && !stopped;
+        if (setup.idleCompaction && completed && !compacted) {
+          await emit({ type: "error", message: "Claude did not confirm idle compaction." });
+        }
         if (receivedResult && !thread.runtimeId && !noResumableSession)
           await emit({
             type: "error",
@@ -3961,9 +4103,9 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (!stopped && (completed || failure))
+      if (!setup.idleCompaction && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
-      if (!quietStops.delete(thread.id))
+      if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
           thread,
           runId,
@@ -3977,14 +4119,31 @@ async function beginTurn(
         );
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
-      if (timedOut) recordChatNotification(thread, runId, "failed");
+      if (timedOut && !setup.idleCompaction) recordChatNotification(thread, runId, "failed");
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
         store().saveTurn(thread, leaseEpoch);
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (!stopped && assistant.content)
+        if (!setup.idleCompaction && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
+        if (setup.idleCompaction) {
+          logger.info("Idle compaction finished", {
+            threadId: thread.id,
+            runId,
+            compacted,
+            outcome: turnOutcome,
+            cacheReadTokens: compactionCacheReadTokens ?? null,
+          });
+        } else if (completed && canParkResident && !commandTurn && !compacted) {
+          try {
+            armIdleCompaction(thread, promptCache);
+          } catch {
+            logger.warn("Idle compaction eligibility could not be checked", {
+              threadId: thread.id,
+            });
+          }
+        }
       } catch (error) {
         logger.error("Chat history could not be saved", { error, runId });
         if (!stopped)

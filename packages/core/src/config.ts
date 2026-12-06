@@ -97,7 +97,19 @@ export const RemoteHostSchema = z.object({
 });
 export type RemoteHost = z.infer<typeof RemoteHostSchema>;
 
+const IdleCompactionPolicySchema = z.object({
+  mode: z.enum(["off", "observe", "auto"]).optional(),
+  min_cached_tokens: z.number().int().min(1024).max(2_000_000).optional(),
+  idle_seconds: z.number().int().min(10).max(3600).optional(),
+  lead_seconds: z.number().int().min(15).max(600).optional(),
+});
+
 export const OrcConfigSchema = z.object({
+  idle_compaction: IdleCompactionPolicySchema.extend({
+    providers: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    projects: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    excluded_sessions: z.array(z.uuid()).optional(),
+  }).optional(),
   providers: StoredProvidersSchema.optional(),
   preferences: z
     .object({

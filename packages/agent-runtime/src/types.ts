@@ -102,6 +102,14 @@ export type PermissionResult = "approved" | "denied" | "session";
 export type AgentPlanStatus = "pending" | "in_progress" | "completed" | "failed";
 export type AgentPlanEntry = { id: string; status: AgentPlanStatus; content: string };
 
+export type PromptCacheObservation = {
+  readTokens: number;
+  writtenTokens: number;
+  inputTokens: number;
+  cacheableTokens: number;
+  expiresNoEarlierThan?: number;
+};
+
 export type AgentEvent =
   | { type: "capabilities"; data: AgentCapabilities }
   | { type: "question_request"; data: ChatQuestion }
@@ -143,6 +151,9 @@ export type AgentEvent =
         cwd?: string | undefined;
         model?: string | undefined;
         usage?: unknown;
+        promptCache?: PromptCacheObservation;
+        compacted?: boolean;
+        compactionCacheReadTokens?: number;
         contextWindow?: number | undefined;
         durationMs?: number | undefined;
         outcome?: "completed" | "stopped" | "failed" | "interrupted" | undefined;

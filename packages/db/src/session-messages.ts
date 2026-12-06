@@ -475,6 +475,18 @@ export class SessionMessageStore {
       .map(toMessage);
   }
 
+  hasPendingForSession(ids: readonly string[]): boolean {
+    return ids.some((id) =>
+      Boolean(
+        this.db
+          .query(
+            "SELECT 1 FROM session_messages WHERE target_session_id = ? AND state IN ('queued', 'delivering') LIMIT 1",
+          )
+          .get(id),
+      ),
+    );
+  }
+
   queued(sessionId: string): SessionMessage[] {
     return this.db
       .query<MessageRow, [string]>(

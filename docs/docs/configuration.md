@@ -312,6 +312,44 @@ the last request. From 80% it warns that the
 agent will soon compact or stop. Open it for exact tokens, cache reuse and the
 compaction count.
 
+### Compact before prompt cache expiry
+
+ORC can run Claude's native `/compact` in a local, ORC-managed chat shortly
+before its prompt cache may expire. This is experimental and off by default.
+Set `idle_compaction` in [ORC's config file](#files-and-directories):
+
+```json
+{
+  "idle_compaction": {
+    "mode": "observe",
+    "min_cached_tokens": 200000,
+    "idle_seconds": 60,
+    "lead_seconds": 45,
+    "providers": { "claude": { "mode": "auto" } },
+    "projects": { "your-project-id": { "mode": "off" } },
+    "excluded_sessions": []
+  }
+}
+```
+
+`observe` logs eligible windows and skip reasons without starting compaction.
+`auto` allows the daemon to dispatch while the original Claude process is
+still available. The example enables auto only for the named provider. Project
+overrides take precedence over provider overrides. Use ORC chat UUIDs in
+`excluded_sessions` to opt out regardless of the other settings.
+
+ORC uses the latest top-level Claude request's cache usage and a timestamp before
+the request could have started. Mixed cache writes use the shorter lifetime.
+Read-only telemetry is bounded by the documented five-minute lifetime. A chat
+needs at least the configured cached-token count and 80% cache coverage. ORC
+skips a window if the session is busy, blocked, recently changed, or loses its
+resident process. A restart discards pending opportunities until a new turn
+reports fresh cache usage. The daemon logs the compaction result, with an
+observed cache-read count when the SDK can attribute it to that request.
+
+Use manual compaction or the provider's own context-limit behavior whenever a
+cache window is missed.
+
 ## Usage in Settings
 
 Open **Settings → Usage** for request-level token usage and account quotas. ORC

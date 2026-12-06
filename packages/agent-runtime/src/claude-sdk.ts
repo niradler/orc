@@ -44,6 +44,7 @@ import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { CLAUDE_CAPABILITIES } from "./capabilities.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
+import { observeClaudePromptCache } from "./claude-prompt-cache.js";
 import { elicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
 import { buildOrcMcpServers, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
@@ -319,6 +320,10 @@ function backgroundTaskKind(
 }
 
 type ClaudeTurn = {
+  readonly submittedAt: number;
+  promptCache?: ReturnType<typeof observeClaudePromptCache>;
+  cacheRequests?: number;
+  compacted?: boolean;
   stopping: boolean;
   /** Final result emitted or interrupt decided; no further input is accepted. */
   closing: boolean;
@@ -435,6 +440,7 @@ class ClaudeSDKSession implements AgentSession {
   private async startTurn(prompt: string): Promise<void> {
     if (this.reusable && this.stream && !this.stream.closed && !this.turn) {
       const turn: ClaudeTurn = {
+        submittedAt: Date.now(),
         stopping: false,
         closing: false,
         wroteText: false,
@@ -468,6 +474,7 @@ class ClaudeSDKSession implements AgentSession {
     this.eventQueue.length = 0;
     const plan = new PlanTracker();
     const turn: ClaudeTurn = {
+      submittedAt: Date.now(),
       stopping: false,
       closing: false,
       wroteText: false,
@@ -1028,6 +1035,15 @@ class ClaudeSDKSession implements AgentSession {
               runtimeSessionId: msg.session_id,
               ...(effectiveModel ? { model: effectiveModel } : {}),
               usage: msg.usage,
+              ...(turn.promptCache ? { promptCache: turn.promptCache } : {}),
+              ...(turn.compacted
+                ? {
+                    compacted: true,
+                    ...(turn.cacheRequests === 1 && turn.promptCache
+                      ? { compactionCacheReadTokens: turn.promptCache.readTokens }
+                      : {}),
+                  }
+                : {}),
               contextWindow: claudeContextWindow(msg.modelUsage, effectiveModel),
               durationMs: msg.duration_ms,
               ...(turn.stopping ? { outcome: "stopped" as const } : {}),
@@ -1080,6 +1096,10 @@ class ClaudeSDKSession implements AgentSession {
         if (msg.type === "stream_event") {
           if (!turn || turn.closing) continue;
           const event = msg.event;
+          if (event.type === "message_start" && !msg.parent_tool_use_id) {
+            turn.cacheRequests = (turn.cacheRequests ?? 0) + 1;
+            turn.promptCache = observeClaudePromptCache(event.message.usage, turn.submittedAt);
+          }
           if (event.type === "content_block_start" && event.content_block.type === "text") {
             if (turn.wroteText) push({ type: "text", data: "\n\n" });
             turn.wroteText = true;
@@ -1277,6 +1297,7 @@ class ClaudeSDKSession implements AgentSession {
         }
 
         if (msg.type === "system" && msg.subtype === "compact_boundary") {
+          if (turn) turn.compacted = true;
           push({ type: "system_status", data: "Context compacted." });
           continue;
         }
