@@ -21,6 +21,7 @@ import {
 } from "recharts";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { UsageQuotaOverview } from "@/components/UsageQuotaOverview";
 import { Button } from "@/components/ui/button";
 import { formatTokenCount } from "@/lib/live-sessions";
 import { cn } from "@/lib/utils";
@@ -34,11 +35,6 @@ const agentNames: Record<string, string> = {
   gemini: "Gemini",
   cursor: "Cursor",
   pi: "Pi",
-};
-const quotaNames: Record<string, string> = {
-  codex: "Codex",
-  claude: "Claude",
-  alibaba: "Alibaba Cloud",
 };
 const AGENT_COLORS = [
   "var(--color-series-1)",
@@ -422,10 +418,6 @@ export function UsageSettings() {
   const selectedModel = model ? models.find((row) => modelKey(row.model) === model) : undefined;
   const filtered = Boolean(agent || model);
   const accounts = quotas.data?.accounts ?? [];
-  const availableAccounts = accounts.filter((account) => account.status === "available").length;
-  const exhaustedWindows = accounts
-    .flatMap((account) => account.windows)
-    .filter((window) => window.used_percent >= 100).length;
 
   function chooseDays(value: string) {
     setDays(value);
@@ -478,119 +470,9 @@ export function UsageSettings() {
         </Button>
       </div>
 
-      <details className="group border-t border-border pt-4" data-testid="usage-quotas">
-        <summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-          <span className="flex items-center gap-1">
-            <ChevronDown
-              aria-hidden="true"
-              size={14}
-              className="-rotate-90 transition-transform group-open:rotate-0"
-            />
-            Account quotas
-            <HelpPopover label="account quotas" testId="usage-quotas-help">
-              Local CLI accounts on the API host. SSH accounts are excluded. Credentials stay on the
-              server.
-            </HelpPopover>
-          </span>
-          <span className="text-xs font-normal text-muted-foreground">
-            {quotas.isPending
-              ? "Loading…"
-              : quotas.isError
-                ? "Unavailable"
-                : `${availableAccounts}/${accounts.length} available${exhaustedWindows ? ` · ${exhaustedWindows} ${exhaustedWindows === 1 ? "limit" : "limits"} reached` : ""}${accounts.some((account) => account.status === "signed_out") ? " · sign-in needed" : ""}`}
-          </span>
-        </summary>
-        {quotas.isPending && (
-          <p role="status" className="mt-3 text-sm text-muted-foreground">
-            Loading account quotas…
-          </p>
-        )}
-        {quotas.isError && (
-          <p role="alert" className="mt-3 text-sm text-error">
-            Account quotas could not be loaded. Use Refresh to retry.
-          </p>
-        )}
-        {quotas.data?.accounts.map((account) => (
-          <div
-            key={account.provider_id ?? account.provider}
-            data-testid={`usage-quota-${account.provider_id ?? account.provider}`}
-            className="border-b border-border py-3 last:border-b-0"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h4 className="text-sm font-medium">
-                {quotaNames[account.provider] ?? account.provider}
-                {account.provider_id && account.provider_id !== account.provider && account.name
-                  ? ` · ${account.name}`
-                  : ""}
-              </h4>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span className={account.status === "signed_out" ? "text-warning" : undefined}>
-                  {account.status === "available"
-                    ? "Connected"
-                    : account.status === "signed_out"
-                      ? "Sign in required"
-                      : "Unavailable"}
-                </span>
-                <span>Checked {new Date(account.checked_at).toLocaleTimeString()}</span>
-              </div>
-            </div>
-            {account.status !== "available" && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {account.message ?? "Quota data is unavailable."}
-              </p>
-            )}
-            {account.windows.map((window) => {
-              const tone =
-                window.used_percent >= 90
-                  ? "bg-error"
-                  : window.used_percent >= 70
-                    ? "bg-warning"
-                    : "bg-foreground";
-              return (
-                <div
-                  key={window.label}
-                  className="mt-3 grid min-w-0 gap-1.5 sm:grid-cols-[minmax(140px,1fr)_minmax(0,2fr)_100px] sm:items-center sm:gap-x-4"
-                >
-                  <span className="break-words text-xs">{window.label}</span>
-                  <div
-                    role="progressbar"
-                    aria-label={`${quotaNames[account.provider] ?? account.provider} ${window.label} used`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={window.used_percent}
-                    className="h-1.5 overflow-hidden rounded-full bg-muted"
-                  >
-                    <div
-                      className={cn("h-full", tone)}
-                      style={{ width: `${window.used_percent}%` }}
-                    />
-                  </div>
-                  <span className="text-xs tabular-nums sm:text-right">
-                    {window.used_percent}% used
-                  </span>
-                  <span className="text-xs text-muted-foreground sm:col-span-3">
-                    {window.used_percent >= 100
-                      ? "Limit reached"
-                      : `${Number((100 - window.used_percent).toFixed(2))}% remaining`}
-                    {" · "}
-                    {window.resets_at
-                      ? new Date(window.resets_at).getTime() <= Date.now()
-                        ? "Reset due · refresh to check"
-                        : `Resets ${new Date(window.resets_at).toLocaleString()}`
-                      : "Reset time unavailable"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-        {!quotas.isPending && !quotas.isError && !quotas.data?.accounts.length && (
-          <p className="mt-3 text-sm text-muted-foreground">
-            No supported local account logins were found.
-          </p>
-        )}
-      </details>
+      <UsageQuotaOverview accounts={accounts} loading={quotas.isPending} error={quotas.isError} />
 
+      <h3 className="text-sm font-medium">Session activity</h3>
       <section aria-label="Filters" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           Period

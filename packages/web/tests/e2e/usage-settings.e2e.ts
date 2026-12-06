@@ -194,6 +194,22 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("usage-total-sessions")).toHaveText("7");
       await expect(section).toContainText("Cache read");
       await expect(page.getByTestId("usage-chart")).toBeVisible();
+      for (const provider of ["codex", "claude", "alibaba"]) {
+        await expect(page.getByTestId(`usage-quota-${provider}`)).toBeVisible();
+        await expect(
+          page.getByTestId(`usage-quota-${provider}`).getByTestId("usage-primary-quotas"),
+        ).toBeVisible();
+        for (const meter of await page
+          .getByTestId(`usage-quota-${provider}`)
+          .getByTestId("usage-primary-quotas")
+          .getByRole("progressbar")
+          .all()) {
+          await expect(meter).toBeInViewport();
+        }
+      }
+      await expect(page.getByTestId("usage-quota-alibaba").getByRole("progressbar")).toHaveCount(3);
+      await expect(page.getByTestId("usage-quota-codex")).toContainText("65% left");
+      await expect(page.getByTestId("usage-quota-alibaba")).toContainText("Resets in");
       await page.mouse.move(0, 0);
       const help = page.getByTestId("usage-help");
       await help.scrollIntoViewIfNeeded();
@@ -205,7 +221,7 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("usage-help-content")).toHaveCount(0);
       await page.getByTestId("usage-quotas-help").click();
       await expect(page.getByTestId("usage-quotas-help-content").first()).toBeVisible();
-      await expect(page.getByTestId("usage-quotas")).not.toHaveAttribute("open", "");
+      await expect(page.getByTestId("usage-quota-codex")).toBeVisible();
       if (width === 390) {
         const bounds = await page.getByTestId("usage-quotas-help").boundingBox();
         expect(bounds?.width).toBeGreaterThanOrEqual(44);
@@ -213,6 +229,7 @@ for (const width of [1440, 390])
       }
       await page.keyboard.press("Escape");
 
+      await page.getByTestId("usage-quotas-help").blur();
       await page.getByTestId("usage-refresh").scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`usage-${width}-${theme}.png`) });
       const modelRow = section.getByTestId("usage-model-row").first();
@@ -222,20 +239,24 @@ for (const width of [1440, 390])
       await expect(section.getByTestId("usage-models")).toContainText("gpt-6");
       await expect(section.getByTestId("usage-models")).toContainText("Tokens / request");
       await expect(section.getByTestId("usage-models")).toContainText("66.7%");
-      await expect(page.getByTestId("usage-quota-codex")).not.toBeVisible();
-      await expect(page.getByTestId("usage-quotas").locator("summary")).toContainText(
-        "3/3 available",
-      );
-      await page.getByTestId("usage-quotas").locator("summary").click();
+      await expect(page.getByTestId("usage-quota-codex")).toBeVisible();
+      await expect(page.getByTestId("usage-quotas-status")).toContainText("3/3 available");
       const quota = page.getByTestId("usage-quota-codex");
       await expect(quota).toBeVisible();
       await expect(quota.getByRole("progressbar").first()).toHaveAttribute("aria-valuenow", "35");
-      await expect(page.getByTestId("usage-quota-claude")).toContainText("Opus · 7 days");
-      await expect(page.getByTestId("usage-quota-claude")).toContainText("Monthly extra usage");
-      await expect(quota).toContainText("65% remaining");
+      const claude = page.getByTestId("usage-quota-claude");
+      await expect(claude.getByTestId("usage-primary-quotas").getByRole("progressbar")).toHaveCount(
+        2,
+      );
+      const opus = claude.getByRole("progressbar", { name: "Claude Opus · 7 days used" });
+      await expect(opus).not.toBeVisible();
+      await claude.getByTestId("usage-quota-details").locator("summary").click();
+      await expect(opus).toBeVisible();
+      await expect(claude).toContainText("Monthly extra usage");
+      await expect(quota).toContainText("65% left");
       await expect(quota).toContainText("Limit reached");
       const alibaba = page.getByTestId("usage-quota-alibaba");
-      await expect(alibaba).toContainText("100% remaining");
+      await expect(alibaba).toContainText("100% left");
       await expect(alibaba.getByRole("progressbar")).toHaveCount(3);
       expect(await section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       expect(
@@ -374,7 +395,6 @@ test("usage shows one quota card per configured provider", async ({ page }) => {
   );
   await page.goto("/settings");
   await settingsSection(page, "usage");
-  await page.getByTestId("usage-quotas").locator("summary").click();
   const work = page.getByTestId("usage-quota-claude-work");
   await expect(work).toContainText("Claude · Claude Work");
   await expect(work).toContainText("42% used");
@@ -382,4 +402,40 @@ test("usage shows one quota card per configured provider", async ({ page }) => {
   await expect(personal).toContainText("Claude · Claude Personal");
   await expect(personal).toContainText("Sign in required");
   await expect(personal).toContainText("No readable local account login.");
+  await expect(personal.getByRole("progressbar")).toHaveCount(0);
+});
+
+test("quota overview keeps last readings on refresh errors and handles no accounts", async ({
+  page,
+}) => {
+  await page.addInitScript(
+    (secret) =>
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
+    API_SECRET,
+  );
+  let phase = "ready";
+  await page.route("**/api/usage/report?*", (route) => route.fulfill({ json: report }));
+  await page.route("**/api/usage/quotas*", (route) =>
+    route.fulfill(
+      phase === "error"
+        ? { status: 503, json: { error: "Unavailable" } }
+        : { json: phase === "empty" ? { accounts: [] } : quotas },
+    ),
+  );
+  await page.goto("/settings");
+  await settingsSection(page, "usage");
+  const overview = page.getByTestId("usage-quotas");
+  const codex = page.getByTestId("usage-quota-codex");
+  await expect(codex).toContainText("65% left");
+  phase = "error";
+  await page.getByTestId("usage-refresh").click();
+  await expect(overview.getByRole("alert")).toContainText("Showing the last readings", {
+    timeout: 20000,
+  });
+  await expect(codex).toContainText("Last reading");
+  await expect(codex.getByRole("progressbar").first()).toHaveAttribute("aria-valuenow", "35");
+  phase = "empty";
+  await page.getByTestId("usage-refresh").click();
+  await expect(overview).toContainText("No supported local account logins were found.");
+  await expect(overview.getByRole("progressbar")).toHaveCount(0);
 });

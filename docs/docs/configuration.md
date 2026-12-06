@@ -400,9 +400,13 @@ The Usage panel updates session analytics from the shared SSE change stream when
 indexed requests arrive. Account quotas refresh every minute while the page is open.
 **Refresh** re-reads both views on demand and bypasses the quota cache through
 `GET /api/usage/quotas?refresh=true`. Concurrent refreshes share the same provider calls.
-The collapsed account summary shows availability, exhausted windows and sign-in
-needs. Expanded windows show used/remaining percentages and reset times; a reset
-that has passed is marked due until a fresh reading arrives.
+The account overview always shows each provider's primary allowance meters,
+percentage used, remaining capacity and reset countdowns. No expansion is needed
+to see current quota usage. Model-specific and extra-spend allowances are available
+under each account's secondary details. A reset that has passed is marked due
+until a fresh reading arrives. Failed refreshes keep the last readings with an
+explicit stale status. These point-in-time quota percentages stay separate from
+the session activity chart's token counts and period filters.
 Provider quota interfaces can change; unavailable
 quota data does not prevent usage from loading.
 
