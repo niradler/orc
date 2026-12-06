@@ -709,7 +709,8 @@ export class CodexAppSession implements AgentSession {
               ? { threadId: forkFrom, excludeTurns: true }
               : {}),
           cwd: this.opts.cwd,
-          model: this.opts.model,
+          // The composer stores Agent default as an empty string. Omit the override on the wire.
+          ...(this.opts.model ? { model: this.opts.model } : {}),
           ...CODEX_PERMISSION_PRESETS[mode],
           ...(this.opts.systemPromptAppend
             ? { developerInstructions: this.opts.systemPromptAppend }

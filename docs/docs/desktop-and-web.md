@@ -830,7 +830,12 @@ itself is fixed for the session.
 <img src="/screens/chat-session-composer-phone.png" alt="Phone composer with folder, branch and permission icons" width="260">
 
 Changing agent after launch starts a separate session. The model picker disables
-changes during a response or when the backend selects its own model. Effort stays
+changes during a response or when the backend selects its own model. For Codex,
+**Agent default** follows the selected Codex profile’s native configuration.
+The picker gets model IDs and effort levels from that profile’s Codex executable
+in the selected folder on the ORC server or its SSH host. Different Codex versions
+can report different catalogs. On the ORC server, **Settings → Agents → Providers**
+lets you set the Codex executable for a profile. Effort stays
 in agent options. The permissions chip shows the open session's mode — including
 **Ask in chat** — when the backend supports changing it live. Each agent lists
 only its own modes from `GET /chat/capabilities` (`permissionModes`). **Plan**

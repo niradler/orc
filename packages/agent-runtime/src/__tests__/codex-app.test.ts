@@ -35,7 +35,14 @@ let received = {}; let thread = {}; let turn = 0;
 for await (const line of createInterface({input:process.stdin})) {
  const msg = JSON.parse(line);
  if(msg.method === 'initialize') emit({id:msg.id,result:{}});
- if(msg.method === 'thread/start' || msg.method === 'thread/resume') { thread=msg.params; emit({id:msg.id,result:{thread:{id:'native-fixture'}}}); }
+ if(['thread/start','thread/resume','thread/fork'].includes(msg.method)) {
+   thread=msg.params;
+   if(thread.model === '') {
+     emit({id:msg.id,error:{message:"The '' model is not supported when using Codex with a ChatGPT account."}});
+     continue;
+   }
+   emit({id:msg.id,result:{thread:{id:'native-fixture'},model:thread.model ?? 'native-default'}});
+ }
  if(msg.method === 'thread/compact/start') {
    emit({id:msg.id,result:{}});
    notify('turn/started',{turn:{id:'compact-turn'}});
@@ -64,6 +71,33 @@ for await (const line of createInterface({input:process.stdin})) {
     script,
   ]);
 }
+
+test.each([
+  ["start", {}, "", "native-default"],
+  ["resume", { runtimeSessionId: "native-fixture" }, "", "native-default"],
+  ["fork", { forkSourceRuntimeId: "fork-source" }, "", "native-default"],
+  ["explicit model", {}, "chosen-model", "chosen-model"],
+] as const)("uses Codex's effective model on %s", async (_name, source, model, expected) => {
+  const session = fixture({ ...source, model });
+  try {
+    await session.send("Say hello");
+    const events: AgentEvent[] = [];
+    for await (const event of session.events()) {
+      events.push(event);
+      if (event.type === "permission_request")
+        session.respondPermission(event.data.requestId, "denied");
+      if (event.type === "question_request")
+        await session.respondQuestion(event.data.requestId, { color: ["Blue"] });
+    }
+    expect(events).toContainEqual({ type: "model", data: expected });
+    expect(events.find((event) => event.type === "result")?.data).toMatchObject({
+      model: expected,
+      outcome: "completed",
+    });
+  } finally {
+    await session.close();
+  }
+});
 
 test("should compact the existing native thread without sending a model prompt", async () => {
   const session = fixture({ runtimeSessionId: "native-fixture" });

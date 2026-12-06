@@ -26,6 +26,7 @@ import {
   withAgentEffort,
   withPermissionMode,
 } from "@/lib/composer-chips";
+import { useFolderHistory } from "@/lib/folder-history";
 import { isRemoteHost } from "@/lib/host-labels";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,10 @@ export function ChatAgentModelPicker() {
   const { data: ssh } = useSsh();
   // A new chat asks the server for models on the host it will actually run on.
   const picked = workspace?.host === undefined ? (ssh?.host ?? null) : workspace.host;
-  const host = isRemoteHost(picked) ? null : picked;
+  const remote = isRemoteHost(picked);
+  const host = remote ? null : picked;
+  const history = useFolderHistory(picked);
+  const cwd = thread || remote ? undefined : (workspace?.cwd ?? history.last ?? undefined);
   const agents = Array.from(new Set([...useEnabledAgents(), config.agent]));
   const providerSettings = useProviders();
   const providers =
@@ -53,17 +57,12 @@ export function ChatAgentModelPicker() {
       "chat-models",
       config.agent,
       config.providerId,
-      thread?.id,
-      thread ? thread.host : host,
+      providerSettings.data?.revision,
+      thread?.id ?? [host, cwd],
+      config.agent === "codex" && thread ? config.agentOptions.codex : undefined,
     ],
     queryFn: () =>
-      api.chat.models(
-        config.agent,
-        thread?.id,
-        thread ? undefined : host,
-        undefined,
-        config.providerId,
-      ),
+      api.chat.models(config.agent, thread?.id, thread ? undefined : host, cwd, config.providerId),
     enabled: ready,
     staleTime: 120_000,
     retry: false,

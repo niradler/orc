@@ -171,6 +171,39 @@ for (const width of [390, 820, 1440]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`Codex composer discovers models in the selected folder at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.route("**/api/chat/models?**", (route) => {
+      const { searchParams } = new URL(route.request().url());
+      const cwd = searchParams.get("cwd");
+      const catalog =
+        cwd === PROJECT
+          ? { id: "codex-project", label: "Workspace model" }
+          : { id: "codex-service", label: "Service model" };
+      return route.fulfill({
+        json: {
+          models: searchParams.get("host") === "__local__" && cwd ? [catalog] : [],
+          warning: null,
+        },
+      });
+    });
+    await openChat(page);
+    const picker = page.getByTestId("chat-agent-model-button");
+    await picker.click();
+    await expect(page.getByTestId("chat-model-option-codex-project")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("chat-workspace-folder").click();
+    await page.getByTestId("chat-workspace-recent-option").filter({ hasText: OLDER }).click();
+    await picker.click();
+    await expect(page.getByTestId("chat-model-option-codex-service")).toBeVisible();
+    await expect(page.getByTestId("chat-model-option-codex-project")).toHaveCount(0);
+    await page.getByTestId("chat-agent-model-picker").screenshot({
+      path: test.info().outputPath(`codex-models-${width}.png`),
+    });
+  });
+}
+
 const MODEL_SCENARIOS = [
   {
     agent: "claude",
