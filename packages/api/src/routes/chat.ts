@@ -87,6 +87,7 @@ import {
   resolveExecHost,
   resolveProjectHost,
 } from "@orc/core/exec-host";
+import { GithubIssueUrlSchema, githubIssueReference } from "@orc/core/github-sync";
 import { userHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { notificationTitle } from "@orc/core/notifications";
@@ -128,7 +129,7 @@ import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { notificationProjectLabel } from "@orc/db/notification-producers";
 import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
 import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions, session_handoffs } from "@orc/db/schema";
+import { gateway_sessions, projects, session_handoffs, tasks } from "@orc/db/schema";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { SkillHistory } from "@orc/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
@@ -149,6 +150,7 @@ import {
 import { notify, truncate } from "../push/service.js";
 import { parseRemoteTarget, startRemoteChat } from "../remote-hosts.js";
 import { LIVE_CHAT_ID, liveRunFields, settleStaleRun } from "../session-watcher.js";
+import { listSessionAssociations, updateSessionAssociation } from "../sessions/associations.js";
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
@@ -162,6 +164,12 @@ import {
   requireAncestor,
   spawnChain,
 } from "../sessions/control.js";
+import {
+  issueBranchPull,
+  issueCheckout,
+  issueSessionIds,
+  issueStarterPrompt,
+} from "../sessions/issue-start.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
 import { resolveSessionRef } from "../sessions/resolve.js";
@@ -1801,6 +1809,221 @@ app.openapi(
     return c.json(await linkNativeSource(thread));
   },
 );
+
+const issueLaunches = new Set<string>();
+function issueSessionStatus(thread: ChatThread) {
+  const run = threadRun(thread.id)?.[1];
+  if (run) return run.questions.size || run.permissions.size ? "needs input" : "working";
+  if (thread.issueStart?.sendAt != null) return "queued";
+  return thread.issueStart ? "draft" : "idle";
+}
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/chat/github-issue/sessions",
+    tags: ["Chat"],
+    request: { query: z.object({ url: GithubIssueUrlSchema, projectId: z.string().optional() }) },
+    responses: {
+      200: {
+        description: "Sessions linked to the GitHub issue",
+        content: {
+          "application/json": {
+            schema: z.object({
+              sessions: z.array(
+                z.object({
+                  id: z.string(),
+                  title: z.string(),
+                  projectId: z.string().nullable(),
+                  status: z.string(),
+                  kind: z.enum(["chat", "live"]),
+                }),
+              ),
+            }),
+          },
+        },
+      },
+    },
+  }),
+  (c) => {
+    const { url, projectId } = c.req.valid("query");
+    const linked = issueSessionIds(githubIssueReference(url) ?? "").map((id) =>
+      resolveSessionRef(id),
+    );
+    const unique = new Map(
+      linked.flatMap((session) => (session ? [[session.canonicalId, session]] : [])),
+    );
+    return c.json(
+      {
+        sessions: [...unique.values()].flatMap(({ thread, gateway, canonicalId }) => {
+          const owner = thread?.projectId ?? gateway?.project_id ?? null;
+          if (projectId && owner !== projectId) return [];
+          return [
+            {
+              id: canonicalId,
+              title: thread?.title ?? gateway?.display_title ?? "Session",
+              projectId: owner,
+              status: thread ? issueSessionStatus(thread) : (gateway?.status ?? "idle"),
+              kind: thread ? ("chat" as const) : ("live" as const),
+            },
+          ];
+        }),
+      },
+      200,
+    );
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/chat/github-issue/start",
+    tags: ["Chat"],
+    request: {
+      body: {
+        content: {
+          "application/json": {
+            schema: z
+              .object({
+                url: GithubIssueUrlSchema,
+                title: z.string().trim().min(1).max(240).optional(),
+                projectId: z.string().min(1).max(256).optional(),
+                taskId: z.string().min(1).max(256).optional(),
+                cwd: z.string().min(1).max(4096).optional(),
+                delaySeconds: z.number().int().min(0).max(60).default(10),
+                fresh: z.boolean().optional(),
+              })
+              .strict(),
+          },
+        },
+      },
+    },
+    responses: response,
+  }),
+  async (c) => {
+    const {
+      url,
+      title,
+      projectId: requestedProject,
+      taskId,
+      cwd,
+      delaySeconds,
+      fresh,
+    } = c.req.valid("json");
+    const reference = githubIssueReference(url);
+    if (!reference) throw new ValidationError("Enter a GitHub issue URL.");
+    const task = taskId
+      ? getDb().select().from(tasks).where(eq(tasks.id, taskId)).get()
+      : undefined;
+    if (
+      taskId &&
+      (!task?.github_issue ||
+        githubIssueReference(task.github_issue) !== reference ||
+        (requestedProject && requestedProject !== task.project_id))
+    )
+      throw new ValidationError("The task must link to this issue in the selected project.");
+    const projectId = requestedProject ?? task?.project_id ?? undefined;
+    if (
+      projectId &&
+      !getDb().select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get()
+    )
+      throw new NotFoundError("Project", projectId);
+    const key = `${projectId ?? ""}:${reference}`;
+    if (issueLaunches.has(key)) throw new ConflictError("This issue is already opening.");
+    issueLaunches.add(key);
+    try {
+      const existing =
+        !fresh &&
+        issueSessionIds(reference)
+          .flatMap((id) => resolveSessionRef(id)?.thread ?? [])
+          .filter(
+            (thread) =>
+              (!projectId || thread.projectId === projectId) &&
+              !thread.hidden &&
+              issueSessionStatus(thread) !== "idle",
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (existing) {
+        const session = resolveSessionRef(existing.id);
+        if (task && session)
+          updateSessionAssociation(session, { target: { kind: "task", id: task.id } });
+        return c.json(existing);
+      }
+      const [repo] = reference.split("#");
+      if (!repo) throw new ValidationError("Enter a GitHub issue URL.");
+      const checkout = await issueCheckout(repo, projectId, cwd);
+      const thread = await newThread(undefined, undefined, undefined, {
+        cwd: checkout.cwd,
+        host: hostAlias(checkout.host),
+      });
+      const host = checkout.host;
+      const directory = await prepareSessionDirectory(
+        { cwd: checkout.cwd, base: checkout.base, worktree: true },
+        sessionDirDeps(await launchDeps(loadConfig(), host), host),
+      );
+      if (directory === checkout.cwd)
+        throw new ValidationError("Could not create a dedicated worktree.");
+      thread.cwd = directory;
+      thread.title = title ? `#${reference.split("#")[1]} ${title}` : reference;
+      thread.issueOrigin = reference;
+      if (projectId) thread.projectId = projectId;
+      thread.issueStart = {
+        prompt: issueStarterPrompt(reference),
+        sendAt: Date.now() + delaySeconds * 1_000,
+      };
+      getSqlite()
+        .transaction(() => {
+          store().save(thread);
+          // A new chat has no gateway alias until its first turn.
+          const session = resolveSessionRef(thread.id);
+          if (!session) throw new NotFoundError("Session", thread.id);
+          updateSessionAssociation(session, { target: { kind: "github_issue", url } });
+          if (task) updateSessionAssociation(session, { target: { kind: "task", id: task.id } });
+        })
+        .immediate();
+      changes.publish("sessions");
+      startPendingIssueChats();
+      return c.json(thread);
+    } finally {
+      issueLaunches.delete(key);
+    }
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/chat/threads/{id}/issue-start",
+    tags: ["Chat"],
+    request: {
+      params,
+      body: {
+        content: {
+          "application/json": {
+            schema: z.object({
+              action: z.enum(["edit", "send"]),
+            }),
+          },
+        },
+      },
+    },
+    responses: response,
+  }),
+  (c) => {
+    const thread = requireThread(c.req.valid("param").id);
+    if (!thread.issueStart || threadRun(thread.id))
+      throw new ConflictError("The issue prompt has already started.");
+    const { action } = c.req.valid("json");
+    thread.issueStart = {
+      prompt: thread.issueStart.prompt,
+      sendAt: action === "edit" ? null : Date.now(),
+    };
+    store().save(thread);
+    changes.publish("sessions");
+    startPendingIssueChats();
+    return c.json(thread);
+  },
+);
 app.openapi(
   createRoute({
     method: "get",
@@ -3005,6 +3228,8 @@ async function beginTurn(
   }
   if (thread.spawnedBy?.prompt)
     throw new ConflictError("This session is queued to start; wait for it or stop it first.");
+  if (thread.issueStart?.sendAt != null)
+    throw new ConflictError("Choose Edit or Send now on the queued issue prompt.");
   if (runs.size >= 4)
     throw new ConflictError("All chat workers are busy. Try again when a response finishes.");
   const mock = chatMockEnabled();
@@ -3170,6 +3395,7 @@ async function beginTurn(
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
   try {
+    delete thread.issueStart;
     leaseEpoch = store().claimTurn(
       thread,
       {
@@ -3977,6 +4203,23 @@ async function beginTurn(
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
         store().saveTurn(thread, leaseEpoch);
+        if (turnOutcome === "completed" && thread.issueOrigin && !mock) {
+          const session = resolveSessionRef(thread.id);
+          if (
+            session &&
+            !listSessionAssociations(session).some(({ kind }) => kind === "github_pr")
+          ) {
+            void issueBranchPull(thread.cwd, thread.host ?? null, thread.issueOrigin)
+              .then((url) => {
+                if (!url) return;
+                updateSessionAssociation(session, { target: { kind: "github_pr", url } });
+                changes.publish("sessions");
+              })
+              .catch(() =>
+                logger.debug("Could not look up the issue session’s branch pull request"),
+              );
+          }
+        }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
         if (!stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
@@ -4265,10 +4508,45 @@ async function queueChild(
 
 let spawnsPending = true;
 
+let nextIssueStart: ReturnType<typeof setTimeout> | undefined;
+
+function startPendingIssueChats(): void {
+  clearTimeout(nextIssueStart);
+  if (isDraining() || runs.size >= 4) return;
+  for (const thread of store().pendingIssueStarts()) {
+    if (runs.size >= 4) return;
+    const queued = thread.issueStart;
+    if (queued?.sendAt == null || threadRun(thread.id)) continue;
+    const remaining = queued.sendAt - Date.now();
+    if (remaining > 0) {
+      nextIssueStart = setTimeout(startPendingIssueChats, remaining);
+      nextIssueStart.unref();
+      return;
+    }
+    delete thread.issueStart;
+    void beginTurn(thread, queued.prompt).catch((error) => {
+      if (isDraining()) return;
+      const saved = store().get(thread.id);
+      if (saved?.issueStart?.sendAt !== queued.sendAt) return;
+      saved.issueStart = {
+        prompt: queued.prompt,
+        sendAt: null,
+        error: (error instanceof OrcError
+          ? error.message
+          : "Could not start the issue session."
+        ).slice(0, 300),
+      };
+      store().save(saved);
+      changes.publish("sessions");
+    });
+  }
+}
+
 function startPendingChildren(): void {
   // A draining daemon leaves queued children queued: their prompt stays on the
   // thread, so the next boot starts them instead of recording a start error.
   if (isDraining()) return;
+  startPendingIssueChats();
   if (runs.size >= 4 || !spawnsPending) return;
   let pending: ChatThread[];
   try {

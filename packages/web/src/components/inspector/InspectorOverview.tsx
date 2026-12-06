@@ -9,6 +9,7 @@ import {
   FileDiff,
   GitBranch,
   GitPullRequest,
+  Link2,
   RefreshCw,
   SquareTerminal,
 } from "lucide-react";
@@ -439,6 +440,7 @@ function InspectorArtifacts({
           />
           <InspectorIssues sessionId={sessionId} issues={issues} />
           <InspectorPullRequests
+            key={sessionId}
             sessionId={sessionId}
             pulls={data.github_pulls ?? []}
             home={home}
@@ -476,6 +478,8 @@ function InspectorSession({ sessionId }: { sessionId: string }) {
 
 function OverviewBody({ context, home }: { context: SessionContext; home: SessionHomeNav }) {
   const git = context.gitCheckout;
+  const sessionId = context.artifactSessionId ?? context.sourceId;
+  const association = useSessionAssociation();
   const [, setParams] = useSearchParams();
   const { status, github, branch, pr } = useInspectorGit(git);
   const files = status.data?.files ?? [];
@@ -551,6 +555,11 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
               {conflicts > 0 && <span className="text-error">{conflicts} conflicts</span>}
             </div>
           )}
+          {association.error && (
+            <p className="text-xs text-error" role="alert">
+              {association.error.message}
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -617,6 +626,25 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
         <div className="flex shrink-0 items-center">
           {pr && (
             <>
+              {sessionId && (
+                <ActionHelp label="Attach branch pull request to session">
+                  <button
+                    type="button"
+                    aria-label="Attach branch pull request to session"
+                    data-testid="session-inspector-attach-branch-pr"
+                    onClick={() =>
+                      association.mutate({
+                        id: sessionId,
+                        association: { target: { kind: "github_pr", url: pr.url } },
+                      })
+                    }
+                    disabled={association.isPending}
+                    className={inspectorIconAction}
+                  >
+                    <Link2 size={15} aria-hidden="true" />
+                  </button>
+                </ActionHelp>
+              )}
               <ActionHelp label="Review diff">
                 <button
                   type="button"

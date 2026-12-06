@@ -290,7 +290,7 @@ for (const width of [1440, 390, 320]) {
     await page.screenshot({ path: testInfo.outputPath("project-search.png"), fullPage: true });
   });
 
-  test(`GitHub toolbar disclosure preserves drafts and keeps real failures visible ${width}`, async ({
+  test(`GitHub tab preserves task selections and keeps failures visible in the tab ${width}`, async ({
     page,
     request,
   }, testInfo) => {
@@ -337,56 +337,38 @@ for (const width of [1440, 390, 320]) {
       await route.fulfill({ status: 503, json: { error: "Task link unavailable" } });
     });
     await gotoView(page, "tasks");
-    const toggle = page.getByTestId("github-board-toggle"),
-      panel = page.getByTestId("github-board");
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const githubTab = page.getByTestId("github-board-toggle");
+    const tasksTab = page.getByTestId("tasks-tab");
+    const panel = page.getByTestId("github-board");
+    await expect(tasksTab).toHaveAttribute("aria-current", "page");
     await expect(panel).not.toBeVisible();
     expect(feedCalls).toBe(0);
-    const searchBox = await page.getByLabel("Search tasks", { exact: true }).boundingBox();
-    const toggleBox = await toggle.boundingBox();
-    expect(
-      searchBox &&
-        toggleBox &&
-        Math.abs(searchBox.y + searchBox.height / 2 - toggleBox.y - toggleBox.height / 2) < 2,
-    ).toBe(true);
-    await toggle.click();
+    await githubTab.click();
+    await expect(githubTab).toHaveAttribute("aria-current", "page");
     await expect(page.getByTestId("github-item")).toHaveCount(1);
+    await page.getByTestId("github-task-actions").locator("summary").click();
     await page.getByTestId("github-link-task").selectOption(task.id);
-    await toggle.click();
+    await tasksTab.click();
     await expect(panel).not.toBeVisible();
-    await toggle.click();
+    await githubTab.click();
     await expect(page.getByTestId("github-link-task")).toHaveValue(task.id);
     await page.getByTestId("github-link-save").click();
     await expect(
-      page.getByRole("alert").filter({ hasText: "Task link unavailable" }),
+      panel.getByRole("alert").filter({ hasText: "Task link unavailable" }),
     ).toBeVisible();
-    await toggle.click();
-    await expect(panel).not.toBeVisible();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Task link unavailable" }),
-    ).toBeVisible();
-    await toggle.click();
     auth = "none";
     await page.getByTestId("github-refresh").click();
     await expect(page.getByTestId("github-no-auth")).toBeVisible();
-    await toggle.click();
-    await expect(page.getByTestId("github-no-auth")).not.toBeVisible();
-    await toggle.click();
     failFeed = true;
     await page.getByTestId("github-refresh").click();
     await expect(
-      page.getByRole("alert").filter({ hasText: "GitHub feed unavailable" }),
-    ).toBeVisible();
-    await toggle.click();
-    await expect(panel).not.toBeVisible();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "GitHub feed unavailable" }),
+      panel.getByRole("alert").filter({ hasText: "GitHub feed unavailable" }),
     ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
     await page.screenshot({
-      path: testInfo.outputPath("github-collapsed-failure.png"),
+      path: testInfo.outputPath("github-tab-failure.png"),
       fullPage: true,
     });
   });

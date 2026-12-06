@@ -219,6 +219,7 @@ export function linkedPullDeps(host: string | null): GithubDeps {
 export async function readLinkedPullStatus(
   pull: NonNullable<ReturnType<typeof githubPullReference>>,
   deps: GithubDeps,
+  signal?: AbortSignal,
 ): Promise<z.infer<typeof LinkedPullStatusSchema>> {
   const token = await requireGithubToken(deps);
   const [owner, name] = pull.repo.split("/");
@@ -226,7 +227,7 @@ export async function readLinkedPullStatus(
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
     body: JSON.stringify({
       query: `query($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {

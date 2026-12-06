@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { displayPath } from "@orc/core/display-path";
 import { expect } from "@playwright/test";
 import {
   API_SECRET,
@@ -389,7 +390,7 @@ test("Git pane selects all, switches branches and worktrees, and shows the curre
   ).toHaveAttribute("data-terminal-id", terminal.id);
   await expect(page.getByTestId("terminal-git-panel")).toContainText("other");
   await expect(page.getByTestId("git-panel-worktree").filter({ hasText: "Current" })).toContainText(
-    other,
+    displayPath(other),
   );
   await expect(page.getByTestId("git-panel-worktree").first()).toHaveAttribute(
     "aria-current",
@@ -464,11 +465,13 @@ test("slice 4 GitHub board filtering, linking, creating task and reopening saved
   await expect(page.getByTestId("github-item")).toHaveCount(2);
   await page.getByTestId("github-filter").selectOption("assigned");
   await expect(page.getByTestId("github-item")).toHaveCount(1);
+  await page.getByTestId("github-task-actions").locator("summary").click();
   await page.getByTestId("github-link-task").selectOption(task.id);
   await page.getByTestId("github-link-save").click();
   await expect(page.getByTestId("github-linked-task")).toBeVisible();
   await page.getByTestId("github-filter").selectOption("branches");
   await expect(page.getByTestId("github-item")).toContainText("Terminal worktrees");
+  await page.getByTestId("github-task-actions").locator("summary").click();
   await page.getByTestId("github-create-task").click();
   await expect(page.getByTestId("github-linked-task")).toBeVisible();
   await page.getByTestId("github-linked-task").click();

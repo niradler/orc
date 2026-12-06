@@ -56,6 +56,7 @@ export function MobileInspectorPage({
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
         <button
           type="button"
+          data-testid="mobile-close-inspector"
           aria-label="Close inspector"
           onClick={close}
           className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface"
