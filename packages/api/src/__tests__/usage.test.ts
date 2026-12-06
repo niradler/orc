@@ -15,6 +15,7 @@ import { usageRouter } from "../routes/usage";
 import { LIVE_CHAT_ID, runSync } from "../session-watcher";
 import type { SessionAdapter } from "../sessions/types";
 import { maintainUsageRetention, writeSessionUsage } from "../sessions/usage-events";
+import { lifetimeUsage } from "../sessions/usage-parsers";
 import {
   createQuotaReader,
   createTargetQuotaReader,
@@ -842,4 +843,68 @@ test("should publish usage changes for new sessions and completed ledger writes"
   } finally {
     unsubscribe();
   }
+});
+
+test("should preserve historical model/day rows when reindexing falls back to lifetime totals", () => {
+  const sqlite = getSqlite();
+  const now = Date.now();
+  sqlite.run(
+    "INSERT INTO gateway_sessions (id, chat_id, backend, mode, created_at) VALUES ('fallback-history', ?, 'codex', 'direct', ?)",
+    [LIVE_CHAT_ID, Math.floor(now / 1000)],
+  );
+  const events = [100, 200].map((tokens, index) => ({
+    key: `request-${index}`,
+    ts: now - (120 - index) * 86_400_000,
+    model: `model-${index}`,
+    inputTokens: tokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    otherTokens: 0,
+    estimated: false,
+  }));
+  writeSessionUsage(
+    "fallback-history",
+    "codex",
+    { events, tokens: 300, model: "model-1" },
+    USAGE_EVENT_VERSION - 1,
+    now,
+  );
+  const rows = () =>
+    sqlite
+      .query<
+        {
+          model: string | null;
+          ts: number;
+          total_tokens: number;
+          requests: number;
+          estimated: number;
+        },
+        []
+      >(
+        "SELECT model, ts, total_tokens, requests, estimated FROM usage_events WHERE session_id = 'fallback-history' ORDER BY ts",
+      )
+      .all();
+  const original = rows();
+  expect(original).toHaveLength(2);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(300, now), USAGE_EVENT_VERSION, now);
+  expect(rows()).toEqual(original);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(0, now), USAGE_EVENT_VERSION, now);
+  expect(rows()).toEqual(original);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(500, now), USAGE_EVENT_VERSION, now);
+  expect(rows().slice(0, 2)).toEqual(original);
+  expect(rows()[2]).toMatchObject({ model: null, total_tokens: 200, requests: 1, estimated: 1 });
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(500, now), USAGE_EVENT_VERSION, now);
+  expect(rows()).toHaveLength(3);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(550, now), USAGE_EVENT_VERSION, now);
+  expect(rows()[2]?.total_tokens).toBe(250);
+  expect(rows().reduce((sum, row) => sum + row.total_tokens, 0)).toBe(550);
+  expect(
+    sqlite
+      .query<{ model: string; usage_version: number }, []>(
+        "SELECT model, usage_version FROM gateway_sessions WHERE id = 'fallback-history'",
+      )
+      .get(),
+  ).toEqual({ model: "model-1", usage_version: USAGE_EVENT_VERSION });
 });

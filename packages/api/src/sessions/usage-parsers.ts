@@ -12,6 +12,7 @@ export type UsageEventInput = {
 };
 
 export type ParsedUsage = {
+  source?: "lifetime";
   events: UsageEventInput[];
   tokens: number;
   model: string | null;
@@ -70,8 +71,9 @@ export function lifetimeUsage(
   model: string | null = null,
 ): ParsedUsage {
   const total = count(tokens);
-  if (total <= 0) return { events: [], tokens: 0, model };
+  if (total <= 0) return { events: [], tokens: 0, model, source: "lifetime" };
   return {
+    source: "lifetime",
     events: [
       {
         key: "session",
@@ -282,11 +284,13 @@ export function parseCodexUsage(
       "total_tokens",
     ];
     const signature = JSON.stringify(fields.map((field) => count(last[field])));
-    const identity = JSON.stringify([parsed.timestamp ?? index, signature]);
+    const current = cumulative
+      ? JSON.stringify(fields.map((field) => count(cumulative[field])))
+      : null;
+    const identity = JSON.stringify([parsed.timestamp ?? index, signature, current]);
     if (seenEvents.has(identity)) continue;
     seenEvents.add(identity);
     if (cumulative) {
-      const current = JSON.stringify(fields.map((field) => count(cumulative[field])));
       if (current === previousCumulative) continue;
       previousCumulative = current;
     }

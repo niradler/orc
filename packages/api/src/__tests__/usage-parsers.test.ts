@@ -132,6 +132,29 @@ test("should exclude Claude local placeholders and use request identity for repe
   expect(usage.events).toHaveLength(2);
 });
 
+test("should retain Codex requests at the same timestamp when cumulative counters advance", () => {
+  const last = { input_tokens: 100, output_tokens: 20, total_tokens: 120 };
+  const line = (multiple: number) =>
+    JSON.stringify({
+      type: "event_msg",
+      timestamp: "2026-12-07T00:00:00Z",
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: last,
+          total_token_usage: {
+            input_tokens: 100 * multiple,
+            output_tokens: 20 * multiple,
+            total_tokens: 120 * multiple,
+          },
+        },
+      },
+    });
+  const parsed = parseCodexUsage([line(1), line(2), line(2)].join("\n"), null);
+  expect(parsed.tokens).toBe(240);
+  expect(parsed.events).toHaveLength(2);
+});
+
 test("should prefer identified Codex requests over context counters and attribute model switches", () => {
   const usage = {
     input_tokens: 100,

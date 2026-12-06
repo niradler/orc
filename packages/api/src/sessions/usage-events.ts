@@ -216,17 +216,33 @@ export function writeSessionUsage(
   version = USAGE_EVENT_VERSION,
   now = Date.now(),
 ): number {
-  const events = rebalance(usage.events.map(asLedger), now);
+  let events = usage.events.map(asLedger);
+  let model = usage.model;
   const sqlite = getSqlite();
   sqlite
     .transaction(() => {
+      if (usage.source === "lifetime") {
+        const previous = readSessionEvents(sessionId);
+        if (previous.length) {
+          const remaining = usage.tokens - previous.reduce((sum, event) => sum + total(event), 0);
+          const fallback = events[0];
+          events = previous;
+          if (remaining > 0 && fallback) {
+            const remainder = events.find((event) => event.key === "lifetime-remainder");
+            if (remainder) remainder.otherTokens += remaining;
+            else events.push({ ...fallback, key: "lifetime-remainder", otherTokens: remaining });
+          }
+          model ??= [...previous].reverse().find((event) => event.model)?.model ?? null;
+        }
+      }
+      events = rebalance(events, now);
       replaceSessionRows(sqlite, sessionId, agent, events);
       sqlite
         .query(
           "UPDATE gateway_sessions SET model = ?, permission_mode = coalesce(?, permission_mode), usage_version = ?, usage_synced_at = ? WHERE id = ?",
         )
         .run(
-          usage.model,
+          model,
           usage.permissionMode ?? null,
           version,
           Math.floor(Date.now() / 1000),

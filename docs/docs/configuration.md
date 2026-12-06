@@ -333,8 +333,13 @@ rollouts larger than the import cap keep their lifetime total as an estimated
 remainder, and model names are unknown for that remainder. Codex also rotates
 closed rollouts to `<rollout>.jsonl.zst`; ORC reads those compressed rollouts,
 so periods that include older sessions stay exact. A session whose transcript
-is gone entirely keeps its lifetime total as one estimated request when a total
-is known, and is settled once instead of staying pending forever. Claude output
+is gone entirely retains previously indexed model/day breakdowns. If its lifetime
+total grows, only the positive difference is added as an estimated, unknown-model
+remainder; repeated or zero/missing fallback totals do not erase existing history.
+A lower fallback total also preserves the recorded history; correcting that
+breakdown requires the original transcript.
+A session with no prior indexed usage keeps its known lifetime total as one
+estimated request and is settled once instead of staying pending forever. Claude output
 splits thinking tokens out of output, and cached input is counted once. Repeated
 assistant snapshots are merged by message and request identity, retaining the
 largest value in each token channel. Local synthetic messages are excluded.
@@ -404,8 +409,9 @@ The account overview always shows each provider's primary allowance meters,
 percentage used, remaining capacity and reset countdowns. No expansion is needed
 to see current quota usage. Model-specific and extra-spend allowances are available
 under each account's secondary details. A reset that has passed is marked due
-until a fresh reading arrives. Failed refreshes keep the last readings with an
-explicit stale status. These point-in-time quota percentages stay separate from
+until a fresh reading arrives. API/network refresh failures keep the last readings
+with an explicit stale status; a provider that reports unavailable or signed out
+shows that status instead of quota meters. These point-in-time quota percentages stay separate from
 the session activity chart's token counts and period filters.
 Provider quota interfaces can change; unavailable
 quota data does not prevent usage from loading.
