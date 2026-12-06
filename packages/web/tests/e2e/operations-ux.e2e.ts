@@ -346,7 +346,8 @@ for (const width of [1440, 390, 320]) {
     await githubTab.click();
     await expect(githubTab).toHaveAttribute("aria-current", "page");
     await expect(page.getByTestId("github-item")).toHaveCount(1);
-    await page.getByTestId("github-task-actions").locator("summary").click();
+    await page.getByTestId("github-task-actions").click();
+    await page.getByTestId("github-show-link-task").click();
     await page.getByTestId("github-link-task").selectOption(task.id);
     await tasksTab.click();
     await expect(panel).not.toBeVisible();

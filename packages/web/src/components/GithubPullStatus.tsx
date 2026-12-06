@@ -19,7 +19,15 @@ const TONES: Record<Ci["state"], string> = {
 
 /** The branch's pull-request CI state, linked to GitHub's checks when it is a
  *  github.com URL. Shared by the inspector Overview, Changes and PR review. */
-export function CiStatus({ ci, className }: { ci: Ci; className?: string }) {
+export function CiStatus({
+  ci,
+  className,
+  interactive = true,
+}: {
+  ci: Ci;
+  className?: string;
+  interactive?: boolean;
+}) {
   const label = (
     <>
       <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
@@ -28,7 +36,8 @@ export function CiStatus({ ci, className }: { ci: Ci; className?: string }) {
     </>
   );
   const classes = cn("inline-flex items-center gap-1.5 text-xs", TONES[ci.state], className);
-  if (!/^https:\/\/github\.com\//.test(ci.url)) return <span className={classes}>{label}</span>;
+  if (!interactive || !/^https:\/\/github\.com\//.test(ci.url))
+    return <span className={classes}>{label}</span>;
   return (
     <a
       href={ci.url}

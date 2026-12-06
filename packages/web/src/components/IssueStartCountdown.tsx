@@ -1,5 +1,6 @@
 import type { ChatThread } from "@orc/core/chat";
 import { useMutation } from "@tanstack/react-query";
+import { Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -55,13 +56,14 @@ export function IssueStartCountdown({
   return (
     <div
       data-testid="issue-start-countdown"
-      className="mx-auto mb-2 flex min-w-0 w-full max-w-(--chat-width) flex-wrap items-center gap-x-2 rounded-md border border-border px-2 py-1"
+      className="mx-auto mb-2 flex min-w-0 w-full max-w-(--chat-width) flex-wrap items-center gap-x-2 rounded-md border border-border bg-surface/60 px-2 py-1"
     >
-      <span className="min-w-0 flex-1 text-sm tabular-nums">
+      <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-sm tabular-nums">
+        <Clock3 size={15} className="shrink-0 text-outline" aria-hidden />
         {seconds > 0 ? `Sending in ${seconds}s` : "Waiting to start…"}
       </span>
       <Button
-        variant="ghost"
+        variant="secondary"
         size="sm"
         data-testid="issue-start-edit"
         className="max-md:min-h-11"

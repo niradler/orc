@@ -337,6 +337,7 @@ export function ChatPanel({
   const issueStart = thread?.issueStart;
   const scheduledIssue = issueStart?.sendAt != null;
   const restoredIssue = useRef<string | null>(null);
+  const focusIssueDraft = useRef(false);
   useEffect(() => {
     if (!thread?.id || !issueStart || scheduledIssue || restoredIssue.current === thread.id) return;
     restoredIssue.current = thread.id;
@@ -895,6 +896,11 @@ export function ChatPanel({
     return () => observer.disconnect();
   }, [open]);
   const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (scheduledIssue || !focusIssueDraft.current) return;
+    focusIssueDraft.current = false;
+    input.current?.focus();
+  }, [scheduledIssue]);
   const promptMenu = useChatPromptMenu(draft, setDraft, input, projectId);
   const dictation = useDictation(input, setDraft);
   const voice = useVoiceMode(thread?.id, streaming);
@@ -1849,8 +1855,8 @@ export function ChatPanel({
                   pending={issueStart}
                   onThread={(next) => openThread(next)}
                   onEdit={(prompt) => {
+                    focusIssueDraft.current = true;
                     setDraft(prompt);
-                    input.current?.focus();
                   }}
                   refresh={refresh}
                 />
@@ -1999,7 +2005,7 @@ export function ChatPanel({
                     }
                     placeholder="Ask anything. / for commands, @ for files"
                     disabled={!ready || scheduledIssue}
-                    value={draft}
+                    value={scheduledIssue ? issueStart?.prompt.split("\n\n", 1)[0] : draft}
                     onChange={(event) => {
                       setDraft(event.target.value);
                       promptMenu.syncCaret();

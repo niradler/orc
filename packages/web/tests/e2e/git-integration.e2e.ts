@@ -465,13 +465,14 @@ test("slice 4 GitHub board filtering, linking, creating task and reopening saved
   await expect(page.getByTestId("github-item")).toHaveCount(2);
   await page.getByTestId("github-filter").selectOption("assigned");
   await expect(page.getByTestId("github-item")).toHaveCount(1);
-  await page.getByTestId("github-task-actions").locator("summary").click();
+  await page.getByTestId("github-task-actions").click();
+  await page.getByTestId("github-show-link-task").click();
   await page.getByTestId("github-link-task").selectOption(task.id);
   await page.getByTestId("github-link-save").click();
   await expect(page.getByTestId("github-linked-task")).toBeVisible();
   await page.getByTestId("github-filter").selectOption("branches");
   await expect(page.getByTestId("github-item")).toContainText("Terminal worktrees");
-  await page.getByTestId("github-task-actions").locator("summary").click();
+  await page.getByTestId("github-task-actions").click();
   await page.getByTestId("github-create-task").click();
   await expect(page.getByTestId("github-linked-task")).toBeVisible();
   await page.getByTestId("github-linked-task").click();

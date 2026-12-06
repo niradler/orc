@@ -219,14 +219,17 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
     );
 
   const sections = projectId !== "unassigned" && (
-    <nav aria-label="Tasks sections" className="mb-4 flex gap-1 border-b border-border">
+    <nav
+      aria-label="Tasks sections"
+      className="mb-4 inline-flex w-fit gap-0.5 rounded-lg border border-border bg-surface p-0.5"
+    >
       {(["tasks", "github"] as const).map((section) => (
         <Link
           key={section}
           data-testid={section === "github" ? "github-board-toggle" : "tasks-tab"}
           to={sectionHref(section)}
           aria-current={githubTab === (section === "github") ? "page" : undefined}
-          className="inline-flex min-h-9 items-center border-b-2 border-transparent px-3 text-sm text-outline hover:text-on-surface aria-[current=page]:border-primary aria-[current=page]:text-on-surface max-md:min-h-11"
+          className="inline-flex min-h-8 items-center rounded-md px-3 text-sm text-outline hover:text-on-surface aria-[current=page]:bg-surface-highest aria-[current=page]:font-medium aria-[current=page]:text-on-surface max-md:min-h-11"
         >
           {section === "github" ? "GitHub" : "Tasks"}
         </Link>
@@ -241,8 +244,8 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
   if (githubTab) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <ViewHeader title="Tasks" />
         {sections}
+        <ViewHeader title="GitHub" />
         {githubView}
         <TaskDetailSheet
           projectScope={projectId}
@@ -258,6 +261,7 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
+      {sections}
       <ViewHeader
         title="Tasks"
         meta={filteredByProject.length}
@@ -308,7 +312,6 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
         }
       />
 
-      {sections}
       {githubView}
       {(updateTask.error || deleteTask.error) && (
         <p role="alert" className="mb-4 text-sm text-error">

@@ -1,16 +1,17 @@
 import { githubIssueReference } from "@orc/core/github-sync";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronDown, MessageSquare } from "lucide-react";
-import { useRef, useState } from "react";
+import { MessageSquare, MessagesSquare, Settings2 } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api, type IssueSession } from "@/api/client";
 import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { scopedSessionPath } from "@/lib/live-sessions";
 
 const delayKey = "orc.github.issue-start-delay";
 
-export function issueStartDelay(): number {
+function issueStartDelay(): number {
   try {
     const stored = localStorage.getItem(delayKey);
     const delay = Number(stored);
@@ -24,33 +25,43 @@ export function issueStartDelay(): number {
 export function IssueStartPreference() {
   const [delay, setDelay] = useState(issueStartDelay);
   return (
-    <details className="text-xs text-outline">
-      <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1 max-md:min-h-11">
-        Launch settings <ChevronDown size={14} aria-hidden />
-      </summary>
-      <label className="flex items-center gap-2 py-2">
-        Send after
-        <input
-          type="number"
-          data-testid="github-issue-delay"
-          min={0}
-          max={60}
-          value={delay}
-          onChange={(event) => {
-            const next = event.target.valueAsNumber;
-            if (!Number.isInteger(next) || next < 0 || next > 60) return;
-            setDelay(next);
-            try {
-              localStorage.setItem(delayKey, String(next));
-            } catch {
-              // The preference remains available until this page closes.
-            }
-          }}
-          className="form-control form-control-single w-20 max-md:min-h-11 max-md:text-base"
-        />
-        seconds
-      </label>
-    </details>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Launch settings"
+          title="Launch settings"
+          className="max-md:size-11"
+        >
+          <Settings2 size={16} aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-auto px-3 py-2">
+        <label className="flex items-center gap-2 text-sm">
+          Send after
+          <input
+            type="number"
+            data-testid="github-issue-delay"
+            min={0}
+            max={60}
+            value={delay}
+            onChange={(event) => {
+              const next = event.target.valueAsNumber;
+              if (!Number.isInteger(next) || next < 0 || next > 60) return;
+              setDelay(next);
+              try {
+                localStorage.setItem(delayKey, String(next));
+              } catch {
+                // The preference remains available until this page closes.
+              }
+            }}
+            className="form-control form-control-single w-18 max-md:min-h-11 max-md:text-base"
+          />
+          seconds
+        </label>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -64,11 +75,15 @@ export function GithubIssueSessions({
   title,
   projectId,
   taskId,
+  identity,
+  menu,
 }: {
   url: string;
   title?: string | undefined;
   projectId?: string | undefined;
   taskId?: string | undefined;
+  identity?: ReactNode;
+  menu?: ReactNode;
 }) {
   const navigate = useNavigate();
   const startButton = useRef<HTMLButtonElement>(null);
@@ -103,35 +118,55 @@ export function GithubIssueSessions({
     ["queued", "working", "needs input", "draft"].includes(status),
   );
   return (
-    <div className="min-w-0 space-y-1" data-testid="github-issue-sessions">
-      <div className="flex flex-wrap items-center gap-x-2">
+    <div className="min-w-0" data-testid="github-issue-sessions">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1">
+        {identity}
         <Button
           ref={startButton}
           type="button"
-          variant="outline"
+          variant={identity ? "secondary" : "outline"}
           size="sm"
           className="max-md:min-h-11"
           data-testid="github-start-issue"
+          aria-label={active ? "Resume issue session" : "Start from issue"}
           disabled={start.isPending}
           onClick={() => start.mutate({})}
         >
-          <MessageSquare size={14} aria-hidden />
-          {start.isPending ? "Opening…" : active ? "Resume session" : "Start from issue"}
+          {!identity && <MessageSquare size={14} aria-hidden />}
+          <span>
+            {start.isPending
+              ? "Opening…"
+              : active
+                ? "Resume"
+                : identity
+                  ? "Start"
+                  : "Start from issue"}
+            {identity && !start.isPending && <span className="hidden sm:inline"> session</span>}
+          </span>
         </Button>
         <Button
           type="button"
           variant="ghost"
-          size="sm"
-          className="max-md:min-h-11"
+          size={identity ? "icon" : "sm"}
+          className="max-md:min-h-11 max-md:min-w-11"
+          aria-label="Linked sessions"
+          title={identity ? "Linked sessions" : undefined}
           aria-expanded={open}
           data-testid="github-show-sessions"
           onClick={() => setOpen(!open)}
         >
-          Sessions{sessions.data ? ` (${sessions.data.sessions.length})` : ""}
+          {identity ? (
+            <MessagesSquare size={16} aria-hidden />
+          ) : (
+            <>Sessions{sessions.data ? ` (${sessions.data.sessions.length})` : ""}</>
+          )}
         </Button>
+        {menu}
       </div>
       {open && (
-        <div className="pl-1 text-xs">
+        <div
+          className={identity ? "ml-7 border-l border-border pl-3 pb-2 text-xs" : "pl-1 text-xs"}
+        >
           {sessions.isPending && <p role="status">Loading sessions…</p>}
           {sessions.error && (
             <p role="alert" className="text-error">
