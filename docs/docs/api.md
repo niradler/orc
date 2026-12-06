@@ -581,6 +581,17 @@ reason to the agent (Claude, Codex, direct ACP agents such as OpenCode).
 unsupported and unknown operations are false.
 Chat SSE emits `capabilities` events and persists negotiated values with the thread.
 
+`GET /chat/github-issue/sessions?url=<issue-url>&projectId=<optional-project-id>`
+lists sessions linked to a GitHub issue. `POST /chat/github-issue/start` opens an
+active linked chat or creates one in a new worktree. It accepts an issue `url`
+and optional `title`, `projectId`, `taskId`, checkout `cwd`, `fresh`, and
+`delaySeconds` (0 to 60, default 10). If a matching checkout needs to be
+selected, it returns `409 ISSUE_CHECKOUT_REQUIRED`.
+
+`POST /chat/threads/{id}/issue-start` accepts `{ "action": "edit" | "send" }`.
+Edit releases the queued prompt to the composer. Send makes it eligible for the
+next available chat worker. Both return `409` if the prompt already started.
+
 `POST /chat/runs/{id}/permission` answers a pending `permission_request` with
 `{ "requestId": "...", "decision": "approved" | "session" | "denied", "feedback"?: "..." }`.
 `session` also answers the same request automatically for the rest of the

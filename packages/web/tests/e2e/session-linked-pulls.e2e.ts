@@ -28,6 +28,8 @@ for (const [width, theme] of [
     if (width === 390) chats[0].cwd = "";
     let links = [secondUrl];
     let offline = false;
+    let openPullRequests = 0;
+    let passing = false;
     const session = `**/api/sessions/live/${HOME.chatA}`;
     await page.route(`${session}/artifacts`, (route) =>
       route.fulfill({
@@ -50,6 +52,7 @@ for (const [width, theme] of [
     });
     await page.route(`${session}/pull-status?*`, (route) => {
       const linkedUrl = new URL(route.request().url()).searchParams.get("url");
+      if (linkedUrl === url) openPullRequests++;
       expect([url, secondUrl]).toContain(linkedUrl);
       if (offline && linkedUrl === url)
         return route.fulfill({
@@ -64,7 +67,7 @@ for (const [width, theme] of [
           head,
           decision: linkedUrl === url ? "CHANGES_REQUESTED" : "APPROVED",
           ci: {
-            state: linkedUrl === url ? "failure" : "success",
+            state: linkedUrl === url && !passing ? "failure" : "success",
             total: 4,
             url: `${linkedUrl}/checks`,
           },
@@ -119,8 +122,9 @@ for (const [width, theme] of [
     if (width === 390)
       await expect(inspector.getByTestId("session-inspector-tab-files")).toBeDisabled();
     const prs = inspector.getByTestId("session-inspector-linked-prs");
-    await expect(prs.locator("summary")).toHaveText("Pull requests1");
-    await prs.locator("summary").click();
+    const prToggle = prs.getByTestId("session-inspector-linked-prs-toggle");
+    await expect(prToggle).toHaveText("Pull requests1");
+    await expect(prToggle).toHaveAttribute("aria-expanded", "true");
     await expect(prs.getByText("Approved")).toBeVisible();
     await prs.getByRole("button", { name: "Attach pull request" }).click();
     await prs.getByRole("textbox", { name: "GitHub pull request URL" }).fill(url);
@@ -146,6 +150,20 @@ for (const [width, theme] of [
         ? inspector.screenshot({ path: `${screenshots}/linked-pr-${width}-${theme}-${name}.png` })
         : Promise.resolve();
     await capture("overview");
+    if (width === 390) {
+      const count = openPullRequests;
+      passing = true;
+      await expect.poll(() => openPullRequests, { timeout: 7_000 }).toBeGreaterThan(count);
+      await expect(linked.getByText("Checks passing")).toBeVisible();
+      await inspector.getByTestId("mobile-close-inspector").click();
+      await expect(inspector).toHaveCount(0);
+      const closedCount = openPullRequests;
+      await page.waitForTimeout(5_200);
+      expect(openPullRequests).toBe(closedCount);
+      passing = false;
+      await page.getByTestId("session-inspector-toggle").click();
+      await expect(linked.getByText("Checks failing")).toBeVisible();
+    }
 
     offline = true;
     await linked.getByRole("button", { name: /Refresh pull request/ }).click();
@@ -166,7 +184,6 @@ for (const [width, theme] of [
     await review.getByTestId("pr-comment-send").click();
     await expect(review.getByRole("status")).toContainText("Comment sent");
     await inspector.getByRole("button", { name: "Overview", exact: true }).click();
-    await prs.locator("summary").click();
     await linked.getByRole("button", { name: /Detach pull request/ }).click();
     await expect(prs.getByTestId("session-linked-pr")).toHaveCount(1);
   });

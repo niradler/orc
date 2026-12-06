@@ -12,6 +12,7 @@ import { FormDialog } from "@/components/FormDialog";
 import { FlowPicker, USE_DEFAULT_FLOW, useEffectiveFlow } from "@/components/flow/FlowPicker";
 import { FlowRunPanel, FlowSectionHeading } from "@/components/flow/FlowRunPanel";
 import { GoalPanel } from "@/components/flow/GoalPanel";
+import { GithubIssueSessions } from "@/components/GithubIssueSessions";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownFormField } from "@/components/MarkdownFormField";
@@ -228,6 +229,15 @@ export function TaskDetailSheet({
             ) : task ? (
               <div className="space-y-6">
                 <TaskGitLinks key={task.id} task={task} />
+                {task.github_issue && (
+                  <GithubIssueSessions
+                    key={task.id}
+                    url={task.github_issue}
+                    title={task.title}
+                    projectId={task.project_id ?? undefined}
+                    taskId={task.id}
+                  />
+                )}
                 {task.body && (
                   <div className="space-y-1">
                     <div className="font-label text-xs font-medium text-outline">Body</div>

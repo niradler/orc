@@ -76,6 +76,7 @@ import { ChatWorkStatus } from "@/components/ChatWorkStatus";
 import { ChatWorkspaceControls } from "@/components/ChatWorkspaceControls";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { MobileChatShell } from "@/components/chat-mobile/MobileChatShell";
+import { IssueStartCountdown } from "@/components/IssueStartCountdown";
 import {
   SessionDrawer,
   SessionHomeToggles,
@@ -333,6 +334,15 @@ export function ChatPanel({
     projectId,
     openThread,
   } = useChat();
+  const issueStart = thread?.issueStart;
+  const scheduledIssue = issueStart?.sendAt != null;
+  const restoredIssue = useRef<string | null>(null);
+  const focusIssueDraft = useRef(false);
+  useEffect(() => {
+    if (!thread?.id || !issueStart || scheduledIssue || restoredIssue.current === thread.id) return;
+    restoredIssue.current = thread.id;
+    setDraft((current) => current || issueStart.prompt);
+  }, [thread?.id, issueStart, scheduledIssue, setDraft]);
   const session = useQuery({
     queryKey: ["chat-threads", "session", thread?.id],
     queryFn: () => api.chat.session(thread?.id ?? ""),
@@ -761,7 +771,7 @@ export function ChatPanel({
           ? "Send now"
           : "Queue message";
   const submit = () => {
-    if (dictation.busy) return;
+    if (dictation.busy || scheduledIssue) return;
     if (agentInbox) {
       const body = draft.trim();
       if (!body || files.length || queueToAgent.isPending) return;
@@ -886,6 +896,11 @@ export function ChatPanel({
     return () => observer.disconnect();
   }, [open]);
   const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (scheduledIssue || !focusIssueDraft.current) return;
+    focusIssueDraft.current = false;
+    input.current?.focus();
+  }, [scheduledIssue]);
   const promptMenu = useChatPromptMenu(draft, setDraft, input, projectId);
   const dictation = useDictation(input, setDraft);
   const voice = useVoiceMode(thread?.id, streaming);
@@ -1406,11 +1421,15 @@ export function ChatPanel({
                         hero ? "px-4 pt-2" : "flex-1 justify-center",
                       )}
                     >
-                      <h3 className="text-lg font-medium">What are you working on?</h3>
-                      <p className="max-w-xs text-sm leading-relaxed text-on-surface-variant">
-                        Ask about your tasks, review agent activity, or work through a coding
-                        question.
-                      </p>
+                      <h3 className="text-lg font-medium">
+                        {issueStart ? thread?.title : "What are you working on?"}
+                      </h3>
+                      {!issueStart && (
+                        <p className="max-w-xs text-sm leading-relaxed text-on-surface-variant">
+                          Ask about your tasks, review agent activity, or work through a coding
+                          question.
+                        </p>
+                      )}
                     </div>
                   )}
                   <ChatForkNotice thread={thread ?? undefined} />
@@ -1829,6 +1848,19 @@ export function ChatPanel({
                 hero && "pt-4",
               )}
             >
+              {thread && issueStart && !streaming && (
+                <IssueStartCountdown
+                  key={thread.id}
+                  threadId={thread.id}
+                  pending={issueStart}
+                  onThread={(next) => openThread(next)}
+                  onEdit={(prompt) => {
+                    focusIssueDraft.current = true;
+                    setDraft(prompt);
+                  }}
+                  refresh={refresh}
+                />
+              )}
               {agentRunning && (
                 <div className="mx-auto mb-1.5 w-full max-w-(--chat-width) px-2">
                   <p
@@ -1972,8 +2004,8 @@ export function ChatPanel({
                       activeCommandOption ? chatCommandOptionId(activeCommandOption) : undefined
                     }
                     placeholder="Ask anything. / for commands, @ for files"
-                    disabled={!ready}
-                    value={draft}
+                    disabled={!ready || scheduledIssue}
+                    value={scheduledIssue ? issueStart?.prompt.split("\n\n", 1)[0] : draft}
                     onChange={(event) => {
                       setDraft(event.target.value);
                       promptMenu.syncCaret();

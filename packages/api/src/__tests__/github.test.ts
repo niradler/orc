@@ -19,7 +19,7 @@ import {
 } from "../git/github.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { createGithubRouter } from "../routes/github.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const issue = {
   number: 1,
@@ -343,6 +343,125 @@ describe("GitHub API boundary", () => {
     app = setupTestApp();
   });
   afterAll(teardownTestApp);
+  test("starts an issue in a separate worktree, reopens it and moves the queued prompt to edit", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "orc-issue-worktree-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: folder,
+        windowsHide: true,
+        timeout: 10_000,
+        encoding: "utf8",
+      }).trim();
+    try {
+      git("init", "-b", "main");
+      git(
+        "-c",
+        "user.name=ORC Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      );
+      git("remote", "add", "origin", "https://github.com/owner/repo.git");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+      const project = await req(app, "POST", "/projects", {
+        name: "issue-workflow",
+        scope: folder,
+      });
+      expect(project.status).toBe(201);
+      const { id: projectId } = await project.json();
+      const task = await req(app, "POST", "/tasks", {
+        title: "Linked task",
+        project_id: projectId,
+        github_issue: issue.html_url,
+      });
+      expect(task.status).toBe(201);
+      const { id: taskId } = await task.json();
+      const endpoint = "/chat/github-issue/start";
+      expect((await app.request(`/api${endpoint}`, { method: "POST" })).status).toBe(401);
+      const started = await req(app, "POST", endpoint, {
+        url: issue.html_url,
+        projectId,
+        taskId,
+        delaySeconds: 60,
+      });
+      expect(started.status).toBe(200);
+      const thread = await started.json();
+      try {
+        expect(thread.cwd).not.toBe(folder);
+        expect(git("branch", "--show-current")).toBe("main");
+        expect(git("worktree", "list", "--porcelain")).toContain("branch refs/heads/orc/");
+        expect(thread.issueStart.sendAt).toBeGreaterThan(Date.now());
+        expect(thread.messages).toEqual([]);
+        const duplicate = await req(app, "POST", endpoint, { url: issue.html_url, projectId });
+        expect((await duplicate.json()).id).toBe(thread.id);
+        const links = await req(
+          app,
+          "GET",
+          `/chat/github-issue/sessions?${new URLSearchParams({ url: issue.html_url, projectId })}`,
+        );
+        expect((await links.json()).sessions).toMatchObject([{ id: thread.id, status: "queued" }]);
+        const artifacts = await req(app, "GET", `/sessions/live/${thread.id}/artifacts`);
+        expect((await artifacts.json()).tasks).toMatchObject([{ id: taskId }]);
+      } finally {
+        const edit = await req(app, "POST", `/chat/threads/${thread.id}/issue-start`, {
+          action: "edit",
+        });
+        expect(edit.status).toBe(200);
+        expect((await edit.json()).issueStart).toMatchObject({
+          sendAt: null,
+          prompt: expect.stringContaining(issue.html_url),
+        });
+      }
+      const wrongRepo = await req(app, "POST", endpoint, {
+        url: "https://github.com/other/repo/issues/1",
+        projectId,
+        cwd: folder,
+      });
+      expect(wrongRepo.status).toBe(409);
+      expect((await wrongRepo.json()).code).toBe("ISSUE_CHECKOUT_REQUIRED");
+
+      const previousMock = process.env.ORC_E2E_CHAT_MOCK;
+      process.env.ORC_E2E_CHAT_MOCK = "1";
+      try {
+        const auto = await req(app, "POST", endpoint, {
+          url: issue.html_url,
+          projectId,
+          delaySeconds: 1,
+          fresh: true,
+        });
+        expect(auto.status).toBe(200);
+        const queued = await auto.json();
+        expect(queued.messages).toEqual([]);
+        expect(queued.issueStart.sendAt).toBeGreaterThan(Date.now());
+        const path = `/chat/threads/${queued.id}`;
+        let dispatched = await (await req(app, "GET", path)).json();
+        const expires = Date.now() + 5_000;
+        while (
+          !dispatched.messages.some((message: { role: string }) => message.role === "assistant") &&
+          Date.now() < expires
+        ) {
+          await Bun.sleep(50);
+          dispatched = await (await req(app, "GET", path)).json();
+        }
+        expect(dispatched.messages.map((message: { role: string }) => message.role)).toEqual([
+          "user",
+          "assistant",
+        ]);
+        expect(dispatched.issueStart).toBeUndefined();
+        const edited = await (await req(app, "GET", `/chat/threads/${thread.id}`)).json();
+        expect(edited.messages).toEqual([]);
+      } finally {
+        if (previousMock === undefined) delete process.env.ORC_E2E_CHAT_MOCK;
+        else process.env.ORC_E2E_CHAT_MOCK = previousMock;
+      }
+    } finally {
+      await removeTempTree(folder);
+    }
+  });
   test("should require API auth and validate filters before external calls", async () => {
     expect((await app.request("/api/github/items")).status).toBe(401);
     const issuePath = `/github/issue?${new URLSearchParams({ url: issue.html_url })}`;
