@@ -3,11 +3,15 @@ import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatActions, openChatSettings, settingsSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
-for (const width of [390, 1440]) {
-  test(`chat answers approvals/questions and exposes quiet continuation icons at ${width}px`, async ({
-    page,
-    request,
-  }, testInfo) => {
+for (const { width, mainChat } of [
+  { width: 390, mainChat: false },
+  { width: 1440, mainChat: false },
+  { width: 1440, mainChat: true },
+]) {
+  const title = mainChat
+    ? "chat answers approvals/questions on the Chat page"
+    : `chat answers approvals/questions and exposes quiet continuation icons at ${width}px`;
+  test(title, async ({ page, request }, testInfo) => {
     const config = ChatSettingsSchema.parse({ agent: "codex", permissionMode: "default" });
     await request.patch("/api/settings", {
       headers: { Authorization: `Bearer ${API_SECRET}` },
@@ -192,7 +196,10 @@ for (const width of [390, 1440]) {
     await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await gotoView(page, "activity");
-    await page.goto("/?chat=open");
+    await page.goto(mainChat ? "/chat" : "/?chat=open");
+    if (mainChat) {
+      await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-chat-surface", "page");
+    }
     await openChatSettings(page, "customize");
     await page.getByTestId("chat-permission-mode").selectOption("bypassPermissions");
     await page.keyboard.press("Escape");
@@ -283,6 +290,12 @@ for (const width of [390, 1440]) {
     });
     // The answer recorded cleanly: no error banner behind the vanished form.
     await expect(page.getByTestId("chat-error")).toHaveCount(0);
+    if (mainChat) {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      return;
+    }
     await openChatActions(page);
     const toTerminal = page.getByTestId("chat-continue-terminal").filter({ visible: true });
     await expect(toTerminal).toHaveAttribute("aria-label", "Continue in terminal");
@@ -306,7 +319,9 @@ for (const width of [390, 1440]) {
       true,
     );
   });
+}
 
+for (const width of [390, 1440]) {
   test(`chat approvals allow for the session, deny with a reason and review a plan at ${width}px`, async ({
     page,
     request,
