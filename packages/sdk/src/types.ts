@@ -33,9 +33,22 @@ export type {
   ArchiveUploadInput,
 } from "@orc/core/session-archive";
 
-import type { components } from "./openapi.gen.js";
+import type { components, paths } from "./openapi.gen.js";
 
 export type ProjectPage = components["schemas"]["ProjectPage"];
+export type GithubIssueDiscussion =
+  paths["/api/github/issue-detail"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueRelated =
+  paths["/api/github/issue-detail/related"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueOptions =
+  paths["/api/github/issue-detail/options"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueEdit = NonNullable<
+  paths["/api/github/issue-detail"]["patch"]["requestBody"]
+>["content"]["application/json"];
+export type GithubIssueSearch =
+  paths["/api/github/issue-search"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueComment =
+  paths["/api/github/issue-detail/comment"]["post"]["responses"][201]["content"]["application/json"];
 export type LinkedPullStatus = components["schemas"]["LinkedPullStatus"];
 export type SessionArtifacts = components["schemas"]["SessionArtifacts"];
 export type JobPage = components["schemas"]["JobPage"];

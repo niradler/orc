@@ -1,0 +1,177 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import type { GithubDeps } from "../git/github.js";
+import {
+  editIssue,
+  postIssueComment,
+  readIssueDiscussion,
+  readIssueOptions,
+  readIssueRelated,
+  searchGithubIssues,
+} from "../git/issue-management.js";
+import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+
+const url = "https://github.com/demo/shop/issues/48";
+const timestamp = "2026-12-01T18:00:00Z";
+const issue = {
+  number: 48,
+  title: "Validate delivery addresses",
+  body: "Check the delivery flow.",
+  state: "open",
+  state_reason: null,
+  user: { login: "demo" },
+  assignees: [],
+  labels: [],
+  type: null,
+  milestone: null,
+  updated_at: timestamp,
+  comments: 1,
+  locked: false,
+  html_url: url,
+};
+const comment = {
+  id: 1,
+  body: "Try an incomplete address.",
+  user: { login: "reviewer" },
+  created_at: timestamp,
+};
+let app: ReturnType<typeof setupTestApp>;
+beforeAll(() => {
+  app = setupTestApp();
+});
+afterAll(teardownTestApp);
+
+function github(respond: (path: URL, init: RequestInit | undefined) => Response): GithubDeps {
+  return {
+    run: async () => ({ code: 1, stdout: "", stderr: "" }),
+    token: "fixture",
+    fetch: (async (input: string | Request | URL, init?: RequestInit) => {
+      const path = new URL(String(input));
+      expect(path.origin).toBe("https://api.github.com");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer fixture");
+      return respond(path, init);
+    }) as typeof fetch,
+  };
+}
+
+test("reads a live issue, its discussion and repository choices after ORC authorization", async () => {
+  expect(
+    (await app.request(`/api/github/issue-detail?url=${encodeURIComponent(url)}`)).status,
+  ).toBe(401);
+  const deps = github((path) => {
+    if (path.pathname.endsWith("/comments"))
+      return Response.json([comment], {
+        headers: { Link: '<https://api.github.com/example?page=2>; rel="next"' },
+      });
+    if (path.pathname.endsWith("/labels")) return Response.json([{ name: "bug", color: "aaaaaa" }]);
+    if (path.pathname.endsWith("/assignees")) return Response.json([{ login: "demo" }]);
+    if (path.pathname.endsWith("/issue-types")) return Response.json([{ name: "Bug" }]);
+    if (path.pathname.endsWith("/milestones"))
+      return Response.json([{ title: "Next release", number: 4 }]);
+    return Response.json(issue);
+  });
+  expect(await readIssueDiscussion(url, 1, undefined, deps)).toMatchObject({
+    issue: { url, title: issue.title, body: issue.body, state: "open" },
+    comments: [comment],
+    truncated: true,
+  });
+  expect(await readIssueOptions(url, undefined, deps)).toMatchObject({
+    labels: [{ name: "bug" }],
+    assignees: [{ login: "demo" }],
+    types: [{ name: "Bug" }],
+    milestones: [{ number: 4 }],
+  });
+});
+
+test("keeps issue searches inside configured repositories and ignores unexpected results", async () => {
+  const projectResponse = await req(app, "POST", "/projects", {
+    name: "github-management",
+    git_remote_url: "https://github.com/demo/shop",
+  });
+  expect(projectResponse.status).toBe(201);
+  const { id } = await projectResponse.json();
+  const result = await searchGithubIssues(
+    id,
+    'delivery" repo:outside/private',
+    undefined,
+    github((path) => {
+      expect(path.pathname).toBe("/search/issues");
+      expect(path.searchParams.get("q")).toBe(
+        'repo:demo/shop is:issue in:title,body "delivery  repo:outside/private"',
+      );
+      return Response.json({
+        total_count: 2,
+        incomplete_results: false,
+        items: [issue, { ...issue, html_url: "https://github.com/outside/private/issues/48" }],
+      });
+    }),
+  );
+  expect(result.items.map((entry) => entry.url)).toEqual([url]);
+});
+
+test("validates writes, rejects stale edits and reports fields GitHub silently ignored", async () => {
+  const endpoint = `/github/issue-detail?url=${encodeURIComponent(url)}&expected=${encodeURIComponent(timestamp)}`;
+  expect((await req(app, "PATCH", endpoint, { labels: ["bug"], unexpected: "value" })).status).toBe(
+    400,
+  );
+  let writes = 0;
+  const deps = github((_path, init) => {
+    if (init?.method === "PATCH") {
+      writes++;
+      const change = JSON.parse(String(init.body));
+      if (change.assignees) return Response.json({ ...issue, assignees: [{ login: "demo" }] });
+    }
+    return Response.json(issue);
+  });
+  await expect(editIssue(url, { labels: ["bug"] }, "2026-11-29T08:00:00Z", deps)).rejects.toThrow(
+    "changed on GitHub",
+  );
+  expect(writes).toBe(0);
+  await expect(editIssue(url, { labels: ["bug"] }, timestamp, deps)).rejects.toThrow(
+    "did not apply",
+  );
+  expect(writes).toBe(1);
+  expect(await editIssue(url, { assignees: ["demo"] }, timestamp, deps)).toMatchObject({
+    assignees: [{ login: "demo" }],
+  });
+});
+
+test("posts one comment and refuses to use issue writes on a pull request", async () => {
+  const methods: string[] = [];
+  const deps = github((path, init) => {
+    methods.push(init?.method ?? "GET");
+    if (path.pathname.endsWith("/comments")) {
+      expect(JSON.parse(String(init?.body))).toEqual({ body: comment.body });
+      return Response.json(comment, { status: 201 });
+    }
+    return Response.json(issue);
+  });
+  expect(await postIssueComment(url, comment.body, deps)).toEqual(comment);
+  expect(methods).toEqual(["GET", "POST"]);
+  const pull = github((_path, init) => {
+    expect(init?.method).toBeUndefined();
+    return Response.json({ ...issue, pull_request: {} });
+  });
+  await expect(editIssue(url, { labels: [] }, timestamp, pull)).rejects.toThrow("GitHub issue");
+});
+
+test("keeps linked pull requests visible when GitHub denies Projects access", async () => {
+  const link = { title: "Validate orders", url: "https://github.com/demo/shop/pull/52" };
+  const deps = github((_path, init) => {
+    const body = JSON.parse(String(init?.body));
+    expect(body.variables).toEqual({ owner: "demo", name: "shop", number: 48 });
+    if (body.query.includes("projectItems")) {
+      return Response.json({ errors: [{ type: "INSUFFICIENT_SCOPES" }] });
+    }
+    return Response.json({
+      data: {
+        repository: {
+          issue: { pullRequests: { nodes: [link], pageInfo: { hasNextPage: false } } },
+        },
+      },
+    });
+  });
+  expect(await readIssueRelated(url, undefined, deps)).toMatchObject({
+    pullRequests: [link],
+    projects: null,
+  });
+});

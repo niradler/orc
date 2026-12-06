@@ -565,6 +565,15 @@ the original snapshot. The Audit UI uses previews and displays the latest100
 matching events. Audit timestamps use Unix seconds. Both notification and audit
 reads enforce their configured retention periods; see [Notifications](./notifications.md).
 
+### GitHub issues
+
+- `GET /github/issue-search?q=<keywords>&project_id=<optional-id>` searches the selected scope's known repositories.
+- `GET /github/issue-detail?url=<issue-url>&page=<optional-page>` reads the issue and a page of comments live from GitHub.
+- `GET /github/issue-detail/options?url=<issue-url>` reads repository label, assignee, milestone, and organization type choices.
+- `GET /github/issue-detail/related?url=<issue-url>` reads related work and project links from GitHub.
+- `PATCH /github/issue-detail?url=<issue-url>&expected=<updated_at>` updates supported issue fields. A stale timestamp or fields GitHub declined to change return `409`.
+- `POST /github/issue-detail/comment?url=<issue-url>` posts a comment. If a request times out, refresh the issue before retrying.
+
 ### Agent capabilities and steering
 
 `GET /backends` includes a versioned `capabilities` object for each integration.

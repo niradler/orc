@@ -314,10 +314,7 @@ export async function fetchGithubFeed(
   return feed;
 }
 
-export async function githubFeed(
-  projectId: string | undefined,
-  filter: "relevant" | "assigned" | "branches" | "all",
-): Promise<GithubFeed> {
+export async function githubScope(projectId: string | undefined) {
   const registry = await knownWorktrees(projectId);
   const tasks = (await getDb().query.tasks.findMany()).filter(
     (task) => !projectId || task.project_id === projectId,
@@ -337,6 +334,12 @@ export async function githubFeed(
       linked: previous?.linked ?? [],
     });
   }
+  for (const project of await getDb().query.projects.findMany()) {
+    if (projectId && project.id !== projectId) continue;
+    const name = project.git_remote_url && githubRemote(project.git_remote_url);
+    if (name && ![...repos.keys()].some((repo) => repo.toLowerCase() === name.toLowerCase()))
+      repos.set(name, { name, branches: [], linked: [] });
+  }
   for (const task of tasks)
     for (const link of [task.github_issue, task.github_pr]) {
       if (!link) continue;
@@ -346,6 +349,21 @@ export async function githubFeed(
       repo.linked.push(link);
       repos.set(name, repo);
     }
+  return {
+    repos,
+    tasks,
+    hostGit,
+    errors: registry.errors
+      .filter(({ cwd }) => !repos.size || cwd !== "Project repository")
+      .map((error) => ({ repo: error.cwd, error: error.error })),
+  };
+}
+
+export async function githubFeed(
+  projectId: string | undefined,
+  filter: "relevant" | "assigned" | "branches" | "all",
+): Promise<GithubFeed> {
+  const { repos, tasks, hostGit, errors } = await githubScope(projectId);
   const feed = await fetchGithubFeed([...repos.values()], filter, {
     run: hostGit,
     fetch,
@@ -355,12 +373,7 @@ export async function githubFeed(
     item.task_ids = tasks
       .filter((task) => task.github_issue === item.url || task.github_pr === item.url)
       .map((task) => task.id);
-  feed.errors.push(
-    ...registry.errors.map((error) => ({
-      repo: error.cwd,
-      error: error.error,
-    })),
-  );
+  feed.errors.push(...errors);
   return feed;
 }
 

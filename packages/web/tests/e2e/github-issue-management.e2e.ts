@@ -1,0 +1,155 @@
+import { expect, test } from "@playwright/test";
+import { API_SECRET } from "./_helpers";
+
+const url = "https://github.com/demo/shop/issues/48";
+const title = "Validate delivery addresses";
+const initialTime = "2026-12-01T18:00:00Z";
+const updatedTime = "2026-12-01T18:04:00Z";
+
+for (const [width, theme] of [
+  [1440, "dark"],
+  [1440, "light"],
+  [390, "dark"],
+] as const) {
+  test(`search, read and manage a live GitHub issue at ${width}px ${theme}`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const settings = await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { theme },
+    });
+    expect(settings.ok()).toBe(true);
+    await page.addInitScript((secret) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+    }, API_SECRET);
+    let issue = {
+      url,
+      repo: "demo/shop",
+      title,
+      number: 48,
+      state: "open",
+      state_reason: null,
+      updated_at: initialTime,
+      body: "**Checkout** should explain which address fields are required.",
+      user: { login: "demo" },
+      assignees: [],
+      labels: [] as { name: string; color: string }[],
+      type: null,
+      milestone: { number: 3, title: "Checkout reliability" },
+      locked: false,
+      comments: 1,
+    };
+    const comments = [
+      {
+        id: 3,
+        user: { login: "reviewer" },
+        body: "Please include apartment numbers.",
+        created_at: initialTime,
+      },
+    ];
+    const item = {
+      url,
+      title,
+      number: 48,
+      kind: "issue",
+      repo: "demo/shop",
+      state: "open",
+      branch: null,
+      assignees: [],
+      task_ids: [],
+    };
+    await page.route("**/api/github/items?*", (route) =>
+      route.fulfill({
+        json: { auth: "gh", login: "demo", errors: [], items: [item], truncated: false },
+      }),
+    );
+    await page.route("**/api/github/issue-search?*", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("q")).toBe("delivery addresses");
+      return route.fulfill({ json: { items: [item], errors: [], truncated: false } });
+    });
+    await page.route("**/api/github/issue-detail?*", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("url")).toBe(url);
+      if (route.request().method() === "PATCH") {
+        expect(params.get("expected")).toBe(initialTime);
+        expect(route.request().postDataJSON()).toEqual({ labels: ["bug"] });
+        issue = { ...issue, updated_at: updatedTime, labels: [{ name: "bug", color: "d73a4a" }] };
+        return route.fulfill({ json: issue });
+      }
+      return route.fulfill({ json: { issue, comments, page: 1, truncated: false } });
+    });
+    await page.route("**/api/github/issue-detail/options?*", (route) =>
+      route.fulfill({
+        json: {
+          labels: [
+            { name: "bug", color: "d73a4a" },
+            { name: "documentation", color: "0075ca" },
+          ],
+          assignees: [{ login: "demo" }],
+          types: [{ name: "Bug" }],
+          milestones: [{ number: 3, title: "Checkout reliability" }],
+        },
+      }),
+    );
+    await page.route("**/api/github/issue-detail/related?*", (route) =>
+      route.fulfill({
+        json: {
+          pullRequests: [
+            {
+              title: "Validate orders before checkout",
+              url: "https://github.com/demo/shop/pull/52",
+            },
+          ],
+          subIssues: [],
+          blockedBy: [],
+          blocking: [],
+          projects: null,
+          truncated: false,
+        },
+      }),
+    );
+    await page.route("**/api/github/issue-detail/comment?*", (route) => {
+      const { body } = route.request().postDataJSON();
+      expect(body).toBe("Added a checkout reproduction.");
+      const entry = { id: 4, user: { login: "demo" }, body, created_at: updatedTime };
+      comments.push(entry);
+      issue = { ...issue, comments: 2 };
+      return route.fulfill({ status: 201, json: entry });
+    });
+    const screenshots = process.env.ORC_SCREENSHOT_DIR;
+    const capture = (state: string) =>
+      screenshots &&
+      page.screenshot({ path: `${screenshots}/issue-management-${width}-${theme}-${state}.png` });
+    await page.goto("/tasks?tab=github");
+    await page.getByTestId("github-issue-search").fill("delivery addresses");
+    await page.getByTestId("github-search-submit").click();
+    await expect(page).toHaveURL(/issueSearch=delivery/);
+    await page.getByTestId("github-read-issue").click();
+    const panel = page.getByTestId("github-issue-detail");
+    await expect(panel.getByTestId("github-detail-title")).toHaveText(title);
+    await expect(panel.getByText("Please include apartment numbers.")).toBeVisible();
+    if (width === 390) expect((await panel.boundingBox())?.width).toBe(390);
+    await capture("discussion");
+    await panel.getByTestId("github-issue-related").click();
+    await expect(
+      panel.getByRole("link", { name: "Validate orders before checkout" }),
+    ).toBeVisible();
+    await panel.getByTestId("github-issue-related").click();
+    await panel.getByTestId("github-edit-labels").click();
+    await panel.getByLabel("bug", { exact: true }).check();
+    await capture("labels");
+    await panel.getByTestId("github-field-save").click();
+    await expect(panel.getByText("bug", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Add comment" }).click();
+    await panel.getByTestId("github-issue-comment").fill("Added a checkout reproduction.");
+    await panel.getByTestId("github-issue-post").click();
+    await expect(panel.getByText("Added a checkout reproduction.")).toBeVisible();
+    await panel.getByTestId("sheet-close").click();
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId("github-read-issue")).toBeFocused();
+  });
+}

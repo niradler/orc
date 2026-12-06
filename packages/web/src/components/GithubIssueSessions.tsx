@@ -124,27 +124,19 @@ export function GithubIssueSessions({
         <Button
           ref={startButton}
           type="button"
-          variant={identity ? "ghost" : "outline"}
+          variant="ghost"
           size="sm"
-          className={
-            identity
-              ? "group px-0 hover:bg-transparent max-md:min-h-11 max-md:min-w-11"
-              : "max-md:min-h-11"
-          }
+          className="group px-0 hover:bg-transparent max-md:min-h-11 max-md:min-w-11"
           data-testid="github-start-issue"
           aria-label={active ? "Resume issue session" : "Start from issue"}
           disabled={start.isPending}
           onClick={() => start.mutate({})}
         >
-          {!identity && <MessageSquare size={14} aria-hidden />}
           <span
-            data-testid={identity ? "github-start-label" : undefined}
-            className={
-              identity
-                ? "inline-flex h-7 items-center gap-1 rounded-md border border-control-border px-2 text-xs group-hover:bg-surface-highest group-focus-visible:bg-surface-highest"
-                : undefined
-            }
+            data-testid="github-start-label"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-control-border px-2 text-xs group-hover:bg-surface-highest group-focus-visible:bg-surface-highest"
           >
+            {!identity && <MessageSquare size={14} aria-hidden />}
             {start.isPending
               ? "Opening…"
               : active
