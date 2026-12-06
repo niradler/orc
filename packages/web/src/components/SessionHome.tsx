@@ -453,15 +453,23 @@ export function SessionInspector({
   home: SessionHomeNav;
   narrow: boolean;
 }) {
-  const panel = usePanelWidth({
+  const inspectorWidth = usePanelWidth({
     storageKey: "orc_session_inspector_width",
     initial: 320,
     min: 260,
     max: 960,
     edge: "left",
   });
+  const filesWidth = usePanelWidth({
+    storageKey: "orc_session_files_width",
+    initial: 480,
+    min: 260,
+    max: 960,
+    edge: "left",
+  });
   const preview = useDesktopPreview();
   const tab = home.inspector ?? "overview";
+  const panel = tab === "files" ? filesWidth : inspectorWidth;
   const close = () => home.go({ inspector: null });
   // Browser requests (chat links, attachments, agent previews, the desktop
   // menu) open this one panel on its Browser tab instead of a second panel.

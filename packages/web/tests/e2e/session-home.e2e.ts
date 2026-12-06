@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { showSessionSection } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
+import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 const rowIds = [
@@ -648,34 +649,132 @@ for (const width of [1440, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    const { chats } = await mockSessionHome(page);
-    chats[0].messages[1].content = "The rounding logic is in src/cart/total.ts.";
-    const root = "/home/demo/acme-shop";
-    let opened = false;
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    if (width === 1440) await mockPreviewBridge(page);
+    const { chats, terminal } = await mockSessionHome(page);
+    const root = width === 1440 ? "C:/project" : "/home/demo/acme-shop";
+    chats[0].cwd = root;
+    terminal.cwd = root;
+    const paths = ["readme.md", "./readme.md", `${root}/readme.md`];
+    chats[0].messages[1].content = `See ${paths[0]}, ${paths[1]}, or \`${paths[2]}\`.`;
+    const opened: string[] = [];
     await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
       const path = new URL(route.request().url()).searchParams.get("path") ?? "";
-      if (path === "src/cart/total.ts") opened = true;
-      const next = (
-        {
-          "": { path: "src", name: "src", directory: true },
-          src: { path: "src/cart", name: "cart", directory: true },
-          "src/cart": { path: "src/cart/total.ts", name: "total.ts", directory: false },
-        } as Record<string, { path: string; name: string; directory: boolean }>
-      )[path];
+      if (path) opened.push(path);
+      const entry = { path: "readme.md", name: "readme.md", directory: false };
       return route.fulfill({
-        json: next
-          ? { root, path, entries: [next], content: null, binary: false }
-          : { root, path, content: "export const total = 24;", entries: null, binary: false },
+        json: path
+          ? {
+              root,
+              path,
+              content:
+                "# Checkout guide\n\nFollow these steps to validate the checkout flow before a release.\n\n## Before you start\n\n- Run the local tests.\n- Check the cart total, tax and shipping.\n\n## What to record\n\nWrite down the build number and the expected total.",
+              entries: null,
+              binary: false,
+            }
+          : { root, path, entries: [entry], content: null, binary: false },
       });
     });
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
-    const link = page.getByTestId("chat-file-link");
-    await expect(link).toHaveText("src/cart/total.ts");
-    expect(opened).toBe(false);
-    await link.click();
-    await expect(page).toHaveURL(/inspector=files/);
-    await expect(page.getByTestId("file-editor-input")).toContainText("export const total = 24;");
-    await page.screenshot({ path: test.info().outputPath(`chat-file-inspector-${width}.png`) });
+    const links = page.getByTestId("chat-file-link");
+    await expect(links).toHaveText(paths);
+    expect(opened).toEqual([]);
+    if (width === 390) {
+      await page.screenshot({ path: test.info().outputPath("chat-file-links-390.png") });
+    }
+    for (const index of paths.keys()) {
+      if (index) await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+      await links.nth(index).click();
+      await expect(page).toHaveURL(/inspector=files/);
+      await expect(page.getByTestId("file-preview")).toContainText("Checkout guide");
+    }
+    expect(opened).toEqual(paths.map(() => "readme.md"));
+    const preview = page.getByTestId("file-preview");
+    const fileHeader = page.getByTestId("file-preview-header");
+    await expect(fileHeader.getByTestId("markdown-mode-edit")).toBeVisible();
+    await expect(fileHeader.getByTestId("markdown-expand")).toBeVisible();
+    await expect(fileHeader.getByTestId("file-copy-path")).toBeVisible();
+    await expect(preview.getByTestId("markdown-expand")).toHaveCount(0);
+    await expect(preview.getByTestId("markdown-preview")).toBeVisible();
+    await expect(page.getByTestId("file-save")).toHaveCount(0);
+    await expect(page.getByTestId("files-tree")).toBeHidden();
+    const readable = preview.getByTestId("markdown-preview");
+    expect(await readable.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await readable.boundingBox())?.height).toBeGreaterThan(400);
+    await page.evaluate(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "dark" }));
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.screenshot({
+      path: test.info().outputPath(`chat-file-inspector-${width}.png`),
+      animations: "disabled",
+    });
+    const copy = page.getByTestId("file-copy-path");
+    if (width === 1440) {
+      await copy.focus();
+      await copy.press("Alt+Shift+C");
+    } else {
+      await copy.click();
+    }
+    await fileHeader.getByTestId("markdown-expand").click();
+    await expect(preview.getByTestId("markdown-editor")).toHaveAttribute("data-expanded", "true");
+    await preview.getByRole("button", { name: "Exit fullscreen" }).click();
+    await expect(fileHeader.getByTestId("markdown-expand")).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: "Path copied" })).toHaveText(
+      "Path copied",
+    );
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      width === 1440 ? "C:\\project\\readme.md" : `${root}/readme.md`,
+    );
+    if (width === 1440) {
+      await page.getByTestId("file-open-in-editor").click();
+      expect(await page.evaluate(() => Reflect.get(window, "__externalFile"))).toEqual({
+        path: `${root}/readme.md`,
+        host: null,
+      });
+    } else {
+      await expect(page.getByTestId("file-open-in-editor")).toHaveCount(0);
+      expect((await copy.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.getByTestId("file-preview-browse").click();
+    await expect(page.getByTestId("files-tree")).toBeVisible();
+    await page.getByTestId("file-entry").filter({ hasText: "readme.md" }).click();
+    await expect(page.getByTestId("files-tree")).toBeHidden();
+    await expect(preview.getByTestId("markdown-preview")).toBeVisible();
+    await fileHeader.getByTestId("markdown-mode-edit").click();
+    await expect(page.getByTestId("file-editor-input")).toBeVisible();
+    await expect(page.getByTestId("file-save")).toBeVisible();
+    const formatting = preview.getByTestId("markdown-formatting-toggle");
+    const toolbar = preview.getByTestId("markdown-toolbar");
+    await expect(formatting).toHaveAttribute("aria-expanded", "false");
+    await expect(toolbar).toHaveCount(0);
+    await page.screenshot({
+      path: test.info().outputPath(`chat-file-edit-${width}.png`),
+      animations: "disabled",
+    });
+    await formatting.click();
+    await expect(formatting).toHaveAttribute("aria-expanded", "true");
+    await expect(toolbar.getByRole("button", { name: "Bold" })).toBeVisible();
+    if (width === 390) {
+      await page.screenshot({
+        path: test.info().outputPath("chat-file-formatting-390.png"),
+        animations: "disabled",
+      });
+    }
+    await formatting.click();
+    await expect(toolbar).toHaveCount(0);
+    await expect(page.getByTestId("file-editor-input")).toContainText("Checkout guide");
+    if (width === 1440) {
+      await fileHeader.getByTestId("markdown-mode-read").click();
+      await page.evaluate(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" }));
+      });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await page.screenshot({
+        path: test.info().outputPath("chat-file-inspector-1440-light.png"),
+        animations: "disabled",
+      });
+    }
   });
 
   test(`@sanity chat and inspector share an image viewer at ${width}px`, async ({

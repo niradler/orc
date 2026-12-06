@@ -1,15 +1,12 @@
 import {
-  SCRATCHPAD_FILES,
   SCRATCHPAD_KINDS,
   type ScratchpadKind,
   type ScratchpadListItem,
-  scratchpadFilename,
 } from "@orc/core/scratchpad";
 import { ttlDaysLeft } from "@orc/core/ttl";
 import {
   ArrowLeft,
   Check,
-  Download,
   Link2,
   Maximize2,
   Minimize2,
@@ -26,6 +23,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { ResponsiveFilters } from "@/components/ResponsiveFilters";
+import { ScratchpadDownloadMenu } from "@/components/scratchpad/ScratchpadDownloadMenu";
 import { ScratchpadEditor } from "@/components/scratchpad/ScratchpadEditor";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
 import { Button } from "@/components/ui/button";
@@ -57,7 +55,6 @@ import {
   useUpdateScratchpad,
 } from "@/hooks/useScratchpads";
 import { formatWhen } from "@/lib/live-sessions";
-import { saveFile } from "@/lib/save-file";
 import { KIND_META } from "@/lib/scratchpad-kinds";
 import { SCRATCHPADS_PATH, scratchpadPath, scratchpadShareUrl } from "@/lib/scratchpad-routes";
 import { formatBytes } from "@/lib/utils";
@@ -431,6 +428,7 @@ function ScratchpadPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const remove = useDeleteScratchpad();
   const restore = useRestoreScratchpad();
@@ -566,20 +564,7 @@ function ScratchpadPage({ id }: { id: string }) {
             )}
             {copy === "copied" ? "Copied" : "Copy link"}
           </Button>
-          <Button
-            data-testid="scratchpad-download"
-            size="sm"
-            variant="outline"
-            title="Download the saved file"
-            onClick={() =>
-              saveFile(
-                new Blob([pad.content], { type: SCRATCHPAD_FILES[pad.kind].mime }),
-                scratchpadFilename(pad.title, pad.kind),
-              )
-            }
-          >
-            <Download size={12} className="mr-1" /> Download
-          </Button>
+          <ScratchpadDownloadMenu pad={pad} onError={setDownloadError} />
           <Button
             data-testid="scratchpad-pin"
             size="sm"
@@ -623,6 +608,15 @@ function ScratchpadPage({ id }: { id: string }) {
       {copy === "failed" && (
         <p role="alert" className="mb-3 text-sm text-destructive">
           Clipboard access failed. Copy the link from the address bar instead.
+        </p>
+      )}
+      {downloadError && (
+        <p
+          role="alert"
+          data-testid="scratchpad-download-error"
+          className="mb-3 text-sm text-destructive"
+        >
+          {downloadError}
         </p>
       )}
 
