@@ -4,7 +4,7 @@ const PREFIX = "#orc-preview-file=";
 const appRoute =
   /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/;
 const pathPattern =
-  /(?<![\w:/\\@])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/|[\w.-]+[\\/])[\w.@%~+\\/-][\w.@%~+\\/-]*\.[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)?(?![\w/\\])/g;
+  /(?<![\w.:/\\@])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/)?[\w.%~+-][\w.@%~+\\/-]*\.(?=[A-Za-z0-9]{0,11}[A-Za-z])[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)?(?![\w/\\@])/g;
 type MarkdownNode = {
   type: string;
   url?: string;
@@ -85,6 +85,11 @@ export function remarkPreviewFiles() {
   return (tree: MarkdownNode): void => {
     function visit(node: MarkdownNode): MarkdownNode[] {
       if (node.type === "text") return autoLinkText(node);
+      if (node.type === "inlineCode" && node.value) {
+        const match = node.value.matchAll(pathPattern).next().value;
+        const url = match?.[0] === node.value ? fileAnchor(node.value) : null;
+        if (url) return [{ type: "link", url, children: [node] }];
+      }
       if (node.url && ["link", "definition", "image"].includes(node.type)) {
         const url = fileAnchor(node.url);
         if (url) {

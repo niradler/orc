@@ -648,34 +648,41 @@ for (const width of [1440, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    const { chats } = await mockSessionHome(page);
-    chats[0].messages[1].content = "The rounding logic is in src/cart/total.ts.";
-    const root = "/home/demo/acme-shop";
-    let opened = false;
+    const { chats, terminal } = await mockSessionHome(page);
+    const root = width === 1440 ? "C:/project" : "/home/demo/acme-shop";
+    chats[0].cwd = root;
+    terminal.cwd = root;
+    const paths = ["readme.md", "./readme.md", `${root}/readme.md`];
+    chats[0].messages[1].content = `See ${paths[0]}, ${paths[1]}, or \`${paths[2]}\`.`;
+    const opened: string[] = [];
     await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
       const path = new URL(route.request().url()).searchParams.get("path") ?? "";
-      if (path === "src/cart/total.ts") opened = true;
-      const next = (
-        {
-          "": { path: "src", name: "src", directory: true },
-          src: { path: "src/cart", name: "cart", directory: true },
-          "src/cart": { path: "src/cart/total.ts", name: "total.ts", directory: false },
-        } as Record<string, { path: string; name: string; directory: boolean }>
-      )[path];
+      if (path) opened.push(path);
+      const entry = { path: "readme.md", name: "readme.md", directory: false };
       return route.fulfill({
-        json: next
-          ? { root, path, entries: [next], content: null, binary: false }
-          : { root, path, content: "export const total = 24;", entries: null, binary: false },
+        json: path
+          ? { root, path, content: "# Checkout guide", entries: null, binary: false }
+          : { root, path, entries: [entry], content: null, binary: false },
       });
     });
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
-    const link = page.getByTestId("chat-file-link");
-    await expect(link).toHaveText("src/cart/total.ts");
-    expect(opened).toBe(false);
-    await link.click();
-    await expect(page).toHaveURL(/inspector=files/);
-    await expect(page.getByTestId("file-editor-input")).toContainText("export const total = 24;");
-    await page.screenshot({ path: test.info().outputPath(`chat-file-inspector-${width}.png`) });
+    const links = page.getByTestId("chat-file-link");
+    await expect(links).toHaveText(paths);
+    expect(opened).toEqual([]);
+    if (width === 390) {
+      await page.screenshot({ path: test.info().outputPath("chat-file-links-390.png") });
+    }
+    for (const index of paths.keys()) {
+      if (index) await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+      await links.nth(index).click();
+      await expect(page).toHaveURL(/inspector=files/);
+      await expect(page.getByTestId("file-preview")).toContainText("Checkout guide");
+    }
+    expect(opened).toEqual(paths.map(() => "readme.md"));
+    await page.screenshot({
+      path: test.info().outputPath(`chat-file-inspector-${width}.png`),
+      animations: "disabled",
+    });
   });
 
   test(`@sanity chat and inspector share an image viewer at ${width}px`, async ({

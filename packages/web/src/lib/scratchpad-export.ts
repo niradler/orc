@@ -180,9 +180,7 @@ export async function downloadScratchpadPng(
 }
 
 /**
- * Lays the rasterized page out on A4 sheets. Each sheet draws the whole render shifted up by one
- * page height, and the page box clips it to that sheet's slice, so a tall pad paginates instead
- * of shrinking onto a single page.
+ * Clips each slice of the rasterized pad to the printable area on its A4 sheet.
  */
 export async function downloadScratchpadPdf(
   pad: Scratchpad,
@@ -198,6 +196,8 @@ export async function downloadScratchpadPdf(
   const sheets = Math.max(1, Math.ceil((height * scale) / usableHeight));
   for (let sheet = 0; sheet < sheets; sheet += 1) {
     if (sheet > 0) pdf.addPage();
+    pdf.saveGraphicsState();
+    pdf.rect(MARGIN_PT, MARGIN_PT, usableWidth, usableHeight, null).clip().discardPath();
     pdf.addImage(
       dataUrl,
       "PNG",
@@ -206,6 +206,7 @@ export async function downloadScratchpadPdf(
       width * scale,
       height * scale,
     );
+    pdf.restoreGraphicsState();
   }
   pdf.save(scratchpadExportName(pad.title, pad.kind, ".pdf"));
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
@@ -579,7 +579,7 @@ test.describe("Scratchpads", () => {
   test("the download menu saves the original file, a PNG and a PDF", async ({ page, request }) => {
     const pad = await createPad(request, {
       kind: "doc",
-      content: "# Plan\n\nShip the scratchpad.\n",
+      content: `# Plan\n\n${"Ship the scratchpad.\n\n".repeat(40)}`,
     });
     try {
       await openPad(page, pad.id);
@@ -589,12 +589,18 @@ test.describe("Scratchpads", () => {
         await expect(page.getByTestId("scratchpad-download-menu")).toBeVisible();
         const download = page.waitForEvent("download");
         await page.getByTestId(testId).click();
-        expect((await download).suggestedFilename()).toMatch(extension);
+        const file = await download;
+        expect(file.suggestedFilename()).toMatch(extension);
+        return file;
       };
 
       await save("scratchpad-download-original", /\.md$/);
       await save("scratchpad-download-png", /\.png$/);
-      await save("scratchpad-download-pdf", /\.pdf$/);
+      const pdf = await save("scratchpad-download-pdf", /\.pdf$/);
+      const pdfContent = readFileSync(await pdf.path(), "latin1");
+      const pages = Array.from(pdfContent.matchAll(/\/Type \/Page\b/g)).length;
+      expect(pages).toBeGreaterThan(1);
+      expect(pdfContent.match(/ re\nW\nn\n/g)).toHaveLength(pages);
       await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
 
       // The dark theme must reach the export: the reader flips to dark and the export frame
