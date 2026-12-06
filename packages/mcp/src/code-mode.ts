@@ -60,7 +60,7 @@ const writable: ReadonlySet<ToolName> = new Set<ToolName>([
   "task_update",
   "task_batch_create",
   "task_link",
-  "task_session_link",
+  "session_associate",
   "project_delete",
   "memory_create",
   "memory_update",

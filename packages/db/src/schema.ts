@@ -137,7 +137,7 @@ export const session_meta = sqliteTable(
   "session_meta",
   {
     session_id: text("session_id").notNull(),
-    kind: text("kind", { enum: ["task"] }).notNull(),
+    kind: text("kind", { enum: ["task", "github_issue"] }).notNull(),
     target_id: text("target_id").notNull(),
   },
   (t) => [

@@ -72,8 +72,10 @@ import type { RuleEventCapability } from "@orc/core/rule-events";
 import type { Scratchpad, ScratchpadKind, ScratchpadListItem } from "@orc/core/scratchpad";
 import type { ArchiveSearchResult, ArchiveSession, ArchiveUpload } from "@orc/core/session-archive";
 import type { SessionHandoff } from "@orc/core/session-handoff";
+import type { SessionAssociation } from "@orc/core/session-messages";
 import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
+import type { SessionArtifacts } from "@orc/sdk/types";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
 import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
@@ -110,7 +112,6 @@ import type {
   PullReview,
   RestartResponse,
   ScopeQuery,
-  SessionArtifacts,
   SkillChange,
   SkillDiscovery,
   SkillExportPlan,
@@ -783,6 +784,16 @@ export const api = {
       ),
     file: (session_id: string, target: string) =>
       req<PreviewFile>("GET", "/desktop-preview/file", undefined, { session_id, target }),
+    attachmentImage: (session_id: string, attachment_id: string) =>
+      req<{ data: string; mimeType: string }>(
+        "GET",
+        "/desktop-preview/attachment-image",
+        undefined,
+        {
+          session_id,
+          attachment_id,
+        },
+      ),
     save: (session_id: string, target: string, content: string, original: string) =>
       req<void>("PUT", "/desktop-preview/file", { session_id, target, content, original }),
   },
@@ -1553,15 +1564,14 @@ export const api = {
     update: (
       id: string,
       input: {
-        task_id?: string | null;
         project_id?: string;
         display_title?: string | null;
         hidden?: boolean;
       },
     ) => req<LiveSession>("PATCH", `/sessions/live/${id}`, input),
-    linkTask: (id: string, task_id: string, action: "attach" | "detach") =>
+    associate: (id: string, association: SessionAssociation) =>
       req<LiveSession>("PATCH", `/sessions/live/${encodeURIComponent(id)}`, {
-        task_link: { task_id, action },
+        association,
       }),
     lineage: (id: string) =>
       req<import("@orc/core/session-messages").SessionLineage>(
@@ -2086,6 +2096,13 @@ export const api = {
       }),
     addWorktree: (id: string) =>
       req<{ path: string }>("POST", `/terminals/${encodeURIComponent(id)}/git/worktrees`),
+    githubIssue: (url: string) =>
+      req<{ title: string; state: "open" | "closed"; state_reason: string | null }>(
+        "GET",
+        "/github/issue",
+        undefined,
+        { url },
+      ),
     githubItems: (filter: string, project_id?: string) =>
       req<GithubFeed>("GET", "/github/items", undefined, {
         filter,

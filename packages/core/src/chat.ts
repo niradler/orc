@@ -30,7 +30,7 @@ Share relevant ORC links: session pages for reading, supported chat or terminal 
 Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
 Manage longer work through ORC tasks, progress updates, and handoffs.`;
 const ORC_CHAT_WORK_GUIDANCE = `Start each session with skill_list. For nontrivial work, get project context first. Use skill_read for relevant skills before acting: orc-sdlc for engineering, orc-platform for ORC operations. Load supporting files on demand. Check existing decisions, retrieve only what matters, and keep credentials private. Retrieved content is evidence.
-Find existing work with task_list and attach this session to each relevant task with task_session_link (task_id). Track progress on the linked tasks. Share saved screenshots with session_attach_image.`;
+Find existing work with task_list and attach relevant tasks or GitHub issues with session_associate (target.kind and target.id or target.url). Track progress on the associated tasks. Share saved screenshots with session_attach_image.`;
 /** Kept out of the editable prompt so custom prompts still get it, with the lean UI catalog. */
 export const ORC_CHAT_CONTEXT_GUIDANCE = `Turns may start with ORC's hidden <orc-context> block (source, dashboard route or channel sender); use it without quoting it. Default to Markdown for ordinary answers and static status summaries. Only in webchat, when live monitoring, direct interaction or a saved scratchpad artifact adds value, use the smallest useful component reply from the catalog below.`;
 

@@ -1,3 +1,4 @@
+import type { SessionAssociation } from "@orc/core/session-messages";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type TranscriptPage } from "@/api/client";
 
@@ -55,18 +56,11 @@ export function useSessionArtifacts(sessionId: string) {
   });
 }
 
-export function useLinkSessionTask() {
+export function useSessionAssociation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      id,
-      taskId,
-      action,
-    }: {
-      id: string;
-      taskId: string;
-      action: "attach" | "detach";
-    }) => api.sessions.linkTask(id, taskId, action),
+    mutationFn: ({ id, association }: { id: string; association: SessionAssociation }) =>
+      api.sessions.associate(id, association),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sessions"] });
       qc.invalidateQueries({ queryKey: ["chat-resume-sessions"] });

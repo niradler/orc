@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { ChatThreadSchema } from "@orc/core/chat";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, tasks } from "@orc/db/schema";
+import { bridge_chats, gateway_sessions, projects, tasks } from "@orc/db/schema";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -184,7 +184,7 @@ test("sessions and tasks can be attached and detached independently in both dire
     app,
     "PATCH",
     route,
-    { task_link: { task_id: "checkout-review" } },
+    { association: { target: { kind: "task", id: "checkout-review" } } },
     { "X-ORC-Session": crypto.randomUUID() },
   );
   expect(forbidden.status).toBe(403);
@@ -200,7 +200,7 @@ test("sessions and tasks can be attached and detached independently in both dire
       "PATCH",
       `/sessions/live/${session}`,
       {
-        task_link: { task_id },
+        association: { target: { kind: "task", id: task_id } },
       },
       { "X-ORC-Session": session },
     );
@@ -212,7 +212,7 @@ test("sessions and tasks can be attached and detached independently in both dire
     (await req(app, "GET", "/sessions/live?task_id=checkout-review&active=false")).json();
   expect((await taskSessions()).sessions).toHaveLength(2);
   const detached = await req(app, "PATCH", route, {
-    task_link: { task_id: "checkout-review", action: "detach" },
+    association: { target: { kind: "task", id: "checkout-review" }, action: "detach" },
   });
   expect(detached.status).toBe(200);
   expect((await artifacts()).tasks).toEqual([
@@ -228,4 +228,71 @@ test("sessions and tasks can be attached and detached independently in both dire
   expect((await taskSessions()).sessions).toEqual([
     expect.objectContaining({ id: other.id, chat_thread_id: other.id }),
   ]);
+});
+
+test("GitHub issue associations are canonical, session-scoped, and independent of task import", async () => {
+  const projectId = "issue-associations-project";
+  getDb().insert(projects).values({ id: projectId, name: "Issue associations" }).run();
+  const store = new ChatStore(getSqlite());
+  const chat = ChatThreadSchema.parse({
+    id: crypto.randomUUID(),
+    title: "Triage storefront issues",
+    config: { agent: "claude" },
+    cwd: "/demo/shop",
+    backend: "claude",
+    runtimeId: "native-issue-triage",
+    host: null,
+    sourceId: null,
+    projectId,
+    updatedAt: Date.now(),
+    messages: [],
+  });
+  const other = { ...chat, id: crypto.randomUUID(), runtimeId: null };
+  store.save(chat);
+  store.save(other);
+  const path = `/sessions/live/${chat.id}`;
+  const url = "https://github.com/demo/shop/issues/42";
+  const change = (id: string, value: string, action = "attach", caller = chat.id) =>
+    req(
+      app,
+      "PATCH",
+      `/sessions/live/${id}`,
+      {
+        association: { target: { kind: "github_issue", url: value }, action },
+      },
+      { "X-ORC-Session": caller },
+    );
+  const artifacts = async (route = path) => (await req(app, "GET", `${route}/artifacts`)).json();
+
+  expect((await change(chat.id, "https://github.com.evil.test/demo/shop/issues/42")).status).toBe(
+    400,
+  );
+  expect((await change(chat.id, "https://github.com/demo/shop/pull/42")).status).toBe(400);
+  expect((await change(other.id, url)).status).toBe(403);
+  expect((await change(chat.id, "https://github.com/Demo/SHOP/issues/42/")).status).toBe(200);
+  expect((await change("native-issue-triage", url)).status).toBe(200);
+  expect((await artifacts()).github_issues).toEqual([
+    { reference: "demo/shop#42", url, task_id: null, title: null },
+  ]);
+  expect((await artifacts(`/sessions/live/${other.id}`)).github_issues).toEqual([]);
+  expect((await artifacts()).tasks).toEqual([]);
+
+  getDb()
+    .insert(tasks)
+    .values({
+      id: "imported-issue-42",
+      title: "Repair checkout",
+      project_id: projectId,
+      github_issue: url,
+      github_issue_id: "42",
+    })
+    .run();
+  expect((await artifacts()).github_issues).toEqual([
+    { reference: "demo/shop#42", url, task_id: "imported-issue-42", title: "Repair checkout" },
+  ]);
+  expect((await change("native-issue-triage", url, "detach")).status).toBe(200);
+  expect((await artifacts()).github_issues).toEqual([]);
+  expect(getDb().select().from(tasks).all()).toContainEqual(
+    expect.objectContaining({ id: "imported-issue-42" }),
+  );
 });

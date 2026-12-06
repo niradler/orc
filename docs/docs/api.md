@@ -334,7 +334,7 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 | `PATCH` | `/sessions/live/{id}` | Link a task, rename (`display_title`) or hide (`hidden`) a live session |
 | `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
 | `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
-| `GET` | `/sessions/live/{id}/artifacts` | Scratchpad and task links for the session, including each task’s GitHub issue URL |
+| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks and GitHub issues associated with the session |
 | `GET` | `/sessions/live/{id}/cache` | Recorded prompt-cache usage |
 | `GET` | `/sessions/live/{id}/subagents` | The subagents a session ran at any depth, in start order, each with `tool_call_id`: the tool call that started it (null for Cursor, which records none), and `parent_id`: the subagent that spawned it, or null when the session itself did |
 | `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |
@@ -461,9 +461,14 @@ fork is a separate terminal with no live-session link, so the source row, its ta
 link and any resume terminal stay untouched. Backends without a native CLI fork
 answer `400`; fork their conversation in chat instead.
 
-`PATCH /sessions/live/{id}` accepts `task_link` with a `task_id` and an action of
-`attach` or `detach`. Send the association separately from session settings. A
-session can be attached to several tasks, and a task can include several sessions.
+`PATCH /sessions/live/{id}` accepts an `association` with an `action` of
+`attach` or `detach` and a typed `target`. Use `{ "kind": "task", "id": "…" }`
+for a task or `{ "kind": "github_issue", "url": "https://github.com/owner/repo/issues/42" }`
+for an issue. Send the association separately from session settings. The same
+session can have several associations. `GET /sessions/live/{id}/artifacts` lists
+them alongside work created by the session. Attaching an issue does not write to
+GitHub or create a task. `GET /github/issue?url=…` reads the current title and
+state from GitHub using the existing credential configuration.
 For settings, the route accepts `display_title` (a trimmed name of 1–200 characters, or null to fall back to the
 agent's title) and `hidden` (true or false). `display_title` and `hidden_at` are
 stored on the session row, so a re-sync that rewrites the agent title or notices

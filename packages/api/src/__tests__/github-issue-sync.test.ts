@@ -169,7 +169,7 @@ describe("GitHub issues as native tasks", () => {
       status: "stopped",
     });
     const linked = await req(app, "PATCH", "/sessions/live/linked-issue-session", {
-      task_link: { task_id: task.id },
+      association: { target: { kind: "task", id: task.id } },
     });
     expect(linked.status).toBe(200);
     const edited = await req(app, "PATCH", `/tasks/${task.id}`, {
@@ -234,7 +234,7 @@ describe("GitHub issues as native tasks", () => {
     expect(
       (
         await req(app, "PATCH", "/sessions/live/linked-issue-session", {
-          task_link: { task_id: task.id, action: "detach" },
+          association: { target: { kind: "task", id: task.id }, action: "detach" },
         })
       ).status,
     ).toBe(200);

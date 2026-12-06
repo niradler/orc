@@ -15,6 +15,7 @@ import {
   githubRemote,
   mergedByPull,
   readGithubCi,
+  readGithubIssue,
 } from "../git/github.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { createGithubRouter } from "../routes/github.js";
@@ -56,6 +57,39 @@ const deps: GithubDeps = {
   }) as typeof fetch,
 };
 const repos = [{ name: "owner/repo", branches: ["feat/current"], linked: [] }];
+
+test("reads live issue details through the authenticated REST route", async () => {
+  const requestUrls: string[] = [];
+  const router = createGithubRouter(undefined, undefined, (url) =>
+    readGithubIssue(url, {
+      ...deps,
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        requestUrls.push(String(input));
+        expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer gh-test-token");
+        expect(init?.redirect).toBe("error");
+        return Response.json({ ...issue, state: "closed", state_reason: "not_planned" });
+      }) as typeof fetch,
+    }),
+  );
+  const app = new OpenAPIHono();
+  app.use("*", bearerAuth("issue-test-secret"));
+  app.route("/", router);
+  const endpoint = (url: string) => `/github/issue?${new URLSearchParams({ url })}`;
+  const headers = { Authorization: "Bearer issue-test-secret" };
+  expect(
+    (await app.request(endpoint("https://github.com/owner/repo/pull/1"), { headers })).status,
+  ).toBe(400);
+  const result = await app.request(endpoint("https://github.com/OWNER/Repo/issues/1/"), {
+    headers,
+  });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({
+    title: issue.title,
+    state: "closed",
+    state_reason: "not_planned",
+  });
+  expect(requestUrls).toEqual(["https://api.github.com/repos/owner/repo/issues/1"]);
+});
 
 describe("PR CI status", () => {
   const sha = "a".repeat(40);
@@ -311,6 +345,8 @@ describe("GitHub API boundary", () => {
   afterAll(teardownTestApp);
   test("should require API auth and validate filters before external calls", async () => {
     expect((await app.request("/api/github/items")).status).toBe(401);
+    const issuePath = `/github/issue?${new URLSearchParams({ url: issue.html_url })}`;
+    expect((await app.request(`/api${issuePath}`)).status).toBe(401);
     expect((await req(app, "GET", "/github/items?filter=evil")).status).toBe(400);
   });
   test("should serve the authenticated feed through the API schema using the real filtering service", async () => {

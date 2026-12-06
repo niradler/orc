@@ -108,8 +108,11 @@ describe("session lines in a task body", () => {
       (r: { session_id: string }) => r.session_id === A,
     );
     expect(
-      (await req(app, "PATCH", `/sessions/live/${row.id}`, { task_link: { task_id: manual.id } }))
-        .status,
+      (
+        await req(app, "PATCH", `/sessions/live/${row.id}`, {
+          association: { target: { kind: "task", id: manual.id } },
+        })
+      ).status,
     ).toBe(200);
     expect((await live(`&task_id=${manual.id}`)).map((r) => r.session_id)).toContain(A);
     expect((await live(`&task_id=${goal?.id}`)).map((r) => r.session_id).sort()).toEqual([A, B]);

@@ -496,7 +496,10 @@ test("the inspector Refresh pulls a pull request opened after the card loaded", 
 
 for (const width of [1440, 390])
   for (const theme of ["dark", "light"]) {
-    test(`inspector session links at ${width}px in ${theme} theme`, async ({ page, request }) => {
+    test(`${theme === "dark" ? "@sanity " : ""}inspector session associations at ${width}px in ${theme} theme`, async ({
+      page,
+      request,
+    }) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ reducedMotion: "reduce" });
       const settings = await request.patch("/api/settings", {
@@ -506,9 +509,40 @@ for (const width of [1440, 390])
       expect(settings.ok()).toBe(true);
       const { chats } = await mockSessionHome(page);
       chats[0].cwd = String.raw`\\?\C:\Projects\demo-shop`;
+      const connectedIssues = [
+        {
+          reference: "demo/shop#42",
+          url: "https://github.com/demo/shop/issues/42",
+          task_id: "cart-issue",
+          title: "Checkout displays the wrong tax",
+        },
+        {
+          reference: "demo/shop#71",
+          url: "https://github.com/demo/shop/issues/71",
+          task_id: null,
+          title: null,
+        },
+      ];
+      await page.route(`**/api/sessions/live/${HOME.chatA}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        const { association } = route.request().postDataJSON();
+        const url = "https://github.com/demo/shop/issues/88";
+        expect(association.target).toEqual({ kind: "github_issue", url });
+        if (association.action === "attach") {
+          connectedIssues.push({ reference: "demo/shop#88", url, task_id: null, title: null });
+        } else {
+          expect(association.action).toBe("detach");
+          connectedIssues.splice(
+            connectedIssues.findIndex((item) => item.url === url),
+            1,
+          );
+        }
+        return route.fulfill({ json: { id: HOME.chatA } });
+      });
       await page.route(`**/api/sessions/live/${HOME.chatA}/artifacts`, (route) =>
         route.fulfill({
           json: {
+            github_issues: connectedIssues,
             scratchpads: [
               { id: "rounding-notes", title: "Cart rounding notes" },
               { id: "checkout-diagram", title: "Checkout interaction diagram" },
@@ -530,10 +564,41 @@ for (const width of [1440, 390])
           },
         }),
       );
+      await page.route("**/api/github/issue?*", (route) =>
+        route.fulfill({
+          json: { title: "Checkout displays the wrong tax", state: "open", state_reason: null },
+        }),
+      );
       await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const links = page.getByTestId("session-inspector-artifacts");
       await expect(links).toBeVisible();
+      const issues = links.getByTestId("session-inspector-github-issues");
+      await expect(issues.getByTestId("session-inspector-github-issue").first()).toBeHidden();
+      await issues.locator("summary").click();
+      await expect(issues.getByTestId("session-inspector-github-issue")).toHaveCount(2);
+      await issues.getByTestId("session-inspector-github-issue").first().click();
+      await expect(issues.getByText("Open", { exact: true })).toBeVisible();
+      await expect(
+        issues.getByRole("link", { name: "Open ORC task for demo/shop#42" }),
+      ).toHaveAttribute("href", "/tasks/cart-issue");
+      await issues.getByRole("button", { name: "Attach issue" }).click();
+      await issues
+        .getByRole("textbox", { name: "GitHub issue URL" })
+        .fill("https://github.com/demo/shop/pull/88");
+      await expect(issues.getByRole("button", { name: "Attach", exact: true })).toBeDisabled();
+      await issues
+        .getByRole("textbox", { name: "GitHub issue URL" })
+        .fill("https://github.com/demo/shop/issues/88");
+      await issues.getByRole("button", { name: "Attach", exact: true }).click();
+      await expect(issues.getByTestId("session-inspector-github-issue")).toHaveCount(3);
+      const attached = issues
+        .getByTestId("session-inspector-github-issue")
+        .filter({ hasText: "demo/shop#88" });
+      if ((await attached.getAttribute("aria-expanded")) !== "true") await attached.click();
+      await issues.getByRole("button", { name: "Detach demo/shop#88" }).click();
+      await expect(issues.getByTestId("session-inspector-github-issue")).toHaveCount(2);
+      await issues.getByTestId("session-inspector-github-issue").first().click();
       const prActions = await Promise.all(
         ["review-pr", "open-pr", "pr-refresh"].map((action) =>
           page.getByTestId(`session-inspector-${action}`).boundingBox(),
@@ -613,7 +678,7 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: test.info().outputPath(`chat-file-inspector-${width}.png`) });
   });
 
-  test(`chat and inspector share an image viewer at ${width}px`, async ({
+  test(`@sanity chat and inspector share an image viewer at ${width}px`, async ({
     page,
     context,
     request,
@@ -660,6 +725,11 @@ for (const width of [1440, 390]) {
     ];
     await page.route("**/api/sessions/live/*/artifacts", (route) =>
       route.fulfill({ json: { chat_thread_id: null, scratchpads: [], tasks: [] } }),
+    );
+    await page.route("**/api/desktop-preview/attachment-image?*", (route) =>
+      route.fulfill({
+        json: { type: "image", mimeType: "image/png", data: screenshots[0].split(",")[1] },
+      }),
     );
     const reply = chats[0].messages[1];
     reply.activity = [
@@ -729,16 +799,23 @@ for (const width of [1440, 390]) {
     await expect(gallery).toBeVisible();
     await expect(gallery.getByTestId("session-image-thumbnail").first()).toBeHidden();
     await gallery.locator("summary").click();
-    await expect(gallery.getByTestId("session-image-thumbnail")).toHaveCount(2);
-    await gallery.getByTestId("session-inspector-image-copy-path").click();
-    await expect(gallery.getByRole("status")).toHaveText("Image path copied");
+    await expect(gallery.getByTestId("session-image-thumbnail")).toHaveCount(3);
+    await expect(gallery.getByRole("button", { name: "Copy image path" })).toHaveCount(0);
+    await gallery.getByRole("button", { name: "Open report.png" }).click();
+    await expect(viewer.getByTestId("session-image-full")).toBeVisible();
+    await viewer.getByRole("button", { name: "Copy image path" }).click();
+    await expect(viewer.getByRole("status")).toHaveText("Image path copied");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "/demo/uploads/report.png",
     );
     await page.mouse.move(4, 4);
+    await page.screenshot({
+      path: test.info().outputPath(`session-attachment-viewer-${width}.png`),
+    });
+    await viewer.getByRole("button", { name: "Close viewer" }).click();
     await page.screenshot({ path: test.info().outputPath(`session-image-gallery-${width}.png`) });
     await gallery.getByTestId("session-image-thumbnail").nth(1).click();
-    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 3");
     await page.goto(`/chat?project=all&chatThread=${HOME.chatB}&inspector=overview`);
     await expect(page.getByTestId("session-inspector-images")).toHaveCount(0);
   });

@@ -65,13 +65,13 @@ import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orc/core/session-a
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orc/core/session-handoff";
 import {
   SESSION_MESSAGE_MAX_BODY,
+  SessionAssociationSchema,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionMessageModeSchema,
   SessionMessageResultSchema,
   SessionSpawnSchema,
   SessionStatusSchema,
-  SessionTaskLinkSchema,
   SessionUpdateSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
@@ -217,14 +217,14 @@ const sessionListToolSchema = z
     offset: z.number().int().min(0).optional().default(0),
   })
   .strict();
-const sessionUpdateToolSchema = SessionUpdateSchema.omit({ task_link: true }).extend({
+const sessionUpdateToolSchema = SessionUpdateSchema.omit({ association: true }).extend({
   session_id: z
     .string()
     .min(1)
     .max(200)
     .describe("Session id from session_start, session_list or session_status."),
 });
-const taskSessionLinkToolSchema = SessionTaskLinkSchema.extend({
+const sessionAssociateToolSchema = SessionAssociationSchema.extend({
   session_id: z.string().min(1).max(200).optional().describe("Defaults to the calling session."),
 });
 const sessionAttachmentToolSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
@@ -562,14 +562,14 @@ export const toolDefinitions = [
   {
     name: "session_update",
     description:
-      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use task_session_link to attach a session to a task.",
+      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks or GitHub issues.",
     inputSchema: sessionUpdateToolSchema,
   },
   {
-    name: "task_session_link",
+    name: "session_associate",
     description:
-      "Attach this session to an existing task, or detach it. The same session can be attached to multiple tasks, and each task can include multiple sessions.",
-    inputSchema: taskSessionLinkToolSchema,
+      "Attach or detach a task or GitHub issue. A GitHub issue can be attached directly by URL, without importing it as an ORC task.",
+    inputSchema: sessionAssociateToolSchema,
   },
   {
     name: "session_attach_image",
@@ -2238,19 +2238,19 @@ async function runTool(
       }),
     );
   }
-  if (name === "task_session_link") {
-    const { session_id, ...task_link } = taskSessionLinkToolSchema.parse(args);
+  if (name === "session_associate") {
+    const { session_id, ...association } = sessionAssociateToolSchema.parse(args);
     const session = session_id ?? (options.coordinatorSessionId ? null : options.agentSessionId);
-    if (!session) throw new ValidationError("Specify the session to attach to this task");
+    if (!session) throw new ValidationError("Specify the session for this association");
     const linked = await orcApi<{ id: string }>(
       "PATCH",
       `/sessions/live/${encodeURIComponent(session)}`,
       {
-        body: { task_link },
+        body: { association },
         ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
       },
     );
-    return JSON.stringify({ session_id: linked.id, ...task_link });
+    return JSON.stringify({ session_id: linked.id, ...association });
   }
   if (name === "session_attach_image") {
     const session = options.agentSessionId;

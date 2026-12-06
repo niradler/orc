@@ -7,6 +7,7 @@ import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
 import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime, resolveExecHost } from "@orc/core/exec-host";
+import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
 import { ulid } from "@orc/core/ids";
 import {
   type SessionListItem,
@@ -47,6 +48,7 @@ import { gitStatus } from "../git/panel.js";
 import { latestSendsFor, sendDto } from "../handoffs/send.js";
 import { createRouter } from "../lib/router.js";
 import { LIVE_CHAT_ID, liveRunFields, syncNow } from "../session-watcher.js";
+import { listSessionAssociations, updateSessionAssociation } from "../sessions/associations.js";
 import { emptySessionCacheUsage, loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { childWorkCountsMany, spawnChain } from "../sessions/control.js";
@@ -384,7 +386,7 @@ const liveUpdateRoute = createRoute({
   path: "/sessions/live/{id}",
   tags: ["Sessions"],
   summary: "Update a chat or discovered session",
-  description: "Update session settings or attach and detach a task using task_link.",
+  description: "Update session settings or attach and detach a typed association.",
   request: {
     params: z.object({ id: z.string() }),
     body: {
@@ -1215,17 +1217,25 @@ app.openapi(
     method: "get",
     path: "/sessions/live/{id}/artifacts",
     tags: ["Sessions"],
-    summary: "List scratchpad and task links attributed to this session",
+    summary: "List scratchpads, tasks and GitHub issues associated with this session",
     request: { params: z.object({ id: z.string().min(1).max(200) }) },
     responses: {
       200: {
-        description: "Scratchpad and task links for the session",
+        description: "Session artifacts and associations",
         content: {
           "application/json": {
             schema: z
               .object({
                 chat_thread_id: z.string().nullable(),
                 scratchpads: z.array(SessionArtifactLink),
+                github_issues: z.array(
+                  z.object({
+                    reference: z.string(),
+                    url: z.string().url(),
+                    task_id: z.string().nullable(),
+                    title: z.string().nullable(),
+                  }),
+                ),
                 tasks: z.array(
                   SessionArtifactLink.extend({
                     github_issue: z.string().url().nullable(),
@@ -1261,20 +1271,11 @@ app.openapi(
         ? (await bodyLinkIndex()).get(session.nativeId.toLowerCase())?.id
         : undefined);
     const createdHere = inArray(tasks.origin_session_id, ids);
-    const explicitLinks = getDb()
-      .select({ id: session_meta.target_id })
-      .from(session_meta)
-      .where(
-        and(
-          eq(session_meta.kind, "task"),
-          inArray(
-            session_meta.session_id,
-            [session.chatId, session.liveId].filter((value): value is string => value !== null),
-          ),
-        ),
-      )
-      .all()
-      .map(({ id }) => id);
+    const associations = listSessionAssociations(session);
+    const explicitLinks = associations.filter(({ kind }) => kind === "task").map(({ id }) => id);
+    const issueReferences = new Set(
+      associations.filter(({ kind }) => kind === "github_issue").map(({ id }) => id),
+    );
     const attached = new Set(explicitLinks);
     const sessionTasks = getDb()
       .select({
@@ -1294,10 +1295,46 @@ app.openapi(
       )
       .orderBy(desc(tasks.updated_at), desc(tasks.id))
       .all();
+    const tasksByIssue = new Map<string, { id: string; title: string }>();
+    for (const task of sessionTasks) {
+      const reference = task.github_issue && githubIssueReference(task.github_issue);
+      if (reference && !tasksByIssue.has(reference)) tasksByIssue.set(reference, task);
+    }
+    if (issueReferences.size) {
+      const projectId = session.thread?.projectId ?? session.gateway?.project_id;
+      if (projectId) {
+        const imported = getDb()
+          .select({ id: tasks.id, title: tasks.title, url: tasks.github_issue })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.project_id, projectId),
+              inArray(
+                sql<string>`lower(rtrim(trim(${tasks.github_issue}), '/'))`,
+                [...issueReferences].map(githubIssueWebUrl),
+              ),
+            ),
+          )
+          .orderBy(desc(tasks.updated_at), desc(tasks.id))
+          .all();
+        for (const task of imported) {
+          const reference = task.url && githubIssueReference(task.url);
+          if (reference && issueReferences.has(reference) && !tasksByIssue.has(reference)) {
+            tasksByIssue.set(reference, task);
+          }
+        }
+      }
+    }
     return c.json(
       {
         chat_thread_id: session.chatId,
         scratchpads,
+        github_issues: [...issueReferences].map((reference) => ({
+          reference,
+          url: githubIssueWebUrl(reference),
+          task_id: tasksByIssue.get(reference)?.id ?? null,
+          title: tasksByIssue.get(reference)?.title ?? null,
+        })),
         tasks: sessionTasks.map(({ id, title, status, github_issue, github_issue_id }) => ({
           source: github_issue_id ? ("github" as const) : ("orc" as const),
           id,
@@ -1305,10 +1342,7 @@ app.openapi(
           status,
           attached: attached.has(id),
           github_issue:
-            github_issue &&
-            /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(github_issue)
-              ? github_issue
-              : null,
+            github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
         })),
       },
       200,
@@ -1367,14 +1401,14 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.permission_mode !== undefined ||
     body.send_while_running !== undefined;
   const hasAnyPatch =
-    body.task_link !== undefined ||
+    body.association !== undefined ||
     body.project_id !== undefined ||
     nextTitle !== undefined ||
     body.hidden !== undefined ||
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, task_link, project_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, association, project_id, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1382,7 +1416,7 @@ app.openapi(liveUpdateRoute, async (c) => {
   const row = resolved.gateway;
   const thread = resolved.thread;
   const callerId = c.req.header("X-ORC-Session")?.trim();
-  if (callerId && (body.hidden !== undefined || body.task_link !== undefined)) {
+  if (callerId && (body.hidden !== undefined || body.association !== undefined)) {
     const owned = thread
       ? thread.id === callerId ||
         thread.runtimeId === callerId ||
@@ -1393,35 +1427,14 @@ app.openapi(liveUpdateRoute, async (c) => {
       throw new ForbiddenError(
         body.hidden !== undefined
           ? "Only a session or its ancestor can hide or unhide it"
-          : "Only a session or its ancestor can change its task link",
+          : "Only a session or its ancestor can change its associations",
       );
     }
   }
-  if (body.task_link) {
+  if (body.association) {
     if (Object.keys(body).length !== 1)
-      throw new ValidationError("Send task_link separately from session settings");
-    const { task_id, action } = body.task_link;
-    const aliases = [resolved.chatId, resolved.liveId].filter(
-      (value): value is string => value !== null,
-    );
-    const links = and(
-      eq(session_meta.kind, "task"),
-      eq(session_meta.target_id, task_id),
-      inArray(session_meta.session_id, aliases),
-    );
-    getSqlite()
-      .transaction(() => {
-        const task = db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, task_id)).get();
-        if (!task) throw new NotFoundError("Task", task_id);
-        if (action === "detach") {
-          db.delete(session_meta).where(links).run();
-        } else if (!db.select().from(session_meta).where(links).get()) {
-          db.insert(session_meta)
-            .values({ kind: "task", target_id: task_id, session_id: resolved.canonicalId })
-            .run();
-        }
-      })
-      .immediate();
+      throw new ValidationError("Send association separately from session settings");
+    updateSessionAssociation(resolved, body.association);
     changes.publish("sessions");
     if (thread) return c.json(threadToLiveDto(thread), 200);
     if (row) {

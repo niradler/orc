@@ -1,7 +1,8 @@
 import { loadConfig } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
+import { NotFoundError, OrcError, ValidationError } from "@orc/core/errors";
 import { type ExecHost, resolveExecHost } from "@orc/core/exec-host";
 import { resolveGithubAuth } from "@orc/core/github-auth";
+import { githubIssueReference } from "@orc/core/github-sync";
 import { type GitResult, gitRunner } from "@orc/core/session-dir";
 import { getDb } from "@orc/db/client";
 import { z } from "zod";
@@ -79,10 +80,14 @@ export async function githubAuth(
   return resolveGithubAuth(deps);
 }
 
-async function githubGet(path: string, token: string, deps: GithubDeps): Promise<unknown> {
+async function githubGet(
+  path: string,
+  token: string | undefined,
+  deps: GithubDeps,
+): Promise<unknown> {
   const response = await deps.fetch(`https://api.github.com${path}`, {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     },
@@ -100,6 +105,25 @@ async function githubGet(path: string, token: string, deps: GithubDeps): Promise
       503,
     );
   return response.json();
+}
+
+const GithubIssueDetails = IssueSchema.extend({
+  state: z.enum(["open", "closed"]),
+  state_reason: z.string().nullable().optional(),
+});
+
+export async function readGithubIssue(
+  url: string,
+  deps: GithubDeps = { run: gitRunner(resolveExecHost()), fetch, token: loadConfig().github.token },
+) {
+  const reference = githubIssueReference(url);
+  if (!reference) throw new ValidationError("Enter a GitHub issue URL");
+  const { token } = await githubAuth(deps);
+  const issue = GithubIssueDetails.parse(
+    await githubGet(`/repos/${reference.replace("#", "/issues/")}`, token, deps),
+  );
+  if (issue.pull_request !== undefined) throw new NotFoundError("GitHub issue", reference);
+  return { title: issue.title, state: issue.state, state_reason: issue.state_reason ?? null };
 }
 
 export async function readGithubCi(

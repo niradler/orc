@@ -13,27 +13,32 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { useLinkSessionTask, useSessionArtifacts } from "@/hooks/useSessions";
+import { useSessionArtifacts, useSessionAssociation } from "@/hooks/useSessions";
 import { scopedSessionPath } from "@/lib/live-sessions";
 
 export function SessionTaskLink({
   session,
   linkTestId = "open-task",
+  showTasks = true,
 }: {
   session: LiveSession;
   linkTestId?: string;
+  showTasks?: boolean;
 }) {
   const [params] = useSearchParams();
   const [open, setOpen] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const link = useLinkSessionTask();
+  const link = useSessionAssociation();
   const scope = params.get("project") ?? session.project_id;
   const { data } = useSessionArtifacts(session.id);
   const tasks = data?.tasks ?? (session.task ? [{ ...session.task, attached: false }] : []);
   const attached = tasks.filter((task) => task.attached);
   async function select(taskId: string, action: "attach" | "detach" = "attach"): Promise<void> {
     try {
-      await link.mutateAsync({ id: session.id, taskId, action });
+      await link.mutateAsync({
+        id: session.id,
+        association: { target: { kind: "task", id: taskId }, action },
+      });
       setOpen(false);
     } catch {
       // Mutation error is rendered in the dialog; keep the selection available for retry.
@@ -42,19 +47,20 @@ export function SessionTaskLink({
 
   return (
     <div className="min-w-0 space-y-1">
-      {tasks.map((task) => (
-        <div key={task.id} className="min-w-0">
-          <Link
-            data-testid={linkTestId}
-            to={scopedSessionPath(`/tasks/${task.id}`, scope)}
-            className="block max-w-64 truncate text-sm text-primary hover:underline"
-            title={task.title}
-          >
-            {task.title}
-          </Link>
-          {task.status && <StatusBadge status={task.status as TaskStatus} className="px-0" />}
-        </div>
-      ))}
+      {showTasks &&
+        tasks.map((task) => (
+          <div key={task.id} className="min-w-0">
+            <Link
+              data-testid={linkTestId}
+              to={scopedSessionPath(`/tasks/${task.id}`, scope)}
+              className="block max-w-64 truncate text-sm text-primary hover:underline"
+              title={task.title}
+            >
+              {task.title}
+            </Link>
+            {task.status && <StatusBadge status={task.status as TaskStatus} className="px-0" />}
+          </div>
+        ))}
       <Dialog
         open={open}
         onOpenChange={(value) => {
@@ -68,7 +74,7 @@ export function SessionTaskLink({
           <button
             type="button"
             data-testid="link-task"
-            className="inline-flex min-h-9 items-center gap-1.5 text-xs text-outline hover:text-on-surface"
+            className="inline-flex min-h-9 items-center gap-1.5 text-xs text-outline hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
           >
             <Link2 size={13} />
             Attach task

@@ -123,7 +123,9 @@ describe("claude adapter: live registry", () => {
     const task = await (await req(app, "POST", "/tasks", { title: "link me" })).json();
     const [row] = await live();
     const path = `/sessions/live/${row?.id}`;
-    const linked = await req(app, "PATCH", path, { task_link: { task_id: task.id } });
+    const linked = await req(app, "PATCH", path, {
+      association: { target: { kind: "task", id: task.id } },
+    });
     expect(linked.status).toBe(200);
     await runSync([claude()], { force: true });
     const overview = await (await req(app, "GET", `${path}/artifacts`)).json();
@@ -137,7 +139,7 @@ describe("claude adapter: live registry", () => {
     const other = await (await req(app, "GET", "/sessions/live?task_id=nope&active=false")).json();
     expect(other.sessions).toEqual([]);
     const cleared = await req(app, "PATCH", path, {
-      task_link: { task_id: task.id, action: "detach" },
+      association: { target: { kind: "task", id: task.id }, action: "detach" },
     });
     expect(cleared.status).toBe(200);
     expect((await (await req(app, "GET", `${path}/artifacts`)).json()).tasks).toEqual([]);
@@ -148,13 +150,16 @@ describe("claude adapter: live registry", () => {
     expect(
       (
         await req(app, "PATCH", `/sessions/live/${row?.id}`, {
-          task_link: { task_id: "nope" },
+          association: { target: { kind: "task", id: "nope" } },
         })
       ).status,
     ).toBe(404);
     expect(
-      (await req(app, "PATCH", "/sessions/live/nope", { task_link: { task_id: "missing" } }))
-        .status,
+      (
+        await req(app, "PATCH", "/sessions/live/nope", {
+          association: { target: { kind: "task", id: "missing" } },
+        })
+      ).status,
     ).toBe(404);
   });
 

@@ -7407,6 +7407,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/desktop-preview/attachment-image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview an image retained by a specific conversation */
+        get: {
+            parameters: {
+                query: {
+                    session_id: string;
+                    attachment_id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Desktop preview result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "image";
+                            mimeType: string;
+                            data: string;
+                        };
+                    };
+                };
+                /** @description Attachment not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/push/config": {
         parameters: {
             query?: never;
@@ -22763,7 +22814,7 @@ export interface paths {
         head?: never;
         /**
          * Update a chat or discovered session
-         * @description Update session settings or attach and detach a task using task_link.
+         * @description Update session settings or attach and detach a typed association.
          */
         patch: {
             parameters: {
@@ -22777,13 +22828,21 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        task_link?: {
-                            task_id: string;
+                        association?: {
                             /**
                              * @default attach
                              * @enum {string}
                              */
                             action?: "attach" | "detach";
+                            target: {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "github_issue";
+                                url: string;
+                            };
                         };
                         project_id?: string;
                         title?: string | null;
@@ -23137,7 +23196,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List scratchpad and task links attributed to this session */
+        /** List scratchpads, tasks and GitHub issues associated with this session */
         get: {
             parameters: {
                 query?: never;
@@ -23149,7 +23208,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Scratchpad and task links for the session */
+                /** @description Session artifacts and associations */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -27381,6 +27440,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a GitHub issue by its canonical URL */
+        get: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current issue title and state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            title: string;
+                            /** @enum {string} */
+                            state: "open" | "closed";
+                            state_reason: string | null;
+                        };
+                    };
+                };
+                /** @description Reference resolves to a pull request */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/items": {
         parameters: {
             query?: never;
@@ -29126,6 +29235,13 @@ export interface components {
             scratchpads: {
                 id: string;
                 title: string;
+            }[];
+            github_issues: {
+                reference: string;
+                /** Format: uri */
+                url: string;
+                task_id: string | null;
+                title: string | null;
             }[];
             tasks: {
                 id: string;

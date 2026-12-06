@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChatThreadSchema } from "@orc/core/chat";
+import { LOCAL_HOST } from "@orc/core/exec-host";
+import { storeSessionFiles } from "@orc/core/session-files";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { z } from "zod";
@@ -199,6 +201,45 @@ describe("desktop preview API", () => {
       expect((await req(app, "GET", endpoint + encodeURIComponent(path))).ok).toBe(false);
     }
   });
+  test("only previews a retained image by ID in its own conversation", async () => {
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lK0AAAAASUVORK5CYII=",
+      "base64",
+    );
+    const store = new ChatStore(getSqlite());
+    const original = store.get(session);
+    if (!original) throw new Error("Expected a preview session");
+    const id = crypto.randomUUID();
+    const uploads = await storeSessionFiles({
+      host: LOCAL_HOST,
+      cwd: workspace,
+      directory: join(directory, "custom-uploads"),
+      sessionId: id,
+      files: [{ name: "checkout.png", mimeType: "image/png", data: bytes }],
+    });
+    store.save({
+      ...original,
+      id,
+      messages: [
+        {
+          id: "image-message",
+          role: "user",
+          timestamp: Date.now(),
+          content: "",
+          attachments: uploads,
+        },
+      ],
+    });
+    const query = new URLSearchParams({ session_id: id, attachment_id: uploads[0]?.id ?? "" });
+    const endpoint = `/desktop-preview/attachment-image?${query}`;
+    expect((await app.request(`/api${endpoint}`)).status).toBe(401);
+    const response = await req(app, "GET", endpoint);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: bytes.toString("base64") });
+    query.set("session_id", session);
+    expect((await req(app, "GET", `/desktop-preview/attachment-image?${query}`)).status).toBe(404);
+  });
+
   test("should authenticate recording uploads, validate WebM and save only inside the resolved session workspace", async () => {
     const path = `/api/desktop-preview/recording?session_id=${session}`;
     const bytes = new Uint8Array(64);

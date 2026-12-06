@@ -130,7 +130,10 @@ describe("session rename and hide", () => {
     const row = await bySession(A);
     const task = await (await req(app, "POST", "/tasks", { title: "housekeeping" })).json();
     const path = `/sessions/live/${row?.id}`;
-    expect((await req(app, "PATCH", path, { task_link: { task_id: task.id } })).status).toBe(200);
+    expect(
+      (await req(app, "PATCH", path, { association: { target: { kind: "task", id: task.id } } }))
+        .status,
+    ).toBe(200);
     const linked = await (await req(app, "GET", `${path}/artifacts`)).json();
     expect(linked.tasks).toContainEqual(expect.objectContaining({ id: task.id, attached: true }));
   });

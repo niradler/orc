@@ -128,9 +128,21 @@ describe("MCP coordinator identity", () => {
       ),
     );
     const bound = await connect({ session: id });
-    const updated = await call(bound, "task_session_link", { task_id: "review-cart" });
+    const updated = await call(bound, "session_associate", {
+      target: { kind: "task", id: "review-cart" },
+    });
     expect(updated.isError).toBe(false);
-    expect(updated.data).toEqual({ session_id: id, task_id: "review-cart", action: "attach" });
+    expect(updated.data).toEqual({
+      session_id: id,
+      target: { kind: "task", id: "review-cart" },
+      action: "attach",
+    });
+
+    const issue = await call(bound, "session_associate", {
+      target: { kind: "github_issue", url: "https://github.com/demo/shop/issues/640" },
+    });
+    expect(issue.isError).toBe(false);
+    expect(issue.data).toMatchObject({ session_id: id, action: "attach" });
 
     const attached = await bound.callTool({
       name: "session_attach_image",

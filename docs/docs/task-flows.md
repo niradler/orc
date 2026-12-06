@@ -39,9 +39,14 @@ issue labels are copied to tags on first import. Comments are not synchronized.
 Imported and newly adopted issues have automatic agent execution disabled, including
 automatic review. You can explicitly start a workflow from task detail.
 
-Connected sessions use the same task ID and the normal session task picker in the session viewer.
-Session links, local comments, related-task links, priority, progress and workflow
-settings survive GitHub issue resync. Titles and descriptions remain managed in GitHub.
+Attach a GitHub issue directly from a session's Inspector Overview. GitHub
+supplies the current issue title and state when you expand its details. The
+association stays available if GitHub is unreachable. If the project's sync
+has already imported the issue, the Inspector also offers **Open ORC task**.
+
+An imported issue keeps its stable ORC task ID. Session associations, local
+comments, task dependencies, priority, progress and workflow settings survive
+resync. GitHub owns the issue title and description.
 
 **Status labels** is collapsed by default in project configuration. Map each ORC
 status to one distinct repository label. Defaults are `status:todo`, `status:queued`,
