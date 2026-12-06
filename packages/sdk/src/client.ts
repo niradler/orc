@@ -80,6 +80,7 @@ import type {
   SessionHandoffInput,
   SessionHandoffUpload,
 } from "@orc/core/session-handoff";
+import type { SessionAssociation } from "@orc/core/session-messages";
 import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
 import type { SkillDownload } from "@orc/core/skill-download";
 import type {
@@ -1060,8 +1061,10 @@ export function createOrcClient(options?: OrcClientOptions) {
           params as Record<string, string | number | boolean | undefined>,
         ),
 
-      linkTask: (id: string, task_id: string | null) =>
-        c<LiveSession>("PATCH", `/sessions/live/${id}`, { task_id }),
+      associate: (id: string, association: SessionAssociation) =>
+        c<LiveSession>("PATCH", `/sessions/live/${e(id)}`, {
+          association,
+        }),
 
       sendPreview: (id: string) =>
         c<SessionSendPreview>("GET", `/sessions/live/${e(id)}/send-preview`),

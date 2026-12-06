@@ -15,6 +15,7 @@ const REMOTE_READ = `import os,sys,json,stat,base64
 m=json.load(sys.stdin)
 root=os.path.realpath(m['root']);target=os.path.realpath(os.path.join(root,m['path']))
 try:
+ if m.get('exactPath') and (root!=os.path.abspath(m['root']) or target!=os.path.abspath(os.path.join(root,m['path']))): raise ValueError('Attachment path has changed')
  if os.path.commonpath([root,target])!=root or '.git' in os.path.relpath(target,root).split(os.sep): raise ValueError('Path leaves the workspace')
  fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
  try:
@@ -81,11 +82,26 @@ function imageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+export async function readPreviewImage(
+  host: ExecHost,
+  cwd: string,
+  target: string,
+  limit = 800_000,
+  exactPath = false,
+) {
+  const { bytes } = await readPreviewData(host, cwd, target, limit, exactPath);
+  const mimeType = imageMime(bytes);
+  if (!mimeType || mimeType === "image/x-icon")
+    throw new ValidationError("Choose a PNG, JPEG, GIF, WebP or BMP image");
+  return { type: "image" as const, mimeType, data: Buffer.from(bytes).toString("base64") };
+}
+
 export async function readPreviewData(
   host: ExecHost,
   cwd: string,
   target: string,
   limit = IMAGE_LIMIT,
+  exactPath = false,
 ): Promise<{ root: string; path: string; bytes: Uint8Array }> {
   const scoped = await previewPath(host, cwd, target);
   let root = scoped.root,
@@ -97,6 +113,9 @@ export async function readPreviewData(
       path = await realpath(resolve(root, scoped.path));
     } catch {
       throw new ValidationError("File is unavailable");
+    }
+    if (exactPath && (relative(cwd, root) || relative(resolve(cwd, target), path))) {
+      throw new ValidationError("Attachment path has changed");
     }
     const inside = relative(root, path);
     if (
@@ -130,7 +149,7 @@ export async function readPreviewData(
     const python = (await runtime.binary("python3")) ?? (await runtime.binary("python"));
     if (!python) throw new ValidationError("Remote previews require Python 3 on the session host");
     const result = await runtime.exec([python, "-c", REMOTE_READ], {
-      input: JSON.stringify({ ...scoped, limit }),
+      input: JSON.stringify({ ...scoped, limit, exactPath }),
       timeoutMs: 15000,
     });
     if (result.code !== 0) throw new ValidationError("Remote file could not be read");

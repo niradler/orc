@@ -42,8 +42,14 @@ export function CiStatus({ ci, className }: { ci: Ci; className?: string }) {
   );
 }
 
-export const prStateLabel = (state: string) =>
-  state === "open" ? "Open" : state === "merged" ? "Merged" : state === "closed" ? "Closed" : state;
+const PR_STATES: Record<string, string> = {
+  open: "Open",
+  merged: "Merged",
+  closed: "Closed",
+  draft: "Draft",
+};
+
+export const prStateLabel = (state: string) => PR_STATES[state] ?? state;
 
 export const prStateTone = (state: string) =>
   state === "open"

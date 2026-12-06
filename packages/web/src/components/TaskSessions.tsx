@@ -71,10 +71,7 @@ export function TaskSessions({ taskId }: { taskId: string }) {
           Loading agent sessions…
         </p>
       ) : !sessions || sessions.length === 0 ? (
-        <div className="font-body text-xs text-outline">
-          No session yet. Add a session: line with the session id to the task body, or pick the task
-          on the Sessions page.
-        </div>
+        <div className="font-body text-xs text-outline">No sessions attached yet.</div>
       ) : (
         <div className="space-y-1">
           {sessionStates.map(({ session: s, state, snoozed }) => (
@@ -87,7 +84,9 @@ export function TaskSessions({ taskId }: { taskId: string }) {
                 <span className="font-label text-xs text-primary w-14 shrink-0">{s.agent}</span>
                 <Link
                   to={scopedSessionPath(
-                    `/chat?sessionLive=${encodeURIComponent(s.id)}`,
+                    s.chat_thread_id
+                      ? `/chat?chatThread=${encodeURIComponent(s.chat_thread_id)}`
+                      : `/chat?sessionLive=${encodeURIComponent(s.id)}`,
                     params.get("project") ?? s.project_id,
                   )}
                   data-testid="task-session-link"
@@ -100,7 +99,7 @@ export function TaskSessions({ taskId }: { taskId: string }) {
                 <span className="font-label text-xs text-outline shrink-0">
                   {formatWhen(s.last_activity_at)}
                 </span>
-                <ResumeActions session={s} />
+                {!s.chat_thread_id && <ResumeActions session={s} />}
               </div>
               {snoozed && snoozed.snooze_until !== null && (
                 <SnoozedWaitingBanner

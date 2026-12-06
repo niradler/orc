@@ -65,6 +65,7 @@ import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orc/core/session-a
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orc/core/session-handoff";
 import {
   SESSION_MESSAGE_MAX_BODY,
+  SessionAssociationSchema,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionMessageModeSchema,
@@ -216,13 +217,17 @@ const sessionListToolSchema = z
     offset: z.number().int().min(0).optional().default(0),
   })
   .strict();
-const sessionUpdateToolSchema = SessionUpdateSchema.extend({
+const sessionUpdateToolSchema = SessionUpdateSchema.omit({ association: true }).extend({
   session_id: z
     .string()
     .min(1)
     .max(200)
     .describe("Session id from session_start, session_list or session_status."),
 });
+const sessionAssociateToolSchema = SessionAssociationSchema.extend({
+  session_id: z.string().min(1).max(200).optional().describe("Defaults to the calling session."),
+});
+const sessionAttachmentToolSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
 const sessionOptionsToolSchema = z
   .object({
     agent: harnessParam,
@@ -557,8 +562,20 @@ export const toolDefinitions = [
   {
     name: "session_update",
     description:
-      "Update a session's title, hidden state, linked task_id (discovered sessions), or ORC chat settings (model, effort, permission_mode, send_while_running). Accepts chat id, live id, or unique native session id.",
+      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks, GitHub issues or pull requests.",
     inputSchema: sessionUpdateToolSchema,
+  },
+  {
+    name: "session_associate",
+    description:
+      "Attach or detach a task, GitHub issue or GitHub pull request. GitHub items can be attached directly by URL.",
+    inputSchema: sessionAssociateToolSchema,
+  },
+  {
+    name: "session_attach_image",
+    description:
+      "Attach an image up to 800 KB from this conversation's workspace to the current chat reply. The thumbnail opens the image viewer and also appears in the Inspector gallery.",
+    inputSchema: sessionAttachmentToolSchema,
   },
   {
     name: "session_options",
@@ -2220,6 +2237,29 @@ async function runTool(
         ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
       }),
     );
+  }
+  if (name === "session_associate") {
+    const { session_id, ...association } = sessionAssociateToolSchema.parse(args);
+    const session = session_id ?? (options.coordinatorSessionId ? null : options.agentSessionId);
+    if (!session) throw new ValidationError("Specify the session for this association");
+    const linked = await orcApi<{ id: string }>(
+      "PATCH",
+      `/sessions/live/${encodeURIComponent(session)}`,
+      {
+        body: { association },
+        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
+      },
+    );
+    return JSON.stringify({ session_id: linked.id, ...association });
+  }
+  if (name === "session_attach_image") {
+    const session = options.agentSessionId;
+    if (!session || options.coordinatorSessionId)
+      throw new ForbiddenError("Attach images from a session-bound MCP connection");
+    const { path } = sessionAttachmentToolSchema.parse(args);
+    const query = new URLSearchParams({ session_id: session, target: path });
+    const result = await orcApi("GET", `/desktop-preview/image?${query}`);
+    return JSON.stringify({ session_id: session, status: "completed", result });
   }
   if (
     name === "session_start" ||

@@ -331,10 +331,13 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 | `GET` | `/sessions/{id}` | Session detail with events |
 | `GET` | `/sessions/live` | Top-level coding-agent sessions seen by the file watcher; `include_hidden=true` also returns hidden ones, `include_children=true` adds the subagent sessions of the listed ones at any depth (Claude Code, Codex, Cursor, OpenCode), each with `parent_id` set to its parent's id. `spawned_from_id` is the id of the session that started a top-level session as an independent one (Claude Desktop `start_session`). `model` is the model the transcript last reported and `permission_mode` the latest permission mode (Claude `permissionMode`, Codex `approval_policy/sandbox_policy`, OpenCode agent such as `build` or `plan`); both are `null` when unknown. `waiting_for` says why a session waits for a human (`permission`, `question` or `dialog`) and which `tool` waits (Claude permissions and questions; Codex `request_user_input` questions; OpenCode questions, with `tool` `null`); `background_work` is `true` while a session idles between turns with background work still running (Claude Code background shells); `working_children` and `waiting_children` count child sessions and native subagents with a turn in flight or parked on a human question or approval, so a parent whose own turn ended still reads as working while its children work — its `status` itself stays turn-truth |
 | `GET` | `/sessions/live/{id}` | One discovered session, for the read-only viewer |
-| `PATCH` | `/sessions/live/{id}` | Link a task, rename (`display_title`) or hide (`hidden`) a live session |
+| `PATCH` | `/sessions/live/{id}` | Attach or detach a task, GitHub issue or pull request, rename (`display_title`) or hide (`hidden`) a live session |
 | `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
 | `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
-| `GET` | `/sessions/live/{id}/artifacts` | Scratchpad and task links for the session, including each task’s GitHub issue URL |
+| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub issues and pull requests associated with the session |
+| `GET` | `/sessions/live/{id}/pull-status?url=PR_URL` | Linked PR state, branch, head, checks and review decision |
+| `GET` | `/sessions/live/{id}/pull-review?url=PR_URL` | Linked PR diff, reviews and discussion |
+| `POST` | `/sessions/live/{id}/pull-review/comments?url=PR_URL` | Post a discussion comment, inline comment or reply to a linked PR at the supplied head |
 | `GET` | `/sessions/live/{id}/cache` | Recorded prompt-cache usage |
 | `GET` | `/sessions/live/{id}/subagents` | The subagents a session ran at any depth, in start order, each with `tool_call_id`: the tool call that started it (null for Cursor, which records none), and `parent_id`: the subagent that spawned it, or null when the session itself did |
 | `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |
@@ -461,8 +464,15 @@ fork is a separate terminal with no live-session link, so the source row, its ta
 link and any resume terminal stay untouched. Backends without a native CLI fork
 answer `400`; fork their conversation in chat instead.
 
-`PATCH /sessions/live/{id}` takes any of `task_id` (null unlinks),
-`display_title` (a trimmed name of 1–200 characters, or null to fall back to the
+`PATCH /sessions/live/{id}` accepts an `association` with an `action` of
+`attach` or `detach` and a typed `target`. Use `{ "kind": "task", "id": "…" }`
+for a task or `{ "kind": "github_issue", "url": "https://github.com/owner/repo/issues/42" }`
+for an issue or `{ "kind": "github_pr", "url": "https://github.com/owner/repo/pull/42" }` for a pull request. Send the association separately from session settings. The same
+session can have several associations. `GET /sessions/live/{id}/artifacts` lists
+them alongside work created by the session. Attaching an issue does not write to
+GitHub or create a task. `GET /github/issue?url=…` reads the current title and
+state from GitHub using the existing credential configuration.
+For settings, the route accepts `display_title` (a trimmed name of 1–200 characters, or null to fall back to the
 agent's title) and `hidden` (true or false). `display_title` and `hidden_at` are
 stored on the session row, so a re-sync that rewrites the agent title or notices
 new activity keeps both. `GET /sessions/live` and `/sessions/live/search` omit

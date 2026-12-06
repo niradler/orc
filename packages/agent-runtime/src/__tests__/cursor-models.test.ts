@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { client, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
-import { loadConfig, resetConfig } from "@orc/core/config";
+import { resetConfig } from "@orc/core/config";
 import { hostSpawn } from "@orc/core/exec-host";
 import { closeDb, createTestDb } from "@orc/db/client";
 import { probeCursorModels } from "../acp.js";
@@ -147,6 +147,15 @@ test.skipIf(!Bun.which("cursor-agent"))(
       expect(native?.sessionCapabilities?.fork ?? null).toBeNull();
       expect(native?.sessionCapabilities?.delete ?? null).toBeNull();
     } finally {
+      if (process.platform === "win32" && child.proc.exitCode === null) {
+        Bun.spawnSync(["taskkill", "/F", "/T", "/PID", String(child.proc.pid)], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          timeout: 5000,
+          windowsHide: true,
+        });
+      }
       connection.close();
       endStdin(child.proc.stdin);
       const kill = setTimeout(() => child.kill(), 1000);
@@ -160,26 +169,23 @@ test.skipIf(!Bun.which("cursor-agent"))(
 test("model discovery probes a throwaway folder, not the conversation's project", async () => {
   const cwd = workspace("orc-cursor-discovery-");
   const { cwdFile, script } = fakeCursor(cwd);
-  const base = loadConfig();
-  loadConfig({
-    agent_loop: {
-      ...base.agent_loop,
-      acp_commands: {
-        ...(base.agent_loop.acp_commands ?? {}),
-        cursor: { command: script, args: [] },
-      },
+  const models = await discoverCursorModels(
+    { kind: "local" },
+    {
+      id: "cursor-discovery",
+      name: "Cursor discovery",
+      agent: "cursor",
+      enabled: true,
+      executable: script,
+      model: "",
+      environment: [],
     },
-  });
-  try {
-    const models = await discoverCursorModels({ kind: "local" }, undefined);
-    expect(models.map((model) => model.id)).toEqual(EXACT.map((model) => model.modelId));
-    const probeCwd = readFileSync(cwdFile, "utf8");
-    expect(probeCwd).not.toBe(cwd);
-    expect(probeCwd).toContain("orc-cursor-models-");
-    expect(existsSync(probeCwd)).toBe(false);
-  } finally {
-    resetConfig();
-  }
+  );
+  expect(models.map((model) => model.id)).toEqual(EXACT.map((model) => model.modelId));
+  const probeCwd = readFileSync(cwdFile, "utf8");
+  expect(probeCwd).not.toBe(cwd);
+  expect(probeCwd).toContain("orc-cursor-models-");
+  expect(existsSync(probeCwd)).toBe(false);
 });
 
 test("model discovery removes the probe session and reuses the catalog for one Cursor version and home", async () => {

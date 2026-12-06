@@ -27,7 +27,8 @@ Private questions and prompts that cannot be represented in the inbox show a
 generic notice linking to the original chat. Their contents remain in that chat.
 
 In chat, the question card lists the agent's suggestions plus a field for your
-own answer; **Send answer** needs an answer for every question. The answer stays
+own answer. Long prompts and suggestions wrap within the conversation.
+**Send answer** needs an answer for every question. The answer stays
 in the conversation as your message, in place between the agent's work before
 and after the question; a secret answer is recorded as hidden, never as its
 value. **Dismiss** skips the question without inventing an answer and lets the

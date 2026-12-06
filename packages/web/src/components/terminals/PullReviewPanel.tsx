@@ -1,18 +1,21 @@
+import type { LinkedPullStatus } from "@orc/sdk/types";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Columns2, ExternalLink, List, MessageSquarePlus, RefreshCw, X } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, type GithubItem, type PullCommentInput, type PullReview } from "@/api/client";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
 import { type DiffLine, diffLines, pairDiffLines } from "@/lib/git-diff";
 import { cn } from "@/lib/utils";
 import { TerminalSelect } from "./TerminalSelect";
 
+type SendComment = (input: PullCommentInput) => Promise<unknown>;
+
 type CommentTarget = { path: string; line: number; side: "LEFT" | "RIGHT"; head: string };
 type ReviewComment = PullReview["comments"][number];
 
 function CommentComposer({
-  terminalId,
-  number,
+  queryKey,
+  postComment,
   input,
   label,
   onSent,
@@ -20,8 +23,8 @@ function CommentComposer({
   drafts,
   disabled = false,
 }: {
-  terminalId: string;
-  number: number;
+  queryKey: readonly unknown[];
+  postComment: SendComment;
   input: PullCommentInput;
   label: string;
   onSent: () => void;
@@ -29,6 +32,7 @@ function CommentComposer({
   drafts: Map<string, string>;
   disabled?: boolean;
 }) {
+  const composerId = useId();
   const draftKey =
     input.kind === "inline"
       ? `inline:${input.path}:${input.side}:${input.line}`
@@ -41,8 +45,8 @@ function CommentComposer({
     textarea.current?.focus();
   }, []);
   const send = useMutation({
-    mutationKey: ["git", terminalId, "pull", number, "comment"],
-    mutationFn: () => api.git.postPullComment(terminalId, number, { ...input, body }),
+    mutationKey: [...queryKey, "comment"],
+    mutationFn: () => postComment({ ...input, body }),
     onSuccess: () => {
       setBody("");
       drafts.delete(draftKey);
@@ -50,8 +54,7 @@ function CommentComposer({
     },
     retry: false,
   });
-  const pending =
-    useIsMutating({ mutationKey: ["git", terminalId, "pull", number, "comment"] }) > 0;
+  const pending = useIsMutating({ mutationKey: [...queryKey, "comment"] }) > 0;
   return (
     <form
       className="pr-comment-composer"
@@ -68,7 +71,7 @@ function CommentComposer({
       }}
     >
       <div className="pr-composer-heading">
-        <label htmlFor={`pr-draft-${terminalId}-${number}-${draftKey}`}>{label}</label>
+        <label htmlFor={composerId}>{label}</label>
         <button
           type="button"
           className="git-icon-button"
@@ -83,7 +86,7 @@ function CommentComposer({
       </div>
       <textarea
         ref={textarea}
-        id={`pr-draft-${terminalId}-${number}-${draftKey}`}
+        id={composerId}
         data-testid="pr-comment-input"
         className="terminal-field"
         value={body}
@@ -239,24 +242,38 @@ function ReviewDiff({
 
 export function PullReviewPanel({
   terminalId,
+  linked,
   number,
   active,
   ci = null,
+  checks,
+  refreshStatus,
 }: {
-  terminalId: string;
   number: number;
   active: boolean;
+  checks?: LinkedPullStatus;
+  refreshStatus?: () => void;
   /** The branch's CI state, shown beside the PR state. */
   ci?: GithubItem["ci"];
-}) {
+} & (
+  | { terminalId: string; linked?: never }
+  | { terminalId?: never; linked: { sessionId: string; url: string } }
+)) {
+  const queryKey = linked
+    ? (["sessions", linked.sessionId, "pull-review", linked.url] as const)
+    : (["git", terminalId, "pull", number] as const);
+  const postComment: SendComment = linked
+    ? (input) => api.sessions.postPullComment(linked.sessionId, linked.url, input)
+    : (input) => api.git.postPullComment(terminalId, number, input);
   const client = useQueryClient();
-  const commentPending =
-    useIsMutating({ mutationKey: ["git", terminalId, "pull", number, "comment"] }) > 0;
+  const commentPending = useIsMutating({ mutationKey: [...queryKey, "comment"] }) > 0;
   const drafts = useRef(new Map<string, string>());
-  const queryKey = ["git", terminalId, "pull", number] as const;
   const review = useQuery({
     queryKey,
-    queryFn: () => api.git.pullReview(terminalId, number),
+    queryFn: () =>
+      linked
+        ? api.sessions.pullReview(linked.sessionId, linked.url)
+        : api.git.pullReview(terminalId, number),
     enabled: active,
     staleTime: 30_000,
     retry: false,
@@ -275,6 +292,14 @@ export function PullReviewPanel({
   const replyTrigger = useRef<HTMLButtonElement | null>(null);
   const discussionTrigger = useRef<HTMLButtonElement>(null);
   const data = review.data;
+  const headStatus = checks?.head === data?.head ? checks : undefined;
+  const displayedCi = headStatus?.ci ?? ci;
+  const decisions = {
+    APPROVED: "Approved",
+    CHANGES_REQUESTED: "Changes requested",
+    REVIEW_REQUIRED: "Review required",
+  };
+  const canComment = !review.isError && (data?.state === "open" || data?.state === "draft");
   const files =
     data?.files.filter((file) =>
       `${file.filename} ${file.previous_filename ?? ""}`
@@ -316,7 +341,12 @@ export function PullReviewPanel({
               <span className={cn("text-xs", prStateTone(data.state))}>
                 {prStateLabel(data.state)}
               </span>
-              {ci && <CiStatus ci={ci} />}
+              {displayedCi && <CiStatus ci={displayedCi} />}
+              {headStatus?.decision && (
+                <span className="text-xs text-muted-foreground">
+                  {decisions[headStatus.decision]}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -326,7 +356,10 @@ export function PullReviewPanel({
           data-testid="pr-refresh"
           title="Refresh PR"
           aria-label="Refresh PR"
-          onClick={() => void review.refetch()}
+          onClick={() => {
+            void review.refetch();
+            refreshStatus?.();
+          }}
         >
           <RefreshCw size={14} />
         </button>
@@ -374,7 +407,7 @@ export function PullReviewPanel({
               Showing limited results. Open GitHub for the full review.
             </p>
           )}
-          {data.state !== "open" && (
+          {(data.state === "closed" || data.state === "merged") && (
             <p className="pr-review-notice">
               This PR is {data.state}. Comments are read-only here.
             </p>
@@ -480,7 +513,7 @@ export function PullReviewPanel({
                     (comment) => comment.path === file.filename,
                   );
                   const inlineEditor =
-                    target?.path === file.filename && data.state === "open" ? (
+                    target?.path === file.filename && canComment ? (
                       <div
                         data-testid="pr-inline-composer"
                         className="pr-inline-compose"
@@ -491,8 +524,8 @@ export function PullReviewPanel({
                           drafts={drafts.current}
                           key={`inline:${target.path}:${target.side}:${target.line}`}
                           disabled={target.head !== data.head}
-                          terminalId={terminalId}
-                          number={number}
+                          queryKey={queryKey}
+                          postComment={postComment}
                           input={{ kind: "inline", ...target, body: "" }}
                           label={`Comment on ${target.path}, ${target.side === "LEFT" ? "old" : "new"} line ${target.line}`}
                           onClose={() => {
@@ -558,7 +591,7 @@ export function PullReviewPanel({
                           }
                           patch={file.patch}
                           split={split}
-                          commentable={data.state === "open" && !commentPending}
+                          commentable={canComment && !commentPending}
                           onComment={(line, side, trigger) => {
                             inlineTrigger.current = trigger;
                             if (target?.path === file.filename && target.head !== data.head) {
@@ -597,7 +630,7 @@ export function PullReviewPanel({
                               .map((comment) => (
                                 <Comment key={comment.id} comment={comment} />
                               ))}
-                            {data.state === "open" && (
+                            {canComment && (
                               <button
                                 type="button"
                                 data-testid="pr-reply"
@@ -610,11 +643,11 @@ export function PullReviewPanel({
                                 Reply
                               </button>
                             )}
-                            {reply === root.id && data.state === "open" && (
+                            {reply === root.id && canComment && (
                               <CommentComposer
                                 drafts={drafts.current}
-                                terminalId={terminalId}
-                                number={number}
+                                queryKey={queryKey}
+                                postComment={postComment}
                                 input={{
                                   kind: "reply",
                                   head: data.head,
@@ -679,7 +712,7 @@ export function PullReviewPanel({
                   )}
                 </section>
               ))}
-            {data.state === "open" && !discussionOpen && (
+            {canComment && !discussionOpen && (
               <button
                 type="button"
                 className="pr-add-comment"
@@ -691,11 +724,11 @@ export function PullReviewPanel({
                 <MessageSquarePlus size={14} /> Add comment
               </button>
             )}
-            {data.state === "open" && discussionOpen && (
+            {canComment && discussionOpen && (
               <CommentComposer
                 drafts={drafts.current}
-                terminalId={terminalId}
-                number={number}
+                queryKey={queryKey}
+                postComment={postComment}
                 input={{ kind: "discussion", head: data.head, body: "" }}
                 label="Comment on this PR"
                 onClose={() => {

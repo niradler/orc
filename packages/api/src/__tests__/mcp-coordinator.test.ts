@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
 import { resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { userHome } from "@orc/core/home";
 import type { SessionStatus } from "@orc/core/session-messages";
 import { AuditLog } from "@orc/db/audit";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { bridge_chats, gateway_sessions, tasks } from "@orc/db/schema";
 import { setSpecHome } from "api-spec-cli";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
 import { invalidateProjectFolderCache } from "../sessions/common.js";
@@ -105,6 +105,61 @@ async function statusUntil(
 }
 
 describe("MCP coordinator identity", () => {
+  test("a bound chat can attach an existing task and a workspace image", async () => {
+    const id = crypto.randomUUID();
+    new ChatStore(getSqlite()).save({
+      id,
+      title: "Review the cart",
+      config: ChatSettingsSchema.parse({ agent: "claude" }),
+      cwd: repo,
+      host: null,
+      runtimeId: null,
+      sourceId: null,
+      backend: "claude",
+      messages: [],
+      updatedAt: Date.now(),
+    });
+    getDb().insert(tasks).values({ id: "review-cart", title: "Review the cart" }).run();
+    writeFileSync(
+      join(repo, "cart.png"),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lK0AAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const bound = await connect({ session: id });
+    const updated = await call(bound, "session_associate", {
+      target: { kind: "task", id: "review-cart" },
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.data).toEqual({
+      session_id: id,
+      target: { kind: "task", id: "review-cart" },
+      action: "attach",
+    });
+
+    const issue = await call(bound, "session_associate", {
+      target: { kind: "github_issue", url: "https://github.com/demo/shop/issues/640" },
+    });
+    expect(issue.isError).toBe(false);
+    expect(issue.data).toMatchObject({ session_id: id, action: "attach" });
+
+    const attached = await bound.callTool({
+      name: "session_attach_image",
+      arguments: { path: "cart.png" },
+    });
+    expect(attached.isError).toBeFalsy();
+    expect(attached.content).toContainEqual({
+      type: "image",
+      mimeType: "image/png",
+      data: expect.any(String),
+    });
+    const coordinator = await connect({ client: "attachment-check" });
+    expect((await coordinator.listTools()).tools.map((tool) => tool.name)).not.toContain(
+      "session_attach_image",
+    );
+  });
+
   test("an unbound authenticated client can start, wait, read and stop a child", async () => {
     const client = await connect({ client: "grok-bot" });
     const start = await call(client, "session_start", {
@@ -368,6 +423,7 @@ describe("MCP coordinator identity", () => {
     const anonymous = new Client({ name: "no-auth", version: "1" });
     await expect(anonymous.connect(new StreamableHTTPClientTransport(url))).rejects.toThrow();
 
+    const fixtureSecret = process.env.ORC_API_SECRET;
     process.env.ORC_API_SECRET = "";
     resetConfig();
     try {
@@ -378,7 +434,8 @@ describe("MCP coordinator identity", () => {
       expect(thread(coordinatorSessionId("anon"))).toBeNull();
       expect((await open.listTools()).tools.map((t) => t.name)).not.toContain("speak");
     } finally {
-      process.env.ORC_API_SECRET = originalSecret ?? "test-secret";
+      if (fixtureSecret === undefined) delete process.env.ORC_API_SECRET;
+      else process.env.ORC_API_SECRET = fixtureSecret;
       resetConfig();
     }
   });

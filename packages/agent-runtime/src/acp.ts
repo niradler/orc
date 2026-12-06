@@ -1144,11 +1144,14 @@ export class AcpSession implements AgentSession {
         });
         this.done = true;
       })
-      .catch((error: unknown) =>
-        error instanceof RequestError
-          ? this.fail(error.message.replace(/^Internal error: /, ""), false)
-          : this.fail(error instanceof Error && error.message ? error.message : String(error)),
-      )
+      .catch((error: unknown) => {
+        const message = error instanceof Error && error.message ? error.message : String(error);
+        if (message === "ACP connection closed")
+          this.fail("ACP connection closed. Resume this conversation after checking the agent.");
+        else if (error instanceof RequestError)
+          this.fail(message.replace(/^Internal error: /, ""), false);
+        else this.fail(message);
+      })
       .finally(() => {
         this.done = true;
         this.busy = false;

@@ -8,6 +8,7 @@ import {
   customType,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -130,6 +131,19 @@ export const comments = sqliteTable(
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   },
   (t) => [index("comments_resource_idx").on(t.resource_type, t.resource_id)],
+);
+
+export const session_meta = sqliteTable(
+  "session_meta",
+  {
+    session_id: text("session_id").notNull(),
+    kind: text("kind", { enum: ["task", "github_issue", "github_pr"] }).notNull(),
+    target_id: text("target_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.session_id, t.kind, t.target_id] }),
+    index("session_meta_target_idx").on(t.kind, t.target_id),
+  ],
 );
 
 export const task_links = sqliteTable(

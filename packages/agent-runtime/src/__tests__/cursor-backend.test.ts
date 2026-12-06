@@ -236,7 +236,7 @@ test("plan mode reaches Cursor as its own config option", async () => {
   }
 });
 
-test("only an exact advertised model id is accepted; a CLI-style name fails the session", async () => {
+test("applies an exact advertised model id", async () => {
   const cwd = workspace("orc-cursor-model-");
   const exact = MODELS[1]?.modelId ?? "";
   const { wireFile, session } = await startCursor(cwd, { model: exact });
@@ -250,6 +250,9 @@ test("only an exact advertised model id is accepted; a CLI-style name fails the 
   } finally {
     await session.close();
   }
+});
+
+test("rejects a CLI-style model name that the peer did not advertise", async () => {
   const rejected = workspace("orc-cursor-model-reject-");
   await expect(startCursor(rejected, { model: "grok-4.7-low" })).rejects.toThrow(
     /session\/set_config_option failed/,

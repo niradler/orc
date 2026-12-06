@@ -10,13 +10,19 @@ import { useUpdateLiveSession } from "@/hooks/useSessions";
 const ACTION =
   "inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-primary hover:bg-surface-highest disabled:opacity-50";
 
-export function SessionActions({ session }: { session: LiveSession }) {
+export function SessionActions({
+  session,
+  showArtifacts = true,
+}: {
+  session: LiveSession;
+  showArtifacts?: boolean;
+}) {
   const [renaming, setRenaming] = useState(false);
   const [sending, setSending] = useState(false);
   const update = useUpdateLiveSession();
   return (
     <>
-      <SessionTaskLink session={session} linkTestId="detail-open-task" />
+      <SessionTaskLink session={session} linkTestId="detail-open-task" showTasks={showArtifacts} />
       <button
         type="button"
         data-testid="rename-session"
@@ -57,7 +63,7 @@ export function SessionActions({ session }: { session: LiveSession }) {
           Hidden from list
         </span>
       )}
-      <SessionScratchpads session={session} />
+      {showArtifacts && <SessionScratchpads session={session} />}
       <RenameSession session={session} open={renaming} onClose={() => setRenaming(false)} />
       <SendToHost session={session} open={sending} onClose={() => setSending(false)} />
     </>

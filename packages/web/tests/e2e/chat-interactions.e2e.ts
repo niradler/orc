@@ -3,11 +3,15 @@ import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatActions, openChatSettings, settingsSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
-for (const width of [390, 1440]) {
-  test(`chat answers approvals/questions and exposes quiet continuation icons at ${width}px`, async ({
-    page,
-    request,
-  }, testInfo) => {
+for (const { width, mainChat } of [
+  { width: 390, mainChat: false },
+  { width: 1440, mainChat: false },
+  { width: 1440, mainChat: true },
+]) {
+  const title = mainChat
+    ? "chat answers approvals/questions on the Chat page"
+    : `chat answers approvals/questions and exposes quiet continuation icons at ${width}px`;
+  test(title, async ({ page, request }, testInfo) => {
     const config = ChatSettingsSchema.parse({ agent: "codex", permissionMode: "default" });
     await request.patch("/api/settings", {
       headers: { Authorization: `Bearer ${API_SECRET}` },
@@ -67,9 +71,11 @@ for (const width of [390, 1440]) {
                       questions: [
                         {
                           id: "color",
-                          header: "Color",
-                          question: "Choose a color",
-                          options: [{ label: "Blue", description: "Use blue" }],
+                          header: "Color preference for the deployment preview environment",
+                          question: `Choose a color for deployment ${"preview-build-".repeat(12)}final.`,
+                          options: [
+                            { label: "Blue", description: `Use blue for ${"a".repeat(180)}.` },
+                          ],
                         },
                         {
                           id: "colors",
@@ -188,9 +194,12 @@ for (const width of [390, 1440]) {
       }),
     );
     await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await gotoView(page, "activity");
-    await page.goto("/?chat=open");
+    await page.goto(mainChat ? "/chat" : "/?chat=open");
+    if (mainChat) {
+      await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-chat-surface", "page");
+    }
     await openChatSettings(page, "customize");
     await page.getByTestId("chat-permission-mode").selectOption("bypassPermissions");
     await page.keyboard.press("Escape");
@@ -199,7 +208,11 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("chat-permission").filter({ visible: true })).toContainText(
       "echo harmless",
     );
-    await expect(page.getByTestId("chat-question").filter({ visible: true })).toBeVisible();
+    const question = page.getByTestId("chat-question");
+    await expect(question).toBeVisible();
+    await expect
+      .poll(() => question.evaluate((form) => form.scrollWidth - form.clientWidth))
+      .toBe(0);
     // Collapsing only folds the card: the request stays pending and the transcript is readable.
     await page.getByTestId("chat-question-collapse").filter({ visible: true }).click();
     await expect(page.getByTestId("chat-question-collapsed")).toBeVisible();
@@ -209,6 +222,8 @@ for (const width of [390, 1440]) {
     const messagesBox = await page.getByTestId("chat-messages").boundingBox();
     const barBox = await page.getByTestId("chat-question-collapsed").boundingBox();
     expect(messagesBox && barBox && barBox.y >= messagesBox.y + messagesBox.height - 2).toBe(true);
+    expect(barBox?.width).toBe(messagesBox?.width);
+    await page.screenshot({ path: testInfo.outputPath(`chat-question-collapsed-${width}.png`) });
     await page.getByTestId("chat-question-expand").click();
     await expect(page.getByTestId("chat-question").filter({ visible: true })).toBeVisible();
     await expect(page.getByTestId("chat-question-collapsed")).toHaveCount(0);
@@ -219,6 +234,7 @@ for (const width of [390, 1440]) {
         expandedBox &&
         expandedBox.y >= expandedMessages.y + expandedMessages.height - 2,
     ).toBe(true);
+    expect(expandedBox?.width).toBe(expandedMessages?.width);
     await expect(page.getByTestId("chat-send-outcome").filter({ visible: true })).toHaveText(
       "command permission pending · sends queue",
     );
@@ -229,6 +245,8 @@ for (const width of [390, 1440]) {
     ).toBeDisabled();
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-permission-allow").filter({ visible: true }).click();
+    await expect(page.getByTestId("chat-permission")).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`chat-question-expanded-${width}.png`) });
     // Several questions become a tabbed wizard: one step at a time, answers kept.
     await expect(page.getByTestId("chat-question-step")).toHaveText("Question 1 of 2");
     await expect(page.getByTestId("chat-question-tab-0")).toHaveAttribute("aria-selected", "true");
@@ -272,6 +290,12 @@ for (const width of [390, 1440]) {
     });
     // The answer recorded cleanly: no error banner behind the vanished form.
     await expect(page.getByTestId("chat-error")).toHaveCount(0);
+    if (mainChat) {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      return;
+    }
     await openChatActions(page);
     const toTerminal = page.getByTestId("chat-continue-terminal").filter({ visible: true });
     await expect(toTerminal).toHaveAttribute("aria-label", "Continue in terminal");
@@ -295,7 +319,9 @@ for (const width of [390, 1440]) {
       true,
     );
   });
+}
 
+for (const width of [390, 1440]) {
   test(`chat approvals allow for the session, deny with a reason and review a plan at ${width}px`, async ({
     page,
     request,

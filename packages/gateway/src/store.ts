@@ -280,14 +280,6 @@ export async function listGatewayRunLinks(jobRunId: string) {
   });
 }
 
-export async function assignTaskToSession(sessionId: string, taskId: string): Promise<void> {
-  const db = getDb();
-  await db
-    .update(gateway_sessions)
-    .set({ task_id: taskId, updated_at: new Date() })
-    .where(eq(gateway_sessions.id, sessionId));
-}
-
 export async function updateChatProject(chatKey: string, projectId: string | null): Promise<void> {
   const db = getDb();
   await db

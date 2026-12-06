@@ -144,7 +144,7 @@ describe("lifecycle parity", () => {
       expect(
         (
           await req(app, "PATCH", `/sessions/live/${row.id}`, {
-            task_id: task.id,
+            association: { target: { kind: "task", id: task.id } },
           })
         ).status,
       ).toBe(200);

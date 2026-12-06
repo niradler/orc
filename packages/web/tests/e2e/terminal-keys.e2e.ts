@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
@@ -11,6 +11,25 @@ const win = process.platform === "win32";
 // A small empty cwd keeps the API's recursive resource watcher off the home directory,
 // which would otherwise exhaust inotify watches and stall the API mid-test.
 const cwd = mkdtempSync(join(tmpdir(), "orc-keys-"));
+// ConPTY can deliver Ctrl+C as input or as a console event. Read the byte
+// explicitly in the Windows fixture and prove the actual foreground process got it.
+if (win)
+  writeFileSync(
+    join(cwd, "foreground.cjs"),
+    `
+    process.stdin.setRawMode(true);
+    const timeout = setTimeout(() => process.exit(1), 30000);
+    process.stdin.on("data", (bytes) => {
+      if (!bytes.includes(3)) return;
+      clearTimeout(timeout);
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+      process.exitCode = 130;
+      console.log("INTERRUPTED_" + process.argv[2]);
+    });
+    console.log("SLEEP_" + process.argv[2]);
+  `,
+  );
 test.afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
 // Interactive shells with syntax highlighting redraw the echoed line in fragments, so the
@@ -86,33 +105,37 @@ test("@sanity plain Ctrl+C interrupts a running command with and without a selec
   const mac = await page.evaluate(isMacPlatform);
   const selectAll = mac ? "Meta+KeyA" : "Control+Shift+KeyA";
   const runningCommand = (name: string) =>
-    `bun -e 'setTimeout(() => {}, 30000); console.log("SLEEP_" + "${name}")'`;
+    win
+      ? `node ./foreground.cjs ${name}`
+      : `bun -e 'setTimeout(() => {}, 30000); console.log("SLEEP_" + "${name}")'`;
   const marker = (name: string) => (win ? `Write-Output ("${name}_" + "OK")` : `echo ${name}_''OK`);
 
   const ready = "ORC_KEYS> ";
   if (win) await runAndWait(page, output, "function prompt { 'ORC_' + 'KEYS> ' }", ready);
-  const interrupt = async () => {
+  const interrupt = async (name: string) => {
     const before = output().length;
     const sentBefore = interrupts();
     await input.press("Control+KeyC");
     await expect.poll(interrupts).toBe(sentBefore + 1);
-    // ConPTY can consume input while PowerShell is still recovering from Ctrl+C.
-    if (win) await expect.poll(() => output().slice(before)).toContain(ready);
+    if (win) {
+      await expect.poll(() => output().slice(before)).toContain(`INTERRUPTED_${name}`);
+      await expect.poll(() => output().slice(before)).toContain(ready);
+    }
   };
 
-  // No selection: SIGINT must reach the PTY and return the prompt.
+  // Without selection, Ctrl+C reaches the foreground program and returns the prompt.
   await runAndWait(page, output, runningCommand("ONE"), "SLEEP_ONE");
-  await interrupt();
-  // The marker only executes once the shell is back at a prompt; a swallowed SIGINT leaves
+  await interrupt("ONE");
+  // The marker only executes once the shell is back at a prompt; a swallowed interrupt leaves
   // sleep in the foreground and the echo never runs.
   const beforeFirst = output().length;
   await runAndWait(page, output, marker("FIRST"), "FIRST_OK");
   if (win) await expect.poll(() => output().slice(beforeFirst)).toContain(ready);
 
-  // With a selection: Ctrl+C is still SIGINT, never a copy that swallows the interrupt.
+  // Selecting text must preserve the same interrupt behavior.
   await runAndWait(page, output, runningCommand("TWO"), "SLEEP_TWO");
   await page.keyboard.press(selectAll);
-  await interrupt();
+  await interrupt("TWO");
   await runAndWait(page, output, marker("SECOND"), "SECOND_OK");
 });
 

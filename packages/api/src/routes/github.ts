@@ -1,11 +1,11 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { loadConfig } from "@orc/core/config";
 import { NotFoundError } from "@orc/core/errors";
-import { GithubSyncStateSchema } from "@orc/core/github-sync";
+import { GithubIssueUrlSchema, GithubSyncStateSchema } from "@orc/core/github-sync";
 import { getDb } from "@orc/db/client";
 import { projects } from "@orc/db/schema";
 import { eq } from "drizzle-orm";
-import { githubFeed } from "../git/github.js";
+import { githubFeed, readGithubIssue } from "../git/github.js";
 import { syncGithubProject } from "../git/issue-sync.js";
 import { createRouter } from "../lib/router.js";
 import { requireTerminals } from "../terminals/service.js";
@@ -13,6 +13,7 @@ import { requireTerminals } from "../terminals/service.js";
 export function createGithubRouter(
   readFeed: typeof githubFeed = githubFeed,
   syncProject: typeof syncGithubProject = syncGithubProject,
+  readIssue: typeof readGithubIssue = readGithubIssue,
 ): OpenAPIHono {
   const app = createRouter();
   app.openapi(
@@ -36,6 +37,35 @@ export function createGithubRouter(
       return c.json(await syncProject(id), 200);
     },
   );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue",
+      tags: ["GitHub"],
+      summary: "Read a GitHub issue by its canonical URL",
+      request: { query: z.object({ url: GithubIssueUrlSchema }) },
+      responses: {
+        200: {
+          description: "Current issue title and state",
+          content: {
+            "application/json": {
+              schema: z.object({
+                title: z.string(),
+                state: z.enum(["open", "closed"]),
+                state_reason: z.string().nullable(),
+              }),
+            },
+          },
+        },
+        404: { description: "Reference resolves to a pull request" },
+      },
+    }),
+    async (c) => {
+      c.header("Cache-Control", "no-store");
+      return c.json(await readIssue(c.req.valid("query").url), 200);
+    },
+  );
+
   const GithubItemSchema = z.object({
     repo: z.string(),
     number: z.number().int(),

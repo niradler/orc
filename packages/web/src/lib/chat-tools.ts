@@ -13,7 +13,7 @@ export type ToolFileChange = {
 export type ToolTodoStatus = "pending" | "in_progress" | "completed" | "failed";
 export type ToolTodoEntry = { id: string; content: string; status: ToolTodoStatus };
 export type ToolQuestion = { header?: string; question: string; options: string[] };
-export type ToolImage = { src: string; bytes: number; name?: string };
+export type ToolImage = { src: string; bytes: number; name?: string; path?: string };
 export type ToolLink = { label: string; href: string };
 export type ToolTaskChange = {
   action: "create" | "update" | "list";
@@ -537,8 +537,17 @@ export function activityImages(activities: readonly ChatActivity[], limit = Infi
   const unique = new Map<string, ToolImage>();
   for (const item of activities) {
     if (item.type !== "tool") continue;
+    let path: string | undefined;
+    if (item.name === "session_attach_image" && item.input) {
+      try {
+        const input = record(JSON.parse(item.input));
+        if (typeof input.path === "string") path = input.path;
+      } catch {
+        // Providers may omit or truncate the tool input.
+      }
+    }
     for (const image of toolImages(item.result)) {
-      unique.set(image.src, image);
+      unique.set(image.src, path ? { ...image, path } : image);
       if (unique.size === limit) return [...unique.values()];
     }
   }

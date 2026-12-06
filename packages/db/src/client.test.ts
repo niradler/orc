@@ -26,6 +26,47 @@ afterEach(async () => {
 }, 15_000);
 
 describe("createDb", () => {
+  test("migrates manual task links and keeps managed run ownership", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-session-meta-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        INSERT INTO tasks(id, title) VALUES ('task', 'Task');
+        INSERT INTO gateway_sessions(id, chat_id, backend, mode, task_id) VALUES
+          ('session', '__live-sessions__', 'codex', 'terminal', 'task'),
+          ('run', '__task-loop__', 'codex', 'agent:codex', 'task');
+      `);
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    const migrated = getSqlite(createDb(path));
+    try {
+      expect(migrated.query("SELECT * FROM session_meta").all()).toEqual([
+        { session_id: "session", kind: "task", target_id: "task" },
+      ]);
+      expect(migrated.query("SELECT id, task_id FROM gateway_sessions ORDER BY id").all()).toEqual([
+        { id: "run", task_id: "task" },
+        { id: "session", task_id: null },
+      ]);
+      expect(migrated.query("PRAGMA foreign_key_check").all()).toEqual([]);
+      migrated.exec("DELETE FROM session_meta WHERE session_id = 'session'");
+    } finally {
+      stopChangeTracking(migrated);
+      migrated.close();
+    }
+    const reopened = getSqlite(createDb(path));
+    try {
+      expect(reopened.query("SELECT * FROM session_meta").all()).toEqual([]);
+      expect(reopened.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    } finally {
+      stopChangeTracking(reopened);
+      reopened.close();
+    }
+  });
+
   test("repairs legacy task search duplicates and missing entries across repeated opens", () => {
     const dir = mkdtempSync(join(tmpdir(), "orc-task-search-"));
     tempDirs.push(dir);

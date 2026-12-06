@@ -8,7 +8,7 @@ import { pauseBrowserClock } from "./_clock";
 import { apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
 for (const width of [1440, 390]) {
-  test(`agent journey preserves scope, task association and resume actions at ${width}px`, async ({
+  test(`@sanity agent journey preserves scope, task association and resume actions at ${width}px`, async ({
     page,
     request,
     context,
@@ -17,6 +17,7 @@ for (const width of [1440, 390]) {
     const externalId = crypto.randomUUID();
     let projectId: string | undefined;
     let taskId: string | undefined;
+    let secondTaskId: string | undefined;
     try {
       const projectName = tid("session-workflow");
       execFileSync("git", ["init", cwd], { timeout: 10000, stdio: "pipe" });
@@ -36,6 +37,11 @@ for (const width of [1440, 390]) {
         status: "blocked",
       });
       taskId = task.id;
+      const secondTask = await apiPost<{ id: string; title: string }>(request, "/tasks", {
+        title: "Verify restored session",
+        project_id: project.id,
+      });
+      secondTaskId = secondTask.id;
       const title = tid("Native conversation");
       const transcript = join(cwd, "session.jsonl");
       writeFileSync(
@@ -88,6 +94,27 @@ for (const width of [1440, 390]) {
       await expect(picker).toBeHidden();
       await expect(detail.getByTestId("detail-open-task")).toHaveText(task.title);
       await expect(detail).toContainText("Blocked");
+      await detail.getByTestId("link-task").click();
+      await picker.getByTestId("session-task-search").fill(secondTask.title);
+      await picker.getByTestId("session-task-option").click();
+      await expect(picker).toBeHidden();
+      await page.goto(`/chat?project=${project.id}&sessionView=${session?.id}&inspector=overview`);
+      const attached = page.getByTestId("session-inspector-tasks");
+      await attached.locator("summary").click();
+      await expect(attached.getByTestId("session-inspector-tasks-link")).toHaveCount(2);
+      await attached.screenshot({ path: testInfo.outputPath(`session-two-tasks-${width}.png`) });
+      await attached
+        .getByTestId("session-inspector-tasks-link")
+        .filter({ hasText: secondTask.title })
+        .click();
+      const linked = page.getByTestId("task-session-row").filter({ hasText: title });
+      await expect(linked).toBeVisible();
+      await page.getByTestId("task-sessions").screenshot({
+        path: testInfo.outputPath(`task-attached-session-${width}.png`),
+      });
+      await page.goto(`/chat?project=${project.id}&sessionView=${session?.id}`);
+      const firstTask = detail.getByTestId("detail-open-task").filter({ hasText: task.title });
+      await expect(firstTask).toBeVisible();
 
       let releaseTasks = () => {};
       const taskModule = new Promise<void>((resolve) => {
@@ -106,7 +133,7 @@ for (const width of [1440, 390]) {
           await expect(row).toHaveCount(1);
           await expect(row.locator('select[data-testid="link-task"]')).toHaveCount(0);
         }
-        await detail.getByTestId("detail-open-task").click();
+        await firstTask.click();
         await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}.*project=${project.id}`));
         await expect.poll(() => taskModuleRequests).toBe(1);
         // Let the pending search debounce expire while the real destination module is loading.
@@ -125,12 +152,22 @@ for (const width of [1440, 390]) {
         "Inspect the terminal workflow",
       );
       await detail.getByTestId("link-task").click();
-      await picker.getByTestId("session-task-unlink").click();
+      await expect(picker.getByTestId("session-task-unlink")).toHaveCount(2);
+      await expect(picker.getByTestId("session-task-option")).toHaveCount(0);
+      await expect(picker.getByText("No recent tasks available to attach.")).toBeVisible();
+      await picker.screenshot({
+        path: testInfo.outputPath(`session-attachment-picker-${width}.png`),
+      });
+      await picker
+        .getByTestId("session-task-unlink")
+        .and(picker.getByRole("button", { name: `Detach ${task.title}` }))
+        .click();
       await expect(picker).toBeHidden();
-      await expect(detail.getByTestId("detail-open-task")).toHaveCount(0);
+      await expect(firstTask).toHaveCount(0);
       // Keep the viewer open: the URL names it, and Escape would clear that.
       await page.reload();
-      await expect(detail.getByTestId("detail-open-task")).toHaveCount(0);
+      await expect(firstTask).toHaveCount(0);
+      await expect(detail.getByTestId("detail-open-task")).toHaveText(secondTask.title);
       await expect(detail.getByTestId("copy-resume")).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath(`session-workflow-${width}.png`),
@@ -151,6 +188,7 @@ for (const width of [1440, 390]) {
     } finally {
       try {
         if (taskId) await apiDelete(request, `/tasks/${taskId}`);
+        if (secondTaskId) await apiDelete(request, `/tasks/${secondTaskId}`);
         if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
       } finally {
         try {
