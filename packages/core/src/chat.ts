@@ -811,6 +811,14 @@ export const ChatThreadSchema = z.object({
   recovery: ChatRecoverySchema.optional(),
   lostBackgroundWork: ChatLostBackgroundWorkSchema.optional(),
   spawnedBy: ChatSpawnSchema.optional(),
+  issueOrigin: z.string().optional(),
+  issueStart: z
+    .object({
+      prompt: z.string(),
+      sendAt: z.number().int().nullable(),
+      error: z.string().optional(),
+    })
+    .optional(),
   hidden: z.boolean().optional(),
   updatedAt: z.number(),
 });

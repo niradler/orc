@@ -8,7 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Task, TaskPriority, TaskStatus } from "@/api/client";
 import { KanbanBoard } from "@/components/board/KanbanBoard";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -96,6 +96,14 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
     openDetail,
     closeDetail,
   } = useDetailRoute("/tasks", "taskId");
+
+  const githubTab = projectId !== "unassigned" && searchParams.get("tab") === "github";
+  const sectionHref = (section: "tasks" | "github") => {
+    const next = new URLSearchParams(searchParams);
+    if (section === "github") next.set("tab", "github");
+    else next.delete("tab");
+    return { pathname: "/tasks", search: next.toString() };
+  };
 
   const statusParam = searchParams.get("status");
   const statusFilter = (statusParam && STATUS_VALUES.has(statusParam) ? statusParam : "all") as
@@ -210,8 +218,50 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
       </div>
     );
 
+  const sections = projectId !== "unassigned" && (
+    <nav
+      aria-label="Tasks sections"
+      className="mb-4 inline-flex w-fit gap-0.5 rounded-lg border border-border bg-surface p-0.5"
+    >
+      {(["tasks", "github"] as const).map((section) => (
+        <Link
+          key={section}
+          data-testid={section === "github" ? "github-board-toggle" : "tasks-tab"}
+          to={sectionHref(section)}
+          aria-current={githubTab === (section === "github") ? "page" : undefined}
+          className="inline-flex min-h-8 items-center rounded-md px-3 text-sm text-outline hover:text-on-surface aria-[current=page]:bg-surface-highest aria-[current=page]:font-medium aria-[current=page]:text-on-surface max-md:min-h-11"
+        >
+          {section === "github" ? "GitHub" : "Tasks"}
+        </Link>
+      ))}
+    </nav>
+  );
+  const githubView = projectId !== "unassigned" && (
+    <div key="github" hidden={!githubTab}>
+      <GithubBoard key={apiProjectId ?? "all"} projectId={apiProjectId} active={githubTab} />
+    </div>
+  );
+  if (githubTab) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {sections}
+        <ViewHeader title="GitHub" />
+        {githubView}
+        <TaskDetailSheet
+          projectScope={projectId}
+          taskId={selectedTaskId}
+          open={selectedTaskId !== null}
+          onOpenChange={(open) => {
+            if (!open) closeDetail();
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
+      {sections}
       <ViewHeader
         title="Tasks"
         meta={filteredByProject.length}
@@ -262,6 +312,7 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
         }
       />
 
+      {githubView}
       {(updateTask.error || deleteTask.error) && (
         <p role="alert" className="mb-4 text-sm text-error">
           {(updateTask.error ?? deleteTask.error)?.message}
@@ -302,7 +353,6 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
             </SelectContent>
           </Select>
         </ResponsiveFilters>
-        <GithubBoard projectId={apiProjectId} unassigned={projectId === "unassigned"} />
       </div>
 
       {viewMode === "board" ? (
