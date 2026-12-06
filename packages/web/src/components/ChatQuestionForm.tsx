@@ -66,15 +66,15 @@ function QuestionField({
   const selectedOptions = answers.filter((answer) => optionLabels.has(answer));
   const custom = answers.find((answer) => !optionLabels.has(answer)) ?? "";
   return (
-    <fieldset className="space-y-2" disabled={disabled}>
-      <legend className="font-medium">{question.question}</legend>
+    <fieldset className="min-w-0 space-y-2 wrap-anywhere" disabled={disabled}>
+      <legend className="max-w-full font-medium">{question.question}</legend>
       {question.options?.map((option) => (
         <label key={option.label} className="flex min-h-11 items-start gap-2 py-2">
           <input
             type={question.multiSelect ? "checkbox" : "radio"}
             name={question.id}
             value={option.label}
-            className="mt-1"
+            className="mt-1 shrink-0"
             checked={answers.includes(option.label)}
             onChange={() => {
               if (!question.multiSelect) return onChange([option.label]);
@@ -197,7 +197,7 @@ export function ChatQuestionForm({
             <div
               role="tablist"
               aria-label="Questions"
-              className="flex flex-1 flex-wrap gap-1 border-b border-outline-variant pb-2"
+              className="flex min-w-0 flex-1 flex-wrap gap-1 border-b border-outline-variant pb-2"
             >
               {request.questions.map((question, index) => (
                 <button
