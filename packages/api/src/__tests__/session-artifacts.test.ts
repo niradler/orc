@@ -296,3 +296,50 @@ test("GitHub issue associations are canonical, session-scoped, and independent o
     expect.objectContaining({ id: "imported-issue-42" }),
   );
 });
+
+test("linked pull requests are canonical, persist in session associations and gate review access", async () => {
+  const store = new ChatStore(getSqlite());
+  const chat = ChatThreadSchema.parse({
+    id: crypto.randomUUID(),
+    title: "Review storefront",
+    config: { agent: "claude" },
+    backend: "claude",
+    cwd: "/demo/shop",
+    host: null,
+    runtimeId: null,
+    sourceId: null,
+    updatedAt: Date.now(),
+    messages: [],
+  });
+  const other = { ...chat, id: crypto.randomUUID() };
+  store.save(chat);
+  store.save(other);
+  const path = `/sessions/live/${chat.id}`;
+  const first = "https://github.com/demo/shop/pull/7";
+  const second = "https://github.com/design/library/pull/7";
+  const change = (url: string, action = "attach") =>
+    req(app, "PATCH", path, { association: { action, target: { kind: "github_pr", url } } });
+  const artifacts = async () => (await req(app, "GET", `${path}/artifacts`)).json();
+  const query = new URLSearchParams({ url: first });
+  expect((await change("https://github.com.evil.test/demo/shop/pull/7")).status).toBe(400);
+  expect((await change("https://github.com/demo/../pull/7")).status).toBe(400);
+  expect((await change("https://github.com/Demo/SHOP/pull/7/files")).status).toBe(400);
+  expect((await change("https://github.com/Demo/SHOP/pull/7/#discussion_r1")).status).toBe(200);
+  expect((await change(first)).status).toBe(200);
+  expect((await change(second)).status).toBe(200);
+  expect((await artifacts()).github_pulls).toEqual([{ url: first }, { url: second }]);
+  const otherPath = `/sessions/live/${other.id}`;
+  expect((await req(app, "GET", `${otherPath}/pull-status?${query}`)).status).toBe(404);
+  expect((await req(app, "GET", `${otherPath}/pull-review?${query}`)).status).toBe(404);
+  const input = { kind: "discussion", head: "a".repeat(40), body: "A comment" };
+  expect(
+    (
+      await req(app, "POST", `${path}/pull-review/comments?${query}`, input, {
+        "X-ORC-Session": other.id,
+      })
+    ).status,
+  ).toBe(403);
+  expect((await change(first, "detach")).status).toBe(200);
+  expect((await req(app, "POST", `${path}/pull-review/comments?${query}`, input)).status).toBe(404);
+  expect((await artifacts()).github_pulls).toEqual([{ url: second }]);
+});

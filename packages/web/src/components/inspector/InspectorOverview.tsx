@@ -34,6 +34,7 @@ import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
 import { useTerminals } from "@/lib/terminals";
+import { InspectorPullRequests } from "./InspectorPullRequests";
 
 /** Git status + the branch's GitHub PR, shared by every inspector surface so
  *  the desktop panel and the phone page read (and cache) the same data. */
@@ -97,6 +98,7 @@ export function InspectorOverview({
       {context.sourceId && <InspectorSession sessionId={context.sourceId} />}
       {artifactSessionId && (
         <InspectorArtifacts
+          home={home}
           key={artifactSessionId}
           sessionId={artifactSessionId}
           activeThread={context.artifactThread}
@@ -371,10 +373,12 @@ function InspectorIssues({
 }
 
 function InspectorArtifacts({
+  home,
   sessionId,
   activeThread,
 }: {
   sessionId: string;
+  home: SessionHomeNav;
   activeThread?: ChatThread | null;
 }) {
   const { data, error, refetch } = useSessionArtifacts(sessionId);
@@ -434,6 +438,11 @@ function InspectorArtifacts({
             }))}
           />
           <InspectorIssues sessionId={sessionId} issues={issues} />
+          <InspectorPullRequests
+            sessionId={sessionId}
+            pulls={data.github_pulls ?? []}
+            home={home}
+          />
         </>
       )}
       {galleryCount > 0 && (
@@ -599,7 +608,9 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
                   ? "Detached HEAD: select a branch to find its pull request."
                   : github.data?.auth === "none"
                     ? "GitHub authentication is unavailable on this host. Authenticate gh there or configure a GitHub token."
-                    : "No open pull request for this branch."}
+                    : github.data?.errors.length
+                      ? "GitHub could not check this branch. Check repository access and retry."
+                      : "No open pull request for this branch."}
             </p>
           )}
         </div>

@@ -12,6 +12,7 @@ import { ActionHelp } from "@/components/ActionHelp";
 import { InspectorBrowser } from "@/components/inspector/InspectorBrowser";
 import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHelp";
 import { InspectorOverview } from "@/components/inspector/InspectorOverview";
+import { LinkedPullReview } from "@/components/inspector/InspectorPullRequests";
 import { InspectorTabs } from "@/components/inspector/InspectorTabs";
 import { SessionTerminalHeader } from "@/components/SessionTerminalHeader";
 import { FilePanel } from "@/components/terminals/FilePanel";
@@ -384,6 +385,8 @@ function InspectorBody({
   home: SessionHomeNav;
 }) {
   const git = context.gitCheckout;
+  const sessionId = context.artifactSessionId ?? context.sourceId;
+  const linkedPull = tab === "diff" && sessionId ? home.linkedPull : null;
   const preview = useDesktopPreview();
   const [, setParams] = useSearchParams();
   const browser = !!preview;
@@ -392,13 +395,14 @@ function InspectorBody({
       ? browser
         ? "browser"
         : "overview"
-      : tab !== "overview" && !git
+      : tab !== "overview" && !git && !linkedPull
         ? "overview"
         : tab;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <InspectorTabs
         git={!!git}
+        linkedReview={!!linkedPull}
         browser={browser}
         shown={shown}
         onSelect={(next) => home.go({ inspector: next }, { replace: true })}
@@ -414,7 +418,10 @@ function InspectorBody({
         // Container host: the git and files panels follow the inspector width,
         // the same compact layout the phone page and preview panel use.
         <div className="inspector-host flex min-h-0 flex-1 flex-col">
-          {shown === "diff" && git && (
+          {shown === "diff" && linkedPull && sessionId && (
+            <LinkedPullReview key={linkedPull} sessionId={sessionId} url={linkedPull} home={home} />
+          )}
+          {shown === "diff" && !linkedPull && git && (
             <GitPanelBody
               terminal={git}
               paneId={INSPECTOR_PANE_ID}

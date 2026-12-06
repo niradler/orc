@@ -1,0 +1,173 @@
+import { expect, test } from "@playwright/test";
+import { API_SECRET } from "./_helpers";
+import { HOME, mockSessionHome } from "./_session-home-demo";
+
+const repo = "demo/platform";
+const url = `https://github.com/${repo}/pull/31`;
+const secondUrl = "https://github.com/demo/shop/pull/31";
+const head = "b".repeat(40);
+const title = "Share checkout validation rules";
+
+for (const [width, theme] of [
+  [1440, "dark"],
+  [1440, "light"],
+  [390, "dark"],
+] as const) {
+  test(`${width === 390 ? "@sanity " : ""}linked pull requests in the session inspector at ${width}px (${theme})`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const settings = await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { theme },
+    });
+    expect(settings.ok()).toBe(true);
+    const { chats } = await mockSessionHome(page);
+    if (width === 390) chats[0].cwd = "";
+    let links = [secondUrl];
+    let offline = false;
+    const session = `**/api/sessions/live/${HOME.chatA}`;
+    await page.route(`${session}/artifacts`, (route) =>
+      route.fulfill({
+        json: {
+          github_pulls: links.map((url) => ({ url })),
+          github_issues: [],
+          tasks: [],
+          scratchpads: [],
+        },
+      }),
+    );
+    await page.route(session, (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      const { association } = route.request().postDataJSON();
+      expect(association.target.kind).toBe("github_pr");
+      expect(association.target.url).toBe(url);
+      links =
+        association.action === "detach" ? links.filter((link) => link !== url) : [...links, url];
+      return route.fulfill({ json: { id: HOME.chatA } });
+    });
+    await page.route(`${session}/pull-status?*`, (route) => {
+      const linkedUrl = new URL(route.request().url()).searchParams.get("url");
+      expect([url, secondUrl]).toContain(linkedUrl);
+      if (offline && linkedUrl === url)
+        return route.fulfill({
+          status: 503,
+          json: { error: "GitHub authentication is unavailable on the execution host." },
+        });
+      return route.fulfill({
+        json: {
+          title: linkedUrl === url ? title : "Fix cart totals",
+          state: linkedUrl === url ? "open" : "merged",
+          branch: linkedUrl === url ? "work/shared-checkout" : "fix/cart-totals",
+          head,
+          decision: linkedUrl === url ? "CHANGES_REQUESTED" : "APPROVED",
+          ci: {
+            state: linkedUrl === url ? "failure" : "success",
+            total: 4,
+            url: `${linkedUrl}/checks`,
+          },
+        },
+      });
+    });
+    await page.route(`${session}/pull-review?*`, (route) => {
+      expect(new URL(route.request().url()).searchParams.get("url")).toBe(url);
+      return route.fulfill({
+        json: {
+          repo,
+          number: 31,
+          title,
+          body: "Share country and currency validation across checkout surfaces.",
+          state: "open",
+          url,
+          author: "demo-reviewer",
+          head,
+          branch: "work/shared-checkout",
+          base: "main",
+          changed_files: 1,
+          files: [
+            {
+              filename: "src/checkout/validate.ts",
+              status: "modified",
+              additions: 2,
+              deletions: 1,
+              patch_truncated: false,
+              patch:
+                "@@ -1,2 +1,3 @@\n export function validate(order) {\n-  return Boolean(order.address);\n+  const { address, currency } = order;\n+  return Boolean(address && currency);",
+            },
+          ],
+          comments: [],
+          discussion: [],
+          reviews: [],
+          truncated: false,
+        },
+      });
+    });
+    await page.route(`${session}/pull-review/comments?*`, (route) => {
+      expect(new URL(route.request().url()).searchParams.get("url")).toBe(url);
+      expect(route.request().postDataJSON()).toEqual({
+        kind: "discussion",
+        head,
+        body: "Please cover missing currency.",
+      });
+      return route.fulfill({ status: 204 });
+    });
+
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    if (width === 390)
+      await expect(inspector.getByTestId("session-inspector-tab-files")).toBeDisabled();
+    const prs = inspector.getByTestId("session-inspector-linked-prs");
+    await expect(prs.locator("summary")).toHaveText("Pull requests1");
+    await prs.locator("summary").click();
+    await expect(prs.getByText("Approved")).toBeVisible();
+    await prs.getByRole("button", { name: "Attach pull request" }).click();
+    await prs.getByRole("textbox", { name: "GitHub pull request URL" }).fill(url);
+    await prs.getByRole("button", { name: "Attach", exact: true }).click();
+    const linked = prs.getByTestId("session-linked-pr").filter({ hasText: repo });
+    await expect(linked.getByText("Changes requested")).toBeVisible();
+    await expect(linked.getByText("Checks failing")).toBeVisible();
+    await expect(linked.getByText("work/shared-checkout · bbbbbbb")).toBeVisible();
+    await expect(linked.getByRole("link", { name: /Open pull request/ })).toHaveAttribute(
+      "href",
+      url,
+    );
+    if (width === 390) {
+      const action = await linked
+        .getByRole("button", { name: /Review pull request/ })
+        .boundingBox();
+      expect(action?.height).toBeGreaterThanOrEqual(44);
+      expect(await inspector.evaluate((node) => node.scrollWidth)).toBe(width);
+    }
+    const screenshots = process.env.ORC_SCREENSHOT_DIR;
+    const capture = (name: string) =>
+      screenshots
+        ? inspector.screenshot({ path: `${screenshots}/linked-pr-${width}-${theme}-${name}.png` })
+        : Promise.resolve();
+    await capture("overview");
+
+    offline = true;
+    await linked.getByRole("button", { name: /Refresh pull request/ }).click();
+    await expect(linked.getByRole("status")).toContainText("Showing last known status");
+    if (width === 390) await capture("unavailable");
+    offline = false;
+    await linked.getByRole("button", { name: /Refresh pull request/ }).click();
+    await expect(linked.getByRole("status")).toHaveCount(0);
+    await linked.getByRole("button", { name: /Review pull request/ }).click();
+    const review = inspector.getByTestId("pr-review-panel");
+    await expect(review.getByText(title, { exact: false })).toBeVisible();
+    await expect(review.getByText("Changes requested")).toBeVisible();
+    await expect(review.getByTestId("pr-file-diff")).toHaveCount(1);
+    await capture("review");
+    await review.getByTestId("pr-discussion-tab").click();
+    await review.getByRole("button", { name: /Add comment/ }).click();
+    await review.getByTestId("pr-comment-input").fill("Please cover missing currency.");
+    await review.getByTestId("pr-comment-send").click();
+    await expect(review.getByRole("status")).toContainText("Comment sent");
+    await inspector.getByRole("button", { name: "Overview", exact: true }).click();
+    await prs.locator("summary").click();
+    await linked.getByRole("button", { name: /Detach pull request/ }).click();
+    await expect(prs.getByTestId("session-linked-pr")).toHaveCount(1);
+  });
+}

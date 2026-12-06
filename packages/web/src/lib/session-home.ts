@@ -4,6 +4,7 @@ export const SESSION_VIEW_PARAM = "sessionView";
 export const SESSION_LIST_PARAM = "sessionList";
 export const INSPECTOR_PARAM = "inspector";
 export const DRAWER_PARAM = "drawer";
+const LINKED_PULL_PARAM = "linkedPull";
 
 /** Pane id shared by the desktop and phone inspector git/files panels. */
 export const INSPECTOR_PANE_ID = "session-inspector";
@@ -19,6 +20,7 @@ export interface SessionHomeState {
   listHidden: boolean;
   listOpen: boolean;
   inspector: InspectorTab | null;
+  linkedPull: string | null;
   drawer: boolean;
 }
 
@@ -28,6 +30,7 @@ const HOME_PARAMS = [
   SESSION_VIEW_PARAM,
   SESSION_LIST_PARAM,
   INSPECTOR_PARAM,
+  LINKED_PULL_PARAM,
   DRAWER_PARAM,
 ];
 
@@ -46,6 +49,7 @@ export function readSessionHome(params: URLSearchParams): SessionHomeState {
         : INSPECTOR_TABS.includes(inspector as InspectorTab)
           ? (inspector as InspectorTab)
           : null,
+    linkedPull: params.get(LINKED_PULL_PARAM),
     drawer: params.get(DRAWER_PARAM) === "terminal",
   };
 }
@@ -72,6 +76,9 @@ export function patchSessionHome(
     else if (next.get(SESSION_LIST_PARAM) === "show") next.delete(SESSION_LIST_PARAM);
   }
   if ("inspector" in patch) put(next, INSPECTOR_PARAM, patch.inspector ?? null);
+  if ("linkedPull" in patch) put(next, LINKED_PULL_PARAM, patch.linkedPull ?? null);
+  else if ("inspector" in patch || "terminalId" in patch || "liveId" in patch || "viewId" in patch)
+    next.delete(LINKED_PULL_PARAM);
   if ("drawer" in patch) put(next, DRAWER_PARAM, patch.drawer ? "terminal" : null);
   return next;
 }

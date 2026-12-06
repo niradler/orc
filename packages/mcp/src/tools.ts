@@ -562,13 +562,13 @@ export const toolDefinitions = [
   {
     name: "session_update",
     description:
-      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks or GitHub issues.",
+      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks, GitHub issues or pull requests.",
     inputSchema: sessionUpdateToolSchema,
   },
   {
     name: "session_associate",
     description:
-      "Attach or detach a task or GitHub issue. A GitHub issue can be attached directly by URL, without importing it as an ORC task.",
+      "Attach or detach a task, GitHub issue or GitHub pull request. GitHub items can be attached directly by URL.",
     inputSchema: sessionAssociateToolSchema,
   },
   {

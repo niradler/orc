@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ChatPermissionModeSchema } from "./chat-options.js";
-import { GithubIssueUrlSchema } from "./github-sync.js";
+import { GithubIssueUrlSchema, GithubPullUrlSchema } from "./github-sync.js";
 
 /** A message chain may cross this many agent sessions before it must be relayed by a human. */
 export const SESSION_MESSAGE_HOP_LIMIT = 3;
@@ -582,6 +582,7 @@ export const SessionAssociationSchema = z
     action: z.enum(["attach", "detach"]).default("attach"),
     target: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("task"), id: identity }).strict(),
+      z.object({ kind: z.literal("github_pr"), url: GithubPullUrlSchema }).strict(),
       z
         .object({
           kind: z.literal("github_issue"),

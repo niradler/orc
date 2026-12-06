@@ -1,9 +1,10 @@
 import { z } from "@hono/zod-openapi";
 import { loadConfig } from "@orc/core/config";
 import { OrcError, ValidationError } from "@orc/core/errors";
-import type { ExecHost } from "@orc/core/exec-host";
+import { type ExecHost, execHostFor } from "@orc/core/exec-host";
+import type { githubPullReference } from "@orc/core/github-sync";
 import { gitRunner } from "@orc/core/session-dir";
-import { type GithubDeps, githubAuth, githubRemote } from "./github.js";
+import { GithubCiSchema, type GithubDeps, githubAuth, githubRemote } from "./github.js";
 import { gitStatus } from "./panel.js";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/i);
@@ -43,6 +44,8 @@ const pullSchema = z.object({
   title: z.string(),
   body: z.string().nullable(),
   state: z.string(),
+  draft: z.boolean().optional(),
+  merged: z.boolean().optional(),
   html_url: z.string().url(),
   user,
   head: z.object({ sha, ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
@@ -154,7 +157,125 @@ class PullGithub {
   }
 }
 
-async function pullContext(repo: string, branch: string, number: number, deps: GithubDeps) {
+async function requireGithubToken(deps: GithubDeps): Promise<string> {
+  const auth = await githubAuth(deps);
+  if (!auth.token)
+    throw new OrcError(
+      "GitHub authentication is unavailable on the execution host. Run gh auth login there or configure a GitHub token.",
+      "GITHUB_AUTH",
+      503,
+    );
+  return auth.token;
+}
+
+export const LinkedPullStatusSchema = z
+  .object({
+    title: z.string(),
+    state: z.enum(["open", "closed", "merged", "draft"]),
+    branch: z.string(),
+    head: sha,
+    decision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]).nullable(),
+    ci: GithubCiSchema,
+  })
+  .openapi("LinkedPullStatus");
+
+const githubPullSummary = z.object({
+  data: z.object({
+    repository: z.object({
+      pullRequest: z.object({
+        title: z.string(),
+        state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+        isDraft: z.boolean(),
+        headRefName: z.string(),
+        headRefOid: sha,
+        reviewDecision: LinkedPullStatusSchema.shape.decision,
+        commits: z.object({
+          nodes: z
+            .array(
+              z.object({
+                commit: z.object({
+                  oid: sha,
+                  statusCheckRollup: z
+                    .object({
+                      state: z.enum(["EXPECTED", "ERROR", "FAILURE", "PENDING", "SUCCESS"]),
+                      contexts: z.object({ totalCount: z.number().int().nonnegative() }),
+                    })
+                    .nullable(),
+                }),
+              }),
+            )
+            .length(1),
+        }),
+      }),
+    }),
+  }),
+});
+
+export function linkedPullDeps(host: string | null): GithubDeps {
+  const config = loadConfig();
+  return { run: gitRunner(execHostFor(host, config)), fetch, token: config.github.token };
+}
+
+export async function readLinkedPullStatus(
+  pull: NonNullable<ReturnType<typeof githubPullReference>>,
+  deps: GithubDeps,
+): Promise<z.infer<typeof LinkedPullStatusSchema>> {
+  const token = await requireGithubToken(deps);
+  const [owner, name] = pull.repo.split("/");
+  const response = await deps.fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({
+      query: `query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            title state isDraft headRefName headRefOid reviewDecision
+            commits(last: 1) {
+              nodes { commit { oid statusCheckRollup { state contexts(first: 1) { totalCount } } } }
+            }
+          }
+        }
+      }`,
+      variables: { owner, name, number: pull.number },
+    }),
+  });
+  const result = response.ok ? githubPullSummary.safeParse(await response.json()) : null;
+  if (!result?.success)
+    throw new OrcError(
+      "GitHub status is unavailable. Check authentication, repository access and rate limits.",
+      "GITHUB_UNAVAILABLE",
+      503,
+    );
+  const data = result.data.data.repository.pullRequest;
+  const commit = data.commits.nodes[0]?.commit;
+  if (commit?.oid !== data.headRefOid)
+    throw new OrcError("The PR head is updating. Refresh to load its checks.", "PR_CHANGED", 409);
+  const rollup = commit.statusCheckRollup;
+  const states = { OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const;
+  const checks = {
+    EXPECTED: "pending",
+    ERROR: "failure",
+    FAILURE: "failure",
+    PENDING: "pending",
+    SUCCESS: "success",
+  } as const;
+  return {
+    title: data.title,
+    state: data.state === "OPEN" && data.isDraft ? "draft" : states[data.state],
+    branch: data.headRefName,
+    head: data.headRefOid,
+    decision: data.reviewDecision,
+    ci: {
+      state: rollup ? checks[rollup.state] : "none",
+      total: rollup?.contexts.totalCount ?? 0,
+      url: `${pull.url}/checks`,
+    },
+  };
+}
+
+async function pullContext(repo: string, branch: string | null, number: number, deps: GithubDeps) {
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
     repo.split("/").some((part) => part === "." || part === "..")
@@ -162,20 +283,15 @@ async function pullContext(repo: string, branch: string, number: number, deps: G
     throw new ValidationError("Invalid GitHub repository");
   if (!Number.isSafeInteger(number) || number < 1)
     throw new ValidationError("Invalid pull request");
-  const auth = await githubAuth(deps);
-  if (!auth.token)
-    throw new OrcError(
-      "GitHub authentication is unavailable on this terminal's host.",
-      "GITHUB_AUTH",
-      503,
-    );
-  const github = new PullGithub(deps, auth.token);
+  const token = await requireGithubToken(deps);
+  const github = new PullGithub(deps, token);
   const path = `/repos/${repo}/pulls/${number}`;
   const pull = pullSchema.parse(await github.request(path));
+  if (pull.number !== number)
+    throw new ValidationError("GitHub returned a different pull request.");
   if (
-    pull.number !== number ||
-    pull.head.ref !== branch ||
-    pull.head.repo?.full_name.toLowerCase() !== repo.toLowerCase()
+    branch !== null &&
+    (pull.head.ref !== branch || pull.head.repo?.full_name.toLowerCase() !== repo.toLowerCase())
   )
     throw new ValidationError(
       "This PR does not belong to the terminal's current branch. Refresh the checkout.",
@@ -185,7 +301,7 @@ async function pullContext(repo: string, branch: string, number: number, deps: G
 
 export async function readPullReview(
   repo: string,
-  branch: string,
+  branch: string | null,
   number: number,
   deps: GithubDeps,
 ): Promise<PullReview> {
@@ -219,7 +335,7 @@ export async function readPullReview(
     number: pull.number,
     title: pull.title,
     body: pull.body ?? "",
-    state: pull.state,
+    state: pull.merged ? "merged" : pull.draft && pull.state === "open" ? "draft" : pull.state,
     url: `https://github.com/${repo}/pull/${number}`,
     author: pull.user?.login ?? "Deleted user",
     head: pull.head.sha,
@@ -262,7 +378,7 @@ export function patchContainsLine(patch: string, line: number, side: "LEFT" | "R
 
 export async function postPullComment(
   repo: string,
-  branch: string,
+  branch: string | null,
   number: number,
   input: PullCommentInput,
   deps: GithubDeps,

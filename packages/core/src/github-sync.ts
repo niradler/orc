@@ -77,6 +77,26 @@ export function githubIssueWebUrl(reference: string): string {
   return `https://github.com/${reference.replace("#", "/issues/")}`;
 }
 
+export function githubPullReference(
+  value: string,
+): { repo: string; number: number; url: string } | null {
+  const [, owner, name, rawNumber] =
+    /^https:\/\/github\.com\/([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9_.-]{1,100})\/pull\/([1-9][0-9]{0,15})\/?(?:[?#].*)?$/i.exec(
+      value.trim(),
+    ) ?? [];
+  const number = Number(rawNumber);
+  if (!owner || !name || name === "." || name === ".." || !Number.isSafeInteger(number))
+    return null;
+  const repo = `${owner}/${name}`.toLowerCase();
+  return { repo, number, url: `https://github.com/${repo}/pull/${number}` };
+}
+
+export const GithubPullUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((url) => githubPullReference(url) !== null, "Enter a GitHub pull request URL");
+
 export function githubRepository(remote: string | null | undefined): string | null {
   const match =
     /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(

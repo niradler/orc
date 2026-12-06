@@ -75,7 +75,7 @@ import type { SessionHandoff } from "@orc/core/session-handoff";
 import type { SessionAssociation } from "@orc/core/session-messages";
 import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
-import type { SessionArtifacts } from "@orc/sdk/types";
+import type { LinkedPullStatus, SessionArtifacts } from "@orc/sdk/types";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
 import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
@@ -1473,6 +1473,22 @@ export const api = {
   },
 
   sessions: {
+    pullStatus: (id: string, url: string) =>
+      req<LinkedPullStatus>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/pull-status?${new URLSearchParams({ url })}`,
+      ),
+    pullReview: (id: string, url: string) =>
+      req<PullReview>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/pull-review?${new URLSearchParams({ url })}`,
+      ),
+    postPullComment: (id: string, url: string, input: PullCommentInput) =>
+      req<void>(
+        "POST",
+        `/sessions/live/${encodeURIComponent(id)}/pull-review/comments?${new URLSearchParams({ url })}`,
+        input,
+      ),
     artifacts: (id: string) =>
       req<SessionArtifacts>("GET", `/sessions/live/${encodeURIComponent(id)}/artifacts`),
     cacheUsage: (id: string) =>
