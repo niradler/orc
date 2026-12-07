@@ -410,6 +410,9 @@ describe("native chat runtime", () => {
             data: {
               runtimeSessionId: nativeId,
               compacted,
+              ...(compacted
+                ? { compactionContext: { preTokens: 256_000, postTokens: 116_000 } }
+                : {}),
               ...(sent.length === 1
                 ? {
                     promptCache: {
@@ -481,6 +484,9 @@ describe("native chat runtime", () => {
       expect(next.response.status).toBe(200);
       const saved = new ChatStore(getSqlite()).get(eligible.id);
       expect(saved?.runtimeId).toBe(eligible.runtimeId);
+      expect(
+        saved?.messages.find((message) => message.turn?.idleCompaction)?.turn?.idleCompaction,
+      ).toEqual({ preTokens: 256_000, postTokens: 116_000 });
       expect(
         saved?.messages
           .filter((message) => message.role === "user")

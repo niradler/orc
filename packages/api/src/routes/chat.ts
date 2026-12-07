@@ -3556,6 +3556,7 @@ async function beginTurn(
   let agentContextWindow: number | undefined;
   let promptCache: PromptCacheObservation | undefined;
   let compacted = false;
+  let compactionContext: NonNullable<ChatMessage["turn"]>["idleCompaction"];
   let compactionCacheReadTokens: number | undefined;
   const execute = async () => {
     // Activity watchdog: a quiet turn is stopped, but a turn waiting for a
@@ -3952,6 +3953,7 @@ async function beginTurn(
               agentContextWindow = event.data.contextWindow;
               promptCache = event.data.promptCache;
               compacted = event.data.compacted === true;
+              compactionContext = event.data.compactionContext;
               compactionCacheReadTokens = event.data.compactionCacheReadTokens;
               noResumableSession = event.data.resumable === false;
               if (event.data.model) await recordObservedModel(event.data.model);
@@ -4248,9 +4250,7 @@ async function beginTurn(
         outcome: turnOutcome,
         ...(turnError ? { error: turnError } : {}),
         ...(frozenUsage ? { usage: frozenUsage } : {}),
-        ...(setup.idleCompaction
-          ? { idleCompaction: { cacheReadTokens: compactionCacheReadTokens } }
-          : {}),
+        ...(setup.idleCompaction ? { idleCompaction: compactionContext ?? {} } : {}),
       };
       if (thread.spawnedBy) {
         if (turnError) thread.spawnedBy.startError = turnError;

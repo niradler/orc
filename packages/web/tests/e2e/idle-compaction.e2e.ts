@@ -54,6 +54,8 @@ for (const width of [1440, 390]) {
 
       const now = Date.now();
       const runId = crypto.randomUUID();
+      const sourceId = width === 390 ? crypto.randomUUID() : null;
+      let finished = false;
       const thread: ChatThread = {
         id,
         title: "Build pipeline investigation",
@@ -61,7 +63,7 @@ for (const width of [1440, 390]) {
         cwd: "/demo/build-pipeline",
         host: null,
         runtimeId: crypto.randomUUID(),
-        sourceId: null,
+        sourceId,
         backend: "claude",
         updatedAt: now,
         turn: { runId, startedAt: now - 2000, status: "completed", automation: "idle_compaction" },
@@ -95,7 +97,7 @@ for (const width of [1440, 390]) {
               startedAt: now - 2000,
               finishedAt: now - 1000,
               outcome: "completed",
-              idleCompaction: { cacheReadTokens: 215_000 },
+              idleCompaction: sourceId ? {} : { preTokens: 256_000, postTokens: 116_000 },
             },
           },
           {
@@ -109,12 +111,34 @@ for (const width of [1440, 390]) {
       await page.route("**/api/chat/models?**", (route) =>
         route.fulfill({ json: { models: [], warning: null } }),
       );
+      if (sourceId) {
+        await page.route(`**/api/sessions/live/${sourceId}/cache`, (route) =>
+          route.fulfill({
+            json: {
+              latest: null,
+              totals: null,
+              output_tokens: null,
+              requests: null,
+              timeline: null,
+              compactions: finished
+                ? [
+                    {
+                      recorded_at: new Date(now - 1500).toISOString(),
+                      pre_tokens: 256_000,
+                      post_tokens: 116_000,
+                      trigger: "manual",
+                    },
+                  ]
+                : [],
+            },
+          }),
+        );
+      }
       await page.route("**/api/chat/threads", (route) =>
         route.fulfill({
           json: { threads: [{ id, title: thread.title, updatedAt: now, running: false }] },
         }),
       );
-      let finished = false;
       const resourceStreams: Route[] = [];
       await page.route("**/api/events", (route) => {
         resourceStreams.push(route);
@@ -147,10 +171,11 @@ for (const width of [1440, 390]) {
       await resourceStreams[0]?.fulfill({
         status: 200,
         headers: { "content-type": "text/event-stream" },
-        body: 'event: change\ndata: {"resources":["sessions"]}\n\n',
+        body: 'event: change\ndata: {"resources":["sessions","usage"]}\n\n',
       });
       await expect(status).toContainText("Context compacted automatically");
-      await expect(status).toContainText("215,000 cached tokens read");
+      await expect(status).toContainText("256k → 116k tokens");
+      await expect(page.getByTestId("chat-turn-divider-compaction")).toHaveCount(0);
       await expect(page.getByTestId("chat-message").filter({ hasText: "/compact" })).toHaveCount(0);
       await status.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

@@ -498,6 +498,12 @@ export const IdleCompactionPolicySchema = z.object({
 });
 export type IdleCompactionPolicy = z.infer<typeof IdleCompactionPolicySchema>;
 
+export const CompactionContextSchema = z.object({
+  preTokens: z.number().int().nonnegative().optional(),
+  postTokens: z.number().int().nonnegative().optional(),
+});
+export type CompactionContext = z.infer<typeof CompactionContextSchema>;
+
 export const ChatTurnSchema = z.object({
   startedAt: z.number().finite().nonnegative(),
   finishedAt: z.number().finite().nonnegative().optional(),
@@ -508,9 +514,7 @@ export const ChatTurnSchema = z.object({
   // off and that the conversation resumes where it left off.
   outcome: z.enum(["completed", "stopped", "failed", "interrupted"]).optional(),
   error: z.string().max(2000).optional(),
-  idleCompaction: z
-    .object({ cacheReadTokens: z.number().int().nonnegative().optional() })
-    .optional(),
+  idleCompaction: CompactionContextSchema.optional(),
   // Frozen at turn end so a finished turn's token figure does not keep drifting
   // as the session records later requests.
   usage: z

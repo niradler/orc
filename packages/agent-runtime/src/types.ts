@@ -3,6 +3,7 @@ import type {
   ChatLostBackgroundWorkItem,
   ChatQuestion,
   ChatSubagentPayload,
+  CompactionContext,
 } from "@orc/core/chat";
 import type { ChatAgentOptions } from "@orc/core/chat-options";
 import type { AgentCapabilities } from "@orc/core/types";
@@ -153,6 +154,7 @@ export type AgentEvent =
         usage?: unknown;
         promptCache?: PromptCacheObservation;
         compacted?: boolean;
+        compactionContext?: CompactionContext;
         compactionCacheReadTokens?: number;
         contextWindow?: number | undefined;
         durationMs?: number | undefined;

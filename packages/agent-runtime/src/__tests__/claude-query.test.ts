@@ -18,6 +18,10 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
         return;
       }
       if (${JSON.stringify(outcome)} === "error") throw new Error("fixture stream failure");
+      yield {
+        type: "system", subtype: "compact_boundary",
+        compact_metadata: { trigger: "manual", pre_tokens: 256000, post_tokens: 116000 },
+      };
       yield {type:"result",subtype:"success",session_id:"query-fixture",is_error:false,usage:{},duration_ms:1};
       await Bun.sleep(25);
       streamCompleted = true;
@@ -49,6 +53,11 @@ try {
   if (${JSON.stringify(outcome)} === "success" && !streamCompleted) throw new Error("Stopped consuming SDK output before process shutdown");
   const expected = ${JSON.stringify(outcome)} === "error" ? "error" : "result";
   if (${JSON.stringify(outcome)} !== "cancel" && !events.some(event => event.type === expected)) throw new Error("Missing normalized outcome");
+  if (${JSON.stringify(outcome)} === "success") {
+    const compaction = events.find(event => event.type === "result")?.data.compactionContext;
+    if (compaction?.preTokens !== 256000 || compaction?.postTokens !== 116000)
+      throw new Error("Missing native compaction context sizes");
+  }
   console.log("SDK cleanup verified");
 } finally { await session.close(); }
 `;

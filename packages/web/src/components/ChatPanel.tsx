@@ -712,7 +712,7 @@ export function ChatPanel({
       const key = displayId.get(id) ?? id;
       byMessage.set(key, [...(byMessage.get(key) ?? []), ...list]);
     }
-    return { byMessage, trailing: raw.trailing };
+    return { byMessage, trailing: raw.trailing, idleCompactionSizes: raw.idleCompactionSizes };
   }, [messages, contextUsage.data?.compactions]);
   const storedMessages = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
@@ -1466,7 +1466,13 @@ export function ChatPanel({
                       const stored = storedMessages.get(message.id);
                       if (stored?.automation === "idle_compaction") return null;
                       const turn = live ? ChatTurnSchema.safeParse(custom.turn).data : stored?.turn;
-                      if (turn?.idleCompaction) return <ChatIdleCompactionStatus turn={turn} />;
+                      if (turn?.idleCompaction)
+                        return (
+                          <ChatIdleCompactionStatus
+                            turn={turn}
+                            recorded={dividers.idleCompactionSizes.get(message.id)}
+                          />
+                        );
                       const usage = message.id === lastAssistant?.id ? turnUsage : null;
                       const deliveries =
                         message.role === "user"

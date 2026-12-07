@@ -23,6 +23,8 @@ import {
   ChatQuestionSchema,
   type ChatSubagentPayload,
   type ChatSubagentStatus,
+  type CompactionContext,
+  CompactionContextSchema,
   ORC_TASK_GUIDANCE,
 } from "@orc/core/chat";
 import { ChatAgentOptionsSchema, type ClaudeChatOptions } from "@orc/core/chat-options";
@@ -324,6 +326,7 @@ type ClaudeTurn = {
   promptCache?: ReturnType<typeof observeClaudePromptCache>;
   cacheRequests?: number;
   compacted?: boolean;
+  compactionContext?: CompactionContext | undefined;
   stopping: boolean;
   /** Final result emitted or interrupt decided; no further input is accepted. */
   closing: boolean;
@@ -1039,6 +1042,9 @@ class ClaudeSDKSession implements AgentSession {
               ...(turn.compacted
                 ? {
                     compacted: true,
+                    ...(turn.compactionContext
+                      ? { compactionContext: turn.compactionContext }
+                      : {}),
                     ...(turn.cacheRequests === 1 && turn.promptCache
                       ? { compactionCacheReadTokens: turn.promptCache.readTokens }
                       : {}),
@@ -1297,7 +1303,13 @@ class ClaudeSDKSession implements AgentSession {
         }
 
         if (msg.type === "system" && msg.subtype === "compact_boundary") {
-          if (turn) turn.compacted = true;
+          if (turn) {
+            turn.compacted = true;
+            turn.compactionContext = CompactionContextSchema.safeParse({
+              preTokens: msg.compact_metadata?.pre_tokens,
+              postTokens: msg.compact_metadata?.post_tokens,
+            }).data;
+          }
           push({ type: "system_status", data: "Context compacted." });
           continue;
         }

@@ -1102,7 +1102,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -1582,7 +1583,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -1996,7 +1998,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -2413,7 +2416,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -2889,7 +2893,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -3312,7 +3317,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -4017,7 +4023,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -4504,7 +4511,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -4764,7 +4772,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5091,7 +5100,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5563,7 +5573,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5837,7 +5848,8 @@ export interface paths {
                                     outcome?: "completed" | "stopped" | "failed" | "interrupted";
                                     error?: string;
                                     idleCompaction?: {
-                                        cacheReadTokens?: number;
+                                        preTokens?: number;
+                                        postTokens?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;

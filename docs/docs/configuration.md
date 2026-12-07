@@ -319,7 +319,7 @@ before its prompt cache may expire. This is experimental and off by default.
 Open **Settings → Agents → Chat → Idle compaction** to choose a mode and tune
 the idle delay, lead time, and minimum number of cached tokens. The chat
 timeline shows when automatic compaction runs and whether it finishes. It
-shows the number of cached tokens read when Claude exposes an attributable count.
+displays the context size before and after compaction when Claude reports both.
 
 Provider and project overrides and individual chat exclusions are available
 under `idle_compaction` in [ORC's config file](#files-and-directories).
