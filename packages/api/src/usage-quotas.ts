@@ -11,14 +11,23 @@ const CodexWindow = z.object({
   limit_window_seconds: z.number().positive().optional(),
   reset_at: z.number().nonnegative().nullable().optional(),
 });
+const CodexLimits = z.object({
+  primary_window: CodexWindow.nullish(),
+  secondary_window: CodexWindow.nullish(),
+});
 const CodexResponse = z.object({
-  rate_limit: z.object({
-    primary_window: CodexWindow.nullish(),
-    secondary_window: CodexWindow.nullish(),
-  }),
+  rate_limit: CodexLimits.nullish(),
+  additional_rate_limits: z
+    .array(
+      z.object({
+        limit_name: z.string().min(1).max(200),
+        rate_limit: CodexLimits.nullish(),
+      }),
+    )
+    .nullish(),
 });
 const ClaudeWindow = z.object({
-  utilization: Percent,
+  utilization: Percent.nullish(),
   resets_at: z.string().datetime({ offset: true }).nullish(),
 });
 const ClaudeResponse = z.object({
@@ -26,6 +35,29 @@ const ClaudeResponse = z.object({
   seven_day: ClaudeWindow.nullish(),
   seven_day_opus: ClaudeWindow.nullish(),
   seven_day_sonnet: ClaudeWindow.nullish(),
+  model_scoped: z
+    .array(ClaudeWindow.extend({ display_name: z.string().min(1).max(200) }))
+    .nullish(),
+  limits: z
+    .array(
+      z.object({
+        kind: z.string(),
+        percent: Percent.nullish(),
+        resets_at: z.string().datetime({ offset: true }).nullish(),
+        scope: z
+          .object({ model: z.object({ display_name: z.string().min(1).max(200) }).nullish() })
+          .nullish(),
+      }),
+    )
+    .nullish(),
+  extra_usage: z
+    .object({
+      is_enabled: z.boolean(),
+      utilization: z.number().finite().nonnegative().nullish(),
+      used_credits: z.number().finite().nonnegative().nullish(),
+      monthly_limit: z.number().finite().nonnegative().nullish(),
+    })
+    .nullish(),
 });
 const CodexCredentials = z.object({
   tokens: z.object({
@@ -34,11 +66,11 @@ const CodexCredentials = z.object({
   }),
 });
 const ClaudeCredentials = z.object({ claudeAiOauth: z.object({ accessToken: z.string().min(1) }) });
-const AlibabaResponse = z.object({
-  per1MonthPercentage: z.number().finite().nonnegative().optional(),
-  per1MonthResetTime: z.number().finite().nonnegative().nullish(),
-  hasQuotaData: z.boolean().optional(),
-});
+const AlibabaResponse = z
+  .object({
+    hasQuotaData: z.boolean().optional(),
+  })
+  .catchall(z.unknown());
 
 type QuotaProcess = { exitCode: number; stdout: string; stderr: string };
 
@@ -52,27 +84,42 @@ type QuotaDependencies = {
 };
 
 function resetTime(seconds: number | null | undefined): string | null {
-  if (seconds == null) return null;
+  if (seconds == null || seconds <= 0) return null;
   return isoTime(seconds * 1000);
 }
 
 function isoTime(milliseconds: number | null | undefined): string | null {
-  if (milliseconds == null) return null;
+  if (milliseconds == null || milliseconds <= 0) return null;
   const date = new Date(milliseconds);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 export function decodeCodexQuota(body: unknown): UsageQuota["windows"] {
-  const { rate_limit: limits } = CodexResponse.parse(body);
-  return [limits.primary_window, limits.secondary_window].flatMap((window, index) => {
-    if (!window) return [];
-    let label = index === 0 ? "Primary window" : "Secondary window";
-    if (window.limit_window_seconds) {
-      const hours = window.limit_window_seconds / 3600;
-      label = hours >= 24 ? `${hours / 24}-day window` : `${hours}-hour window`;
-    }
-    return [{ label, used_percent: window.used_percent, resets_at: resetTime(window.reset_at) }];
-  });
+  const response = CodexResponse.parse(body);
+  const groups = [
+    { name: "", limits: response.rate_limit },
+    ...(response.additional_rate_limits ?? []).map((limit) => ({
+      name: limit.limit_name,
+      limits: limit.rate_limit,
+    })),
+  ];
+  return groups.flatMap(({ name, limits }) =>
+    [limits?.primary_window, limits?.secondary_window].flatMap((window, index) => {
+      if (!window) return [];
+      let label = index === 0 ? "Primary window" : "Secondary window";
+      if (window.limit_window_seconds) {
+        const hours = window.limit_window_seconds / 3600;
+        label = hours >= 24 ? `${hours / 24}-day window` : `${hours}-hour window`;
+      }
+      return [
+        {
+          label: name ? `${name} · ${label}` : label,
+          used_percent: window.used_percent,
+          resets_at: resetTime(window.reset_at),
+        },
+      ];
+    }),
+  );
 }
 
 export function decodeClaudeQuota(body: unknown): UsageQuota["windows"] {
@@ -83,9 +130,9 @@ export function decodeClaudeQuota(body: unknown): UsageQuota["windows"] {
     seven_day_opus: "Opus · 7 days",
     seven_day_sonnet: "Sonnet · 7 days",
   };
-  return (Object.keys(labels) as (keyof typeof labels)[]).flatMap((key) => {
+  const windows = (Object.keys(labels) as (keyof typeof labels)[]).flatMap((key) => {
     const window = limits[key];
-    return window
+    return window?.utilization != null
       ? [
           {
             label: labels[key],
@@ -95,19 +142,73 @@ export function decodeClaudeQuota(body: unknown): UsageQuota["windows"] {
         ]
       : [];
   });
+  for (const window of limits.model_scoped ?? []) {
+    if (window.utilization == null) continue;
+    windows.push({
+      label: `${window.display_name} · 7 days`,
+      used_percent: window.utilization,
+      resets_at: window.resets_at ? new Date(window.resets_at).toISOString() : null,
+    });
+  }
+  for (const window of limits.limits ?? []) {
+    if (window.percent == null) continue;
+    const model = window.scope?.model?.display_name;
+    const label = model
+      ? `${model} · 7 days`
+      : window.kind === "session"
+        ? labels.five_hour
+        : window.kind === "weekly_all"
+          ? labels.seven_day
+          : null;
+    if (!label) continue;
+    windows.push({
+      label,
+      used_percent: window.percent,
+      resets_at: window.resets_at ? new Date(window.resets_at).toISOString() : null,
+    });
+  }
+  const extra = limits.extra_usage;
+  if (extra?.is_enabled && extra.monthly_limit !== 0 && extra.monthly_limit !== null) {
+    const used =
+      extra.monthly_limit && extra.used_credits != null
+        ? (extra.used_credits / extra.monthly_limit) * 100
+        : extra.utilization;
+    if (used != null)
+      windows.push({
+        label: "Monthly extra usage",
+        used_percent: Math.min(100, used),
+        resets_at: null,
+      });
+  }
+  return [...new Map(windows.map((window) => [window.label, window])).values()];
 }
 
 export function decodeAlibabaQuota(body: unknown): UsageQuota["windows"] {
   const quota = AlibabaResponse.parse(body);
-  if (quota.hasQuotaData === false || quota.per1MonthPercentage === undefined) return [];
-  const used = Math.min(100, Math.max(0, quota.per1MonthPercentage * 100));
-  return [
-    {
-      label: "Monthly token plan",
-      used_percent: Math.round(used * 100) / 100,
-      resets_at: isoTime(quota.per1MonthResetTime),
-    },
-  ];
+  if (quota.hasQuotaData === false) return [];
+  const durationHours: Record<string, number> = { Hour: 1, Day: 24, Week: 168, Month: 720 };
+  return Object.entries(quota)
+    .flatMap(([key, value]) => {
+      const match = /^per([1-9]\d*)(Hour|Day|Week|Month)Percentage$/.exec(key);
+      if (!match || value == null) return [];
+      const ratio = z.number().finite().nonnegative().parse(value);
+      const amount = Number(match[1]);
+      const unit = match[2] as string;
+      const reset = quota[key.replace(/Percentage$/, "ResetTime")];
+      return [
+        {
+          hours: amount * (durationHours[unit] ?? 1),
+          label:
+            amount === 1 && unit === "Month"
+              ? "Monthly token plan"
+              : `${amount}-${unit.toLowerCase()} token plan`,
+          used_percent: Math.round(Math.min(100, ratio * 100) * 100) / 100,
+          resets_at: typeof reset === "number" ? isoTime(reset) : null,
+        },
+      ];
+    })
+    .sort((left, right) => left.hours - right.hours)
+    .map(({ hours: _, ...window }) => window);
 }
 
 function jsonObjectEnd(text: string, start: number): number {
@@ -174,7 +275,10 @@ async function readAlibabaQuota(
       "json",
     ]);
     if (exitCode !== 0) {
-      const signedOut = /\b(auth|login|credential|token|unauthori[sz]ed)\b/i.test(stderr);
+      const signedOut =
+        /\b(auth(?:entication|orization)?|login|credentials?|unauthori[sz]ed)\b|AUTH_REQUIRED|(?:invalid|expired) token/i.test(
+          `${stdout}\n${stderr}`,
+        );
       return {
         ...result,
         ...(signedOut ? { status: "signed_out" as const } : {}),
@@ -246,7 +350,11 @@ async function readQuota(
         response.status === 401 || response.status === 403
           ? "Account access expired or quota access is denied. Sign in again with the provider’s CLI."
           : "Provider quota service is unavailable. Try again later.";
-      return { ...result, message };
+      return {
+        ...result,
+        ...(response.status === 401 ? { status: "signed_out" as const } : {}),
+        message,
+      };
     }
     const body: unknown = await response.json();
     const windows = target.provider === "codex" ? decodeCodexQuota(body) : decodeClaudeQuota(body);
@@ -261,16 +369,22 @@ async function readQuota(
 export function createTargetQuotaReader(
   dependencies: QuotaDependencies,
   targets: () => QuotaTarget[],
-): () => Promise<UsageQuota[]> {
+): (refresh?: boolean) => Promise<UsageQuota[]> {
   let snapshot: { key: string; expires: number; accounts: UsageQuota[] } | undefined;
   let pending: { key: string; promise: Promise<UsageQuota[]> } | undefined;
-  return async () => {
+  return async (refresh = false) => {
     const list = targets();
     const key = JSON.stringify(
-      list.map((target) => [target.provider, target.providerId ?? "", target.home ?? ""]),
+      list.map((target) => [
+        target.provider,
+        target.providerId ?? "",
+        target.home ?? "",
+        target.name ?? "",
+      ]),
     );
-    if (snapshot?.key === key && snapshot.expires > Date.now()) return snapshot.accounts;
     if (pending?.key === key) return pending.promise;
+    if (!refresh && snapshot?.key === key && snapshot.expires > Date.now())
+      return snapshot.accounts;
     const promise = Promise.all(list.map((target) => readQuota(dependencies, target)))
       .then((accounts) => {
         snapshot = { key, accounts, expires: Date.now() + 60_000 };

@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { opencodeAdapter, opencodeTranscriptBytes } from "../sessions/opencode.js";
 import { readTranscriptBytes } from "../sessions/transcript.js";
 import { loadTranscriptBytes } from "../sessions/transcript-source.js";
@@ -140,7 +141,7 @@ test("should list OpenCode sessions from both storage generations, newest first"
       lastActivityAt: new Date(9000),
       transcriptPath: dbPath,
       tokensUsed: 6,
-      usageVersion: 1,
+      usageVersion: USAGE_EVENT_VERSION,
       usage: expect.any(Function),
     },
     {
@@ -154,7 +155,7 @@ test("should list OpenCode sessions from both storage generations, newest first"
       lastActivityAt: new Date(5000),
       transcriptPath: dbPath,
       tokensUsed: 35,
-      usageVersion: 1,
+      usageVersion: USAGE_EVENT_VERSION,
       usage: expect.any(Function),
     },
     {
@@ -169,7 +170,7 @@ test("should list OpenCode sessions from both storage generations, newest first"
       lastActivityAt: new Date(1200),
       transcriptPath: dbPath,
       tokensUsed: null,
-      usageVersion: 1,
+      usageVersion: USAGE_EVENT_VERSION,
       usage: expect.any(Function),
     },
   ]);
@@ -189,7 +190,7 @@ test("should list legacy-only OpenCode databases without v2 tables", async () =>
       lastActivityAt: new Date(2000),
       transcriptPath: legacyDbPath,
       tokensUsed: 15,
-      usageVersion: 1,
+      usageVersion: USAGE_EVENT_VERSION,
       usage: expect.any(Function),
     },
   ]);

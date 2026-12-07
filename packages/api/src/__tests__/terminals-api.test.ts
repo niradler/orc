@@ -784,18 +784,22 @@ describe("terminal WebSocket", () => {
     ws.binaryType = "arraybuffer";
     const binary: string[] = [];
     const text: string[] = [];
+    const errors: string[] = [];
     ws.onmessage = (e) => {
       if (typeof e.data === "string") text.push(e.data);
       else binary.push(new TextDecoder().decode(e.data as ArrayBuffer));
     };
     const opened = new Promise<boolean>((resolve) => {
       ws.onopen = () => resolve(true);
-      ws.onerror = () => resolve(false);
+      ws.onerror = (event) => {
+        errors.push(event.message);
+        resolve(false);
+      };
     });
     const closed = new Promise<void>((resolve) => {
       ws.onclose = () => resolve();
     });
-    return { ws, binary, text, opened, closed };
+    return { ws, binary, text, errors, opened, closed };
   }
 
   const until = async (check: () => boolean) => {
@@ -869,7 +873,7 @@ describe("terminal WebSocket", () => {
 
     pty.emit("while away");
     const two = connect(info.id, manager.mintTicket(info.id).ticket);
-    expect(await two.opened).toBe(true);
+    expect({ opened: await two.opened, errors: two.errors }).toEqual({ opened: true, errors: [] });
     await until(() => two.binary.join("") === "prompt> while away");
     // The scrollback is marked as history, so the client can mute terminal replies to it.
     await until(() => two.text.length > 1);

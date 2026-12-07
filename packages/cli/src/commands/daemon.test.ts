@@ -109,65 +109,68 @@ describe("daemon logging and CLI session resolution (#533)", () => {
     }
   });
 
-  test("orc session show resolves chat UUID, live record id, and native session id", async () => {
-    const chatUuid = "11111111-2222-4333-8444-555555555555";
-    const liveId = "01JABCDEF1234567890ABCDEFG";
-    const nativeId = "ses_opencode_xyz";
+  const chatUuid = "11111111-2222-4333-8444-555555555555";
+  const liveId = "01JABCDEF1234567890ABCDEFG";
+  const nativeId = "ses_opencode_xyz";
+  for (const [kind, id] of [
+    ["chat UUID", chatUuid],
+    ["live record id", liveId],
+    ["native session id", nativeId],
+  ] as const) {
+    test(`orc session show resolves ${kind}`, async () => {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url);
+          const accepted = new Set([chatUuid, liveId, nativeId]);
+          const statusMatch = url.pathname.match(/^\/api\/sessions\/live\/([^/]+)\/status$/);
+          if (statusMatch?.[1] && accepted.has(decodeURIComponent(statusMatch[1]))) {
+            return Response.json({
+              session_id: chatUuid,
+              live_session_id: liveId,
+              native_session_id: nativeId,
+              title: "Worker session",
+              agent: "opencode",
+              status: "running",
+              waiting_for: null,
+              last_message: null,
+              queue: [],
+              parent_session_id: null,
+              children: [],
+              working_children: 0,
+              waiting_children: 0,
+              stopping: false,
+              project_id: null,
+              cwd: "/tmp/work",
+              started_at: 1_700_000_000_000,
+              updated_at: 1_700_000_050_000,
+              last_activity_at: 1_700_000_050_000,
+              last_activity: "tool:bash",
+              activity_count: 3,
+              start_error: null,
+            });
+          }
+          const liveMatch = url.pathname.match(/^\/api\/sessions\/live\/([^/]+)$/);
+          if (liveMatch?.[1] && accepted.has(decodeURIComponent(liveMatch[1]))) {
+            return Response.json({
+              id: liveId,
+              agent: "opencode",
+              session_id: nativeId,
+              name: "Worker session",
+              summary: null,
+              cwd: "/tmp/work",
+              status: "running",
+              project_id: null,
+              last_activity_at: "2026-11-24T00:00:50.000Z",
+              created_at: "2026-11-24T00:00:00.000Z",
+            });
+          }
+          return Response.json({ error: "Not found" }, { status: 404 });
+        },
+      });
 
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(req) {
-        const url = new URL(req.url);
-        const accepted = new Set([chatUuid, liveId, nativeId]);
-        const statusMatch = url.pathname.match(/^\/api\/sessions\/live\/([^/]+)\/status$/);
-        if (statusMatch?.[1] && accepted.has(decodeURIComponent(statusMatch[1]))) {
-          return Response.json({
-            session_id: chatUuid,
-            live_session_id: liveId,
-            native_session_id: nativeId,
-            title: "Worker session",
-            agent: "opencode",
-            status: "running",
-            waiting_for: null,
-            last_message: null,
-            queue: [],
-            parent_session_id: null,
-            children: [],
-            working_children: 0,
-            waiting_children: 0,
-            stopping: false,
-            project_id: null,
-            cwd: "/tmp/work",
-            started_at: 1_700_000_000_000,
-            updated_at: 1_700_000_050_000,
-            last_activity_at: 1_700_000_050_000,
-            last_activity: "tool:bash",
-            activity_count: 3,
-            start_error: null,
-          });
-        }
-        const liveMatch = url.pathname.match(/^\/api\/sessions\/live\/([^/]+)$/);
-        if (liveMatch?.[1] && accepted.has(decodeURIComponent(liveMatch[1]))) {
-          return Response.json({
-            id: liveId,
-            agent: "opencode",
-            session_id: nativeId,
-            name: "Worker session",
-            summary: null,
-            cwd: "/tmp/work",
-            status: "running",
-            project_id: null,
-            last_activity_at: "2026-11-24T00:00:50.000Z",
-            created_at: "2026-11-24T00:00:00.000Z",
-          });
-        }
-        return Response.json({ error: "Not found" }, { status: 404 });
-      },
-    });
-
-    try {
-      for (const id of [chatUuid, liveId, nativeId]) {
+      try {
         const proc = Bun.spawn(
           [
             process.execPath,
@@ -189,23 +192,34 @@ describe("daemon logging and CLI session resolution (#533)", () => {
             },
             stdout: "pipe",
             stderr: "pipe",
+            windowsHide: true,
+            signal: AbortSignal.timeout(4000),
           },
         );
-        const stdout = await new Response(proc.stdout).text();
-        expect(await proc.exited).toBe(0);
-        const body = JSON.parse(stdout) as {
-          session_id: string;
-          live_session_id: string;
-          native_session_id: string;
-          last_activity: string;
-        };
-        expect(body.session_id).toBe(chatUuid);
-        expect(body.live_session_id).toBe(liveId);
-        expect(body.native_session_id).toBe(nativeId);
-        expect(body.last_activity).toBe("tool:bash");
+        try {
+          const [stdout, exitCode] = await Promise.all([
+            new Response(proc.stdout).text(),
+            proc.exited,
+            new Response(proc.stderr).text(),
+          ]);
+          expect(exitCode).toBe(0);
+          const body = JSON.parse(stdout) as {
+            session_id: string;
+            live_session_id: string;
+            native_session_id: string;
+            last_activity: string;
+          };
+          expect(body.session_id).toBe(chatUuid);
+          expect(body.live_session_id).toBe(liveId);
+          expect(body.native_session_id).toBe(nativeId);
+          expect(body.last_activity).toBe("tool:bash");
+        } finally {
+          if (proc.exitCode === null) proc.kill();
+          await proc.exited;
+        }
+      } finally {
+        server.stop(true);
       }
-    } finally {
-      server.stop(true);
-    }
-  });
+    });
+  }
 });

@@ -393,10 +393,23 @@ rollouts larger than the import cap keep their lifetime total as an estimated
 remainder, and model names are unknown for that remainder. Codex also rotates
 closed rollouts to `<rollout>.jsonl.zst`; ORC reads those compressed rollouts,
 so periods that include older sessions stay exact. A session whose transcript
-is gone entirely keeps its lifetime total as one estimated request when a total
-is known, and is settled once instead of staying pending forever. Claude output
+is gone entirely retains previously indexed model/day breakdowns. If its lifetime
+total grows, only the positive difference is added as an estimated, unknown-model
+remainder; repeated or zero/missing fallback totals do not erase existing history.
+A lower fallback total also preserves the recorded history; correcting that
+breakdown requires the original transcript.
+A readable transcript with no usable request records also keeps the saved history.
+A session with no prior indexed usage keeps its known lifetime total as one
+estimated request and is settled once instead of staying pending forever. Claude output
 splits thinking tokens out of output, and cached input is counted once. Repeated
-assistant messages are counted once by message id. The Coverage section reports
+assistant snapshots are merged by message and request identity, retaining the
+largest value in each token channel. Local synthetic messages are excluded.
+Codex uses identified request records when available and otherwise ignores repeated
+cumulative notifications; cache read, cache write and reasoning are counted once.
+The model breakdown shows request/session counts, tokens per request and cache-hit
+rates when expanded. Alibaba models recorded by OpenCode retain their provider/model
+identity in this breakdown; subscription quotas cannot supply a model token split.
+The Coverage section reports
 sessions started in the period that have not been indexed yet and excludes their
 lifetime totals from the distribution, rather than mixing the two accounting
 models. A session is not re-indexed when its activity stays inside the second the
@@ -426,16 +439,22 @@ CLI login from each provider's config directory—`CODEX_HOME/auth.json` (defaul
 `~/.claude/.credentials.json`)—and
 requests quota data from the provider over HTTPS. Credentials stay on the server
 and are never returned to the browser. Keychain-only, API-key and SSH-host logins
-are not supported. Missing logins, expired access and unsupported provider
-responses display an unavailable state. Sign in again using the provider CLI
+are not supported. Missing or expired logins show **Sign in required**, while denied
+access, service failures and unsupported responses show **Unavailable**.
+Codex model allowances and Claude model-specific weekly limits are shown separately
+from shared account windows. Enabled Claude extra usage appears as its own monthly
+allowance when a percentage or finite positive budget is reported. Explicit zero
+or uncapped spend budgets have no percentage meter. Sign in again using the provider CLI
 when access expires; ORC does not refresh or modify provider credentials.
 
 When the Bailian CLI (`bl`) is on the API host's `PATH`, Usage also shows an
 Alibaba Cloud card. ORC runs `bl usage token-plan --output json` with an 8-second
-timeout and displays the reported monthly token-plan percentage and reset time.
+timeout and displays all reported token-plan windows, including hour, day, week and
+month allowances, with their percentages and reset times.
 Only the percentage and reset timestamp are returned to the browser; the CLI's
 stored credentials are not read by ORC. An account without an active token plan,
-a missing login and an unreachable CLI all display an unavailable state. Alibaba
+an unreadable response and an unreachable CLI display an unavailable state; an
+authentication failure shows **Sign in required**. Alibaba
 Cloud coding-plan quotas are not shown.
 
 The authenticated read-only routes `GET /api/usage/report`, `GET
@@ -444,9 +463,19 @@ accepts `days=1|7|30|90|0`, `granularity=day|hour`, and optional `agent` and
 `model` filters; model `__unknown__` selects requests without a model. History
 remains available for clients that need lifetime totals by session start date.
 Quota requests share a 60-second server cache and an 8-second provider timeout.
-The Usage panel refreshes itself from the shared SSE change stream when newly
-indexed requests arrive; it does not poll. Refresh re-reads both views on demand
-and respects the quota cache. Provider quota interfaces can change; unavailable
+The Usage panel updates session analytics from the shared SSE change stream when newly
+indexed requests arrive. Account quotas refresh every minute while the page is open.
+**Refresh** re-reads both views on demand and bypasses the quota cache through
+`GET /api/usage/quotas?refresh=true`. Concurrent refreshes share the same provider calls.
+The account overview always shows each provider's primary allowance meters,
+percentage used, remaining capacity and reset countdowns. No expansion is needed
+to see current quota usage. Model-specific and extra-spend allowances are available
+under each account's secondary details. A reset that has passed is marked due
+until a fresh reading arrives. API/network refresh failures keep the last readings
+with an explicit stale status; a provider that reports unavailable or signed out
+shows that status instead of quota meters. These point-in-time quota percentages stay separate from
+the session activity chart's token counts and period filters.
+Provider quota interfaces can change; unavailable
 quota data does not prevent usage from loading.
 
 Where ORC keeps its config and data, every config key and environment variable you are likely to set, logs, running as a background service, and authentication.
