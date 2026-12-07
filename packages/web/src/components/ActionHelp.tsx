@@ -3,6 +3,7 @@ import {
   cloneElement,
   type HTMLAttributes,
   type ReactElement,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -17,7 +18,7 @@ export function ActionHelp({
   touchHelp = true,
 }: {
   label: string;
-  description?: string;
+  description?: ReactNode;
   children: ReactElement<HTMLAttributes<HTMLElement>>;
   touchHelp?: boolean;
 }) {
@@ -88,7 +89,7 @@ export function ActionHelp({
           <TooltipContent
             data-testid="action-help-content"
             collisionPadding={12}
-            className="max-w-72 text-sm leading-relaxed"
+            className="max-w-[min(20rem,calc(100vw-24px))] wrap-anywhere text-sm leading-relaxed"
           >
             {description ?? label}
           </TooltipContent>

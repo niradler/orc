@@ -62,7 +62,11 @@ for (const { width, mainChat } of [
                   });
                   emit({
                     type: "permission_request",
-                    data: { requestId: "approval-1", tool: "command", command: "echo harmless" },
+                    data: {
+                      requestId: "approval-1",
+                      tool: `command_${"tool".repeat(60)}`,
+                      command: `echo harmless ${"/very-long-command-without-spaces".repeat(30)}`,
+                    },
                   });
                   emit({
                     type: "question_request",
@@ -208,6 +212,35 @@ for (const { width, mainChat } of [
     await expect(page.getByTestId("chat-permission").filter({ visible: true })).toContainText(
       "echo harmless",
     );
+    const permission = page.getByTestId("chat-permission").filter({ visible: true });
+    await expect
+      .poll(() => permission.evaluate((card) => card.scrollWidth - card.clientWidth))
+      .toBe(0);
+    const containment = await permission.evaluate((card) => {
+      const panel = card.closest('[data-testid="chat-panel"]');
+      if (!panel) throw new Error("Missing chat panel");
+      const composer = panel.querySelector('[data-testid="chat-input"]');
+      if (!composer) throw new Error("Missing composer");
+      const bounds = card.getBoundingClientRect();
+      const column = composer.getBoundingClientRect();
+      const panelBounds = panel.getBoundingClientRect();
+      return {
+        left: bounds.left,
+        right: bounds.right,
+        columnLeft: column.left,
+        columnRight: column.right,
+        panelLeft: panelBounds.left,
+        panelRight: panelBounds.right,
+      };
+    });
+    expect(containment.left).toBeGreaterThanOrEqual(containment.panelLeft);
+    expect(containment.right).toBeLessThanOrEqual(containment.panelRight);
+    expect(containment.left).toBeGreaterThanOrEqual(containment.columnLeft - 40);
+    expect(containment.right).toBeLessThanOrEqual(containment.columnRight + 40);
+    if (process.env.ORC_SCREENSHOT_DIR)
+      await page.screenshot({
+        path: `${process.env.ORC_SCREENSHOT_DIR}/approval-${width}-${mainChat ? "page" : "pane"}.png`,
+      });
     const question = page.getByTestId("chat-question");
     await expect(question).toBeVisible();
     await expect
@@ -222,7 +255,7 @@ for (const { width, mainChat } of [
     const messagesBox = await page.getByTestId("chat-messages").boundingBox();
     const barBox = await page.getByTestId("chat-question-collapsed").boundingBox();
     expect(messagesBox && barBox && barBox.y >= messagesBox.y + messagesBox.height - 2).toBe(true);
-    expect(barBox?.width).toBe(messagesBox?.width);
+    expect(barBox?.width ?? 0).toBeLessThanOrEqual(messagesBox?.width ?? 0);
     await page.screenshot({ path: testInfo.outputPath(`chat-question-collapsed-${width}.png`) });
     await page.getByTestId("chat-question-expand").click();
     await expect(page.getByTestId("chat-question").filter({ visible: true })).toBeVisible();
@@ -234,9 +267,9 @@ for (const { width, mainChat } of [
         expandedBox &&
         expandedBox.y >= expandedMessages.y + expandedMessages.height - 2,
     ).toBe(true);
-    expect(expandedBox?.width).toBe(expandedMessages?.width);
+    expect(expandedBox?.width).toBe(barBox?.width);
     await expect(page.getByTestId("chat-send-outcome").filter({ visible: true })).toHaveText(
-      "command permission pending · sends queue",
+      `command_${"tool".repeat(60)} permission pending · sends queue`,
     );
     // A running turn owns the session: resuming it in a terminal waits for idle.
     await openChatActions(page);

@@ -18,6 +18,7 @@ type SavedChat = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   model?: string | null;
   sourceId?: string | null;
   host?: string | null;
+  cwd?: string | null;
   projectId?: string | null;
   spawnedFrom?: string | null;
 };
@@ -463,7 +464,9 @@ export function entryCwd(entry: ChatHistoryEntry): string | null {
         ? entry.session.cwd
         : entry.kind === "terminal"
           ? entry.terminal.cwd
-          : null;
+          : entry.kind === "saved"
+            ? entry.thread.cwd
+            : entry.session.metadata.cwd;
   return cwd?.trim() || null;
 }
 

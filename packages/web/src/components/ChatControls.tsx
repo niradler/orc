@@ -22,6 +22,7 @@ import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
+import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
   SessionRowContent,
@@ -853,7 +854,10 @@ export function HistoryRow({
       )}
     >
       <div className={sessionRowClass}>
-        <ActionHelp label={`${agent || "Unknown provider"} · ${status}`} description={entry.title}>
+        <ActionHelp
+          label={`${agent || "Unknown provider"} · ${status}`}
+          description={<SessionHistoryDetails entry={entry} state={state} />}
+        >
           <button
             type="button"
             data-testid={testId}

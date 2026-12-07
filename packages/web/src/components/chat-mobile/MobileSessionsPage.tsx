@@ -18,6 +18,7 @@ import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { ArchiveResumeForm, ProjectGroup, SubagentList } from "@/components/ChatControls";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
+import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import { SessionModeIcon, SessionRunChip, SubagentChip } from "@/components/SessionRowContent";
 import { StateBadge } from "@/components/StateBadge";
@@ -540,70 +541,75 @@ function MobileHistoryRow({
         selected ? "bg-surface-highest" : "hover:bg-surface",
       )}
     >
-      <button
-        type="button"
-        data-testid={testId}
-        aria-current={selected ? "true" : undefined}
-        aria-label={`${entry.title} · ${status}`}
-        disabled={pending}
-        onClick={onSelect}
-        className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
+      <ActionHelp
+        label={`${entry.title} · ${status}`}
+        description={<SessionHistoryDetails entry={entry} state={state} />}
       >
-        <span className="flex w-full min-w-0 items-center gap-2">
-          <AgentIcon
-            agent={agent}
-            title={agentDisplayName(agent)}
-            data-testid="chat-session-provider"
-            data-provider={agent || "unknown"}
-            className="size-5 shrink-0 text-muted-foreground"
-          />
-          <span className="min-w-0 flex-1 truncate text-[15px] leading-snug">
-            {query.trim().length >= 2 ? (
-              <Highlight text={entry.title} query={query} />
-            ) : (
-              entry.title
-            )}
-          </span>
-          {terminal && (
-            <SquareTerminal
-              size={13}
-              aria-hidden="true"
-              className="shrink-0 text-muted-foreground"
+        <button
+          type="button"
+          data-testid={testId}
+          aria-current={selected ? "true" : undefined}
+          aria-label={`${entry.title} · ${status}`}
+          disabled={pending}
+          onClick={onSelect}
+          className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
+        >
+          <span className="flex w-full min-w-0 items-center gap-2">
+            <AgentIcon
+              agent={agent}
+              title={agentDisplayName(agent)}
+              data-testid="chat-session-provider"
+              data-provider={agent || "unknown"}
+              className="size-5 shrink-0 text-muted-foreground"
             />
-          )}
-          <StateBadge
-            state={state}
-            compact
-            context={agent || undefined}
-            testId="chat-session-status"
-          />
-        </span>
-        <span className="flex w-full min-w-0 items-center gap-1.5 pl-7 text-xs text-muted-foreground">
-          {entry.kind === "native" && <SessionModeIcon mode={entry.session.permission_mode} />}
-          <span className="min-w-0 truncate">
-            {model && <span data-testid="chat-session-run">{model} · </span>}
-            {meta}
+            <span className="min-w-0 flex-1 truncate text-[15px] leading-snug">
+              {query.trim().length >= 2 ? (
+                <Highlight text={entry.title} query={query} />
+              ) : (
+                entry.title
+              )}
+            </span>
+            {terminal && (
+              <SquareTerminal
+                size={13}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground"
+              />
+            )}
+            <StateBadge
+              state={state}
+              compact
+              context={agent || undefined}
+              testId="chat-session-status"
+            />
           </span>
-          {entry.kind === "native" && <SessionRunChip session={entry.session} />}
-          <SubagentChip count={entry.subagents} />
-          {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
-            <span data-testid="handoff-ready" className="shrink-0 text-primary">
-              Ready to resume
+          <span className="flex w-full min-w-0 items-center gap-1.5 pl-7 text-xs text-muted-foreground">
+            {entry.kind === "native" && <SessionModeIcon mode={entry.session.permission_mode} />}
+            <span className="min-w-0 truncate">
+              {model && <span data-testid="chat-session-run">{model} · </span>}
+              {meta}
+            </span>
+            {entry.kind === "native" && <SessionRunChip session={entry.session} />}
+            <SubagentChip count={entry.subagents} />
+            {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
+              <span data-testid="handoff-ready" className="shrink-0 text-primary">
+                Ready to resume
+              </span>
+            )}
+            {hidden && <span className="shrink-0 text-outline">Hidden</span>}
+            {tab?.draft && <span className="shrink-0 text-warning">Draft</span>}
+            {entry.kind === "archive" && <span className="shrink-0">Import and resume</span>}
+          </span>
+          {entry.snippets?.[0] && (
+            <span
+              data-testid="chat-session-snippet"
+              className="w-full truncate pl-7 text-xs text-muted-foreground"
+            >
+              <Highlight text={entry.snippets[0]} query={query} />
             </span>
           )}
-          {hidden && <span className="shrink-0 text-outline">Hidden</span>}
-          {tab?.draft && <span className="shrink-0 text-warning">Draft</span>}
-          {entry.kind === "archive" && <span className="shrink-0">Import and resume</span>}
-        </span>
-        {entry.snippets?.[0] && (
-          <span
-            data-testid="chat-session-snippet"
-            className="w-full truncate pl-7 text-xs text-muted-foreground"
-          >
-            <Highlight text={entry.snippets[0]} query={query} />
-          </span>
-        )}
-      </button>
+        </button>
+      </ActionHelp>
       {!(open && tab) && <span aria-hidden className="size-11 shrink-0" />}
       {open && tab && (
         <ActionHelp
