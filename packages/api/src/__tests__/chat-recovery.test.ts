@@ -13,14 +13,15 @@ function seed(lease: ChatTurnLease, runtimeId: string | null = "ses_native") {
   const db = new Database(":memory:");
   installChat(db);
   const id = crypto.randomUUID();
+  const backend = lease.automation === "idle_compaction" ? "claude" : "opencode";
   new ChatStore(db).save(
     parseChatThread({
       id,
       title: "Recovered chat",
-      config: { agent: "opencode" },
+      config: { agent: backend },
       cwd: "C:/repo",
       host: null,
-      backend: "opencode",
+      backend,
       sourceId: null,
       runtimeId,
       messages: [],
@@ -42,17 +43,20 @@ const deadLease: ChatTurnLease = {
   epoch: 1,
 };
 
-test("a running lease whose process is gone becomes interrupted exactly once", async () => {
-  const { db, id } = seed(deadLease);
+test.each([
+  ["user turn", deadLease, undefined],
+  ["idle compaction", { ...deadLease, automation: "idle_compaction" }, {}],
+] as const)("an abandoned %s becomes interrupted exactly once", async (_, lease, compaction) => {
+  const { db, id } = seed(lease);
   const first = await reconcileChatTurnLeases({ db, now: 5_000 });
   expect(first).toMatchObject({ scanned: 1, interrupted: 1, live: 0 });
 
   const thread = new ChatStore(db).get(id);
   expect(thread?.turn?.status).toBe("interrupted");
-  // The resumable identity survives, so the next send resumes the same session.
   expect(thread?.runtimeId).toBe("ses_native");
   const note = thread?.messages.at(-1);
   expect(note?.turn?.outcome).toBe("interrupted");
+  expect(note?.turn?.idleCompaction).toEqual(compaction);
   expect(note?.activity?.[0]).toMatchObject({ type: "status", text: TURN_INTERRUPTED_NOTICE });
 
   const second = await reconcileChatTurnLeases({ db, now: 6_000 });

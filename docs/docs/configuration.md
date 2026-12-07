@@ -365,8 +365,9 @@ the request could have started. Mixed cache writes use the shorter lifetime.
 Read-only telemetry is bounded by the documented five-minute lifetime. A chat
 needs at least the configured cached-token count and 80% cache coverage. ORC
 skips a window if the session is busy, blocked, recently changed, or loses its
-resident process. A restart discards pending opportunities until a new turn
-reports fresh cache usage. The daemon logs the compaction result, with an
+resident process. A new user message takes priority while ORC is checking
+whether to send compaction. A restart discards pending opportunities until a
+new turn reports fresh cache usage. The daemon logs the compaction result, with an
 observed cache-read count when the SDK can attribute it to that request.
 
 Use manual compaction or the provider's own context-limit behavior whenever a

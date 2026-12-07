@@ -34,6 +34,7 @@ import { userHome } from "@orc/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { RuleStore } from "@orc/db/rules";
 import { bridge_chats, gateway_sessions } from "@orc/db/schema";
 import { eq } from "drizzle-orm";
@@ -384,6 +385,9 @@ describe("native chat runtime", () => {
     const previous = loadConfig().idle_compaction;
     const prompts = new Map<string, string[]>();
     const blocked = new Set<string>();
+    const compactionChecking = Promise.withResolvers<void>();
+    const resumeCompactionCheck = Promise.withResolvers<void>();
+    let pauseNextPreflight = false;
     const makeResident = (nativeId: string): AgentSession => {
       const sent: string[] = [];
       prompts.set(nativeId, sent);
@@ -431,7 +435,14 @@ describe("native chat runtime", () => {
     };
     registerBackend("claude", () => ({
       ...originalClaude,
-      preflight: async () => ({ ok: true }),
+      preflight: async () => {
+        if (pauseNextPreflight) {
+          pauseNextPreflight = false;
+          compactionChecking.resolve();
+          await resumeCompactionCheck.promise;
+        }
+        return { ok: true };
+      },
       startSession: async () => makeResident(crypto.randomUUID()),
       resumeSession: async () => {
         throw new Error("Compaction must use the existing resident");
@@ -453,16 +464,43 @@ describe("native chat runtime", () => {
         if (!saved?.runtimeId) throw new Error("Expected a native Claude identity");
         return saved;
       };
+      const racing = await open();
       const eligible = await open();
       const resumed = await open();
       const awaitingWork = await open();
+      const awaitingAnswer = await open();
       blocked.add(awaitingWork.runtimeId ?? "");
+      const requests = new HumanRequestStore(getSqlite());
+      const question = requests.create({
+        kind: "question",
+        prompt: "What should the agent do next?",
+        origin: {
+          backend: "claude",
+          session_id: "fixture-attention-session",
+          chat_thread_id: awaitingAnswer.id,
+          request_id: "idle-answer",
+        },
+      });
+      requests.snooze(question.id, question.version, Date.now() + 60_000);
       await turn({
         threadId: resumed.id,
         messages: [{ role: "user", content: "Continue before the timer" }],
       });
+      pauseNextPreflight = true;
       const deadline = Date.now() + 13_000;
       const chatStore = new ChatStore(getSqlite());
+      await Promise.race([
+        compactionChecking.promise,
+        Bun.sleep(13_000).then(() => {
+          throw new Error("Idle compaction did not begin preflight");
+        }),
+      ]);
+      const userTurn = await turn({
+        threadId: racing.id,
+        messages: [{ role: "user", content: "Continue during compaction preflight" }],
+      });
+      resumeCompactionCheck.resolve();
+      expect(userTurn.response.status).toBe(200);
       while (
         chatStore.get(eligible.id)?.messages.at(-1)?.turn?.outcome !== "completed" ||
         !prompts.get(eligible.runtimeId ?? "")?.includes("/compact")
@@ -477,6 +515,11 @@ describe("native chat runtime", () => {
         false,
       );
       expect(prompts.get(awaitingWork.runtimeId ?? "")).toHaveLength(1);
+      expect(prompts.get(awaitingAnswer.runtimeId ?? "")).toHaveLength(1);
+      expect(prompts.get(racing.runtimeId ?? "")).toEqual([
+        "A long investigation",
+        "Continue during compaction preflight",
+      ]);
       const next = await turn({
         threadId: eligible.id,
         messages: [{ role: "user", content: "Continue after compaction" }],
@@ -493,6 +536,7 @@ describe("native chat runtime", () => {
           .map((message) => message.content),
       ).toEqual(["A long investigation", "/compact", "Continue after compaction"]);
     } finally {
+      resumeCompactionCheck.resolve();
       updateGlobalConfig((raw) => {
         raw.idle_compaction = previous;
       });
