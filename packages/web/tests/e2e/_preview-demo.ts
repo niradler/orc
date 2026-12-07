@@ -1,3 +1,4 @@
+import type { PreviewBrowserState, PreviewFile } from "@orc/core/desktop-preview";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 import { HOME } from "./_session-home-demo";
@@ -5,60 +6,87 @@ import { HOME } from "./_session-home-demo";
 export const PREVIEW_FOLDER = "/home/demo/acme-shop";
 
 /** Minimal Electron preview bridge plus the demo session's preview routes. */
-export async function mockPreviewBridge(page: Page) {
-  await page.addInitScript((secret) => {
-    localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
-    const subscribe = () => () => {};
-    Object.defineProperty(window, "orcDesktop", {
-      value: {
-        notify: () => {},
-        onOpen: () => () => {},
-        preview: {
-          profiles: async () => [],
-          selectProfile: async () => null,
-          onProfiles: subscribe,
-          restore: async () => null,
-          chatPermission: async () => false,
-          onBrowser: subscribe,
-          onOpen: (callback: (request: unknown) => void) => {
-            const win = window as Window & { __previewOpen?: (request: unknown) => void };
-            win.__previewOpen = callback;
-            return () => {
-              win.__previewOpen = undefined;
-            };
-          },
-          allow: async () => {},
-          dirty: async () => {},
-          bounds: async (_session: string | null, bounds: unknown) => {
-            const win = window as Window & { __previewBounds?: unknown[] };
-            if (!win.__previewBounds) win.__previewBounds = [];
-            win.__previewBounds.push(bounds);
-          },
-          preferences: async () => ({ agentBrowserControl: true, openLinksIn: "preview" }),
-          onPreferences: subscribe,
-          setPreferences: async (value: unknown) => value,
-          pick: async () => null,
-          read: async () => null,
-          release: async () => {},
-          save: async () => {},
-          open: async () => null,
-          tab: async () => null,
-          navigate: async () => {},
-          display: async () => ({}),
-          control: async () => ({}),
-          upload: async () => ({}),
-          pageDialog: async () => {},
-          externalUrl: async () => {},
-          externalFile: async (path: string, host: string | null) => {
-            const win = window as Window & {
-              __externalFile?: { path: string; host: string | null };
-            };
-            win.__externalFile = { path, host };
+export async function mockPreviewBridge(
+  page: Page,
+  initialBrowser?: PreviewBrowserState,
+  pickedFile?: PreviewFile,
+) {
+  await page.addInitScript(
+    ({ secret, initialBrowser, pickedFile }) => {
+      const commands: unknown[][] = [];
+      Object.defineProperty(window, "__previewCommands", { value: commands });
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+      const subscribe = () => () => {};
+      Object.defineProperty(window, "orcDesktop", {
+        value: {
+          notify: () => {},
+          onOpen: () => () => {},
+          preview: {
+            profiles: async () => [],
+            selectProfile: async () => null,
+            onProfiles: subscribe,
+            restore: async () => initialBrowser ?? null,
+            chatPermission: async () => false,
+            onBrowser: subscribe,
+            onOpen: (callback: (request: unknown) => void) => {
+              const win = window as Window & { __previewOpen?: (request: unknown) => void };
+              win.__previewOpen = callback;
+              return () => {
+                win.__previewOpen = undefined;
+              };
+            },
+            allow: async () => {},
+            dirty: async () => {},
+            bounds: async (_session: string | null, bounds: unknown) => {
+              const win = window as Window & { __previewBounds?: unknown[] };
+              if (!win.__previewBounds) win.__previewBounds = [];
+              win.__previewBounds.push(bounds);
+              const surface = document.querySelector<HTMLElement>("[data-preview-native-surface]");
+              if (surface) surface.style.visibility = bounds ? "visible" : "hidden";
+            },
+            preferences: async () => ({ agentBrowserControl: true, openLinksIn: "preview" }),
+            onPreferences: subscribe,
+            setPreferences: async (value: unknown) => value,
+            pick: async () => {
+              commands.push(["pick"]);
+              return pickedFile ?? null;
+            },
+            read: async () => null,
+            release: async () => {},
+            save: async () => {},
+            open: async (...args: unknown[]) => {
+              commands.push(["open", ...args]);
+              return initialBrowser ?? null;
+            },
+            tab: async (...args: unknown[]) => {
+              commands.push(["tab", ...args]);
+              return initialBrowser ?? null;
+            },
+            navigate: async (...args: unknown[]) => {
+              commands.push(["navigate", ...args]);
+            },
+            display: async (...args: unknown[]) => {
+              commands.push(["display", ...args]);
+              return {};
+            },
+            control: async () => ({}),
+            upload: async () => ({}),
+            pageDialog: async () => {},
+            externalUrl: async (...args: unknown[]) => {
+              commands.push(["externalUrl", ...args]);
+            },
+            externalFile: async (path: string, host: string | null) => {
+              const win = window as Window & {
+                __externalFile?: { path: string; host: string | null };
+              };
+              win.__externalFile = { path, host };
+            },
           },
         },
-      },
-    });
-  }, API_SECRET);
+      });
+    },
+    { secret: API_SECRET, initialBrowser, pickedFile },
+  );
   await page.route("**/api/desktop-preview/session?**", (r) =>
     r.fulfill({ json: { id: HOME.chatA, cwd: PREVIEW_FOLDER, host: null, projectId: null } }),
   );
