@@ -619,7 +619,7 @@ export const toolDefinitions = [
   {
     name: "session_search",
     description:
-      "Find past decisions, corrections, or facts in archived coding sessions. Pass project to scope evidence. Results cite session:<id>@<revision>#<ordinal>; use session_read for the cited passage. Use session_list for unarchived chats by title. For local history sync, follow orc-platform references/session-archive.md.",
+      "Find past decisions, corrections, or facts in archived coding sessions. Pass project to scope evidence. Use the returned session:<id>@<revision>#<ordinal> as the source citation. Read the cited passage with session_read. Use session_list for unarchived chats by title. For local history sync, follow orc-platform references/session-archive.md.",
     inputSchema: ArchiveSearchSchema.omit({ project_id: true, project_ids: true }).extend({
       project: projectParam,
     }),
@@ -633,7 +633,7 @@ export const toolDefinitions = [
   {
     name: "session_read",
     description:
-      "Read a known session's conversation in pages, including an unarchived ORC chat. Find the ID and source with session_list. Link ORC chats with /chat?chatThread=<id> and native sessions with /chat?sessionLive=<id>. For an archived passage, pass the revision and ordinal from session_search.",
+      "Read session turns or a pinned archived passage. Find live IDs with session_list. Link ORC chats with /chat?chatThread=<id> and discovered sessions with /chat?sessionLive=<id>. Cite an archived passage with the session:<id>@<revision>#<ordinal> returned by session_search and pass its revision and ordinal when reading.",
     inputSchema: z
       .object({
         id: z.string().trim().min(1).max(200),

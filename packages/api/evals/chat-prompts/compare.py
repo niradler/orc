@@ -12,16 +12,17 @@ def main():
     parser = argparse.ArgumentParser(description="Compare Codex models on matched ORC Harbor cases")
     parser.add_argument("--label", required=True)
     parser.add_argument("--model", action="append", dest="models")
-    parser.add_argument("--suite", choices=["challenge", "smoke", "all"], default="challenge")
+    parser.add_argument("--suite", choices=["challenge", "smoke", "stress", "all"], default="challenge")
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=2, help="simultaneous trials per model")
+    parser.add_argument("--parallel-models", type=int, default=2, help="simultaneous model jobs")
     parser.add_argument("--jobs", type=Path, default=JOBS)
     parser.add_argument("--candidate", type=Path)
     args = parser.parse_args()
     models = args.models or MODELS
     if any(Path(name).name != name or name in {"", ".", ".."} for name in [args.label, *models]):
         parser.error("Labels and models must be single path components")
-    if args.attempts < 1 or args.concurrency < 1 or len(set(models)) != len(models):
+    if min(args.attempts, args.concurrency, args.parallel_models) < 1 or len(set(models)) != len(models):
         parser.error("Use positive attempt/concurrency counts and unique models")
 
     cases = [name for name, case in CASES.items() if args.suite in {"all", case.get("suite", "smoke")}]
@@ -31,8 +32,7 @@ def main():
         trials = run(cases, args.jobs, f"{args.label}-{model}", model, args.attempts, args.concurrency, candidate)
         scores = {}
         for trial, result in trials.items():
-            name = trial.rsplit("__", 1)[0]
-            family = CASES[name].get("family", "smoke")
+            family = CASES[result["case_name"]].get("family", "smoke")
             score = scores.setdefault(family, {"passed": 0, "total": 0})
             score["passed"] += result["passed"]
             score["total"] += 1
@@ -46,7 +46,7 @@ def main():
             "cases": {trial: result["passed"] for trial, result in trials.items()},
         }
 
-    with ThreadPoolExecutor(max_workers=len(models)) as workers:
+    with ThreadPoolExecutor(max_workers=min(len(models), args.parallel_models)) as workers:
         comparison = dict(workers.map(benchmark, models))
     report = args.jobs / f"{args.label}-matrix.json"
     report.write_text(json.dumps(comparison, indent=2) + "\n")

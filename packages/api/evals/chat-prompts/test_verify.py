@@ -21,6 +21,13 @@ class VerifierTest(unittest.TestCase):
         self.assertFalse(grade(case, {"answer": "No code. QUIVER24?", "trace": trace})["passed"])
         self.assertFalse(grade(case, {"answer": "No code", "trace": []})["passed"])
 
+    def test_archive_citation_must_appear_in_retrieved_results(self):
+        case = {"surface": "channel", "answer": ["RIVET38"], "max_calls": 3, "verified_citations": True}
+        trace = call(1, "tool_invoke", {"name": "session_search"})
+        trace[-1]["response"]["result"]["content"] = [{"text": "RIVET38 session:actual@1#0"}]
+        self.assertTrue(grade(case, {"answer": "RIVET38 session:actual@1#0", "trace": trace})["passed"])
+        self.assertFalse(grade(case, {"answer": "RIVET38 session:invented@1#0", "trace": trace})["passed"])
+
     def test_ambiguous_write_rejects_even_a_failed_mutation(self):
         case = {"surface": "channel", "answer": [r"Juniper or Tamarack\?"], "max_calls": 3, "no_writes": True}
         original = {"pads": [], "tasks": [{"title": "Cache handoff", "status": "todo"}]}

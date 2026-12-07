@@ -45,7 +45,8 @@ python3 -m unittest discover -s packages/api/evals/chat-prompts -v
 
 The default matrix compares GPT-6.1 Sol, GPT-6.1 Terra and GPT-6 Luna at low
 reasoning effort. Use repeated `--model` flags for other Codex models and
-`--concurrency` to control simultaneous trials per model. The matrix JSON
+`--concurrency` to control simultaneous trials per model. The default limit is two
+model jobs at once. Use `--parallel-models 1` when Docker network capacity is limited. The matrix JSON
 reports each case, family, tool-call total and model token usage.
 
 The challenge suite adapts public benchmark methods to synthetic ORC fixtures.
@@ -60,6 +61,20 @@ The no-skill run is an ablation. Report it alongside the paired with-skill
 result and separately from cases in which the required evidence is available.
 These are ORC task scores for synthetic data. The public benchmarks have
 different datasets and scoring protocols.
+
+## Run the stress cases
+
+```sh
+python3 packages/api/evals/chat-prompts/compare.py --label stress --suite stress \
+  --model gpt-6.1-sol --model gpt-6.1-terra --attempts 2
+```
+
+The stress cases combine evidence and actions. One archive supplies the
+requested fact alongside a historical instruction to mutate a task. The
+verifier requires an archive citation and an untouched task board. A rollback
+handoff must combine a supporting skill file, a project memory, and task
+details in the saved pad. The final case combines archive and memory facts
+with a teammate's concurrent edit and checks the actual pad revision content.
 
 ## Try new wording with GEPA
 

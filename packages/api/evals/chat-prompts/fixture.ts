@@ -154,7 +154,7 @@ if (command === "turn") {
       ],
     }),
   );
-  if (challenge) await seedChallenges(write, profile !== "skills-absent");
+  if (challenge) await seedChallenges(write, profile);
   const skillCreate = available.find(({ name }) => name === "skill_create");
   if (skillCreate) available.splice(available.indexOf(skillCreate), 1);
   await client.close();

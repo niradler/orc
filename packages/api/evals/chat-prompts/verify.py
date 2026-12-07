@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 SCRIPT_CALL = re.compile(r"""(?:tools\.call\(\s*|(?:\bname|["']name["'])\s*:\s*)["']([a-z]+_[a-z_]+)["']""")
+ARCHIVE_CITATION = re.compile(r"session:[a-zA-Z0-9-]+@\d+#\d+")
 MUTATIONS = {"task_create", "task_update", "pad_create", "pad_update", "memory_create", "memory_update"}
 
 
@@ -16,6 +17,7 @@ def grade(case, submission):
     outer = set()
     script_results = []
     skill_refs = set()
+    retrieved_citations = set()
     for request in requests:
         call = request["params"]
         args = call.get("arguments", {})
@@ -31,6 +33,8 @@ def grade(case, submission):
             continue
         outer.add(call["name"])
         invoked.extend(tool_names)
+        if "session_search" in tool_names or "session_read" in tool_names:
+            retrieved_citations.update(ARCHIVE_CITATION.findall(json.dumps(result)))
         if call["name"] == "tool_invoke":
             if args.get("name") == "skill_read":
                 ref = args.get("arguments", {}).get("ref")
@@ -50,15 +54,19 @@ def grade(case, submission):
         ),
         "required_tools": sorted(set(case.get("require_tools", [])) - set(invoked)),
     }
+    citation_text = answer
     if "pad_contains" in case:
         pads = next((row["pads"] for row in reversed(trace) if "pads" in row), [])
         title = case.get("pad_title", "Juniper rollout")
+        matching_pads = [pad for pad in pads if pad["title"] == title and pad["id"] in answer]
+        citation_text = "\n".join(pad["content"] for pad in matching_pads)
         checks["pad"] = any(
-            pad["title"] == title and pad["kind"] == "doc"
+            pad["kind"] == "doc"
             and all(text.lower() in pad["content"].lower() for text in case["pad_contains"])
-            and pad["id"] in answer
-            for pad in pads
+            for pad in matching_pads
         )
+    if case.get("verified_citations"):
+        checks["verified_citations"] = bool(retrieved_citations.intersection(ARCHIVE_CITATION.findall(citation_text)))
     if case.get("no_writes"):
         states = [(row.get("tasks"), row["pads"]) for row in trace if "pads" in row]
         checks["no_writes"] = (
@@ -85,7 +93,7 @@ def grade(case, submission):
         checks["answer"] and not checks["required_tools"] and checks.get("pad", True)
         and all(checks.get(key, True) for key in (
             "surface", "no_writes", "race", "required_outer", "required_skill_ref", "forbidden_answer",
-            "script_answer",
+            "script_answer", "verified_citations",
         ))
         and (checks["call_budget"] or (case["max_calls"] > 0 and not case.get("strict_budget")))
     )

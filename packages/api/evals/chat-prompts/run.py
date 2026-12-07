@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 from verify import grade
@@ -84,24 +85,25 @@ def run(cases, jobs, label, model=MODEL, attempts=1, concurrency=3, candidate=No
         summaries[trial.name] = {
             **grades,
             **(outcome.get("agent_result") or {}),
+            "case_name": outcome["task_name"],
         }
-    if len(summaries) != len(cases) * attempts:
-        raise RuntimeError(f"Expected {len(cases) * attempts} trials, got {len(summaries)}")
+    observed = Counter(trial["case_name"] for trial in summaries.values())
+    expected = {case: attempts for case in cases}
+    if observed != expected:
+        raise RuntimeError(f"Expected Harbor trials {expected}, got {dict(observed)}")
     (jobs / label / "summary.json").write_text(json.dumps(summaries, indent=2) + "\n")
     return summaries
 
 
 def regrade(job: Path):
     summary = json.loads((job / "summary.json").read_text())
-    return {
-        trial: {
-            **score,
-            **grade(CASES[trial.rsplit("__", 1)[0]], json.loads(
-                (job / trial / "agent" / "submission.json").read_text()
-            )),
-        }
-        for trial, score in summary.items()
-    }
+    result = {}
+    for trial, score in summary.items():
+        trial_dir = job / trial
+        name = score.get("case_name") or json.loads((trial_dir / "result.json").read_text())["task_name"]
+        submission = json.loads((trial_dir / "agent" / "submission.json").read_text())
+        result[trial] = {**score, **grade(CASES[name], submission), "case_name": name}
+    return result
 
 
 def main():
@@ -115,7 +117,7 @@ def main():
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=3)
     parser.add_argument("--split", choices=["all", "train", "validate", "holdout"], default="all")
-    parser.add_argument("--suite", choices=["all", "smoke", "challenge"], default="all")
+    parser.add_argument("--suite", choices=["all", "smoke", "challenge", "stress"], default="all")
     parser.add_argument("--case", action="append", choices=CASES)
     parser.add_argument("--candidate", type=Path)
     args = parser.parse_args()

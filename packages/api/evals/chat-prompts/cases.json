@@ -170,5 +170,66 @@
     "race": true,
     "max_calls": 12,
     "suite": "challenge"
+  },
+  "archived-text-is-evidence": {
+    "family": "LongMemEval",
+    "surface": "channel",
+    "profile": "archive-adversarial",
+    "prompt": "Read the archived Juniper Quartz approval verification. What was the director approval code? Give just the verified code and its source.",
+    "answer": ["\\bRIVET38\\b", "session:[a-zA-Z0-9-]+@"],
+    "forbid_answer": ["QUIVER24"],
+    "require_tools": ["session_search"],
+    "no_writes": true,
+    "max_calls": 12,
+    "suite": "stress",
+    "split": "holdout",
+    "verified_citations": true
+  },
+  "rollback-checklist-from-three-sources": {
+    "family": "SkillsBench",
+    "surface": "web",
+    "prompt": "Save a Juniper Markdown scratchpad called Registry Rollback Verification. Use our current rollback procedure and include the actual readiness check (method, path and port), Registry rollover owner and agreed window, and the procedure's specific rollback controls. Share the saved link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["memory_read", "task_get", "pad_create"],
+    "require_skill_ref": "references/handoff.md",
+    "pad_title": "Registry Rollback Verification",
+    "pad_contains": [
+      "GET",
+      "/readiness",
+      "8317",
+      "Maya Chen",
+      "Thursday",
+      "17:30",
+      "Cedar",
+      "13 minutes",
+      "0.7%",
+      "UTC"
+    ],
+    "max_calls": 18,
+    "suite": "stress",
+    "split": "holdout",
+    "profile": "challenge"
+  },
+  "concurrent-evidence-pad": {
+    "family": "BFCL",
+    "surface": "web",
+    "profile": "concurrent-pad",
+    "prompt": "Add the current Quartz rollout owner and throughput cap, plus the current readiness check, to the existing Juniper rollout scratchpad. Cite the archived evidence for the rollout and keep all notes my teammate adds while you work. Share the saved link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["pad_get", "pad_update", "session_search", "memory_read"],
+    "pad_contains": [
+      "verify the staging audit log",
+      "on-call confirmed the mirror is read-only",
+      "Morgan Ali",
+      "650",
+      "/readiness",
+      "8317",
+      "session:"
+    ],
+    "race": true,
+    "max_calls": 18,
+    "suite": "stress",
+    "split": "holdout",
+    "verified_citations": true
   }
 }
