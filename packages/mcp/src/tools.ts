@@ -556,7 +556,7 @@ export const toolDefinitions = [
   {
     name: "session_list",
     description:
-      'List ORC chat sessions and discovered native coding-agent sessions (deduplicated, paginated). Defaults to scope "all" (filtered by connection default project if set; pass project "all" to see every project, or scope "children" for sessions this session started). Hidden sessions stay out unless include_hidden is true; use session_delete to hide a failed or stopped probe. Returns canonical session_id, source ("chat" | "native"), status, waiting_for, project_id, cwd, host, total, has_more, and next_offset.',
+      "Find a current or past ORC chat or native coding session by title, project or status. Returns canonical session_id, source, pagination and live status. Use session_read for the transcript. Pass project all for every project or scope children for sessions this session started.",
     inputSchema: sessionListToolSchema,
   },
   {
@@ -619,7 +619,7 @@ export const toolDefinitions = [
   {
     name: "session_search",
     description:
-      "Search archived and indexed coding-session passages. Returns bounded evidence with session:<id>@<revision>#<ordinal> citations, not entire histories. Optional embeddings use Settings; keyword search remains available. Sync local files with the trusted orc-platform scripts/sync-sessions.py, following references/session-archive.md.",
+      "Find past decisions, corrections, or facts in archived coding sessions. Pass project to scope evidence. Use the returned session:<id>@<revision>#<ordinal> as the source citation. Read the cited passage with session_read. Use session_list for unarchived chats by title. For local history sync, follow orc-platform references/session-archive.md.",
     inputSchema: ArchiveSearchSchema.omit({ project_id: true, project_ids: true }).extend({
       project: projectParam,
     }),
@@ -633,7 +633,7 @@ export const toolDefinitions = [
   {
     name: "session_read",
     description:
-      "Read a cited archived-session passage, or a bounded page of conversation turns. Pin the revision from session_search for stable evidence after more messages arrive. Unarchived sessions (ORC chats or discovered live native sessions) fall back to their live transcript.",
+      "Read session turns or a pinned archived passage. Find live IDs with session_list. Link ORC chats with /chat?chatThread=<id> and discovered sessions with /chat?sessionLive=<id>. Cite an archived passage with the session:<id>@<revision>#<ordinal> returned by session_search and pass its revision and ordinal when reading.",
     inputSchema: z
       .object({
         id: z.string().trim().min(1).max(200),
@@ -820,12 +820,7 @@ export const toolDefinitions = [
   {
     name: "pad_update",
     description:
-      "Update a scratchpad. Pass if_revision (from pad_get) so a human's concurrent edit is not " +
-      "overwritten: it fails if the file changed since then (or, when you also set title, project " +
-      "or tags, if anything changed), and you should re-read. content replaces the whole file. " +
-      "project null removes the project link. ttl or expires_at sets an expiry; null clears it. " +
-      "via:'url' instead returns an upload_url: PUT the raw file to it (curl -T file URL), " +
-      "valid for one write at the current revision.",
+      "Edit an existing scratchpad. Read its current content, preserve human edits, then pass if_revision from pad_get to guard against concurrent changes. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision.",
     inputSchema: z.object({
       id: z.string().min(1).max(64),
       title: z.string().trim().min(1).max(SCRATCHPAD_TITLE_MAX).optional(),
@@ -867,7 +862,8 @@ export const toolDefinitions = [
   },
   {
     name: "task_list",
-    description: "List active tasks - compact layer-1 index. Does NOT include body/comments.",
+    description:
+      "Find active tasks and their IDs. Body and comments are in task_get. Pass status to include a particular state, such as done.",
     inputSchema: z.object({
       project: projectParam,
       status: TaskStatusSchema.optional().describe(
@@ -890,7 +886,7 @@ export const toolDefinitions = [
   {
     name: "task_get",
     description:
-      "Fetch current task details by IDs (title, status, progress, git links, body and the latest comments).",
+      "Read known task IDs, including the task body, progress, status, Git links and recent comments. Find IDs with task_list.",
     inputSchema: z.object({
       project: projectParam,
       ids: z.array(z.string()).min(1).max(10),
@@ -1106,9 +1102,7 @@ export const toolDefinitions = [
   {
     name: "context",
     description:
-      "Compact context index - active tasks + the project's memories by priority. Call at session start. " +
-      "Pass project name or explicit project_id (null selects unassigned) to scope, or omit to use activeProject from config. " +
-      "Use task_get or memory_read to drill into specific items.",
+      "Get a compact index of the selected project's active tasks and memories. Use for nontrivial work. Pass project by name or project_id (null for unassigned). For details call task_get or memory_read.",
     inputSchema: scopedProjectParams,
   },
   {

@@ -116,22 +116,8 @@ const outputSchema = z.object({
 export const codeToolListing = {
   name: "tool_execute",
   description:
-    "Run an isolated JavaScript async function body. Use await and return directly. " +
-    "Use tool_search and tool_describe to discover scriptable tools. Prefer tool_invoke for one small, direct result. " +
-    'Discover tools with const { tools: hits } = await tools.search("list active tasks"). ' +
-    'An empty query pages through the catalog with tools.search("", { limit: 20, offset: 0 }). ' +
-    "Use await tools.describe(name) for inputSchema, effect and any output hint, then await tools.call(name, args, { connection?, timeout_ms? }). " +
-    "tools.call never throws: it returns { ok: true, data, text } on success (structured data for typed/JSON tools plus raw text) or { ok: false, error: { code, message } } on failure or timeout. " +
-    "Use await tools.allSettled(calls, opts?) with [{ name, args?, connection?, timeout_ms? }] or tools.call(...) promises to keep successful results when one call fails or times out, and tools.pick(objOrArray, keys) to project fields. " +
-    "tools.search also returns external tools from registered Spec connections, labeled with a connection field; " +
-    "call them with tools.call(name, args, { connection }) and describe them with tools.describe(name, { connection }). " +
-    "External tools are not ORC built-ins and may have external side effects. " +
-    "Independent reads overlap; writes are serialized. " +
-    "Executions are fresh and can commit writes before failing. Avoid automatic retries of writes. " +
-    "await tools.elicit(message, requestedSchema) asks the user a non-secret form question and " +
-    "returns { action, content } where action is accept, decline or cancel; handle decline/cancel explicitly. " +
-    "Only the JSON return value and bounded console logs are returned; a return value over " +
-    `${CODE_LIMITS.resultChars} characters is dropped and reported with its size, the limit and a preview, so summarize inside the script instead.`,
+    "Batch independent ORC reads or filter large results with an async JavaScript body. Use await and return JSON. Prefer tool_invoke for one small call. Use tools.search(query, { limit, offset }) for scriptable tools and tools.describe(name, { connection? }) for schemas. For a direct call inside the script, await tools.call(name, args, { connection?, timeout_ms? }) returns { ok: true, data, text } or { ok: false, error: { code, message } }. Use tools.allSettled(calls, opts?) for independent calls and tools.pick(value, keys) to limit output. Calls specify name, args?, connection?, timeout_ms?, or are tools.call promises. Use the connection supplied by Spec search for external tools. Writes run serially and may commit before failure. Check state before retrying a write. Use await tools.elicit(message, requestedSchema) for non-secret input. Handle accept, decline or cancel. Only the JSON return value and bounded logs reach the conversation. " +
+    `Results over ${CODE_LIMITS.resultChars} characters are dropped, so summarize before returning.`,
   inputSchema: z.toJSONSchema(inputSchema, { target: "draft-7", io: "input" }),
   outputSchema: z.toJSONSchema(outputSchema, { target: "draft-7" }),
   annotations: {
