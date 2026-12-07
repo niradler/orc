@@ -112,6 +112,19 @@ for (const width of [1440, 390]) {
     ).toHaveCount(0);
     if (width < 640)
       expect((await rowButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await rowButton.focus();
+    const details = page.getByTestId("session-history-details");
+    await expect(details).toBeVisible();
+    await expect(details).toContainText("Created");
+    await expect(details).toContainText("/fixture/run");
+    await expect(details).toContainText("Opus 5.5");
+    await expect(details).toContainText("Local");
+    await expect(details).not.toContainText("Not recorded");
+    const detailsBounds = await details.boundingBox();
+    expect(detailsBounds?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((detailsBounds?.x ?? 0) + (detailsBounds?.width ?? width + 1)).toBeLessThanOrEqual(
+      width,
+    );
     if (process.env.ORC_SCREENSHOT_DIR)
       await page.screenshot({
         path: `${process.env.ORC_SCREENSHOT_DIR}/session-row-run-${width}.png`,

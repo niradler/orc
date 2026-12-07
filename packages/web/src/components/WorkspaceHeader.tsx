@@ -93,8 +93,8 @@ export function WorkspaceHeader({
           onClick={onOpenChat}
         >
           <MessageSquare />
-          <span className="hidden sm:inline">{chatPage ? "Side chat" : "Chat"}</span>
-          <span className="sr-only sm:hidden">Open chat</span>
+          <span className="hidden sm:inline">{chatPage ? "Assistant" : "Chat"}</span>
+          <span className="sr-only sm:hidden">{chatPage ? "Open Assistant" : "Open chat"}</span>
         </Button>
       </header>
       {section && section.pages.length > 1 && (

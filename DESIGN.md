@@ -240,7 +240,9 @@ the actual application with realistic data and preserve its working behavior.
   collapsible sidebar in desktop fullscreen and a named phone drawer. Keep agent
   and model controls in the composer and infrequent conversation actions in one
   named menu. Changing agents after a session starts creates a separate session;
-  changing models applies to the next turn. Align assistant and composer columns,
+  changing models applies to the next turn. Inline chat content uses the shared
+  `chat-content` sizing boundary; requests, errors and future cards must wrap long
+  tokens or scroll within their own bounds, never widen the conversation. Align assistant and composer columns,
   including16px phone insets. Closing an open session leaves it in this same list with its drafts/history
   and background activity, but pauses pending-message dispatch. Stop, requests,
   errors and paused queues remain discoverable. Provider catalogs and model

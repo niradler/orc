@@ -347,3 +347,5 @@ a stuck one:
   and session lists. Pi and the ACPX agents report no subagents, so nothing is
   shown, and **Capabilities** in the conversation details lists **Subagents** only
   for agents that report them.
+
+Session-list details appear on hover or keyboard focus, or a touch hold on phone. They show title, agent, state, model, creation date when recorded, latest activity, working folder and host. Missing metadata is labeled **Not recorded**. Pending questions and tool approvals stay inside the conversation column; long commands wrap without widening chat.

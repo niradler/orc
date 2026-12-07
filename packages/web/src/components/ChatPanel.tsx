@@ -1098,7 +1098,7 @@ export function ChatPanel({
       data-focus={focusChat ? "true" : "false"}
       style={embedded ? undefined : { width: panel.width, maxWidth: "50vw" }}
       className={cn(
-        "relative h-full flex min-h-0 bg-background",
+        "relative h-full flex min-h-0 min-w-0 bg-background",
         embedded ? "w-full" : "shrink-0 border-l border-outline-variant",
       )}
     >
@@ -1377,7 +1377,12 @@ export function ChatPanel({
           )}
           {terminalCenter && <SessionTerminalCenter context={context} />}
           {viewId && (
-            <div className={cn("flex min-h-0 flex-1 flex-col", drawerExpanded && "hidden")}>
+            <div
+              className={cn(
+                "chat-content flex min-h-0 flex-1 flex-col",
+                drawerExpanded && "hidden",
+              )}
+            >
               <SessionView
                 key={viewId}
                 sessionId={viewId}
@@ -1387,7 +1392,7 @@ export function ChatPanel({
           )}
           <div
             className={cn(
-              "flex min-h-0 flex-1 flex-col",
+              "chat-content flex min-h-0 flex-1 flex-col",
               // A blank thread centres the hero heading and composer together.
               hero && "justify-center",
               (terminalCenter || drawerExpanded || viewId) && "hidden",
@@ -1675,7 +1680,7 @@ export function ChatPanel({
             )}
             {(permission || question) && (
               <div
-                className="shrink-0 max-h-[45vh] overflow-auto"
+                className="mx-auto w-full max-w-[calc(var(--chat-width)+3rem)] shrink-0 max-h-[45vh] overflow-y-auto"
                 data-testid="chat-pending-requests"
               >
                 {permission &&

@@ -149,10 +149,10 @@ export function ChatPermissionPrompt({
   return (
     <div
       data-testid="chat-permission"
-      className="shrink-0 max-h-52 overflow-auto border-t border-outline-variant px-4 py-3 text-sm"
+      className="min-w-0 max-w-full shrink-0 max-h-52 overflow-y-auto border-t border-outline-variant px-4 py-3 text-sm wrap-anywhere"
     >
       <p className="font-medium">Allow {tool}?</p>
-      <pre className="my-2 max-h-20 overflow-auto whitespace-pre-wrap wrap-break-word text-xs">
+      <pre className="my-2 max-h-20 max-w-full overflow-y-auto whitespace-pre-wrap wrap-anywhere text-xs">
         {command}
       </pre>
       {denying ? (

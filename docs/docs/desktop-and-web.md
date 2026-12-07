@@ -72,7 +72,7 @@ choice.
 The chat panel's full-screen button expands the side chat's current conversation
 into the Chat page. On wide screens (1280px and wider), the side chat and the Chat
 page hold independent sessions: switching sessions in one does not change the other,
-and both can stay open side by side (use **Side chat** in the header on `/chat`, or
+and both can stay open side by side (use **Assistant** in the header on `/chat`, or
 navigate to **Chat** while the side chat is open). Deep links open in the surface
 they target (`chatThread` for the Chat page or docked side chat, and
 `sideChatThread` when both are open on `/chat`), and open-chat notification
