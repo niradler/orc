@@ -28556,6 +28556,554 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/issue-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    project_id?: string;
+                    q: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                repo: string;
+                                number: number;
+                                title: string;
+                                url: string;
+                                /** @enum {string} */
+                                kind: "issue";
+                                /** @enum {string} */
+                                state: "open" | "closed";
+                                branch: unknown;
+                                assignees: string[];
+                                task_ids: string[];
+                            }[];
+                            truncated: boolean;
+                            errors: {
+                                repo: string;
+                                error: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/issue-detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    url: string;
+                    page?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            issue: {
+                                number: number;
+                                title: string;
+                                body: string | null;
+                                /** @enum {string} */
+                                state: "open" | "closed";
+                                state_reason?: string | null;
+                                user: {
+                                    login: string;
+                                } | null;
+                                assignees: {
+                                    login: string;
+                                }[];
+                                labels: {
+                                    name: string;
+                                    color: string;
+                                }[];
+                                type?: {
+                                    name: string;
+                                    color?: string;
+                                    is_enabled?: boolean;
+                                } | null;
+                                milestone: {
+                                    number: number;
+                                    title: string;
+                                } | null;
+                                updated_at: string;
+                                comments: number;
+                                locked: boolean;
+                                url: string;
+                                repo: string;
+                            };
+                            comments: {
+                                id: number;
+                                body: string | null;
+                                user: {
+                                    login: string;
+                                } | null;
+                                created_at: string;
+                            }[];
+                            page: number;
+                            truncated: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query: {
+                    url: string;
+                    expected: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        body?: string;
+                        /** @enum {string} */
+                        state?: "open" | "closed";
+                        /** @enum {string} */
+                        state_reason?: "completed" | "not_planned" | "reopened";
+                        labels?: string[];
+                        assignees?: string[];
+                        type?: string | null;
+                        milestone?: number | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            number: number;
+                            title: string;
+                            body: string | null;
+                            /** @enum {string} */
+                            state: "open" | "closed";
+                            state_reason?: string | null;
+                            user: {
+                                login: string;
+                            } | null;
+                            assignees: {
+                                login: string;
+                            }[];
+                            labels: {
+                                name: string;
+                                color: string;
+                            }[];
+                            type?: {
+                                name: string;
+                                color?: string;
+                                is_enabled?: boolean;
+                            } | null;
+                            milestone: {
+                                number: number;
+                                title: string;
+                            } | null;
+                            updated_at: string;
+                            comments: number;
+                            locked: boolean;
+                            url: string;
+                            repo: string;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/github/issue-detail/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            labels: {
+                                name: string;
+                                color: string;
+                            }[];
+                            assignees: {
+                                login: string;
+                            }[];
+                            types: {
+                                name: string;
+                                color?: string;
+                                is_enabled?: boolean;
+                            }[];
+                            milestones: {
+                                number: number;
+                                title: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/issue-detail/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pullRequests: {
+                                title: string;
+                                /** Format: uri */
+                                url: string;
+                            }[] | null;
+                            subIssues: {
+                                title: string;
+                                /** Format: uri */
+                                url: string;
+                            }[] | null;
+                            blockedBy: {
+                                title: string;
+                                /** Format: uri */
+                                url: string;
+                            }[] | null;
+                            blocking: {
+                                title: string;
+                                /** Format: uri */
+                                url: string;
+                            }[] | null;
+                            projects: {
+                                title: string;
+                                /** Format: uri */
+                                url: string;
+                            }[] | null;
+                            truncated: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/issue-detail/comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    url: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        body: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description GitHub response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: number;
+                            body: string | null;
+                            user: {
+                                login: string;
+                            } | null;
+                            created_at: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/issue-repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    project_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            repositories: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/new-issue/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    repo: string;
+                    project_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            labels: {
+                                name: string;
+                                color: string;
+                            }[];
+                            assignees: {
+                                login: string;
+                            }[];
+                            types: {
+                                name: string;
+                                color?: string;
+                                is_enabled?: boolean;
+                            }[];
+                            milestones: {
+                                number: number;
+                                title: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/new-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        repo: string;
+                        project_id?: string;
+                        labels?: string[];
+                        assignees?: string[];
+                        milestone?: number;
+                        type?: string;
+                        title: string;
+                        body: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description GitHub response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            number: number;
+                            title: string;
+                            body: string | null;
+                            /** @enum {string} */
+                            state: "open" | "closed";
+                            state_reason?: string | null;
+                            user: {
+                                login: string;
+                            } | null;
+                            assignees: {
+                                login: string;
+                            }[];
+                            labels: {
+                                name: string;
+                                color: string;
+                            }[];
+                            type?: {
+                                name: string;
+                                color?: string;
+                                is_enabled?: boolean;
+                            } | null;
+                            milestone: {
+                                number: number;
+                                title: string;
+                            } | null;
+                            updated_at: string;
+                            comments: number;
+                            locked: boolean;
+                            url: string;
+                            repo: string;
+                            omitted_fields: ("assignees" | "labels" | "type" | "milestone")[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/items": {
         parameters: {
             query?: never;

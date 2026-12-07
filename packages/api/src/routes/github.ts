@@ -1,14 +1,35 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
 import { NotFoundError } from "@orc/core/errors";
 import { GithubIssueUrlSchema, GithubSyncStateSchema } from "@orc/core/github-sync";
 import { getDb } from "@orc/db/client";
 import { projects } from "@orc/db/schema";
 import { eq } from "drizzle-orm";
+import { bodyLimit } from "hono/body-limit";
 import { githubFeed, readGithubIssue } from "../git/github.js";
+import {
+  createIssue,
+  editIssue,
+  GithubIssueCommentSchema,
+  GithubIssueCreatedSchema,
+  GithubIssueCreateSchema,
+  GithubIssueDiscussionSchema,
+  GithubIssueEditSchema,
+  GithubIssueOptionsSchema,
+  GithubIssueRelatedSchema,
+  GithubIssueRepositoriesSchema,
+  GithubIssueRepositoryQuerySchema,
+  GithubIssueSearchSchema,
+  GithubManageIssueSchema,
+  issueRepositories,
+  postIssueComment,
+  readIssueDiscussion,
+  readIssueOptions,
+  readIssueRelated,
+  readNewIssueOptions,
+  searchGithubIssues,
+} from "../git/issue-management.js";
 import { syncGithubProject } from "../git/issue-sync.js";
 import { createRouter } from "../lib/router.js";
-import { requireTerminals } from "../terminals/service.js";
 
 export function createGithubRouter(
   readFeed: typeof githubFeed = githubFeed,
@@ -66,6 +87,152 @@ export function createGithubRouter(
     },
   );
 
+  const issueQuery = z.object({ url: GithubIssueUrlSchema });
+  const result = <T extends z.ZodType>(schema: T) => ({
+    description: "GitHub response",
+    content: { "application/json": { schema } },
+  });
+  app.use("/github/new-issue", bodyLimit({ maxSize: 400_000 }));
+  app.use("/github/issue-detail", bodyLimit({ maxSize: 400_000 }));
+  app.use("/github/issue-detail/comment", bodyLimit({ maxSize: 400_000 }));
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue-search",
+      tags: ["GitHub"],
+      request: {
+        query: z.object({
+          project_id: z.string().max(256).optional(),
+          q: z.string().trim().min(1).max(150),
+        }),
+      },
+      responses: { 200: result(GithubIssueSearchSchema) },
+    }),
+    async (c) => {
+      const { project_id, q } = c.req.valid("query");
+      c.header("Cache-Control", "no-store");
+      return c.json(await searchGithubIssues(project_id, q, c.req.raw.signal), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue-detail",
+      tags: ["GitHub"],
+      request: {
+        query: issueQuery.extend({ page: z.coerce.number().int().min(1).max(100).default(1) }),
+      },
+      responses: { 200: result(GithubIssueDiscussionSchema) },
+    }),
+    async (c) => {
+      const { url, page } = c.req.valid("query");
+      c.header("Cache-Control", "no-store");
+      return c.json(await readIssueDiscussion(url, page, c.req.raw.signal), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue-detail/options",
+      tags: ["GitHub"],
+      request: { query: issueQuery },
+      responses: { 200: result(GithubIssueOptionsSchema) },
+    }),
+    async (c) => {
+      c.header("Cache-Control", "no-store");
+      return c.json(await readIssueOptions(c.req.valid("query").url, c.req.raw.signal), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue-detail/related",
+      tags: ["GitHub"],
+      request: { query: issueQuery },
+      responses: { 200: result(GithubIssueRelatedSchema) },
+    }),
+    async (c) => {
+      c.header("Cache-Control", "no-store");
+      return c.json(await readIssueRelated(c.req.valid("query").url, c.req.raw.signal), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "patch",
+      path: "/github/issue-detail",
+      tags: ["GitHub"],
+      request: {
+        query: issueQuery.extend({ expected: z.string().datetime() }),
+        body: { content: { "application/json": { schema: GithubIssueEditSchema } } },
+      },
+      responses: { 200: result(GithubManageIssueSchema) },
+    }),
+    async (c) =>
+      c.json(
+        await editIssue(
+          c.req.valid("query").url,
+          c.req.valid("json"),
+          c.req.valid("query").expected,
+        ),
+        200,
+      ),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/github/issue-detail/comment",
+      tags: ["GitHub"],
+      request: {
+        query: issueQuery,
+        body: {
+          content: {
+            "application/json": {
+              schema: z.object({ body: z.string().trim().min(1).max(65_536) }).strict(),
+            },
+          },
+        },
+      },
+      responses: { 201: result(GithubIssueCommentSchema) },
+    }),
+    async (c) =>
+      c.json(await postIssueComment(c.req.valid("query").url, c.req.valid("json").body), 201),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/issue-repositories",
+      tags: ["GitHub"],
+      request: { query: z.object({ project_id: z.string().max(256).optional() }) },
+      responses: { 200: result(GithubIssueRepositoriesSchema) },
+    }),
+    async (c) => c.json(await issueRepositories(c.req.valid("query").project_id), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/github/new-issue/options",
+      tags: ["GitHub"],
+      request: { query: GithubIssueRepositoryQuerySchema },
+      responses: { 200: result(GithubIssueOptionsSchema) },
+    }),
+    async (c) => {
+      const { repo, project_id } = c.req.valid("query");
+      c.header("Cache-Control", "no-store");
+      return c.json(await readNewIssueOptions(repo, project_id, c.req.raw.signal), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/github/new-issue",
+      tags: ["GitHub"],
+      request: { body: { content: { "application/json": { schema: GithubIssueCreateSchema } } } },
+      responses: { 201: result(GithubIssueCreatedSchema) },
+    }),
+    async (c) => c.json(await createIssue(c.req.valid("json")), 201),
+  );
+
   const GithubItemSchema = z.object({
     repo: z.string(),
     number: z.number().int(),
@@ -110,7 +277,6 @@ export function createGithubRouter(
       },
     }),
     async (c) => {
-      requireTerminals(loadConfig());
       const query = c.req.valid("query");
       return c.json(await readFeed(query.project_id, query.filter), 200);
     },
