@@ -44,7 +44,7 @@ On launch the app:
 | Sets an API secret | When no secret is configured and the app starts the daemon, it generates one, saves it as `api.secret` in `~/.orc/config.json` and sends it on every dashboard request. |
 | Installs the CLI | Copies `orc` to `~/.orc/bin` (`orc.exe` on Windows). Re-copied when the app version changes. |
 | Adds the CLI to `PATH` | zsh: `~/.zshenv`. bash: `~/.bash_profile` (and `~/.bashrc` if present) on macOS, `~/.bashrc` (and `~/.profile` if present) on Linux. fish: `~/.config/fish/conf.d/orc.fish`. Windows: the user `PATH`. Open a new terminal afterwards. |
-| Starts at login | Enabled on first run, started hidden. Toggle it from the tray menu. |
+| Starts at login | Enabled on first run, started hidden. Toggle **Start at login** from the File or tray menu. Opening the app normally shows its window, even if it is already starting or running in the tray. |
 | Adds a tray icon | **Open orc**, **Start at login**, **Quit orc**. |
 
 Daemon output goes to `~/.orc/desktop-daemon.log`.
