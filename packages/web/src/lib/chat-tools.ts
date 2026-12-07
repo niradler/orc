@@ -538,7 +538,7 @@ export function activityImages(activities: readonly ChatActivity[], limit = Infi
   for (const item of activities) {
     if (item.type !== "tool") continue;
     let path: string | undefined;
-    if (item.name === "session_attach_image" && item.input) {
+    if (toolKey(item.name) === "session_attach_image" && item.input) {
       try {
         const input = record(JSON.parse(item.input));
         if (typeof input.path === "string") path = input.path;

@@ -831,21 +831,15 @@ for (const width of [1440, 390]) {
       }),
     );
     const reply = chats[0].messages[1];
-    reply.activity = [
-      {
-        type: "tool",
-        id: "order-summary-screenshot",
-        name: "session_attach_image",
-        input: "",
-        result: JSON.stringify(
-          [...screenshots, screenshots[0]].map((screenshot) => ({
-            type: "image",
-            mimeType: "image/png",
-            data: screenshot.split(",")[1],
-          })),
-        ),
-      },
-    ];
+    reply.activity = screenshots.map((screenshot, position) => ({
+      type: "tool",
+      id: `order-summary-screenshot-${position}`,
+      name: position === 0 ? "mcp__orc__session_attach_image" : "browser_screenshot",
+      input: position === 0 ? JSON.stringify({ path: "/demo/screens/order-summary.png" }) : "",
+      result: JSON.stringify([
+        { type: "image", mimeType: "image/png", data: screenshot.split(",")[1] },
+      ]),
+    }));
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
     const inline = page.getByTestId("chat-inline-images");
     const first = inline.getByTestId("session-image-thumbnail").first();
@@ -865,7 +859,7 @@ for (const width of [1440, 390]) {
       .toBe(360);
     await expect(viewer.getByRole("heading")).toHaveText("Image 1 of 2");
     const actions = await Promise.all(
-      ["Previous image", "Next image", "Actual size", "Close viewer"].map((name) =>
+      ["Previous image", "Next image", "Close viewer"].map((name) =>
         viewer.getByRole("button", { name }).boundingBox(),
       ),
     );
@@ -875,24 +869,80 @@ for (const width of [1440, 390]) {
           action?.y === actions[0]?.y && (action?.height ?? 0) >= (width === 390 ? 44 : 32),
       ),
     ).toBe(true);
-    if (width === 1440) expect((await viewer.boundingBox())?.width).toBeLessThan(600);
+    expect((await viewer.boundingBox())?.width).toBeLessThan(width);
+    await expect(viewer.getByTestId("session-image-path")).toHaveText(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Copy image path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/screens/order-summary.png",
+    );
     await viewer.getByRole("button", { name: "Actual size" }).click();
-    await expect(viewer.getByRole("button", { name: "Fit to window" })).toHaveAttribute(
+    await expect(viewer.getByRole("button", { name: "Actual size", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("125%");
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-full")
+          .evaluate((image) => image.getBoundingClientRect().width),
+      )
+      .toBe(450);
+    for (let step = 0; step < 11; step++)
+      await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(viewer.getByRole("button", { name: "Zoom in", exact: true })).toBeDisabled();
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-canvas")
+          .evaluate((canvas) => canvas.scrollWidth > canvas.clientWidth),
+      )
+      .toBe(true);
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-zoom-${width}.png`) });
+    await viewer.getByRole("button", { name: "Actual size", exact: true }).click();
+    await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await page.keyboard.press("+");
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("150%");
+    await page.keyboard.press("-");
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("125%");
+    await viewer.getByRole("button", { name: "Fit to window", exact: true }).click();
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("Fit");
     await viewer.getByRole("button", { name: "Next image" }).click();
     await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await expect(viewer.getByTestId("session-image-path")).toHaveText("No file path supplied");
+    await expect(viewer.getByRole("button", { name: "Copy image path" })).toHaveCount(0);
     await expect(viewer.getByRole("link", { name: "Download image" })).toHaveAttribute(
       "download",
       "session-image-2.png",
     );
     await page.mouse.move(4, 4);
     await page.screenshot({ path: test.info().outputPath(`session-image-viewer-${width}.png`) });
+    if (width === 1440) {
+      await page.evaluate(() => document.documentElement.classList.remove("dark"));
+      await page.screenshot({
+        path: test.info().outputPath("session-image-viewer-1440-light.png"),
+      });
+    }
     await page.keyboard.press("Escape");
     await expect(viewer).toBeHidden();
     await expect(first).toBeFocused();
 
+    await page.getByTestId("chat-turn-fold-summary").click();
+    const tool = page.getByTestId("chat-tool").first();
+    await tool.locator("summary").click();
+    await tool.getByTestId("session-image-thumbnail").click();
+    await expect(viewer.getByTestId("session-image-path")).toHaveText(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Copy image path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Close viewer" }).click();
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
     const gallery = page.getByTestId("session-inspector-images");
     await expect(gallery).toBeVisible();
@@ -903,7 +953,7 @@ for (const width of [1440, 390]) {
     await gallery.getByRole("button", { name: "Open report.png" }).click();
     await expect(viewer.getByTestId("session-image-full")).toBeVisible();
     await viewer.getByRole("button", { name: "Copy image path" }).click();
-    await expect(viewer.getByRole("status")).toHaveText("Image path copied");
+    await expect(viewer.getByRole("status").filter({ hasText: "Image path copied" })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "/demo/uploads/report.png",
     );

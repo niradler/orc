@@ -29,6 +29,7 @@ import { useMemo, useState } from "react";
 import { DiffLines } from "@/components/terminals/FileDiffCard";
 import { chatItemActivity } from "@/lib/chat-activity";
 import {
+  activityImages,
   type ChatTool,
   pullRequestLinks,
   resultBranch,
@@ -41,7 +42,6 @@ import {
   type ToolTodoStatus,
   type ToolView,
   toolDetail,
-  toolImages,
   toolView,
 } from "@/lib/chat-tools";
 import { useDesktopPreview } from "@/lib/desktop-preview-context";
@@ -219,7 +219,7 @@ function FilePathLink({ path, line }: { path: string; line?: number }) {
 
 /** Inline images come from the tool result only; a remote URL is never loaded. */
 function ToolImages({ tool }: { tool: ChatTool }) {
-  const images = useMemo(() => toolImages(tool.result), [tool.result]);
+  const images = useMemo(() => activityImages([tool]), [tool]);
   if (!images.length) return null;
   return (
     <div data-testid="chat-tool-images">

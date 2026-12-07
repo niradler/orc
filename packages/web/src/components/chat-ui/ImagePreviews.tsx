@@ -9,6 +9,8 @@ import {
   Maximize2,
   Minimize2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "@/api/client";
@@ -23,16 +25,9 @@ const galleryPageSize = 12;
 const viewerAction =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-foreground focus-visible:outline focus-visible:outline-primary disabled:opacity-35 max-sm:size-11 pointer-coarse:size-11";
 
-function ImageCanvas({
-  src,
-  name,
-  actualSize,
-}: {
-  src: string;
-  name?: string;
-  actualSize: boolean;
-}) {
+function ImageCanvas({ src, name, zoom }: { src: string; name?: string; zoom: number | null }) {
   const [failed, setFailed] = useState(false);
+  const [width, setWidth] = useState(0);
   if (failed)
     return (
       <p role="alert" className="p-6 text-sm">
@@ -43,10 +38,15 @@ function ImageCanvas({
     <img
       src={src}
       alt={name ?? "Tool output"}
+      draggable={false}
+      onLoad={(event) => setWidth(event.currentTarget.naturalWidth)}
       onError={() => setFailed(true)}
+      style={zoom !== null && width ? { width: width * zoom, maxWidth: "none" } : undefined}
       className={cn(
         "block h-auto",
-        actualSize ? "max-w-none" : "mx-auto max-h-[calc(100dvh-10rem)] max-w-full object-contain",
+        zoom !== null
+          ? "max-w-none"
+          : "mx-auto max-h-[calc(100dvh-16rem)] max-w-full object-contain",
       )}
       data-testid="session-image-full"
     />
@@ -66,9 +66,10 @@ export function ImagePreviews({
 }) {
   const [visibleCount, setVisibleCount] = useState(galleryPageSize);
   const [current, setCurrent] = useState<string | null>(null);
-  const [actualSize, setActualSize] = useState(false);
+  const [zoom, setZoom] = useState<number | null>(null);
   const [copyFeedback, setCopyFeedback] = useState("");
   const opener = useRef<HTMLButtonElement | null>(null);
+  const canvas = useRef<HTMLDivElement | null>(null);
   const entries = [
     ...images.map((image) => ({ ...image, id: image.src, attachmentId: undefined })),
     ...attachments.map((file) => ({ ...file, src: undefined, attachmentId: file.id })),
@@ -95,8 +96,14 @@ export function ImagePreviews({
     const image = entries[position];
     if (!image) return;
     setCurrent(image.id);
-    setActualSize(false);
+    setZoom(null);
     setCopyFeedback("");
+  }
+
+  function changeZoom(direction: number) {
+    const image = canvas.current?.querySelector("img");
+    const fittedZoom = image?.naturalWidth ? image.clientWidth / image.naturalWidth : 1;
+    setZoom((current) => Math.min(4, Math.max(0.25, (current ?? fittedZoom) + direction * 0.25)));
   }
 
   return (
@@ -160,7 +167,7 @@ export function ImagePreviews({
           <DialogContent
             data-testid="session-image-viewer"
             showCloseButton={false}
-            className="w-max min-w-[min(22rem,calc(100%-1rem))] max-w-[min(72rem,calc(100%-1rem))] gap-2 p-2 sm:p-3"
+            className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-6xl gap-2 overflow-auto p-2 sm:p-3"
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               if (opener.current?.isConnected) {
@@ -169,7 +176,20 @@ export function ImagePreviews({
               }
             }}
             onKeyDown={(event) => {
-              if (actualSize) return;
+              if (event.ctrlKey || event.metaKey || event.altKey) return;
+              if (event.key === "+" || event.key === "=") {
+                event.preventDefault();
+                changeZoom(1);
+              }
+              if (event.key === "-") {
+                event.preventDefault();
+                changeZoom(-1);
+              }
+              if (event.key === "0") {
+                event.preventDefault();
+                setZoom(null);
+              }
+              if (zoom !== null) return;
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 event.preventDefault();
                 select(index + (event.key === "ArrowLeft" ? -1 : 1));
@@ -207,21 +227,6 @@ export function ImagePreviews({
                     </ActionHelp>
                   </>
                 )}
-                <ActionHelp label={actualSize ? "Fit to window" : "Actual size"}>
-                  <button
-                    type="button"
-                    className={viewerAction}
-                    aria-label={actualSize ? "Fit to window" : "Actual size"}
-                    aria-pressed={actualSize}
-                    onClick={() => setActualSize((size) => !size)}
-                  >
-                    {actualSize ? (
-                      <Minimize2 size={16} aria-hidden="true" />
-                    ) : (
-                      <Maximize2 size={16} aria-hidden="true" />
-                    )}
-                  </button>
-                </ActionHelp>
                 {active.path && (
                   <ActionHelp label="Copy image path">
                     <button
@@ -261,15 +266,80 @@ export function ImagePreviews({
                 </ActionHelp>
               </div>
             </header>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-outline-variant pt-1">
+              <div className="min-w-0 flex-1 basis-full px-1 text-xs sm:basis-auto">
+                <p className="truncate font-medium">
+                  {active.name ?? active.path?.split(/[\\/]/).pop() ?? "Image preview"}
+                </p>
+                <p
+                  className="max-h-16 overflow-auto select-text break-all text-muted-foreground"
+                  data-testid="session-image-path"
+                >
+                  {active.path ?? "No file path supplied"}
+                </p>
+              </div>
+              <div className="flex w-full items-center justify-end gap-1 sm:w-auto">
+                <ActionHelp label="Zoom out (-)">
+                  <button
+                    type="button"
+                    className={viewerAction}
+                    aria-label="Zoom out"
+                    disabled={zoom === 0.25}
+                    onClick={() => changeZoom(-1)}
+                  >
+                    <ZoomOut size={16} aria-hidden="true" />
+                  </button>
+                </ActionHelp>
+                <output className="w-12 text-center text-xs tabular-nums" aria-label="Image zoom">
+                  {zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`}
+                </output>
+                <ActionHelp label="Zoom in (+)">
+                  <button
+                    type="button"
+                    className={viewerAction}
+                    aria-label="Zoom in"
+                    disabled={zoom === 4}
+                    onClick={() => changeZoom(1)}
+                  >
+                    <ZoomIn size={16} aria-hidden="true" />
+                  </button>
+                </ActionHelp>
+                <ActionHelp label="Actual size">
+                  <button
+                    type="button"
+                    className={viewerAction}
+                    aria-label="Actual size"
+                    aria-pressed={zoom === 1}
+                    onClick={() => setZoom(1)}
+                  >
+                    <Maximize2 size={16} aria-hidden="true" />
+                  </button>
+                </ActionHelp>
+                <ActionHelp label="Fit to window (0)">
+                  <button
+                    type="button"
+                    className={viewerAction}
+                    aria-label="Fit to window"
+                    aria-pressed={zoom === null}
+                    onClick={() => setZoom(null)}
+                  >
+                    <Minimize2 size={16} aria-hidden="true" />
+                  </button>
+                </ActionHelp>
+              </div>
+            </div>
             {copyFeedback && (
               <p role="status" className="px-1 text-xs">
                 {copyFeedback}
               </p>
             )}
-            <div className="min-w-0 max-h-[calc(100dvh-10rem)] overflow-auto rounded-md bg-background">
-              {src && (
-                <ImageCanvas key={active.id} src={src} name={active.name} actualSize={actualSize} />
-              )}
+            <div
+              className="min-w-0 max-h-[calc(100dvh-16rem)] overflow-auto overscroll-contain rounded-md bg-background"
+              key={active.id}
+              ref={canvas}
+              data-testid="session-image-canvas"
+            >
+              {src && <ImageCanvas key={active.id} src={src} name={active.name} zoom={zoom} />}
               {attachment.isLoading && (
                 <p role="status" className="p-6 text-sm">
                   Loading image…

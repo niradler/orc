@@ -157,6 +157,7 @@ export class PreviewBrowser {
         .map((candidate) => ({
           tab_id: candidate.state.tab_id as string,
           url: candidate.state.url,
+          title: candidate.state.title ?? "",
           profile_id: candidate.state.profile_id ?? null,
         })),
     };
@@ -287,6 +288,7 @@ export class PreviewBrowser {
         state.loading = true;
         changed();
       });
+      view.webContents.on("page-title-updated", changed);
       view.webContents.on("did-stop-loading", () => {
         state.loading = false;
         changed();
@@ -348,13 +350,15 @@ export class PreviewBrowser {
     if (!page || this.owner.isDestroyed() || page.contents.isDestroyed()) return;
     page.state.back = page.contents.navigationHistory.canGoBack();
     page.state.forward = page.contents.navigationHistory.canGoForward();
+    page.state.title = page.contents.getTitle().trim().slice(0, 512);
     try {
       this.persist(page.state.session_id);
     } catch {
       page.state.error =
         "Browser tabs could not be saved. Check available disk space; current tabs remain open.";
     }
-    if (this.activeTabs.get(page.state.session_id) === id) this.publish(this.state(page));
+    const active = this.pages.get(this.activeTabs.get(page.state.session_id) ?? "");
+    if (active) this.publish(this.state(active));
   }
   bounds(
     id: string | null,
