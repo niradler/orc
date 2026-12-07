@@ -33,7 +33,7 @@ loadConfig({
   activeProject: "",
   db: { path: join(directory, "orc.db") },
   api: { ...OrcConfigSchema.parse({}).api, host: "127.0.0.1", port: 7712, secret },
-  rules: { enabled: true },
+  rules: OrcConfigSchema.shape.rules.parse({ enabled: true }),
   knowledge: { ...initial.knowledge, root: join(directory, "knowledge"), default_limit: 10 },
   agent_loop: {
     ...initial.agent_loop,
