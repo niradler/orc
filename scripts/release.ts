@@ -83,8 +83,6 @@ function checkClean(): void {
     throw new Error("Commit your changes first; release requires a clean working tree.");
 }
 function validate(): void {
-  command("bun", ["x", "biome", "check", "./packages", "./scripts"]);
-  command("bun", ["run", "typecheck"]);
   command("bun", ["x", "tsc", "-p", "scripts/tsconfig.json"]);
   const testHome = mkdtempSync(join(tmpdir(), "orc-release-home-"));
   console.log(`Release test home: ${testHome}`);
@@ -105,7 +103,7 @@ function validate(): void {
       cwd: ROOT,
       env,
     });
-    run("bun", ["run", "test"], { cwd: ROOT, env });
+    run("bun", ["run", "ci:full"], { cwd: ROOT, env });
   } finally {
     rmSync(testHome, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
   }

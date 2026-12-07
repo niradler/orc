@@ -20,6 +20,11 @@ patch bump. It builds all five standalone CLI binaries and packages/smoke-tests
 the host's Electron installer locally. It pushes only the new annotated tag;
 it never pushes a branch.
 
+Fresh release validation uses `ci:full`, with sequential package suites followed
+by the full browser suite, plus release-specific TypeScript and safety checks.
+This keeps release checks aligned with CI and avoids sharing test fixtures across
+concurrent package suites.
+
 The tag triggers `release-desktop.yml`. Its matrix excludes the locally built
 desktop target and builds/smoke-tests the other targets: Windows x64, macOS ARM64,
 Linux x64 and Linux ARM64. The local command waits for those jobs, downloads their
