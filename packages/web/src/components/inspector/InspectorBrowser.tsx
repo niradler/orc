@@ -323,11 +323,11 @@ export function InspectorBrowser(): ReactNode {
               {state?.tabs?.map((tab, index) => (
                 <div
                   key={tab.tab_id}
-                  className={`flex shrink-0 items-center rounded-md ${tab.tab_id === state.tab_id ? "bg-surface-highest text-on-surface" : ""}`}
+                  className={`flex min-w-24 max-w-52 flex-1 items-center rounded-md ${tab.tab_id === state.tab_id ? "bg-surface-highest text-on-surface" : ""}`}
                 >
                   <button
                     type="button"
-                    className={`${button} max-w-40 justify-start`}
+                    className={`${button} min-w-0 flex-1 justify-start`}
                     title={tab.url}
                     aria-label={`Browser tab ${index + 1}: ${tab.url || "New tab"}`}
                     aria-pressed={tab.tab_id === state.tab_id}
@@ -448,7 +448,7 @@ export function InspectorBrowser(): ReactNode {
               autoCapitalize="none"
               autoComplete="off"
               onFocus={(event) => event.currentTarget.select()}
-              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[13px] focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:h-11 pointer-coarse:text-base"
+              className="h-8 min-w-0 flex-1 text-ellipsis rounded-md border border-input bg-background px-2 text-[13px] focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:h-11 pointer-coarse:text-base"
             />
             <ActionHelp label="Open in system browser">
               <button

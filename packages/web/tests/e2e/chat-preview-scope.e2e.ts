@@ -27,6 +27,7 @@ for (const width of [1440, 1024]) {
     request,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await mockSessionHome(page);
     await mockPreviewBridge(page, browserPage);
     await request.patch("/api/settings", {
@@ -62,9 +63,22 @@ for (const width of [1440, 1024]) {
       element.append(page);
     });
     await page.getByTestId("preview-browser-address").focus();
+    await page.getByTestId("preview-browser-address").blur();
     await page.mouse.move(1, 1);
     await expect(page.getByTestId("action-help-content")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`browser-compact-${width}-dark.png`) });
+    if (width === 1440) {
+      const resize = page.getByTestId("session-inspector-resize");
+      for (let step = 0; step < 22; step++) await resize.press("ArrowLeft");
+      await expect
+        .poll(() =>
+          page.getByTestId("session-inspector").evaluate((element) => element.clientWidth),
+        )
+        .toBeGreaterThan(600);
+      await page.getByTestId("preview-browser-address").focus();
+      await page.getByTestId("preview-browser-address").blur();
+      await page.screenshot({ path: info.outputPath("browser-wide-1440-dark.png") });
+    }
     await page.getByTestId("preview-browser-options").click();
     const options = page.getByTestId("preview-display-settings");
     await expect(options).toBeVisible();
@@ -120,6 +134,7 @@ for (const width of [1440, 1024]) {
     );
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
     await page.getByTestId("preview-browser-address").focus();
+    await page.getByTestId("preview-browser-address").blur();
     await page.mouse.move(1, 1);
     await expect(page.getByTestId("action-help-content")).toHaveCount(0);
     await expect(surface.locator("iframe")).toHaveCSS("visibility", "visible");
@@ -256,12 +271,23 @@ test.describe("phone inspector", () => {
   test("keeps Overview, Changes and Files without the desktop Browser tab", async ({
     page,
   }, info) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await mockSessionHome(page);
     await mockPreviewBridge(page);
+    await page.route("**/api/sessions/live/*/artifacts", (route) =>
+      route.fulfill({ json: { chat_thread_id: null, scratchpads: [], tasks: [] } }),
+    );
     await page.goto(`/chat?project=all&sessionTerminal=${HOME.terminal}`);
     await openInspector(page);
     await expect(page.getByTestId("session-inspector-tab-overview")).toBeVisible();
     await expect(page.getByTestId("session-inspector-tab-browser")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page
+          .getByTestId("session-inspector")
+          .evaluate((element) => element.getBoundingClientRect().x),
+      )
+      .toBe(0);
     await page.screenshot({ path: info.outputPath("inspector-compact-phone.png") });
   });
 });
