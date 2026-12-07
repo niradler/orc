@@ -92,7 +92,7 @@ import {existsSync,readFileSync,writeFileSync} from "node:fs";
 app.setPath("userData", ${JSON.stringify(join(home, "userdata"))});
 let secondInstances = 0, action = "";
 app.on("second-instance", () => secondInstances++);
-app.getLoginItemSettings = (options) => ({openAtLogin: options?.args?.includes("--hidden") ?? false, wasOpenedAtLogin: false});
+app.getLoginItemSettings = (settings) => ({openAtLogin: settings?.args?.includes("--hidden") ?? false, wasOpenedAtLogin: false});
 dialog.showErrorBox = (title,message) => { console.error(title,message); app.exit(1); };
 setInterval(() => {
  if (existsSync(${JSON.stringify(control)})) {
