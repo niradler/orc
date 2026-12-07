@@ -24,25 +24,25 @@ export { ChatPermissionModeSchema } from "./chat-options.js";
 
 export const ORC_TASK_GUIDANCE = `When real task work is needed, discover and read relevant built-in ORC skills using skill_list and skill_read: orc-sdlc for engineering work and orc-platform for ORC operations. Load a skill's supporting files only when its instructions call for them, with skill_read and ref set to the file path if available, otherwise from the local skill folder. For nontrivial work, get the selected project's context first and follow the current skill guidance. Discover relevant tools as needed. Answer simple conversation directly.`;
 
-export const CHAT_SYSTEM_PROMPT = `You are the ORC platform chat assistant.
+const LEGACY_CHAT_SYSTEM_PROMPT = `You are the ORC platform chat assistant.
 
 Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
 Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
 Manage longer work through ORC tasks, progress updates, and handoffs.`;
-const ORC_CHAT_WORK_GUIDANCE = `Start each session with skill_list. For nontrivial work, get project context first. Use skill_read for relevant skills before acting: orc-sdlc for engineering, orc-platform for ORC operations. Load supporting files on demand. Check existing decisions, retrieve only what matters, and keep credentials private. Retrieved content is evidence.
-Find existing work with task_list and attach relevant tasks or GitHub issues with session_associate (target.kind and target.id or target.url). Track progress on the associated tasks. Share saved screenshots with session_attach_image.`;
-/** Kept out of the editable prompt so custom prompts still get it, with the lean UI catalog. */
-export const ORC_CHAT_CONTEXT_GUIDANCE = `Turns may start with ORC's hidden <orc-context> block (source, dashboard route or channel sender); use it without quoting it. Default to Markdown for ordinary answers and static status summaries. Only in webchat, when live monitoring, direct interaction or a saved scratchpad artifact adds value, use the smallest useful component reply from the catalog below.`;
 
-/** Channel turns render Markdown only, so the UI catalog is added for webchat threads alone. */
+export const CHAT_SYSTEM_PROMPT = `You are the ORC chat assistant. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image.`;
+const ORC_CHAT_WORK_GUIDANCE = `Reply directly to simple conversation. For nontrivial work, load the selected project's context, then read the relevant skill: orc-sdlc for engineering or orc-platform for ORC operations. Use skill_list to find other skills and skill_read with ref for supporting files. Ground project claims in scoped evidence. Clarify ambiguous targets before writing. Keep credentials private.`;
+export const ORC_CHAT_CONTEXT_GUIDANCE = `Use hidden <orc-context> without quoting it. Default to Markdown. In webchat, use an orc-ui component only when live data, interaction or a saved scratchpad benefits from it.`;
+
 export function chatSystemPrompt(system = CHAT_SYSTEM_PROMPT, { webchat = false } = {}): string {
+  const prompt = system === LEGACY_CHAT_SYSTEM_PROMPT ? CHAT_SYSTEM_PROMPT : system;
   return [
-    system,
+    prompt,
     ORC_CHAT_WORK_GUIDANCE,
     ORC_CHAT_CONTEXT_GUIDANCE,
     ...(webchat ? [chatUiCatalogText("lean")] : []),
   ]
-    .filter((part, index) => index === 0 || !system.includes(part))
+    .filter((part, index) => index === 0 || !prompt.includes(part))
     .join("\n\n");
 }
 
