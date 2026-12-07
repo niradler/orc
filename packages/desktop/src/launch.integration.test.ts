@@ -68,7 +68,7 @@ test("should honor foreground and background launch intent through desktop start
         // Bun hides GUI children by default; this test must observe native visibility.
         windowsHide: false,
         timeout: 30000,
-        stdout: "ignore",
+        stdout: "pipe",
         stderr: "pipe",
       }),
       { launchId },
@@ -150,8 +150,13 @@ export async function ensureDaemon() {
     async function until(label: string, check: () => boolean): Promise<void> {
       const deadline = Date.now() + 12000;
       while (Date.now() < deadline) {
-        if (child && child.exitCode !== null)
-          throw new Error(`Desktop exited: ${await new Response(child.stderr).text()}`);
+        if (child && child.exitCode !== null) {
+          const output = await new Response(child.stdout).text();
+          const errors = await new Response(child.stderr).text();
+          throw new Error(
+            `Desktop exited with ${child.exitCode} (${child.signalCode ?? "no signal"}) while waiting for ${label}:\n${output}\n${errors}`,
+          );
+        }
         if (check()) return;
         await sleep(50);
       }
