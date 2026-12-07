@@ -1,4 +1,4 @@
-import type { PreviewBrowserState, PreviewFile } from "@orc/core/desktop-preview";
+import type { PreviewBrowserState } from "@orc/core/desktop-preview";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 import { HOME } from "./_session-home-demo";
@@ -6,13 +6,9 @@ import { HOME } from "./_session-home-demo";
 export const PREVIEW_FOLDER = "/home/demo/acme-shop";
 
 /** Minimal Electron preview bridge plus the demo session's preview routes. */
-export async function mockPreviewBridge(
-  page: Page,
-  initialBrowser?: PreviewBrowserState,
-  pickedFile?: PreviewFile,
-) {
+export async function mockPreviewBridge(page: Page, initialBrowser?: PreviewBrowserState) {
   await page.addInitScript(
-    ({ secret, initialBrowser, pickedFile }) => {
+    ({ secret, initialBrowser }) => {
       const commands: unknown[][] = [];
       Object.defineProperty(window, "__previewCommands", { value: commands });
       localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
@@ -49,7 +45,7 @@ export async function mockPreviewBridge(
             setPreferences: async (value: unknown) => value,
             pick: async () => {
               commands.push(["pick"]);
-              return pickedFile ?? null;
+              return null;
             },
             read: async () => null,
             release: async () => {},
@@ -85,7 +81,7 @@ export async function mockPreviewBridge(
         },
       });
     },
-    { secret: API_SECRET, initialBrowser, pickedFile },
+    { secret: API_SECRET, initialBrowser },
   );
   await page.route("**/api/desktop-preview/session?**", (r) =>
     r.fulfill({ json: { id: HOME.chatA, cwd: PREVIEW_FOLDER, host: null, projectId: null } }),

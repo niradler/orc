@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ExternalLink,
-  FolderOpen,
   Globe,
   LoaderCircle,
   Plus,
@@ -23,6 +22,7 @@ import {
   type PreviewFileTab,
   useDesktopPreview,
 } from "@/lib/desktop-preview-context";
+import { cn } from "@/lib/utils";
 
 const button =
   "inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[13px] text-on-surface-variant hover:bg-surface-highest hover:text-on-surface disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-focus max-sm:min-h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11";
@@ -219,16 +219,6 @@ export function InspectorBrowser(): ReactNode {
               </div>
             ))}
           </nav>
-          <button
-            type="button"
-            className={button}
-            data-testid="desktop-preview-pick"
-            aria-label="Open file"
-            title="Open file"
-            onClick={() => browser.pick()}
-          >
-            <FolderOpen size={14} />
-          </button>
         </div>
       )}
       {browser.error && (
@@ -323,20 +313,20 @@ export function InspectorBrowser(): ReactNode {
               {state?.tabs?.map((tab, index) => (
                 <div
                   key={tab.tab_id}
-                  className={`flex min-w-24 max-w-52 flex-1 items-center rounded-md ${tab.tab_id === state.tab_id ? "bg-surface-highest text-on-surface" : ""}`}
+                  className={`flex w-max max-w-52 shrink-0 items-center rounded-md ${tab.tab_id === state.tab_id ? "bg-surface-highest text-on-surface" : ""}`}
                 >
                   <button
                     type="button"
-                    className={`${button} min-w-0 flex-1 justify-start`}
-                    title={tab.url}
-                    aria-label={`Browser tab ${index + 1}: ${tab.url || "New tab"}`}
+                    className={cn(button, "min-w-0 shrink justify-start")}
+                    title={`${tab.title?.trim() || tab.url}\n${tab.url}`}
+                    aria-label={`Browser tab ${index + 1}: ${tab.title?.trim() || tab.url || "New tab"}`}
                     aria-pressed={tab.tab_id === state.tab_id}
                     data-testid="preview-browser-page-tab"
                     onClick={() => browser.changeTab("tab_select", tab.tab_id)}
                   >
                     <Globe size={14} className="shrink-0" aria-hidden="true" />
                     <span className="truncate">
-                      {(URL.canParse(tab.url) && new URL(tab.url).hostname) ||
+                      {tab.title?.trim() ||
                         (tab.url === "about:blank" ? "New tab" : tab.url) ||
                         "New tab"}
                     </span>
@@ -363,19 +353,6 @@ export function InspectorBrowser(): ReactNode {
                 <Plus size={16} aria-hidden="true" />
               </button>
             </ActionHelp>
-            {!browser.files.length && (
-              <ActionHelp label="Open file">
-                <button
-                  type="button"
-                  className={button}
-                  data-testid="desktop-preview-pick"
-                  aria-label="Open file"
-                  onClick={() => browser.pick()}
-                >
-                  <FolderOpen size={16} aria-hidden="true" />
-                </button>
-              </ActionHelp>
-            )}
             {state?.recording && (
               <span role="status" className="text-xs text-error">
                 Recording

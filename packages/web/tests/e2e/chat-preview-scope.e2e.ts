@@ -16,7 +16,7 @@ const browserPage: PreviewBrowserState = {
   error: null,
   tab_id: "orders",
   tabs: [
-    { tab_id: "orders", url: "https://demo.example.com/orders", profile_id: null },
+    { tab_id: "orders", url: "https://demo.example.com/orders", title: "Orders", profile_id: null },
     { tab_id: "docs", url: "https://documentation.example.com/guide", profile_id: null },
   ],
 };
@@ -39,6 +39,11 @@ for (const width of [1440, 1024]) {
     const surface = page.getByTestId("desktop-preview-browser-surface");
     await expect(browser).toBeVisible();
     await expect(page.getByTestId("preview-browser-page-tab")).toHaveCount(2);
+    await expect(page.getByTestId("preview-browser-page-tab").first()).toHaveText("Orders");
+    await expect(page.getByTestId("preview-browser-page-tab").last()).toHaveText(
+      "https://documentation.example.com/guide",
+    );
+    await expect(page.getByTestId("desktop-preview-pick")).toHaveCount(0);
     await expect(page.getByTestId("preview-file-tabs")).toHaveCount(0);
     await expect(page.getByTestId("preview-display-settings")).toHaveCount(0);
     const dimensions = await browser.evaluate((element) => {
@@ -78,6 +83,13 @@ for (const width of [1440, 1024]) {
       await page.getByTestId("preview-browser-address").focus();
       await page.getByTestId("preview-browser-address").blur();
       await page.screenshot({ path: info.outputPath("browser-wide-1440-dark.png") });
+      const widths = await page
+        .getByTestId("preview-browser-page-tab")
+        .evaluateAll((tabs) =>
+          tabs.map((tab) => tab.parentElement?.getBoundingClientRect().width ?? 0),
+        );
+      expect(widths[0]).toBeLessThan(140);
+      expect(widths[0]).toBeLessThan(widths[1]);
     }
     await page.getByTestId("preview-browser-options").click();
     const options = page.getByTestId("preview-display-settings");
@@ -111,7 +123,6 @@ for (const width of [1440, 1024]) {
     await page.getByTestId("preview-browser-address").press("Enter");
     await page.getByTestId("preview-browser-new-tab").click();
     await page.getByTestId("preview-browser-page-tab").last().click();
-    await page.getByTestId("desktop-preview-pick").click();
     await browser.getByRole("button", { name: "Open in system browser", exact: true }).click();
     const commands = await page.evaluate(
       () => (window as Window & { __previewCommands?: unknown[][] }).__previewCommands ?? [],
@@ -128,7 +139,6 @@ for (const width of [1440, 1024]) {
         ["open", expect.any(String), "https://demo.example.com/reports"],
         ["open", expect.any(String), browserPage.url, true],
         ["tab", expect.any(String), { action: "tab_select", tab_id: "docs" }],
-        ["pick"],
         ["externalUrl", browserPage.url],
       ]),
     );
@@ -160,23 +170,9 @@ async function openInspector(page: Page) {
   await expect(page.getByTestId("session-inspector")).toBeVisible();
 }
 
-test("recording and file tabs remain available with compact browser controls", async ({
-  page,
-}, info) => {
+test("recording remains available without file-opening controls", async ({ page }, info) => {
   await mockSessionHome(page);
-  await mockPreviewBridge(
-    page,
-    { ...browserPage, recording: true, recording_available: true },
-    {
-      kind: "text",
-      path: "src/cart/total.ts",
-      root: "/home/demo/acme-shop",
-      host: null,
-      content: "export const total = 24;",
-      editable: true,
-      local_token: "demo-native-file",
-    },
-  );
+  await mockPreviewBridge(page, { ...browserPage, recording: true, recording_available: true });
   await page.goto(`${CHAT_PAGE}&inspector=browser`);
   const browser = page.getByTestId("inspector-browser");
   await expect(browser.getByRole("status").filter({ hasText: "Recording" })).toBeVisible();
@@ -190,18 +186,8 @@ test("recording and file tabs remain available with compact browser controls", a
     )
     .toContainEqual(["display", expect.any(String), { action: "recording_stop" }]);
   await page.keyboard.press("Escape");
-  await page.getByTestId("desktop-preview-pick").click();
-  await expect(page.getByTestId("preview-file-tabs")).toBeVisible();
-  await expect(page.getByTestId("preview-file-editor")).toBeVisible();
-  await page
-    .getByTestId("preview-file-tabs")
-    .getByRole("button", { name: "Browser", exact: true })
-    .click();
   await expect(page.getByTestId("preview-browser-navigation")).toBeVisible();
-  await page
-    .getByTestId("preview-file-tabs")
-    .getByRole("button", { name: "Close src/cart/total.ts", exact: true })
-    .click();
+  await expect(page.getByTestId("desktop-preview-pick")).toHaveCount(0);
   await expect(page.getByTestId("preview-file-tabs")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("browser-recording-status.png") });
 });

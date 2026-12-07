@@ -284,7 +284,8 @@ browser, file or agent-control entry points.
 
 Each conversation keeps its own browser and file tabs within the Browser tab. The
 browser uses a compact page-tab strip and address bar; press Enter in the address
-field to navigate. **Browser options** (the sliders icon) opens profile, display,
+field to navigate. Page tabs show the page title with the URL as fallback and size
+to their labels up to a compact maximum. **Browser options** (the sliders icon) opens profile, display,
 recording and download controls. The file-switcher row appears only when files
 are open. While browsing, inspector tabs use named icons in narrow panes and show
 labels when space permits. The inspector stays docked beside the conversation and opens when you ask for it, follow
@@ -307,7 +308,8 @@ terminal**; a failed terminal list shows an error with **Retry**.
 Pull-request review lives in the terminal workspace and in the inspector's
 combined **Changes** tab (its PR mode).
 
-The folder icon (**Open file**) uses the native picker for local files. Chat and MCP file paths
+The Browser toolbar has no local file picker; browse workspace files in **Files**.
+Chat and MCP file paths
 resolve inside the selected session's folder on its execution host; paths outside
 that folder and symlinks escaping it are denied. Remote file previews require
 Python 3 on the SSH host. Files must be UTF-8 text up to 1 MiB. Markdown has Read,
@@ -317,9 +319,8 @@ until you reload or resolve the change. HTML stays source code. The external-lin
 icon opens the source in VS Code, including known SSH hosts; it is disabled when
 the desktop cannot identify a remote API host's filesystem.
 
-PNG, JPEG, GIF, WebP, BMP and ICO images can also be previewed, up to 8 MiB and
-16 megapixels for native-picker images. Images are read-only; native-picker
-images use native decoding and display a static image. Workspace images use the
+PNG, JPEG, GIF, WebP, BMP and ICO images can also be previewed, up to 8 MiB.
+Images are read-only. Workspace images use the
 browser's image decoder. PDF and Office previews are not included.
 
 The browser uses a separate session without ORC's API credentials,
