@@ -35,6 +35,7 @@ export const BridgePlatformSchema = z.enum([
   "telegram",
   "slack",
   "slack-user",
+  "github",
   "discord",
   "feishu",
 ]);

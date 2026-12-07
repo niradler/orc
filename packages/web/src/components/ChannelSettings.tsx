@@ -116,17 +116,20 @@ function Field({
 }
 
 function TargetEditor({
+  provider,
   value,
   projects,
   onSave,
   onCancel,
 }: {
+  provider: ChannelProviderId;
   value: ChannelTarget;
   projects: Project[];
   onSave: (v: ChannelTarget) => void;
   onCancel: () => void;
 }) {
   const [target, setTarget] = useState(value);
+  const github = provider === "github";
   const [error, setError] = useState("");
   return (
     <div className="space-y-3 border-t border-border py-3" data-testid="channel-target-editor">
@@ -145,17 +148,18 @@ function TargetEditor({
             onChange={(e) => setTarget({ ...target, name: e.target.value })}
           />
         </Field>
-        <Field label="Provider chat / channel ID">
+        <Field label={github ? "Repository" : "Provider chat / channel ID"}>
           <Input
             data-testid="channel-target-chat"
             value={target.chat_id === CHANNEL_ANY ? "" : target.chat_id}
-            disabled={target.chat_id === CHANNEL_ANY}
+            disabled={github || target.chat_id === CHANNEL_ANY}
             placeholder={target.chat_id === CHANNEL_ANY ? "Any chat" : ""}
             onChange={(e) => setTarget({ ...target, chat_id: e.target.value })}
           />
         </Field>
-        <Field label="Thread ID (optional)">
+        <Field label={github ? "Issue or PR number (optional)" : "Thread ID (optional)"}>
           <Input
+            data-testid="channel-target-thread"
             value={target.thread_id ?? ""}
             onChange={(e) => {
               const { thread_id: _thread, ...rest } = target;
@@ -175,35 +179,37 @@ function TargetEditor({
           }
         />
       </Field>
-      <div className="flex flex-wrap items-center gap-x-5">
-        <Check
-          label="Any chat"
-          checked={target.chat_id === CHANNEL_ANY}
-          onChange={(v) =>
-            setTarget(
-              v
-                ? {
-                    ...target,
-                    chat_id: CHANNEL_ANY,
-                    attention: false,
-                    notifications: undefined,
-                    thread_id: undefined,
-                  }
-                : { ...target, chat_id: "" },
-            )
-          }
-        />
-        <Check
-          label="Any sender"
-          checked={target.user_ids.includes(CHANNEL_ANY)}
-          onChange={(v) => setTarget({ ...target, user_ids: v ? [CHANNEL_ANY] : [] })}
-        />
-        <HelpPopover label="Any chat and any sender" testId="channel-target-any-help">
-          Lets people other than you reach the agent, for example every DM to the bot. They get
-          replies only: no chat controls, commands, approvals or notifications. Pair it with a
-          read-only rule and an agent profile whose tools are limited.
-        </HelpPopover>
-      </div>
+      {!github && (
+        <div className="flex flex-wrap items-center gap-x-5">
+          <Check
+            label="Any chat"
+            checked={target.chat_id === CHANNEL_ANY}
+            onChange={(v) =>
+              setTarget(
+                v
+                  ? {
+                      ...target,
+                      chat_id: CHANNEL_ANY,
+                      attention: false,
+                      notifications: undefined,
+                      thread_id: undefined,
+                    }
+                  : { ...target, chat_id: "" },
+              )
+            }
+          />
+          <Check
+            label="Any sender"
+            checked={target.user_ids.includes(CHANNEL_ANY)}
+            onChange={(v) => setTarget({ ...target, user_ids: v ? [CHANNEL_ANY] : [] })}
+          />
+          <HelpPopover label="Any chat and any sender" testId="channel-target-any-help">
+            Lets people other than you reach the agent, for example every DM to the bot. They get
+            replies only: no chat controls, commands, approvals or notifications. Pair it with a
+            read-only rule and an agent profile whose tools are limited.
+          </HelpPopover>
+        </div>
+      )}
       <div className="flex flex-wrap gap-x-5">
         <Check
           label="Allow outbound"
@@ -215,17 +221,21 @@ function TargetEditor({
           checked={target.inbound}
           onChange={(v) => setTarget({ ...target, inbound: v })}
         />
-        <Check
-          label="Interactive questions and approvals"
-          checked={target.attention}
-          onChange={(v) => setTarget({ ...target, attention: v })}
-        />
+        {!github && (
+          <Check
+            label="Interactive questions and approvals"
+            checked={target.attention}
+            onChange={(v) => setTarget({ ...target, attention: v })}
+          />
+        )}
       </div>
-      <ChannelNotificationFilters
-        target={target}
-        projects={projects}
-        onChange={(notifications) => setTarget({ ...target, notifications })}
-      />
+      {(!github || target.thread_id) && (
+        <ChannelNotificationFilters
+          target={target}
+          projects={projects}
+          onChange={(notifications) => setTarget({ ...target, notifications })}
+        />
+      )}
       <details>
         <summary className="min-h-11 cursor-pointer py-3 text-sm">
           <span className="inline-flex items-center gap-1">
@@ -334,6 +344,7 @@ function RouteEditor({
         <Field label="Action">
           <select
             aria-label="Route action"
+            data-testid="channel-route-action"
             className={control}
             value={route.action.type}
             onChange={(e) =>
@@ -609,6 +620,20 @@ function ConnectionEditor({
           </HelpPopover>
         )}
       </div>
+      {draft.provider === "github" && (
+        <Field label="Repository">
+          <Input
+            data-testid="channel-github-repository"
+            placeholder="owner/repository"
+            value={String(draft.config.repository ?? "")}
+            onChange={(e) => {
+              const config = { ...draft.config, repository: e.target.value };
+              update({ ...draft, config });
+              setConfigText(JSON.stringify(config, null, 2));
+            }}
+          />
+        </Field>
+      )}
       {provider.credentials.map((field) => (
         <div key={field.key} className="flex flex-wrap items-end gap-2">
           <div className="w-full min-w-0 sm:w-auto sm:flex-1">
@@ -738,6 +763,7 @@ function ConnectionEditor({
             void run(async () => {
               const result = await api.channels.save(draft);
               update(connectionDraft(result));
+              setConfigText(JSON.stringify(result.config, null, 2));
               await client.invalidateQueries({ queryKey: ["channels"] });
               return result.error ? `Saved. ${result.error}` : "Connection saved.";
             })
@@ -756,7 +782,7 @@ function ConnectionEditor({
         >
           Verify identity
         </Button>
-        {
+        {draft.provider !== "github" && (
           <Button
             variant="outline"
             onClick={() =>
@@ -773,7 +799,7 @@ function ConnectionEditor({
           >
             Pair my {draft.provider === "telegram" ? "Telegram" : "Slack"}
           </Button>
-        }
+        )}
       </div>
       {pair && (
         <div className="space-y-2 border-l-2 border-border pl-3">
@@ -832,7 +858,7 @@ function ConnectionEditor({
         </div>
       )}
       <details>
-        <summary className="min-h-11 cursor-pointer py-3 text-sm">
+        <summary data-testid="channel-recipients" className="min-h-11 cursor-pointer py-3 text-sm">
           Recipients ({draft.targets.length})
         </summary>
         <div className="divide-y divide-border">
@@ -866,40 +892,47 @@ function ConnectionEditor({
                 <Button variant="ghost" onClick={() => setTarget({ original: t.id, value: t })}>
                   Edit {t.id}
                 </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() =>
-                    void run(async () => {
-                      const r = await api.channels.send({
-                        connection: draft.id,
-                        target: t.id,
-                        message: {
-                          text: "**ORC connected**\nYour channel is ready for messages.",
-                          format: "markdown",
-                          links: [],
-                        },
-                        idempotency_key: crypto.randomUUID(),
-                      });
-                      if (r.status !== "accepted") throw new Error(r.error ?? r.status);
-                      return `Test accepted by provider. Receipt ${r.id}.`;
-                    })
-                  }
-                >
-                  Test {t.id}
-                </Button>
+                {(draft.provider !== "github" || t.thread_id) && (
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      void run(async () => {
+                        const r = await api.channels.send({
+                          connection: draft.id,
+                          target: t.id,
+                          message: {
+                            text: "**ORC connected**\nYour channel is ready for messages.",
+                            format: "markdown",
+                            links: [],
+                          },
+                          idempotency_key: crypto.randomUUID(),
+                        });
+                        if (r.status !== "accepted") throw new Error(r.error ?? r.status);
+                        return `Test accepted by provider. Receipt ${r.id}.`;
+                      })
+                    }
+                  >
+                    Test {t.id}
+                  </Button>
+                )}
               </div>
             </div>
           ))}
         </div>
         <Button
           variant="outline"
+          data-testid="channel-target-add"
+          disabled={draft.provider === "github" && !draft.config.repository}
           onClick={() =>
             setTarget({
               original: null,
               value: {
                 id: draft.targets.length ? `recipient-${draft.targets.length + 1}` : "me",
                 name: "",
-                chat_id: "",
+                chat_id:
+                  draft.provider === "github"
+                    ? String(draft.config.repository).trim().toLowerCase()
+                    : "",
                 user_ids: [],
                 project_ids: [],
                 inbound: false,
@@ -980,6 +1013,9 @@ function ConnectionEditor({
                         all: [
                           { field: "kind", op: "is", value: "message" },
                           { field: "chat", op: "is", value: recipient.chat_id },
+                          ...(draft.provider === "github"
+                            ? [{ field: "is_mention", op: "is", value: true }]
+                            : []),
                           ...(recipient.thread_id
                             ? [{ field: "thread", op: "is", value: recipient.thread_id }]
                             : []),
@@ -1037,6 +1073,7 @@ function ConnectionEditor({
           <TargetEditor
             key={target.original ?? "new"}
             value={target.value}
+            provider={draft.provider}
             projects={projects}
             onCancel={() => setTarget(null)}
             onSave={(v) => {
@@ -1146,7 +1183,7 @@ function ConnectionEditor({
         )}
       </details>
       <details>
-        <summary className="min-h-11 cursor-pointer py-3 text-sm">
+        <summary data-testid="channel-routing" className="min-h-11 cursor-pointer py-3 text-sm">
           <span className="inline-flex items-center gap-1">
             Inbound routing ({draft.routes.length})
             <HelpPopover label="Inbound routing" testId="channel-routing-help">
@@ -1239,6 +1276,7 @@ function ConnectionEditor({
         <Button
           variant="outline"
           className="mt-2"
+          data-testid="channel-route-add"
           onClick={() =>
             setRule({
               id: crypto.randomUUID(),
@@ -1419,6 +1457,7 @@ export function ChannelSettings({ active }: { active: boolean }) {
           <select
             className="form-control form-control-single w-44 min-w-0"
             aria-label="New channel provider"
+            data-testid="channel-provider"
             value={provider}
             onChange={(e) => setProvider(e.target.value as typeof provider)}
           >
@@ -1442,7 +1481,9 @@ export function ChannelSettings({ active }: { active: boolean }) {
                       ? "Personal Telegram"
                       : provider === "slack-user"
                         ? "My Slack session"
-                        : "Work Slack",
+                        : provider === "github"
+                          ? "GitHub comments"
+                          : "Work Slack",
                   provider,
                 }),
               }));

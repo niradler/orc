@@ -310,3 +310,31 @@ Advanced: the connection's provider configuration accepts
 `{"transport": "auto" | "rtm" | "gateway"}` (default `auto`) to force earshot's
 socket transport when `rtm.connect` is blocked on your workspace, and
 `{"triggers": ["@orc", "jarvis"]}` to set the mention keywords.
+
+## GitHub comments
+
+Add a **GitHub** connection in **Settings → Channels** and enter a GitHub.com
+repository as `owner/repository`. Use a GitHub user token with access to that
+repository, permission to manage its webhooks, and permission to post comments.
+Store it in the credential field or reference `ORC_GITHUB_CHANNEL_TOKEN`.
+Enable the connection and use **Verify identity** to see your numeric user ID.
+
+Add a recipient with that user ID and enable inbound and outbound messages.
+Set an issue or PR number to restrict the recipient to that conversation or
+leave it blank to allow any issue or PR in the connected repository.
+Add an inbound routing rule for the project and agent or job you want.
+For example, match **Text starts with** `/orc summarize` to route summary requests,
+or match **Mentions bot** to route any `/orc` request. You can also use a custom
+text prefix. Comments without a matching rule stay silent.
+
+Comment with `/orc summarize this` in a GitHub issue or PR. ORC accepts newly
+posted comments from the connected account and replies as that account.
+Commands in inline review comments also work. Replies appear in the main PR
+conversation. Set a fixed issue or PR number for outbound test messages or
+notifications. GitHub conversations do not support channel approvals or questions.
+Replies are visible to everyone who can read the GitHub conversation.
+
+ORC uses the [GitHub CLI development webhook relay](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing)
+over an outbound WebSocket. There is no polling or inbound port. Keep ORC
+running to receive comments. GitHub supports one development relay per
+repository and intends it for development and testing.

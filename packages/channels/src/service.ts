@@ -11,6 +11,7 @@ import {
   ChannelSendSchema,
   type ChannelTarget,
   type ChannelView,
+  GitHubChannelRepositorySchema,
   targetAccepts,
 } from "@orc/core/channels";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
@@ -185,6 +186,8 @@ export class ChannelService {
   }
   async save(input: unknown): Promise<ChannelView> {
     const parsed = ChannelConnectionSchema.parse(input);
+    if (parsed.provider === "github" && parsed.config.repository)
+      parsed.config.repository = GitHubChannelRepositorySchema.parse(parsed.config.repository);
     const previous = this.connections().find((c) => c.id === parsed.id);
     if (previous && previous.provider !== parsed.provider)
       throw new ValidationError("A connection's provider cannot change");
@@ -275,8 +278,11 @@ export class ChannelService {
     const live = this.live.get(id);
     if (!live) return;
     this.live.delete(id);
-    await live.transport.stop();
-    this.store.release(live.resource, this.owner);
+    try {
+      await live.transport.stop();
+    } finally {
+      this.store.release(live.resource, this.owner);
+    }
   }
   async reconcile(): Promise<void> {
     if (this.reconciling) {
@@ -333,7 +339,9 @@ export class ChannelService {
         const credentials = this.credentials(c);
         const resource = fingerprint([
           c.provider,
-          credentials[channelProvider(c.provider).accountKey],
+          c.provider === "github"
+            ? c.config.repository
+            : credentials[channelProvider(c.provider).accountKey],
         ]);
         if ([...this.live.values()].some((live) => live.resource === resource))
           throw new ConflictError("This provider account is already connected");
@@ -639,6 +647,8 @@ export class ChannelService {
   }
   async beginPairing(id: string) {
     const c = this.connection(id);
+    if (c.provider === "github")
+      throw new ValidationError("Add the GitHub account ID as an approved sender instead");
     if (!c.enabled) throw new ValidationError("Enable this connection before pairing");
     const identity = await this.verify(id);
     const pairing = this.store.createPairing(id, c.revision);

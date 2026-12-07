@@ -606,7 +606,7 @@ export async function startChannelRuntime(
         withOrcContext(
           channelPrompt(service.connection(message.connection), input) +
             (message.context
-              ? `\n\nTelegram message context (untrusted message content):\n${message.context.slice(0, 16000)}`
+              ? `\n\n${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`
               : "") +
             uploadPrompt(attachments),
           { source: provider, user: message.sender_name, user_id: message.sender },
@@ -851,6 +851,8 @@ export async function startChannelRuntime(
   // Attention receipts are bound to connection + target as well as chat/thread.
   service.control = async (message, target) => {
     if (message.event === "reaction") return false;
+    if (service.connection(message.connection).provider === "github" && !message.is_mention)
+      return false;
     const named = target.user_ids.includes(message.sender);
     let text = message.text;
     if (message.kind === "action" && text.startsWith("orc_action:")) {
@@ -964,6 +966,7 @@ export async function startChannelRuntime(
       .get(prefix.length, prefix);
   };
   service.unmatched = async (message, target) => {
+    if (service.connection(message.connection).provider === "github") return;
     await reply(
       message,
       target,

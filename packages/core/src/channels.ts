@@ -3,7 +3,14 @@ import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
 import { agentEffortValues } from "./chat-options.js";
 import { NotificationFilterSchema } from "./notifications.js";
 
-export const ChannelProviderSchema = z.enum(["telegram", "slack", "slack-user"]);
+export const ChannelProviderSchema = z.enum(["telegram", "slack", "slack-user", "github"]);
+export const GitHubChannelRepositorySchema = z
+  .string()
+  .trim()
+  .max(140)
+  .regex(/^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i, "Use owner/repository")
+  .refine((value) => !/\/\.{1,2}$/.test(value), "Use owner/repository")
+  .transform((value) => value.toLowerCase());
 export const ChannelBuiltinCommands = [
   { command: "help", description: "Chat controls and custom shortcuts" },
   { command: "status", description: "Current project, agent, model and session" },
@@ -304,6 +311,41 @@ export const ChannelConnectionSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.provider === "github") {
+      const repository = GitHubChannelRepositorySchema.safeParse(v.config.repository);
+      if ((v.enabled || v.config.repository || v.targets.length) && !repository.success)
+        ctx.addIssue({
+          code: "custom",
+          path: ["config", "repository"],
+          message: "Use owner/repository",
+        });
+      for (const [index, target] of v.targets.entries()) {
+        if (repository.success && target.chat_id !== repository.data)
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index, "chat_id"],
+            message: "Use the connected GitHub repository as the recipient",
+          });
+        if (target.thread_id && !/^[1-9][0-9]{0,15}$/.test(target.thread_id))
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index, "thread_id"],
+            message: "Use a GitHub issue or PR number",
+          });
+        if (target.notifications?.enabled && !target.thread_id)
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index, "notifications"],
+            message: "Notifications need a GitHub issue or PR number",
+          });
+        if (target.attention)
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index],
+            message: "GitHub comments cannot receive approvals or questions",
+          });
+      }
+    }
     const commands = ChannelCommandsSchema.safeParse(v.config.commands ?? []);
     if (!commands.success)
       ctx.addIssue({

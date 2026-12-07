@@ -12753,7 +12753,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            provider: "telegram" | "slack" | "slack-user";
+                            provider: "telegram" | "slack" | "slack-user" | "github";
                             enabled: boolean;
                             revision: number;
                             config: {
@@ -12930,7 +12930,7 @@ export interface paths {
                         id: string;
                         name: string;
                         /** @enum {string} */
-                        provider: "telegram" | "slack" | "slack-user";
+                        provider: "telegram" | "slack" | "slack-user" | "github";
                         /** @default false */
                         enabled?: boolean;
                         /** @default 0 */
@@ -13080,7 +13080,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            provider: "telegram" | "slack" | "slack-user";
+                            provider: "telegram" | "slack" | "slack-user" | "github";
                             enabled: boolean;
                             revision: number;
                             config: {
