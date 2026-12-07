@@ -3,25 +3,29 @@ import {
   ArrowLeft,
   ArrowRight,
   ExternalLink,
-  FolderOpen,
   Globe,
   LoaderCircle,
+  Plus,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getApiUrl } from "@/api/client";
+import { ActionHelp } from "@/components/ActionHelp";
 import { CodeEditor } from "@/components/CodeEditor";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   DesktopPreviewContext,
   type PreviewFileTab,
   useDesktopPreview,
 } from "@/lib/desktop-preview-context";
+import { cn } from "@/lib/utils";
 
 const button =
-  "inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded px-2 text-xs hover:bg-surface-highest disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-focus max-sm:min-h-11";
+  "inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[13px] text-on-surface-variant hover:bg-surface-highest hover:text-on-surface disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-focus max-sm:min-h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
 function Tab({
   active,
@@ -183,45 +187,40 @@ export function InspectorBrowser(): ReactNode {
       data-testid="inspector-browser"
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2 max-sm:h-12">
-        <nav aria-label="Preview tabs" className="flex min-w-0 flex-1 overflow-x-auto">
-          <Tab active={!selected} title="Browser" onSelect={() => browser.showFile("browser")}>
-            <Globe size={14} />
-            Browser
-          </Tab>
-          {browser.files.map((tab) => (
-            <div key={tab.id} className="flex shrink-0 items-center">
-              <Tab
-                active={selected?.id === tab.id}
-                title={tab.path}
-                onSelect={() => browser.showFile(tab.id)}
-              >
-                {tab.path.split(/[\\/]/).pop()}
-                {tab.text !== tab.original ? " ●" : ""}
-              </Tab>
-              <button
-                type="button"
-                className={button}
-                aria-label={`Close ${tab.path}`}
-                disabled={tab.saving}
-                onClick={() => browser.closeFile(tab.id)}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
-        </nav>
-        <button
-          type="button"
-          className={button}
-          data-testid="desktop-preview-pick"
-          aria-label="Open file"
-          title="Open file"
-          onClick={() => browser.pick()}
+      {browser.files.length > 0 && (
+        <div
+          data-testid="preview-file-tabs"
+          className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1"
         >
-          <FolderOpen size={14} />
-        </button>
-      </div>
+          <nav aria-label="Preview tabs" className="flex min-w-0 flex-1 overflow-x-auto">
+            <Tab active={!selected} title="Browser" onSelect={() => browser.showFile("browser")}>
+              <Globe size={14} />
+              Browser
+            </Tab>
+            {browser.files.map((tab) => (
+              <div key={tab.id} className="flex shrink-0 items-center">
+                <Tab
+                  active={selected?.id === tab.id}
+                  title={tab.path}
+                  onSelect={() => browser.showFile(tab.id)}
+                >
+                  {tab.path.split(/[\\/]/).pop()}
+                  {tab.text !== tab.original ? " ●" : ""}
+                </Tab>
+                <button
+                  type="button"
+                  className={button}
+                  aria-label={`Close ${tab.path}`}
+                  disabled={tab.saving}
+                  onClick={() => browser.closeFile(tab.id)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </nav>
+        </div>
+      )}
       {browser.error && (
         <div role="alert" className="flex shrink-0 items-start gap-2 px-3 py-1 text-xs text-error">
           <span className="min-w-0 flex-1 break-words py-1">{browser.error}</span>
@@ -250,7 +249,7 @@ export function InspectorBrowser(): ReactNode {
       {selected ? (
         <FilePane key={selected.id} tab={selected} />
       ) : (
-        <>
+        <Popover>
           {dialog && (
             <div
               role="alertdialog"
@@ -306,20 +305,31 @@ export function InspectorBrowser(): ReactNode {
               </div>
             </div>
           )}
-          <div className="flex items-center gap-1 border-b border-border px-2 py-1">
-            <nav className="flex min-w-0 flex-1 overflow-x-auto" aria-label="Browser tabs">
+          <div
+            data-testid="preview-browser-tabs"
+            className="flex shrink-0 items-center gap-1 px-2 pt-1"
+          >
+            <nav className="flex min-w-0 flex-1 gap-1 overflow-x-auto" aria-label="Browser tabs">
               {state?.tabs?.map((tab, index) => (
-                <div key={tab.tab_id} className="flex shrink-0 items-center">
+                <div
+                  key={tab.tab_id}
+                  className={`flex w-max max-w-52 shrink-0 items-center rounded-md ${tab.tab_id === state.tab_id ? "bg-surface-highest text-on-surface" : ""}`}
+                >
                   <button
                     type="button"
-                    className={button}
-                    title={tab.url}
+                    className={cn(button, "min-w-0 shrink justify-start")}
+                    title={`${tab.title?.trim() || tab.url}\n${tab.url}`}
+                    aria-label={`Browser tab ${index + 1}: ${tab.title?.trim() || tab.url || "New tab"}`}
                     aria-pressed={tab.tab_id === state.tab_id}
                     data-testid="preview-browser-page-tab"
                     onClick={() => browser.changeTab("tab_select", tab.tab_id)}
                   >
-                    {index + 1} ·{" "}
-                    {(URL.canParse(tab.url) && new URL(tab.url).hostname) || tab.url || "New tab"}
+                    <Globe size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {tab.title?.trim() ||
+                        (tab.url === "about:blank" ? "New tab" : tab.url) ||
+                        "New tab"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -327,84 +337,119 @@ export function InspectorBrowser(): ReactNode {
                     aria-label={`Close browser tab ${index + 1}`}
                     onClick={() => browser.changeTab("tab_close", tab.tab_id)}
                   >
-                    <X size={12} />
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </div>
               ))}
             </nav>
-            <button
-              type="button"
-              className={button}
-              aria-label="New browser tab"
-              data-testid="preview-browser-new-tab"
-              onClick={() => browser.newTab()}
-            >
-              +
-            </button>
+            <ActionHelp label="New browser tab">
+              <button
+                type="button"
+                className={button}
+                aria-label="New browser tab"
+                data-testid="preview-browser-new-tab"
+                onClick={() => browser.newTab()}
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            </ActionHelp>
+            {state?.recording && (
+              <span role="status" className="text-xs text-error">
+                Recording
+              </span>
+            )}
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={button}
+                aria-label="Browser options"
+                title="Browser options"
+                data-testid="preview-browser-options"
+              >
+                <SlidersHorizontal size={16} aria-hidden="true" />
+              </button>
+            </PopoverTrigger>
           </div>
           <form
-            className="flex shrink-0 items-center gap-1 border-b border-border p-2"
+            data-testid="preview-browser-navigation"
+            className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1"
             onSubmit={(event) => {
               event.preventDefault();
               browser.open(browser.address.trim());
             }}
           >
-            <button
-              type="button"
-              className={button}
-              aria-label="Back"
-              disabled={!state?.back}
-              onClick={() => browser.navigate("back")}
-            >
-              <ArrowLeft size={14} />
-            </button>
-            <button
-              type="button"
-              className={button}
-              aria-label="Forward"
-              disabled={!state?.forward}
-              onClick={() => browser.navigate("forward")}
-            >
-              <ArrowRight size={14} />
-            </button>
-            <button
-              type="button"
-              className={button}
-              aria-label="Reload page"
-              disabled={!state}
-              onClick={() => browser.navigate("reload")}
-            >
-              <RefreshCw size={14} />
-            </button>
+            <ActionHelp label="Back">
+              <button
+                type="button"
+                className={button}
+                aria-label="Back"
+                disabled={!state?.back}
+                onClick={() => browser.navigate("back")}
+              >
+                <ArrowLeft size={16} aria-hidden="true" />
+              </button>
+            </ActionHelp>
+            <ActionHelp label="Forward">
+              <button
+                type="button"
+                className={button}
+                aria-label="Forward"
+                disabled={!state?.forward}
+                onClick={() => browser.navigate("forward")}
+              >
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </ActionHelp>
+            <ActionHelp label="Reload page">
+              <button
+                type="button"
+                className={button}
+                aria-label="Reload page"
+                disabled={!state}
+                onClick={() => browser.navigate("reload")}
+              >
+                {state?.loading ? (
+                  <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw size={16} aria-hidden="true" />
+                )}
+              </button>
+            </ActionHelp>
             <input
               aria-label="Preview URL"
+              data-testid="preview-browser-address"
               value={browser.address}
               onChange={(event) => browser.setAddress(event.target.value)}
               placeholder="https://example.com"
-              className="min-w-0 flex-1 rounded border border-input bg-background px-2 h-8 text-xs"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              onFocus={(event) => event.currentTarget.select()}
+              className="h-8 min-w-0 flex-1 text-ellipsis rounded-md border border-input bg-background px-2 text-[13px] focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:h-11 pointer-coarse:text-base"
             />
-            <button type="submit" className={button}>
-              Go
-            </button>
-            <button
-              type="button"
-              className={button}
-              aria-label="Open in system browser"
-              title="Open in system browser"
-              disabled={!state}
-              onClick={() => browser.external(state?.url ?? "")}
-            >
-              <ExternalLink size={14} />
-            </button>
+            <ActionHelp label="Open in system browser">
+              <button
+                type="button"
+                className={button}
+                aria-label="Open in system browser"
+                title="Open in system browser"
+                disabled={!state}
+                onClick={() => browser.external(state?.url ?? "")}
+              >
+                <ExternalLink size={16} aria-hidden="true" />
+              </button>
+            </ActionHelp>
           </form>
-          <details
-            className="shrink-0 border-b border-border px-3 py-1 text-xs"
+          <PopoverContent
+            align="end"
+            aria-label="Browser options"
+            className="w-96 text-xs"
             data-testid="preview-display-settings"
           >
-            <summary className="cursor-pointer">
+            <p className="font-medium text-sm">Browser options</p>
+            <p className="mt-1 text-on-surface-variant">
               {profileLabel(browser.profileId, browser.profiles)}
-              {state?.recording && <span className="ml-2 text-error">● Recording</span>}
-            </summary>
+            </p>
             <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 py-2">
               <span className="text-muted-foreground">Profile</span>
               <div className="flex flex-wrap items-center gap-2">
@@ -541,7 +586,7 @@ export function InspectorBrowser(): ReactNode {
                 )}
               </div>
             ))}
-          </details>
+          </PopoverContent>
           <div
             role="status"
             className={`shrink-0 px-3 text-xs ${state?.error ? "text-error" : "text-muted-foreground"}`}
@@ -555,15 +600,15 @@ export function InspectorBrowser(): ReactNode {
           >
             {state ? null : "Open a chat link or enter a URL"}
           </div>
-        </>
+        </Popover>
       )}
     </div>
   );
 }
 
 function profileLabel(choice: PreviewProfileChoice, profiles: PreviewProfile[]): string {
-  if (choice === "default") return "ORC browser profile · display & recording";
-  if (choice === "temporary") return "Temporary profile · display & recording";
+  if (choice === "default") return "ORC browser profile";
+  if (choice === "temporary") return "Temporary profile";
   const name = profiles.find((profile) => profile.id === choice)?.name ?? "Saved profile";
-  return `${name} profile · display & recording`;
+  return `${name} profile`;
 }

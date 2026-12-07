@@ -283,7 +283,12 @@ browser, file or agent-control entry points.
 <img src="/screens/phone-chat-preview-closed.png" alt="The chat page on a phone before the inspector opens" width="260">
 
 Each conversation keeps its own browser and file tabs within the Browser tab. The
-inspector stays docked beside the conversation and opens when you ask for it, follow
+browser uses a compact page-tab strip and address bar; press Enter in the address
+field to navigate. Page tabs show the page title with the URL as fallback and size
+to their labels up to a compact maximum. **Browser options** (the sliders icon) opens profile, display,
+recording and download controls. The file-switcher row appears only when files
+are open. While browsing, inspector tabs use named icons in narrow panes and show
+labels when space permits. The inspector stays docked beside the conversation and opens when you ask for it, follow
 a link or an agent preview arrives; drag the divider (or use arrow keys on it) to
 resize. The **Files** tab browses the checkout of a running terminal in the
 session's folder and opens a file in an editor tab. Closing the panel keeps tabs
@@ -303,7 +308,8 @@ terminal**; a failed terminal list shows an error with **Retry**.
 Pull-request review lives in the terminal workspace and in the inspector's
 combined **Changes** tab (its PR mode).
 
-The folder icon (**Open file**) uses the native picker for local files. Chat and MCP file paths
+The Browser toolbar has no local file picker; browse workspace files in **Files**.
+Chat and MCP file paths
 resolve inside the selected session's folder on its execution host; paths outside
 that folder and symlinks escaping it are denied. Remote file previews require
 Python 3 on the SSH host. Files must be UTF-8 text up to 1 MiB. Markdown has Read,
@@ -313,22 +319,21 @@ until you reload or resolve the change. HTML stays source code. The external-lin
 icon opens the source in VS Code, including known SSH hosts; it is disabled when
 the desktop cannot identify a remote API host's filesystem.
 
-PNG, JPEG, GIF, WebP, BMP and ICO images can also be previewed, up to 8 MiB and
-16 megapixels for native-picker images. Images are read-only; native-picker
-images use native decoding and display a static image. Workspace images use the
+PNG, JPEG, GIF, WebP, BMP and ICO images can also be previewed, up to 8 MiB.
+Images are read-only. Workspace images use the
 browser's image decoder. PDF and Office previews are not included.
 
 The browser uses a separate session without ORC's API credentials,
 cookies or desktop bridge. Camera, microphone, location and other site permissions
 are blocked. Only the ORC window itself may use the microphone, and only for
 composer dictation and voice mode. Browser downloads are staged privately (16 MB each, four across the
-app); **Browser profile, display & recording** lists their status and saves completed files
+app); **Browser options** lists their status and saves completed files
 to the selected chat workspace. Interrupted/failed downloads are never reported
 as saved. Every chat uses the shared **ORC browser** profile by default, so a site
 login made once works for you and your agents in every chat and survives restarts
 and daemon port changes. **Settings → General → Browser → Browser profiles** creates
 named profiles for a second set of logins; pick one, or **Temporary · this chat only**,
-under **Browser profile, display & recording** in the Browser tab. Temporary keeps
+under **Browser options** in the Browser tab. Temporary keeps
 cookies in memory and drops them when the chat's browser closes. Session-only cookies
 follow the site's expiry rules. Switching profiles closes that chat's browser tabs after
 confirmation and preserves file drafts. Use **+** to open a browser tab and each
@@ -367,7 +372,7 @@ reported, never treated as a guaranteed login. Containers and partitioned cookie
 are excluded. Direct Firefox import was exercised with isolated Windows demo data;
 other OS integrations still require their native platform acceptance checks.
 
-Expand **Browser display & recording** to change appearance/viewport, record the
+Open **Browser options** to change appearance/viewport, record the
 guest page, save WebM to the chat workspace, and play/download it. UI recording
 lasts up to 60 seconds; agent requests can choose up to 180 seconds. Recordings
 are limited to 16 MB and contain only the browser guest, without audio or ORC UI.

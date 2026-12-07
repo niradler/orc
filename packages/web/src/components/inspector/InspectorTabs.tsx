@@ -38,7 +38,11 @@ export function InspectorTabs({
     <div
       role="tablist"
       aria-label="Inspector"
-      className={cn("flex min-w-0 flex-wrap gap-1", className)}
+      className={cn(
+        "flex min-w-0 gap-1",
+        shown === "browser" ? "@container/inspector-tabs" : "flex-wrap",
+        className,
+      )}
     >
       {INSPECTOR_TAB_DEFS.filter((tab) => browser || !tab.desktopOnly).map(
         ({ id, label, Icon }) => {
@@ -48,6 +52,8 @@ export function InspectorTabs({
               key={id}
               type="button"
               role="tab"
+              aria-label={label}
+              title={label}
               data-testid={`session-inspector-tab-${id}`}
               aria-selected={shown === id}
               disabled={disabled}
@@ -56,7 +62,10 @@ export function InspectorTabs({
                 onSelect(id);
               }}
               className={cn(
-                "inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium sm:px-3 sm:text-sm",
+                "inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium",
+                shown === "browser"
+                  ? "min-w-8 justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  : "sm:px-3 sm:text-sm",
                 shown === id
                   ? "bg-surface-highest text-on-surface"
                   : "text-outline hover:bg-surface hover:text-on-surface",
@@ -64,7 +73,11 @@ export function InspectorTabs({
               )}
             >
               <Icon size={14} aria-hidden="true" />
-              {label}
+              <span
+                className={shown === "browser" ? "@max-[22rem]/inspector-tabs:sr-only" : undefined}
+              >
+                {label}
+              </span>
             </button>
           );
         },
