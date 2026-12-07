@@ -168,6 +168,10 @@ Speed rules:
 
 ## Self-improvement (required)
 
+Release traps confirmed in December 2026:
+- Notification E2E unread counts appeared but bell pulses stayed at zero because a fixed November fixture date had expired. Keep fixture creation/expiry relative to the run; do not change product expiry checks.
+- If the saved lab SSH IP times out while its public health and runner remain online, inspect the registered remote ORC connection. Its existing internal SSH configuration can read the host's current IP without disabling host-key verification. On December 8 the lab reported `192.168.31.55`; verify again before reuse.
+
 If anything in a release failed, stalled or needed a manual workaround, do this before
 reporting done:
 1. Fix the root cause in code (script, gate or hook) through a PR where you can.
