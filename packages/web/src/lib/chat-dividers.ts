@@ -1,3 +1,4 @@
+import type { ChatTurn, CompactionContext } from "@orc/core/chat";
 import { formatTokenCount } from "./token-count";
 
 export type CompactionTrigger = "manual" | "auto" | null;
@@ -16,6 +17,7 @@ type DividerMessage = {
   role: "user" | "assistant";
   timestamp: number;
   model?: string | undefined;
+  turn?: ChatTurn | undefined;
 };
 
 type DividerCompaction = {
@@ -34,9 +36,13 @@ type DividerCompaction = {
 export function chatDividers(
   messages: readonly DividerMessage[],
   compactions: readonly DividerCompaction[] = [],
-): { byMessage: Map<string, ChatDivider[]>; trailing: ChatDivider[] } {
+) {
   const byMessage = new Map<string, ChatDivider[]>();
   const trailing: ChatDivider[] = [];
+  const idleCompactionSizes = new Map<string, CompactionContext>();
+  const automatic = messages.flatMap(({ id, turn }) =>
+    turn?.idleCompaction ? [{ id, turn }] : [],
+  );
   const push = (id: string | null, divider: ChatDivider) => {
     if (!id) trailing.push(divider);
     else byMessage.set(id, [...(byMessage.get(id) ?? []), divider]);
@@ -60,6 +66,17 @@ export function chatDividers(
   for (const compaction of compactions) {
     const at = compaction.recorded_at ? Date.parse(compaction.recorded_at) : Number.NaN;
     if (!Number.isFinite(at)) continue;
+    const idle = automatic.find(
+      ({ turn }) => turn.startedAt <= at && at <= (turn.finishedAt ?? turn.startedAt),
+    );
+    if (idle) {
+      if (compaction.pre_tokens !== null && compaction.post_tokens !== null)
+        idleCompactionSizes.set(idle.id, {
+          preTokens: compaction.pre_tokens,
+          postTokens: compaction.post_tokens,
+        });
+      continue;
+    }
     push(messages.find((message) => message.timestamp >= at)?.id ?? null, {
       type: "compact",
       pre: compaction.pre_tokens,
@@ -67,7 +84,7 @@ export function chatDividers(
       trigger: compaction.trigger ?? null,
     });
   }
-  return { byMessage, trailing };
+  return { byMessage, trailing, idleCompactionSizes };
 }
 
 /**

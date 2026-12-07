@@ -11,6 +11,7 @@ import {
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
+  type PromptCacheObservation,
   type RuleGap,
   type SessionOpts,
   SteerNotConsumedError,
@@ -125,6 +126,7 @@ import { renderSkillInstructions } from "@orc/core/skill-service";
 import { AgentCapabilitiesSchema } from "@orc/core/types";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { notificationProjectLabel } from "@orc/db/notification-producers";
 import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
@@ -164,6 +166,11 @@ import {
   requireAncestor,
   spawnChain,
 } from "../sessions/control.js";
+import {
+  IDLE_COMPACTION_DISPATCH_MARGIN_MS,
+  idleCompactionPolicy,
+  idleCompactionWindow,
+} from "../sessions/idle-compaction.js";
 import {
   issueBranchPull,
   issueCheckout,
@@ -242,6 +249,7 @@ interface ChatRun {
   stop: () => void;
   /** Stop was requested; the turn stays in `runs` until it drains. */
   stopping?: boolean;
+  idleCompactionPending?: boolean;
   say?: (text: string) => Promise<void>;
   /** Set once the event stream is over: later interjections append, never seal. */
   ended: boolean;
@@ -293,6 +301,7 @@ type ResidentSessionEntry = {
   model: string;
   idleSince: number;
   unsubExit: () => void;
+  idleCompaction?: { timer: ReturnType<typeof setTimeout>; dueAt: number };
 };
 
 const MAX_RESIDENT_SESSIONS = 16;
@@ -306,6 +315,9 @@ function residentFingerprint(thread: ChatThread, opts: SessionOpts): string {
     host: thread.host ?? null,
     cwd: thread.cwd,
     providerId: opts.providerId ?? null,
+    contextCompactionTokens:
+      providerForAgent(thread.config.agent, opts.providerId, true)?.context_compaction_tokens ??
+      null,
     permissionMode: opts.permissionMode ?? null,
     autoApprove: opts.autoApprove ?? false,
     toolAllowlist: opts.toolAllowlist ?? null,
@@ -328,7 +340,11 @@ function ensureResidentReaper(): void {
         residentSessions.delete(threadId);
         continue;
       }
-      if (now - entry.idleSince < turnLimits.residentIdleMs) continue;
+      if (
+        now - entry.idleSince < turnLimits.residentIdleMs ||
+        (entry.idleCompaction && now < entry.idleCompaction.dueAt)
+      )
+        continue;
       if (entry.session.canStopRuntime?.() === false) continue;
       entry.unsubExit();
       residentSessions.delete(threadId);
@@ -427,25 +443,140 @@ function parkResidentSession(
     }
     if (oldestKey) void evictResidentSession(oldestKey, true);
   }
-  const unsubExit =
+  const unsubscribe =
     session.onUnexpectedExit?.((info) => handleIdleResidentExit(threadId, info)) ?? (() => {});
-  residentSessions.set(threadId, {
+  const entry: ResidentSessionEntry = {
     session,
     fingerprint,
     model,
     idleSince: Date.now(),
-    unsubExit,
-  });
+    unsubExit: () => {
+      clearTimeout(entry.idleCompaction?.timer);
+      unsubscribe();
+    },
+  };
+  residentSessions.set(threadId, entry);
   ensureResidentReaper();
+}
+
+function idleCompactionBlocked(thread: ChatThread): boolean {
+  const options = thread.config.agentOptions.claude;
+  if (
+    !thread.runtimeId ||
+    thread.hidden ||
+    thread.host ||
+    thread.backend !== "claude" ||
+    thread.handoffBriefing ||
+    thread.forkPending ||
+    thread.providerSwitch ||
+    thread.lostBackgroundWork ||
+    thread.spawnedBy ||
+    (options?.runtime === "claude-sdk" &&
+      options.options.extraArgs?.["disable-slash-commands"] === null)
+  )
+    return true;
+  const children = childWorkCounts(thread.id);
+  const ids = [thread.id, thread.sourceId, thread.runtimeId].filter((id) => id !== null);
+  const sqlite = getSqlite();
+  return (
+    children.working > 0 ||
+    children.waiting > 0 ||
+    new HumanRequestStore(sqlite).hasUnresolvedForSession(ids) ||
+    new SessionMessageStore(sqlite).hasPendingForSession(ids) ||
+    Boolean(
+      thread.sourceId &&
+        sqlite
+          .query("SELECT 1 FROM session_handoffs WHERE live_session_id = ? AND status <> 'resumed'")
+          .get(thread.sourceId),
+    )
+  );
+}
+
+type IdleCompactionAttempt = {
+  entry: ResidentSessionEntry;
+  cache: PromptCacheObservation | undefined;
+};
+
+function idleCompactionCanDispatch(thread: ChatThread, attempt: IdleCompactionAttempt): boolean {
+  const policy = idleCompactionPolicy(loadConfig().idle_compaction, thread);
+  const window = idleCompactionWindow(policy, attempt.cache, attempt.entry.idleSince);
+  const now = Date.now();
+  return (
+    policy.mode === "auto" &&
+    !("reason" in window) &&
+    now >= window.dispatchAt &&
+    now < window.expiresAt - IDLE_COMPACTION_DISPATCH_MARGIN_MS &&
+    attempt.entry.session.alive() &&
+    attempt.entry.session.canStopRuntime?.() === true &&
+    !idleCompactionBlocked(thread)
+  );
+}
+
+function armIdleCompaction(thread: ChatThread, cache: PromptCacheObservation | undefined): void {
+  if (thread.backend !== "claude" || thread.host) return;
+  const policy = idleCompactionPolicy(loadConfig().idle_compaction, thread);
+  if (policy.mode === "off") return;
+  const entry = residentSessions.get(thread.id);
+  const window = idleCompactionWindow(policy, cache, entry?.idleSince ?? Date.now());
+  const fields = { threadId: thread.id, turnId: thread.turn?.runId, cache };
+  if (
+    "reason" in window ||
+    entry?.session.canStopRuntime?.() !== true ||
+    idleCompactionBlocked(thread)
+  ) {
+    logger.info("Idle compaction skipped", { ...fields, reason: window.reason ?? "blocked" });
+    return;
+  }
+  logger.info("Idle compaction eligible", { ...fields, ...window, mode: policy.mode });
+  if (policy.mode === "observe") return;
+  const attempt = { entry, cache };
+  const dispatch = async () => {
+    const current = store().get(thread.id);
+    if (
+      !current ||
+      residentSessions.get(thread.id) !== entry ||
+      current.turn?.runId !== thread.turn?.runId ||
+      current.runtimeId !== thread.runtimeId ||
+      current.updatedAt !== thread.updatedAt ||
+      !idleCompactionCanDispatch(current, attempt)
+    ) {
+      logger.info("Idle compaction skipped", { ...fields, reason: "session or cache changed" });
+      return;
+    }
+    const { done } = await beginTurn(current, "/compact", {
+      idleCompaction: attempt,
+    });
+    await done;
+  };
+  const timer = setTimeout(
+    () => {
+      delete entry.idleCompaction;
+      void dispatch().catch((error) => {
+        logger.info("Idle compaction stopped", {
+          ...fields,
+          reason: error instanceof OrcError ? error.code : "dispatch-failed",
+        });
+      });
+    },
+    Math.max(0, window.dispatchAt - Date.now()),
+  );
+  timer.unref();
+  entry.idleCompaction = { timer, dueAt: window.dispatchAt };
 }
 
 async function takeResidentSession(
   threadId: string,
   fingerprint: string,
   desiredModel: string,
+  expected?: ResidentSessionEntry,
 ): Promise<AgentSession | null> {
   const entry = residentSessions.get(threadId);
   if (!entry) return null;
+  if (
+    expected &&
+    (entry !== expected || entry.fingerprint !== fingerprint || entry.model !== desiredModel)
+  )
+    return null;
   if (!entry.session.alive()) {
     entry.unsubExit();
     residentSessions.delete(threadId);
@@ -660,7 +791,7 @@ async function settleBusyTurn(
       reason: busy.kind,
       ...(busy.kind === "other-daemon" && busy.pid ? { pid: busy.pid } : {}),
     });
-  if (!confirmBusy) throw busyError();
+  if (!confirmBusy && !(busy.kind === "local" && busy.run.idleCompactionPending)) throw busyError();
   if (busy.kind !== "local")
     throw new ConflictError(
       busy.kind === "other-daemon"
@@ -2045,6 +2176,7 @@ app.openapi(
             schema: z.object({
               changed: z.boolean(),
               running: z.boolean(),
+              idleCompactionRunId: z.uuid().optional(),
               workingChildren: z.number().int(),
               waitingChildren: z.number().int(),
               stopping: z.boolean(),
@@ -2097,6 +2229,9 @@ app.openapi(
     return c.json({
       changed,
       running,
+      ...(thread.turn?.automation === "idle_compaction"
+        ? { idleCompactionRunId: thread.turn.runId }
+        : {}),
       workingChildren: childWork.working,
       waitingChildren: childWork.waiting,
       stopping: threadRun(thread.id)?.[1]?.stopping === true,
@@ -3009,6 +3144,11 @@ async function openChat(
   spawnedBy?: ChatSpawn,
   toolAllowlist?: string[],
 ): Promise<ChatRun> {
+  const pending = body.threadId ? residentSessions.get(body.threadId) : undefined;
+  if (pending?.idleCompaction) {
+    clearTimeout(pending.idleCompaction.timer);
+    delete pending.idleCompaction;
+  }
   const configuredHost =
     !body.threadId && body.projectId && body.workspace?.host === undefined
       ? projectConfiguredHost(body.projectId)
@@ -3028,7 +3168,13 @@ async function openChat(
   if (body.threadId) {
     // A provider switch cannot ride a live turn whatever the send mode: reject it
     // with the switch reason the client shows, not the generic busy answer.
-    if (body.providerId && body.providerId !== thread.config.providerId && threadRun(thread.id))
+    const currentRun = threadRun(thread.id)?.[1];
+    if (
+      body.providerId &&
+      body.providerId !== thread.config.providerId &&
+      currentRun &&
+      !currentRun.idleCompactionPending
+    )
       throw new ConflictError("Wait for the current response before switching providers.");
     thread = await settleBusyTurn(thread, body.confirmBusy);
   }
@@ -3190,6 +3336,7 @@ type TurnSetup = {
   recoveryNotice?: boolean | undefined;
   deliveries?: SessionDelivery[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
+  idleCompaction?: IdleCompactionAttempt;
 };
 
 async function beginTurn(
@@ -3219,6 +3366,41 @@ async function beginTurn(
     throw new ConflictError("This message was already sent.");
   if (JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length > 5000000)
     throw new ValidationError("This chat reached its history size limit. Start a new chat.");
+  const mock = chatMockEnabled();
+  const backend = createBackend(thread.backend);
+  let attachments: SessionFile[] = [];
+  let synced = true;
+  let ruleGap: RuleGap | undefined;
+  const prepareTurn = async () => {
+    if (!mock) {
+      const check = await backend.preflight({
+        providerId: thread.config.providerId,
+        executionHost: thread.host,
+        acpAgent: thread.config.agent,
+        acpxAgent: thread.config.agent,
+      });
+      if (!check.ok) throw new ValidationError(check.error ?? "This agent is unavailable.");
+    }
+    attachments = (await setup.prepare?.()) ?? [];
+    if (thread.transcriptMark)
+      synced = (await transcriptMark(thread).catch(() => null)) === thread.transcriptMark;
+    // Report an unenforceable protected workspace instead of refusing the turn.
+    ruleGap = await workspaceRuleGap(thread);
+  };
+  if (setup.idleCompaction) {
+    await prepareTurn();
+    const current = store().get(thread.id);
+    if (
+      !synced ||
+      isDraining() ||
+      !current ||
+      current.turn?.runId !== thread.turn?.runId ||
+      current.updatedAt !== thread.updatedAt ||
+      residentSessions.get(thread.id) !== setup.idleCompaction.entry ||
+      !idleCompactionCanDispatch(current, setup.idleCompaction)
+    )
+      throw new ConflictError("Idle compaction is no longer eligible.");
+  }
   const key = thread.runtimeId ? turnKey(thread.host, thread.backend, thread.runtimeId) : thread.id;
   if (!setup.reserved) {
     // A confirmed push was settled before this thread was loaded; anything still
@@ -3237,8 +3419,6 @@ async function beginTurn(
     throw new ConflictError("Choose Edit or Send now on the queued issue prompt.");
   if (runs.size >= 4)
     throw new ConflictError("All chat workers are busy. Try again when a response finishes.");
-  const mock = chatMockEnabled();
-  const backend = createBackend(thread.backend);
   active.add(key);
   let nativeKey: string | undefined;
   const runId = crypto.randomUUID();
@@ -3279,10 +3459,12 @@ async function beginTurn(
     ended: false,
     lateMessages: [],
     resolved: new Set(),
+    idleCompactionPending: Boolean(setup.idleCompaction),
     stop: () => {
       stopped = true;
       run.stopping = true;
       halt();
+      if (run.idleCompactionPending) return;
       const session = run.session;
       // Interrupt-capable backends end the turn cooperatively and keep the native
       // session resumable for the next send; the per-turn transport still closes when
@@ -3299,24 +3481,8 @@ async function beginTurn(
     },
   };
   runs.set(runId, run);
-  let attachments: SessionFile[] = [];
-  let synced = true;
-  let ruleGap: RuleGap | undefined;
   try {
-    if (!mock) {
-      const check = await backend.preflight({
-        providerId: thread.config.providerId,
-        executionHost: thread.host,
-        acpAgent: thread.config.agent,
-        acpxAgent: thread.config.agent,
-      });
-      if (!check.ok) throw new ValidationError(check.error ?? "This agent is unavailable.");
-    }
-    attachments = (await setup.prepare?.()) ?? [];
-    if (thread.transcriptMark)
-      synced = (await transcriptMark(thread).catch(() => null)) === thread.transcriptMark;
-    // Report an unenforceable protected workspace instead of refusing the turn.
-    ruleGap = await workspaceRuleGap(thread);
+    if (!setup.idleCompaction) await prepareTurn();
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -3328,6 +3494,7 @@ async function beginTurn(
     id: setup.messageId ?? crypto.randomUUID(),
     role: "user",
     content: input,
+    ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
     timestamp: Date.now(),
@@ -3351,7 +3518,7 @@ async function beginTurn(
         ? { model: thread.config.model }
         : {}),
     activity: [],
-    turn: { startedAt },
+    turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
   });
   let assistant: ChatMessage = newSegment();
   // A human interjection splits the turn: the prose so far becomes its own
@@ -3407,13 +3574,14 @@ async function beginTurn(
         runId,
         startedAt,
         status: "running",
+        ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
         host: hostname(),
         lastHeartbeatAt: startedAt,
       },
       observedEpoch,
     );
-    retireChatNotifications(thread);
+    if (!setup.idleCompaction) retireChatNotifications(thread);
     changes.publish("sessions");
   } catch (error) {
     active.delete(key);
@@ -3432,6 +3600,10 @@ async function beginTurn(
   /** This turn continued on a fresh session because the old one was gone. */
   let handedOff = false;
   let agentContextWindow: number | undefined;
+  let promptCache: PromptCacheObservation | undefined;
+  let compacted = false;
+  let compactionContext: NonNullable<ChatMessage["turn"]>["idleCompaction"];
+  let compactionCacheReadTokens: number | undefined;
   const execute = async () => {
     // Activity watchdog: a quiet turn is stopped, but a turn waiting for a
     // human answer, a running tool call, subagent, or background task is re-checked instead of killed.
@@ -3564,7 +3736,10 @@ async function beginTurn(
         thread: { ...thread, messages: thread.messages.slice(-1) },
         runId,
       });
-      await emit({ type: "turn", turn: { startedAt } });
+      await emit({
+        type: "turn",
+        turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
+      });
       // Say in the transcript that this turn continues on a fresh session, not
       // only in the prompt: the user must be able to see why the agent has the
       // history but not the session.
@@ -3729,11 +3904,18 @@ async function beginTurn(
         }
         if (!run.session) {
           const pooled = sessionFingerprint
-            ? await takeResidentSession(thread.id, sessionFingerprint, thread.config.model ?? "")
+            ? await takeResidentSession(
+                thread.id,
+                sessionFingerprint,
+                thread.config.model ?? "",
+                setup.idleCompaction?.entry,
+              )
             : null;
           if (pooled) {
             run.session = pooled;
           } else {
+            if (setup.idleCompaction)
+              throw new ConflictError("The warm Claude runtime is no longer available.");
             const resumeId = thread.runtimeId;
             if (resumeId) {
               try {
@@ -3795,6 +3977,16 @@ async function beginTurn(
           backend.capabilities ?? { ...UNKNOWN_CAPABILITIES };
         await emit({ type: "capabilities", capabilities: thread.capabilities });
         const consumeSessionEvents = async (promptToSend: string) => {
+          if (setup.idleCompaction) {
+            await emit({
+              type: "system_status",
+              text: "Compacting before the prompt cache expires…",
+            });
+            if (stopped) return;
+            if (!idleCompactionCanDispatch(thread, setup.idleCompaction))
+              throw new ConflictError("Idle compaction is no longer eligible.");
+            run.idleCompactionPending = false;
+          }
           await run.session?.send(promptToSend);
           let outputBytes = 0;
           for await (const event of run.session?.events() ?? []) {
@@ -3805,6 +3997,10 @@ async function beginTurn(
                 agentDurationMs = duration;
               agentOutcome = event.data.outcome;
               agentContextWindow = event.data.contextWindow;
+              promptCache = event.data.promptCache;
+              compacted = event.data.compacted === true;
+              compactionContext = event.data.compactionContext;
+              compactionCacheReadTokens = event.data.compactionCacheReadTokens;
               noResumableSession = event.data.resumable === false;
               if (event.data.model) await recordObservedModel(event.data.model);
               if (agentOutcome === "stopped") stopped = true;
@@ -3969,7 +4165,7 @@ async function beginTurn(
           sealedSegments.length === 0 &&
           run.backgroundTasks.size === 0;
 
-        if (isEmptyTurn() && runtimeIdAtStart && !handedOff) {
+        if (isEmptyTurn() && runtimeIdAtStart && !handedOff && !setup.idleCompaction) {
           logger.warn(
             "Resumed turn completed with empty output; retrying once via transcript handoff",
             {
@@ -4021,6 +4217,9 @@ async function beginTurn(
         // persists a session once its transcript has a message). That is a valid
         // completion: there is no native history to lose, so the next send starts fresh.
         completed = receivedResult && (!!thread.runtimeId || noResumableSession) && !stopped;
+        if (setup.idleCompaction && completed && !compacted) {
+          await emit({ type: "error", message: "Claude did not confirm idle compaction." });
+        }
         if (receivedResult && !thread.runtimeId && !noResumableSession)
           await emit({
             type: "error",
@@ -4097,6 +4296,7 @@ async function beginTurn(
         outcome: turnOutcome,
         ...(turnError ? { error: turnError } : {}),
         ...(frozenUsage ? { usage: frozenUsage } : {}),
+        ...(setup.idleCompaction ? { idleCompaction: compactionContext ?? {} } : {}),
       };
       if (thread.spawnedBy) {
         if (turnError) thread.spawnedBy.startError = turnError;
@@ -4164,12 +4364,11 @@ async function beginTurn(
         Boolean(run.session?.reusable) &&
         run.session?.alive() === true &&
         Boolean(sessionFingerprint) &&
-        !stopped &&
         !failure &&
         !timedOut &&
         !noResumableSession &&
         !drainingChatTurns &&
-        turnOutcome === "completed";
+        (turnOutcome === "completed" || (stopped && run.idleCompactionPending));
       if (canParkResident && run.session && sessionFingerprint) {
         parkResidentSession(thread.id, run.session, sessionFingerprint, thread.config.model ?? "");
       } else {
@@ -4187,9 +4386,9 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (!stopped && (completed || failure))
+      if (!setup.idleCompaction && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
-      if (!quietStops.delete(thread.id))
+      if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
           thread,
           runId,
@@ -4203,12 +4402,12 @@ async function beginTurn(
         );
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
-      if (timedOut) recordChatNotification(thread, runId, "failed");
+      if (timedOut && !setup.idleCompaction) recordChatNotification(thread, runId, "failed");
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
         store().saveTurn(thread, leaseEpoch);
-        if (turnOutcome === "completed" && thread.issueOrigin && !mock) {
+        if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
           if (
             session &&
@@ -4226,8 +4425,25 @@ async function beginTurn(
           }
         }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (!stopped && assistant.content)
+        if (!setup.idleCompaction && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
+        if (setup.idleCompaction) {
+          logger.info("Idle compaction finished", {
+            threadId: thread.id,
+            runId,
+            compacted,
+            outcome: turnOutcome,
+            cacheReadTokens: compactionCacheReadTokens ?? null,
+          });
+        } else if (completed && canParkResident && !commandTurn && !compacted) {
+          try {
+            armIdleCompaction(thread, promptCache);
+          } catch {
+            logger.warn("Idle compaction eligibility could not be checked", {
+              threadId: thread.id,
+            });
+          }
+        }
       } catch (error) {
         logger.error("Chat history could not be saved", { error, runId });
         if (!stopped)
@@ -4241,6 +4457,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
+        if (setup.idleCompaction) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });

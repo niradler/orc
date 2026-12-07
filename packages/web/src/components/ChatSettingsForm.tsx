@@ -1,9 +1,10 @@
-import { type ChatSettings, ChatSettingsSchema } from "@orc/core/chat";
+import { type ChatSettings, ChatSettingsSchema, type IdleCompactionPolicy } from "@orc/core/chat";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
 import { ChatSendModeSelect } from "@/components/ChatSendModeSelect";
 import { HelpPopover } from "@/components/HelpPopover";
+import { IdleCompactionSettings } from "@/components/IdleCompactionSettings";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +14,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
   const [models, setModels] = useState("");
   const [feedback, setFeedback] = useState("");
   const [pending, setPending] = useState(false);
+  const [idleCompaction, setIdleCompaction] = useState<IdleCompactionPolicy>({});
   useEffect(() => {
     let disposed = false;
     void api.settings
@@ -21,6 +23,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
         if (disposed) return;
         const saved = ChatSettingsSchema.parse(preferences.chat ?? {});
         setConfig(saved);
+        setIdleCompaction(preferences.idle_compaction ?? {});
         setModels(saved.models.map((model) => `${model.agent}: ${model.id}`).join("\n"));
       })
       .catch((error) => {
@@ -151,6 +154,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
           {feedback}
         </p>
       )}
+      {config && <IdleCompactionSettings initial={idleCompaction} />}
     </section>
   );
 }

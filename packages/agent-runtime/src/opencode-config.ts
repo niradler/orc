@@ -143,16 +143,7 @@ export function resolveOpenCodePluginDir(env: NodeJS.ProcessEnv = process.env): 
   return candidates.find(isOpenCodePluginDir);
 }
 
-/**
- * Append ORC's rules to an existing OPENCODE_CONFIG_CONTENT document. OpenCode
- * merges this layer after global and project config, so a trailing rule wins
- * and plugin entries accumulate rather than replacing the user's plugins.
- */
-export function buildOpenCodeConfigContent(
-  existing: string | undefined,
-  pluginDir: string | undefined,
-  permissions: readonly OpenCodePermissionRule[] = OPENCODE_BASELINE_PERMISSIONS,
-): string {
+function parseOpenCodeConfigContent(existing: string | undefined): Record<string, unknown> {
   let base: Record<string, unknown> = {};
   if (existing?.trim()) {
     let parsed: unknown;
@@ -167,6 +158,31 @@ export function buildOpenCodeConfigContent(
       throw new Error("OPENCODE_CONFIG_CONTENT must be a JSON object");
     base = parsed as Record<string, unknown>;
   }
+  return base;
+}
+
+export function openCodeCompactionConfig(existing: string | undefined, buffer: number): string {
+  const base = parseOpenCodeConfigContent(existing);
+  const compaction = base.compaction;
+  if (
+    compaction !== undefined &&
+    (!compaction || typeof compaction !== "object" || Array.isArray(compaction))
+  )
+    throw new Error("OPENCODE_CONFIG_CONTENT compaction must be a JSON object");
+  return JSON.stringify({ ...base, compaction: { ...compaction, buffer } });
+}
+
+/**
+ * Append ORC's rules to an existing OPENCODE_CONFIG_CONTENT document. OpenCode
+ * merges this layer after global and project config, so a trailing rule wins
+ * and plugin entries accumulate rather than replacing the user's plugins.
+ */
+export function buildOpenCodeConfigContent(
+  existing: string | undefined,
+  pluginDir: string | undefined,
+  permissions: readonly OpenCodePermissionRule[] = OPENCODE_BASELINE_PERMISSIONS,
+): string {
+  const base = parseOpenCodeConfigContent(existing);
   const currentPermissions = base.permissions;
   if (currentPermissions !== undefined && !Array.isArray(currentPermissions))
     throw new Error("OPENCODE_CONFIG_CONTENT permissions must be an array");

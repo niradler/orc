@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath, resetConfig } from "@orc/core/config";
+import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { OrcError } from "@orc/core/errors";
 import { ProviderSettingsSchema } from "@orc/core/providers";
 import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
@@ -87,6 +87,28 @@ test("should persist only validated provider executable paths without exposing c
 
 const patchSettings = (body: unknown) =>
   app.request("/api/settings", { method: "PATCH", headers, body: JSON.stringify(body) });
+
+test("should update global idle compaction while preserving scoped overrides", async () => {
+  const previous = readFileSync(globalConfigPath(), "utf8");
+  try {
+    updateGlobalConfig((raw) => {
+      raw.idle_compaction = { providers: { claude: { mode: "off" } } };
+    });
+    const saved = await patchSettings({ idle_compaction: { mode: "observe", idle_seconds: 90 } });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { idle_compaction: unknown }).idle_compaction).toEqual({
+      mode: "observe",
+      idle_seconds: 90,
+    });
+    expect(loadConfig().idle_compaction?.providers).toEqual({ claude: { mode: "off" } });
+    expect((await patchSettings({ idle_compaction: { lead_seconds: 0 } })).status).toBe(400);
+    expect((await patchSettings({ idle_compaction: { providers: {} } })).status).toBe(400);
+  } finally {
+    writeFileSync(globalConfigPath(), previous);
+    resetConfig();
+  }
+});
+
 const profile = (id: string, name = id) => ({ id, name, agent: "claude", model: "opus" });
 
 test("favorites and profiles saved from two tabs never drop a change", async () => {

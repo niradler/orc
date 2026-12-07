@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { ChatSettingsSchema, ComposerProfilesSchema, FavoriteModelsSchema } from "./chat.js";
+import {
+  ChatSettingsSchema,
+  ComposerProfilesSchema,
+  FavoriteModelsSchema,
+  IdleCompactionPolicySchema,
+} from "./chat.js";
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
 import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
@@ -98,6 +103,11 @@ export const RemoteHostSchema = z.object({
 export type RemoteHost = z.infer<typeof RemoteHostSchema>;
 
 export const OrcConfigSchema = z.object({
+  idle_compaction: IdleCompactionPolicySchema.extend({
+    providers: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    projects: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    excluded_sessions: z.array(z.uuid()).optional(),
+  }).optional(),
   providers: StoredProvidersSchema.optional(),
   preferences: z
     .object({

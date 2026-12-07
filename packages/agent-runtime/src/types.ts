@@ -3,6 +3,7 @@ import type {
   ChatLostBackgroundWorkItem,
   ChatQuestion,
   ChatSubagentPayload,
+  CompactionContext,
 } from "@orc/core/chat";
 import type { ChatAgentOptions } from "@orc/core/chat-options";
 import type { AgentCapabilities } from "@orc/core/types";
@@ -13,6 +14,7 @@ export type AgentBackendName = "claude" | "acpx" | "a2a" | (string & {});
 
 export type SessionOpts = {
   providerId?: string | undefined;
+  contextCompactionTokens?: number | undefined;
   providerExecutable?: string | undefined;
   providerTextRedactor?:
     | (() => { push: (text: string) => string; flush: () => string })
@@ -102,6 +104,14 @@ export type PermissionResult = "approved" | "denied" | "session";
 export type AgentPlanStatus = "pending" | "in_progress" | "completed" | "failed";
 export type AgentPlanEntry = { id: string; status: AgentPlanStatus; content: string };
 
+export type PromptCacheObservation = {
+  readTokens: number;
+  writtenTokens: number;
+  inputTokens: number;
+  cacheableTokens: number;
+  expiresNoEarlierThan?: number;
+};
+
 export type AgentEvent =
   | { type: "capabilities"; data: AgentCapabilities }
   | { type: "question_request"; data: ChatQuestion }
@@ -143,6 +153,10 @@ export type AgentEvent =
         cwd?: string | undefined;
         model?: string | undefined;
         usage?: unknown;
+        promptCache?: PromptCacheObservation;
+        compacted?: boolean;
+        compactionContext?: CompactionContext;
+        compactionCacheReadTokens?: number;
         contextWindow?: number | undefined;
         durationMs?: number | undefined;
         outcome?: "completed" | "stopped" | "failed" | "interrupted" | undefined;

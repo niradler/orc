@@ -503,6 +503,23 @@ export class HumanRequestStore {
       .run().changes;
   }
 
+  hasUnresolvedForSession(ids: readonly string[]): boolean {
+    return ids.some((id) =>
+      Boolean(
+        this.db
+          .query(
+            `SELECT 1 FROM human_requests
+         WHERE status IN ('pending', 'answered', 'running', 'unavailable')
+         AND (json_extract(payload, '$.origin.chat_thread_id') = ?
+           OR json_extract(payload, '$.origin.session_id') = ?
+           OR json_extract(payload, '$.origin.native_session_id') = ?)
+         LIMIT 1`,
+          )
+          .get(id, id, id),
+      ),
+    );
+  }
+
   list(): HumanRequest[] {
     this.expire();
     return this.db

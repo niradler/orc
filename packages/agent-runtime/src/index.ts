@@ -39,6 +39,7 @@ export type {
   BackendKind,
   ImageAttachment,
   PermissionResult,
+  PromptCacheObservation,
   SessionOpts,
 } from "./types.js";
 

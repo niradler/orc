@@ -34,6 +34,7 @@ import { userHome } from "@orc/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { RuleStore } from "@orc/db/rules";
 import { bridge_chats, gateway_sessions } from "@orc/db/schema";
 import { eq } from "drizzle-orm";
@@ -379,6 +380,170 @@ afterAll(() => {
 });
 
 describe("native chat runtime", () => {
+  test("compacts an eligible Claude session once and yields to user input and background work", async () => {
+    const originalClaude = createBackend("claude");
+    const previous = loadConfig().idle_compaction;
+    const prompts = new Map<string, string[]>();
+    const blocked = new Set<string>();
+    const compactionChecking = Promise.withResolvers<void>();
+    const resumeCompactionCheck = Promise.withResolvers<void>();
+    let pauseNextPreflight = false;
+    const makeResident = (nativeId: string): AgentSession => {
+      const sent: string[] = [];
+      prompts.set(nativeId, sent);
+      let alive = true;
+      return {
+        id: nativeId,
+        reusable: true,
+        alive: () => alive,
+        canStopRuntime: () => !blocked.has(nativeId),
+        send: async (prompt) => {
+          sent.push(prompt);
+        },
+        close: async () => {
+          alive = false;
+        },
+        respondPermission: () => {},
+        getRuntimeSessionId: () => nativeId,
+        async *events() {
+          const compacted = sent.at(-1) === "/compact";
+          if (compacted) yield { type: "system_status", data: "Context compacted." };
+          else yield { type: "text", data: "Fixture reply" };
+          yield {
+            type: "result",
+            data: {
+              runtimeSessionId: nativeId,
+              compacted,
+              ...(compacted
+                ? { compactionContext: { preTokens: 256_000, postTokens: 116_000 } }
+                : {}),
+              ...(sent.length === 1
+                ? {
+                    promptCache: {
+                      readTokens: 200_000,
+                      writtenTokens: 0,
+                      cacheableTokens: 200_000,
+                      inputTokens: 200_100,
+                      expiresNoEarlierThan: Date.now() + 40_000,
+                    },
+                  }
+                : {}),
+            },
+          };
+        },
+      };
+    };
+    registerBackend("claude", () => ({
+      ...originalClaude,
+      preflight: async () => {
+        if (pauseNextPreflight) {
+          pauseNextPreflight = false;
+          compactionChecking.resolve();
+          await resumeCompactionCheck.promise;
+        }
+        return { ok: true };
+      },
+      startSession: async () => makeResident(crypto.randomUUID()),
+      resumeSession: async () => {
+        throw new Error("Compaction must use the existing resident");
+      },
+    }));
+    updateGlobalConfig((raw) => {
+      raw.idle_compaction = { mode: "auto", idle_seconds: 10, lead_seconds: 60 };
+    });
+    try {
+      const open = async () => {
+        const result = await turn({
+          agent: "claude",
+          messages: [{ role: "user", content: "A long investigation" }],
+        });
+        expect(result.response.status).toBe(200);
+        const entry = result.events.find((event) => event.type === "thread");
+        if (entry?.type !== "thread") throw new Error("Expected an open chat");
+        const saved = new ChatStore(getSqlite()).get(entry.thread.id);
+        if (!saved?.runtimeId) throw new Error("Expected a native Claude identity");
+        return saved;
+      };
+      const racing = await open();
+      const eligible = await open();
+      const resumed = await open();
+      const awaitingWork = await open();
+      const awaitingAnswer = await open();
+      blocked.add(awaitingWork.runtimeId ?? "");
+      const requests = new HumanRequestStore(getSqlite());
+      const question = requests.create({
+        kind: "question",
+        prompt: "What should the agent do next?",
+        origin: {
+          backend: "claude",
+          session_id: "fixture-attention-session",
+          chat_thread_id: awaitingAnswer.id,
+          request_id: "idle-answer",
+        },
+      });
+      requests.snooze(question.id, question.version, Date.now() + 60_000);
+      await turn({
+        threadId: resumed.id,
+        messages: [{ role: "user", content: "Continue before the timer" }],
+      });
+      pauseNextPreflight = true;
+      const deadline = Date.now() + 13_000;
+      const chatStore = new ChatStore(getSqlite());
+      await Promise.race([
+        compactionChecking.promise,
+        Bun.sleep(13_000).then(() => {
+          throw new Error("Idle compaction did not begin preflight");
+        }),
+      ]);
+      const userTurn = await turn({
+        threadId: racing.id,
+        messages: [{ role: "user", content: "Continue during compaction preflight" }],
+      });
+      resumeCompactionCheck.resolve();
+      expect(userTurn.response.status).toBe(200);
+      while (
+        chatStore.get(eligible.id)?.messages.at(-1)?.turn?.outcome !== "completed" ||
+        !prompts.get(eligible.runtimeId ?? "")?.includes("/compact")
+      ) {
+        if (Date.now() >= deadline) throw new Error("Idle compaction did not finalize");
+        await Bun.sleep(25);
+      }
+      expect(
+        prompts.get(eligible.runtimeId ?? "")?.filter((prompt) => prompt === "/compact"),
+      ).toEqual(["/compact"]);
+      expect(prompts.get(resumed.runtimeId ?? "")?.some((prompt) => prompt === "/compact")).toBe(
+        false,
+      );
+      expect(prompts.get(awaitingWork.runtimeId ?? "")).toHaveLength(1);
+      expect(prompts.get(awaitingAnswer.runtimeId ?? "")).toHaveLength(1);
+      expect(prompts.get(racing.runtimeId ?? "")).toEqual([
+        "A long investigation",
+        "Continue during compaction preflight",
+      ]);
+      const next = await turn({
+        threadId: eligible.id,
+        messages: [{ role: "user", content: "Continue after compaction" }],
+      });
+      expect(next.response.status).toBe(200);
+      const saved = new ChatStore(getSqlite()).get(eligible.id);
+      expect(saved?.runtimeId).toBe(eligible.runtimeId);
+      expect(
+        saved?.messages.find((message) => message.turn?.idleCompaction)?.turn?.idleCompaction,
+      ).toEqual({ preTokens: 256_000, postTokens: 116_000 });
+      expect(
+        saved?.messages
+          .filter((message) => message.role === "user")
+          .map((message) => message.content),
+      ).toEqual(["A long investigation", "/compact", "Continue after compaction"]);
+    } finally {
+      resumeCompactionCheck.resolve();
+      updateGlobalConfig((raw) => {
+        raw.idle_compaction = previous;
+      });
+      registerBackend("claude", () => originalClaude);
+    }
+  }, 20_000);
+
   test("should refuse compaction when Claude slash commands are explicitly disabled", async () => {
     const originalClaude = createBackend("claude");
     registerBackend("claude", () => ({

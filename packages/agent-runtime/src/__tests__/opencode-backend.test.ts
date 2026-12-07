@@ -155,27 +155,52 @@ async function startPeer(
   return { argvFile, session };
 }
 
-test("opencode spawns with the session-scoped rule configuration", async () => {
+test("opencode spawns with the compaction buffer and session-scoped rule configuration", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "orc-opencode-env-"));
   const config = JSON.stringify({
     permissions: [{ action: "shell", resource: "*", effect: "ask" }],
     plugins: [{ package: "C:/orc/opencode-plugin" }],
+    compaction: { keep: { tokens: 10_000 } },
   });
-  const { argvFile, session } = await startPeer(cwd, {
-    env: {
-      OPENCODE_CONFIG_CONTENT: config,
-      ORC_DB_PATH: join(cwd, "orc.db"),
-      ORC_COMMAND: '"C:/orc.exe"',
-    },
-  });
+  const original = loadConfig();
+  let session: Awaited<ReturnType<typeof startPeer>>["session"] | undefined;
   try {
-    expect(JSON.parse(readFileSync(`${argvFile}.env`, "utf8"))).toEqual({
-      config,
-      db: join(cwd, "orc.db"),
-      command: '"C:/orc.exe"',
+    loadConfig({
+      ...original,
+      providers: {
+        default_id: "opencode",
+        instances: [
+          {
+            id: "opencode",
+            name: "OpenCode",
+            agent: "opencode",
+            enabled: true,
+            executable: "",
+            model: "",
+            environment: [],
+            context_compaction_tokens: 20_000,
+          },
+        ],
+      },
+    });
+    const peer = await startPeer(cwd, {
+      providerId: "opencode",
+      env: {
+        OPENCODE_CONFIG_CONTENT: config,
+        ORC_DB_PATH: join(cwd, "orc.db"),
+        ORC_COMMAND: '"C:/orc.exe"',
+      },
+    });
+    session = peer.session;
+    const received = JSON.parse(readFileSync(`${peer.argvFile}.env`, "utf8"));
+    expect(received).toMatchObject({ db: join(cwd, "orc.db"), command: '"C:/orc.exe"' });
+    expect(JSON.parse(received.config)).toEqual({
+      ...JSON.parse(config),
+      compaction: { buffer: 20_000, keep: { tokens: 10_000 } },
     });
   } finally {
-    await session.close();
+    await session?.close();
+    loadConfig(original);
     rmSync(cwd, { recursive: true, force: true });
   }
 });

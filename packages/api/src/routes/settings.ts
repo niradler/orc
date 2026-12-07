@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ChatSettingsSchema, ComposerProfilesSchema, FavoriteModelsSchema } from "@orc/core/chat";
+import {
+  ChatSettingsSchema,
+  ComposerProfilesSchema,
+  FavoriteModelsSchema,
+  IdleCompactionPolicySchema,
+} from "@orc/core/chat";
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orc/core/coding-agents";
 import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orc/core/config";
 import { ConflictError } from "@orc/core/errors";
@@ -219,6 +224,7 @@ const PreferencesSchema = z
     database_size_action: z.enum(["warn", "prune"]).optional(),
     scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
     chat: ChatSettingsSchema.optional(),
+    idle_compaction: IdleCompactionPolicySchema.strict().optional(),
     favorite_models: FavoriteModelsSchema.optional(),
     composer_profiles: ComposerProfilesSchema.optional(),
     composer_revision: z
@@ -252,6 +258,10 @@ const response = {
   },
 };
 
+function idleCompactionDefaults(value: ReturnType<typeof loadConfig>["idle_compaction"]) {
+  return value ? IdleCompactionPolicySchema.parse(value) : undefined;
+}
+
 app.openapi(
   createRoute({
     method: "get",
@@ -265,6 +275,7 @@ app.openapi(
       PreferencesSchema.parse({
         ...loadConfig().preferences,
         ...(loadConfig().providers ? { chat: providerChatDefaults() } : {}),
+        idle_compaction: idleCompactionDefaults(loadConfig().idle_compaction),
         composer_revision: composerRevision(loadConfig().preferences),
       }),
     ),
@@ -280,8 +291,9 @@ app.openapi(
     responses: response,
   }),
   (c) => {
-    const { composer_revision: revision, ...preferences } = c.req.valid("json");
-    const previous = loadConfig().preferences;
+    const { composer_revision: revision, idle_compaction, ...preferences } = c.req.valid("json");
+    const previousConfig = loadConfig();
+    const previous = previousConfig.preferences;
     const config = updateGlobalConfig((raw) => {
       const existing = PreferencesSchema.parse(raw.preferences ?? {});
       if (
@@ -290,6 +302,11 @@ app.openapi(
       )
         throw new ConflictError("Favorites or profiles changed elsewhere. Reload and try again.");
       raw.preferences = { ...existing, ...preferences };
+      if (idle_compaction)
+        raw.idle_compaction = {
+          ...OrcConfigSchema.shape.idle_compaction.parse(raw.idle_compaction),
+          ...idle_compaction,
+        };
       applyProviderPreferencePatch(raw, preferences);
     });
     const before = {
@@ -332,16 +349,18 @@ app.openapi(
     const others = Object.fromEntries(
       Object.entries(preferences).filter(([key]) => !retentionKeys.has(key)),
     );
+    const savedIdleCompaction = idleCompactionDefaults(config.idle_compaction);
     const diff = diffSummary(
-      previous as Record<string, unknown>,
-      others,
-      config.preferences as Record<string, unknown>,
+      { ...previous, idle_compaction: idleCompactionDefaults(previousConfig.idle_compaction) },
+      { ...others, ...(idle_compaction ? { idle_compaction } : {}) },
+      { ...config.preferences, idle_compaction: savedIdleCompaction },
     );
     if (diff.changed.length)
       recordAudit(c, { action: "settings.preferences_changed", subject_ids: [], snapshot: diff });
     return c.json(
       PreferencesSchema.parse({
         ...config.preferences,
+        idle_compaction: savedIdleCompaction,
         composer_revision: composerRevision(config.preferences),
       }),
     );

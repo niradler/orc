@@ -18,6 +18,10 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
         return;
       }
       if (${JSON.stringify(outcome)} === "error") throw new Error("fixture stream failure");
+      yield {
+        type: "system", subtype: "compact_boundary",
+        compact_metadata: { trigger: "manual", pre_tokens: 256000, post_tokens: 116000 },
+      };
       yield {type:"result",subtype:"success",session_id:"query-fixture",is_error:false,usage:{},duration_ms:1};
       await Bun.sleep(25);
       streamCompleted = true;
@@ -49,6 +53,11 @@ try {
   if (${JSON.stringify(outcome)} === "success" && !streamCompleted) throw new Error("Stopped consuming SDK output before process shutdown");
   const expected = ${JSON.stringify(outcome)} === "error" ? "error" : "result";
   if (${JSON.stringify(outcome)} !== "cancel" && !events.some(event => event.type === expected)) throw new Error("Missing normalized outcome");
+  if (${JSON.stringify(outcome)} === "success") {
+    const compaction = events.find(event => event.type === "result")?.data.compactionContext;
+    if (compaction?.preTokens !== 256000 || compaction?.postTokens !== 116000)
+      throw new Error("Missing native compaction context sizes");
+  }
   console.log("SDK cleanup verified");
 } finally { await session.close(); }
 `;
@@ -70,6 +79,11 @@ test("should stream Claude text deltas once, separating text blocks around a too
 import { mock } from "bun:test";
 const start = { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } };
 const delta = (text) => ({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
+const cache = (read, parent_tool_use_id = null) => ({
+  type: "stream_event", parent_tool_use_id, event: {
+    type: "message_start", message: { usage: { input_tokens: 15, cache_read_input_tokens: read } },
+  },
+});
 const assistant = (content) => ({ type: "assistant", message: { content } });
 mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   HOOK_EVENTS: [],
@@ -77,10 +91,13 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     if (options.includePartialMessages !== true) throw new Error("partial messages were not requested");
     const stream = (async function* () {
       yield {type:"system",subtype:"init",session_id:"stream-fixture"};
+      yield cache(1000);
       yield start; yield delta("Hel"); yield delta("lo");
       yield assistant([{ type: "text", text: "Hello" }, { type: "tool_use", id: "t1", name: "Bash", input: {} }]);
+      yield cache(2000);
       yield start; yield delta("Done");
       yield assistant([{ type: "text", text: "Done" }]);
+      yield cache(25, "child-tool");
       yield {type:"result",subtype:"success",session_id:"stream-fixture",is_error:false,usage:{},duration_ms:1};
     })();
     return { [Symbol.asyncIterator]: () => stream, close: () => {}, return: async () => stream.return() };
@@ -93,9 +110,19 @@ await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)
 const {createBackend} = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
 const session = await createBackend("claude").startSession({cwd:process.cwd(),orcMcp:false,executionHost:null});
 try {
+  const beforeSend = Date.now();
   await session.send("Fixture request");
   const texts = [];
-  for await (const event of session.events()) if (event.type === "text") texts.push(event.data);
+  for await (const event of session.events()) {
+    if (event.type === "text") texts.push(event.data);
+    if (event.type === "result") {
+      const usage = event.data.promptCache;
+      if (usage?.readTokens !== 2000 || usage.inputTokens !== 2015)
+        throw new Error("Expected the latest top-level request usage");
+      if (usage.expiresNoEarlierThan < beforeSend + 300_000)
+        throw new Error("Expected a request-based cache deadline");
+    }
+  }
   console.log(JSON.stringify(texts));
 } finally { await session.close(); }
 `;

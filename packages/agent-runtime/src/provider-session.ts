@@ -3,6 +3,8 @@ import {
   providerForAgent,
   resolveProviderEnvironment,
 } from "@orc/core/provider-service";
+import { sessionExecHost } from "./execution-host.js";
+import { openCodeCompactionConfig } from "./opencode-config.js";
 import type { AgentEvent, AgentSession, SessionOpts } from "./types.js";
 
 export function providerSessionOptions<T extends Partial<SessionOpts>>(
@@ -24,10 +26,22 @@ export function providerSessionOptions<T extends Partial<SessionOpts>>(
   if (!profile) return opts;
   const resolved = resolveProviderEnvironment(profile);
   const executable = providerExecutable(profile);
+  const env = { ...resolved.env, ...opts.env };
+  const tokens = profile.context_compaction_tokens;
+  if (tokens !== undefined && backend === "claude") {
+    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(tokens);
+  }
+  if (tokens !== undefined && backend === "opencode") {
+    const inline =
+      env.OPENCODE_CONFIG_CONTENT ??
+      (sessionExecHost(opts).kind === "local" ? process.env.OPENCODE_CONFIG_CONTENT : undefined);
+    env.OPENCODE_CONFIG_CONTENT = openCodeCompactionConfig(inline, tokens);
+  }
   return {
     ...opts,
     providerId: profile.id,
-    env: { ...resolved.env, ...opts.env },
+    env,
+    ...(tokens !== undefined && backend === "codex-cli" ? { contextCompactionTokens: tokens } : {}),
     redactOutput: (text) => opts.redactOutput?.(resolved.redact(text)) ?? resolved.redact(text),
     providerTextRedactor: resolved.stream,
     ...(opts.model === undefined && profile.model ? { model: profile.model } : {}),

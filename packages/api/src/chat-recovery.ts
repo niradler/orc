@@ -131,6 +131,7 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
           finishedAt,
           durationMs: Math.max(0, finishedAt - lease.startedAt),
           outcome: "interrupted",
+          ...(lease.automation === "idle_compaction" ? { idleCompaction: {} } : {}),
         },
       };
       thread.messages.push(note);

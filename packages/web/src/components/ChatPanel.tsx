@@ -1,4 +1,5 @@
 import { MessagePrimitive, ThreadPrimitive } from "@assistant-ui/react";
+import { ChatTurnSchema } from "@orc/core/chat";
 import { agentLabel, supportsManualCompaction } from "@orc/core/coding-agents";
 import {
   parseSessionDeliveryEnvelope,
@@ -65,7 +66,7 @@ import { ChatQuestionBar, ChatQuestionForm } from "@/components/ChatQuestionForm
 import { ChatSelectionToolbar } from "@/components/ChatSelectionToolbar";
 import { ChatSessionAnalytics } from "@/components/ChatSessionAnalytics";
 import { ChatContextMeter, useChatContextUsage } from "@/components/ChatSessionStrip";
-import { ChatTurnDivider } from "@/components/ChatTurnMeta";
+import { ChatIdleCompactionStatus, ChatTurnDivider } from "@/components/ChatTurnMeta";
 import {
   ChatVoiceButton,
   ChatVoiceOverlay,
@@ -458,6 +459,29 @@ export function ChatPanel({
     followedSession.current = thread.id;
     void refresh().finally(() => session.refetch());
   }, [runElsewhere, refresh, thread, session.data?.running, session.refetch]);
+  const followedIdleCompaction = useRef<string | null>(null);
+  useEffect(() => {
+    const runId = session.data?.idleCompactionRunId;
+    if (
+      !thread ||
+      !runId ||
+      session.data?.running ||
+      refreshing ||
+      streaming ||
+      runId === thread.turn?.runId ||
+      runId === followedIdleCompaction.current
+    )
+      return;
+    followedIdleCompaction.current = runId;
+    void refresh();
+  }, [
+    refresh,
+    refreshing,
+    session.data?.idleCompactionRunId,
+    session.data?.running,
+    streaming,
+    thread,
+  ]);
   const reload = async () => {
     await refresh(sessionChanged);
     void session.refetch();
@@ -688,7 +712,7 @@ export function ChatPanel({
       const key = displayId.get(id) ?? id;
       byMessage.set(key, [...(byMessage.get(key) ?? []), ...list]);
     }
-    return { byMessage, trailing: raw.trailing };
+    return { byMessage, trailing: raw.trailing, idleCompactionSizes: raw.idleCompactionSizes };
   }, [messages, contextUsage.data?.compactions]);
   const storedMessages = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
@@ -1440,6 +1464,15 @@ export function ChatPanel({
                       const live = custom.live === true;
                       const content = typeof custom.content === "string" ? custom.content : "";
                       const stored = storedMessages.get(message.id);
+                      if (stored?.automation === "idle_compaction") return null;
+                      const turn = live ? ChatTurnSchema.safeParse(custom.turn).data : stored?.turn;
+                      if (turn?.idleCompaction)
+                        return (
+                          <ChatIdleCompactionStatus
+                            turn={turn}
+                            recorded={dividers.idleCompactionSizes.get(message.id)}
+                          />
+                        );
                       const usage = message.id === lastAssistant?.id ? turnUsage : null;
                       const deliveries =
                         message.role === "user"
