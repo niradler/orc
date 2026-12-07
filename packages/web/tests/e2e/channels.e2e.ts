@@ -439,7 +439,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await editor.getByTestId("channel-target-users").fill("42");
     await editor.getByLabel("Allow inbound", { exact: true }).check();
     await editor.getByTestId("channel-target-apply").click();
-    await editor.getByTestId("channel-routing").click();
+    await editor.getByTestId("channel-routing").press("Enter");
     await editor.getByTestId("channel-route-add").click();
     await editor.getByTestId("channel-route-name").fill("Summarize review requests");
     const condition = editor.getByTestId("channel-condition-row").first();
@@ -462,11 +462,30 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
         { name: "Summarize review requests", action: { type: "agent", project_id: project.id } },
       ],
     });
+    const probe = {
+      chat: "demo/workspace",
+      sender: "42",
+      thread: "17",
+      is_direct: false,
+      is_mention: true,
+    };
+    for (const [text, matches] of [
+      ["/orc summarize issue", true],
+      ["/orc explain issue", false],
+    ] as const) {
+      const result = await apiPost<{ authorized: boolean; route_id: string | null }>(
+        request,
+        `/channels/${id}/route-test`,
+        { ...probe, text },
+      );
+      expect(result.authorized).toBe(true);
+      expect(!!result.route_id).toBe(matches);
+    }
     const screenshots = process.env.ORC_SCREENSHOT_DIR;
     await editor.getByTestId("channel-routing").scrollIntoViewIfNeeded();
     if (screenshots) {
       await page.screenshot({ path: `${screenshots}/github-channel-desktop.png` });
-      await editor.getByTestId("channel-routing").click();
+      await editor.getByTestId("channel-routing").press("Enter");
       await editor
         .getByTestId("channel-route-row")
         .first()
@@ -480,7 +499,8 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
     await expect(editor.getByTestId("channel-github-repository")).toHaveValue("demo/workspace");
     await expect(editor.getByTestId("channel-credential-token")).toHaveValue("");
-    await editor.getByTestId("channel-routing").click();
+    await editor.getByTestId("channel-routing").press("Enter");
+    await expect(editor.getByTestId("channel-route-row").first()).toBeVisible();
     await expect(editor.getByTestId("channel-route-row").first()).toContainText(
       "Summarize review requests",
     );

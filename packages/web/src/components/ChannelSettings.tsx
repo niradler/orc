@@ -39,6 +39,7 @@ const conditionDefault: ChannelCondition = { field: "is_direct", op: "is", value
 const defaultRouteCondition: ChannelCondition = {
   all: [{ field: "kind", op: "is", value: "message" }, conditionDefault],
 };
+const githubRouteCondition: ChannelCondition = { field: "is_mention", op: "is", value: true };
 const control = "form-control form-control-single w-full";
 const sessionLabels = {
   continue: "Continue the conversation",
@@ -540,10 +541,10 @@ function ConnectionEditor({
   });
   const [probe, setProbe] = useState({
     sender: "",
-    chat: "",
+    chat: String(draft.config.repository ?? ""),
     text: "",
-    is_direct: true,
-    is_mention: false,
+    is_direct: draft.provider !== "github",
+    is_mention: draft.provider === "github",
   });
 
   const ruleEditor = rule && (
@@ -1282,7 +1283,7 @@ function ConnectionEditor({
               id: crypto.randomUUID(),
               name: "New rule",
               enabled: true,
-              condition: defaultRouteCondition,
+              condition: draft.provider === "github" ? githubRouteCondition : defaultRouteCondition,
               action: {
                 type: "agent",
                 agent: "default",
@@ -1306,7 +1307,7 @@ function ConnectionEditor({
               <p className="break-words text-sm">
                 {fallback?.enabled
                   ? routeActionLabel(fallback, projects)
-                  : `${fallback ? "Default disabled. " : ""}Show setup guidance; no agent starts.`}
+                  : `${fallback ? "Default disabled. " : ""}${draft.provider === "github" ? "Ignore silently · no agent starts." : "Show setup guidance; no agent starts."}`}
               </p>
             </div>
             <Button
@@ -1384,7 +1385,9 @@ function ConnectionEditor({
                         const matched = saved?.routes.find((route) => route.id === result.route_id);
                         return `${matched && isChannelCatchAll(matched.condition) ? "Otherwise" : `Matched ${matched?.name ?? result.route_id}`}: ${action.success ? routeActionLabel({ action: action.data }, projects) : "No action"}`;
                       })()
-                    : "No rule matched. Show setup guidance; no agent starts.";
+                    : draft.provider === "github"
+                      ? "No rule matched. Ignore silently."
+                      : "No rule matched. Show setup guidance; no agent starts.";
               })
             }
           >
