@@ -100,7 +100,15 @@ test("HTTP lifecycle: authenticated settings, parser upload, vectors, scoped evi
   const doc = (await uploaded.json()) as { id: string };
   const service = await getKnowledgeService();
   await service.jobs.idle();
-  expect(service.engine.catalog.doc(doc.id)?.index_state).toBe("semantic_ready");
+  expect({
+    state: service.engine.catalog.doc(doc.id)?.index_state,
+    jobs: service.engine.db
+      .query(
+        "SELECT kind, status, attempts, error FROM kb_jobs WHERE document_id = ? AND status != 'done'",
+      )
+      .all(doc.id),
+    requests: requests.length,
+  }).toMatchObject({ state: "semantic_ready", jobs: [] });
   const result = await (
     await req(app, "POST", "/kb/search", { query: "phoenix", mode: "hybrid", kb_ids: [kb.id] })
   ).json();
