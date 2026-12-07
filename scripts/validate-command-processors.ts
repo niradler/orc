@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { type AgentEvent, createBackend } from "../packages/agent-runtime/src/index.js";
-import { loadConfig } from "../packages/core/src/config.js";
+import { loadConfig, OrcConfigSchema } from "../packages/core/src/config.js";
 import { closeDb, getSqlite } from "../packages/db/src/client.js";
 import { RuleStore } from "../packages/db/src/rules.js";
 
@@ -16,7 +16,7 @@ mkdirSync(workspace, { recursive: true });
 process.env.PATH = `${dirname(executable)}${delimiter}${process.env.PATH ?? ""}`;
 loadConfig({
   db: { path: join(directory, "orc.db") },
-  rules: { enabled: true },
+  rules: OrcConfigSchema.shape.rules.parse({ enabled: true }),
   activeProject: "",
 });
 const store = new RuleStore(getSqlite());

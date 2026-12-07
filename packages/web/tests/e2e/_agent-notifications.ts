@@ -4,7 +4,7 @@ import type { OrcNotification } from "@orc/core/notifications";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 
-const now = Date.parse("2026-11-06T09:00:00Z");
+const now = Date.now();
 export const NOTIFY_CHAT_THREAD = "60000000-0000-4000-8000-000000000001";
 
 /** Serves one saved chat thread so the bell can compare it with a chat notification. */

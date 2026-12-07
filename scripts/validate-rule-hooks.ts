@@ -1,14 +1,14 @@
 /** Native CLI protocol and installer probe; does not alter global agent settings. */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { loadConfig } from "../packages/core/src/config.js";
+import { loadConfig, OrcConfigSchema } from "../packages/core/src/config.js";
 import { closeDb, getSqlite } from "../packages/db/src/client.js";
 import { RuleStore } from "../packages/db/src/rules.js";
 
 const directory = resolve(import.meta.dir, "../.claude/tooling/rule-hooks", String(Date.now()));
 mkdirSync(directory, { recursive: true });
 const database = join(directory, "orc.db");
-loadConfig({ db: { path: database }, rules: { enabled: true } });
+loadConfig({ db: { path: database }, rules: OrcConfigSchema.shape.rules.parse({ enabled: true }) });
 const store = new RuleStore(getSqlite());
 store.activate(
   {
