@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { type HostRuntime, hostRuntime } from "@orc/core/exec-host";
 import { readRegistrations, writeRegistration } from "@orc/core/live-session";
+import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { getSqlite } from "@orc/db/client";
 import webpush from "web-push";
 import { runSync, startSessionWatcher } from "../session-watcher.js";
@@ -380,7 +381,7 @@ test("oversized Codex rollouts keep an estimated lifetime total instead of faili
       ] as T[],
   };
   const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
-  expect(record?.usageVersion).toBe(1);
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
   const usage = await record?.usage?.();
   expect(reads).toBe(0);
   expect(usage?.tokens).toBe(1234);
@@ -453,7 +454,7 @@ test("reads a rotated Codex rollout and keeps its per-request usage", async () =
           ]) as T[],
   };
   const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
-  expect(record?.usageVersion).toBe(1);
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
   const usage = await record?.usage?.();
   expect(reads).toBe(1);
   expect(usage?.tokens).toBe(130);
@@ -493,7 +494,7 @@ test("a Codex session whose rollout is gone settles with its lifetime total", as
           ]) as T[],
   };
   const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
-  expect(record?.usageVersion).toBe(1);
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
   const usage = await record?.usage?.();
   expect(reads).toBe(0);
   expect(usage?.tokens).toBe(777);

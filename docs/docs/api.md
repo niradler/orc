@@ -107,7 +107,9 @@ consumed during the period.
 `GET /api/usage/quotas` returns local Codex, Claude and Alibaba Cloud quota windows
 with percentage used, reset timestamps, availability and check time. Alibaba Cloud
 appears when the Bailian CLI (`bl`) is installed. Requests share a 60-second
-cache. None of these routes returns credentials. See
+cache; `GET /api/usage/quotas?refresh=true` bypasses that cache and coalesces
+concurrent reads. Model-scoped allowances remain separate windows; Alibaba Cloud
+includes every reported token-plan period. None of these routes returns credentials. See
 [Usage in Settings](./configuration.md#usage-in-settings) for indexing, estimate
 and coverage limits. The SDK exposes `orc.usage.history("30")`,
 `orc.usage.report({ days: "30" })` and `orc.usage.quotas()`.

@@ -576,7 +576,12 @@ describe("claude adapter: missing transcript", () => {
     const [fresh] = await adapter.list(new Map());
     if (!fresh) throw new Error("claude record missing");
     expect(fresh.usageVersion).toBe(USAGE_EVENT_VERSION);
-    expect(await fresh.usage?.()).toEqual({ events: [], tokens: 0, model: null });
+    expect(await fresh.usage?.()).toEqual({
+      events: [],
+      tokens: 0,
+      model: null,
+      source: "lifetime",
+    });
 
     const [known] = await adapter.list(
       new Map([
