@@ -955,7 +955,7 @@ The desktop app is an Electron shell around the same dashboard. On top of the br
 | Configures auth                            | Generates an API secret for a daemon it starts when none is set, and sends the configured secret automatically. No sign-in screen.                         |
 | Installs the CLI                           | `~/.orc/bin/orc`, added to your shell `PATH`                                                                                                               |
 | Tray icon                                  | **Open orc**, **Start at login** toggle, **Quit orc**                                                                                                      |
-| Start at login                             | On by default, starts hidden in the tray                                                                                                                   |
+| Start at login                             | On by default, starts hidden in the tray. Toggle **Start at login** in the File or tray menu. Opening the app normally shows its window, including while login startup is still in progress. |
 | Keeps running when closed                  | Closing the window hides it; the tray icon and the daemon keep running. **Quit orc** in the File menu, the tray (or **Cmd+Q** on macOS) quits.             |
 | Recovers from startup failures and crashes | Waits briefly for a starting daemon, then offers **Retry** or **Quit** if it cannot connect                                                                |
 | Remembers the window                       | Size, position and maximized state                                                                                                                         |

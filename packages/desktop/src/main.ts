@@ -183,6 +183,7 @@ function saveWindowState(w: BrowserWindow): void {
 
 let daemon: Daemon | null = null;
 let win: BrowserWindow | null = null;
+let openRequested = false;
 let quitting = false;
 let recovering = false;
 let tray: Tray | null = null;
@@ -587,7 +588,7 @@ const linuxAutostartFile = join(userHome(), ".config", "autostart", "orc.desktop
 
 function autostartEnabled(): boolean {
   if (process.platform === "linux") return existsSync(linuxAutostartFile);
-  return app.getLoginItemSettings().openAtLogin;
+  return app.getLoginItemSettings({ args: [HIDDEN_FLAG] }).openAtLogin;
 }
 
 function setAutostart(enabled: boolean): void {
@@ -736,11 +737,12 @@ async function start(): Promise<void> {
     createTray();
     if (process.platform === "darwin" && app.isPackaged)
       acknowledgeMacInstall(resolve(process.execPath, "../../.."), app.getVersion());
-    const target = applyTarget(connection);
+    applyTarget(connection);
     updateLocalActions();
     const startHidden =
-      process.argv.includes(HIDDEN_FLAG) || app.getLoginItemSettings().wasOpenedAtLogin;
-    if (!startHidden) openWindow(target.url);
+      process.argv.includes(HIDDEN_FLAG) ||
+      (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
+    if (!startHidden || openRequested) showWindow();
   } catch (err) {
     dialog.showErrorBox("orc failed to start", err instanceof Error ? err.message : String(err));
     app.quit();
@@ -758,7 +760,10 @@ if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT_FLAG)) {
 } else {
   app.on("second-instance", (_event, argv) => {
     if (argv.includes(QUIT_FLAG)) app.quit();
-    else showWindow();
+    else if (!argv.includes(HIDDEN_FLAG)) {
+      openRequested = true;
+      showWindow();
+    }
   });
   app.on("activate", showWindow);
   app.on("window-all-closed", () => {
