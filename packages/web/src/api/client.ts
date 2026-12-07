@@ -78,6 +78,7 @@ import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@
 import type {
   GithubIssueComment,
   GithubIssueCreate,
+  GithubIssueCreated,
   GithubIssueDiscussion,
   GithubIssueEdit,
   GithubIssueOptions,
@@ -2166,7 +2167,15 @@ export const api = {
         { signal },
       ),
     createIssue: (input: GithubIssueCreate) =>
-      req<GithubIssueDiscussion["issue"]>("POST", "/github/new-issue", input),
+      req<GithubIssueCreated>("POST", "/github/new-issue", input),
+    newIssueOptions: (repo: string, project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueOptions>(
+        "GET",
+        "/github/new-issue/options",
+        undefined,
+        { repo, project_id },
+        { signal },
+      ),
     searchGithubIssues: (q: string, project_id: string | undefined, signal: AbortSignal) =>
       req<GithubIssueSearch>(
         "GET",

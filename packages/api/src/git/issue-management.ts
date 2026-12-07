@@ -71,21 +71,32 @@ export const GithubIssueEditSchema = z
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0);
-export const GithubIssueCreateSchema = z
-  .object({
-    repo: z
-      .string()
-      .trim()
-      .max(140)
-      .refine(
-        (repo) => githubIssueReference(`https://github.com/${repo}/issues/1`) !== null,
-        "Choose a GitHub repository.",
-      ),
-    project_id: z.string().max(256).optional(),
-    title: z.string().trim().min(1).max(256),
-    body: z.string().max(65_536),
-  })
-  .strict();
+const repoName = z
+  .string()
+  .trim()
+  .max(140)
+  .refine(
+    (repo) => githubIssueReference(`https://github.com/${repo}/issues/1`) !== null,
+    "Choose a GitHub repository.",
+  );
+export const GithubIssueRepositoryQuerySchema = z.object({
+  repo: repoName,
+  project_id: z.string().max(256).optional(),
+});
+const issueMetadata = {
+  labels: names.optional(),
+  assignees: z.array(login).max(10).optional(),
+  milestone: z.number().int().positive().optional(),
+  type: z.string().trim().min(1).max(100).optional(),
+};
+export const GithubIssueCreateSchema = GithubIssueRepositoryQuerySchema.extend({
+  ...issueMetadata,
+  title: z.string().trim().min(1).max(256),
+  body: z.string().max(65_536),
+}).strict();
+export const GithubIssueCreatedSchema = GithubManageIssueSchema.extend({
+  omitted_fields: z.array(z.enum(["assignees", "labels", "type", "milestone"])),
+});
 export const GithubIssueRepositoriesSchema = z.object({ repositories: z.array(z.string()) });
 
 export async function issueRepositories(projectId?: string) {
@@ -97,18 +108,27 @@ export async function createIssue(
   input: z.infer<typeof GithubIssueCreateSchema>,
   deps = defaults(),
 ) {
+  const { repo: requestedRepo, project_id, ...body } = input;
+  const repo = await scopedRepository(requestedRepo, project_id);
   const token = await requireToken(deps);
-  const repo = input.repo.toLowerCase();
-  const { repositories } = await issueRepositories(input.project_id);
-  if (!repositories.includes(repo))
-    throw new ValidationError("Choose a repository in the current project.");
   const { data } = await request(deps, token, `/repos/${repo}/issues`, {
     method: "POST",
-    body: { title: input.title, body: input.body },
+    body,
+    uncertainMessage:
+      "GitHub did not confirm creation. Check the repository’s issues before trying again.",
   });
   const { number } = rawIssue.pick({ number: true }).parse(data);
   const target = issueTarget(githubIssueWebUrl(`${repo}#${number}`));
-  return parsedIssue(target, data);
+  const issue = parsedIssue(target, data);
+  return { ...issue, omitted_fields: omittedMetadata(issue, body) };
+}
+
+async function scopedRepository(requestedRepo: string, projectId?: string) {
+  const repo = requestedRepo.toLowerCase();
+  const { repositories } = await issueRepositories(projectId);
+  if (!repositories.includes(repo))
+    throw new ValidationError("Choose a repository in the current project.");
+  return repo;
 }
 
 export const GithubIssueCommentSchema = comment;
@@ -147,7 +167,7 @@ async function request(
   deps: GithubDeps,
   token: string | undefined,
   path: string,
-  init?: { method: "PATCH" | "POST"; body: unknown; readOnly?: boolean },
+  init?: { method: "PATCH" | "POST"; body: unknown; readOnly?: boolean; uncertainMessage?: string },
   signal?: AbortSignal,
 ) {
   let response: Response;
@@ -166,7 +186,8 @@ async function request(
   } catch {
     throw new OrcError(
       init && !init.readOnly
-        ? "GitHub did not confirm the update. Refresh the issue before retrying."
+        ? (init.uncertainMessage ??
+            "GitHub did not confirm the update. Refresh the issue before retrying.")
         : "GitHub did not respond. Try again.",
       "GITHUB_UNAVAILABLE",
       503,
@@ -247,10 +268,22 @@ export async function readIssueDiscussion(
 }
 
 export async function readIssueOptions(url: string, signal?: AbortSignal, deps = defaults()) {
-  const target = issueTarget(url);
+  return repositoryOptions(issueTarget(url).repo, signal, deps);
+}
+
+export async function readNewIssueOptions(
+  repo: string,
+  projectId?: string,
+  signal?: AbortSignal,
+  deps = defaults(),
+) {
+  return repositoryOptions(await scopedRepository(repo, projectId), signal, deps);
+}
+
+async function repositoryOptions(repo: string, signal: AbortSignal | undefined, deps: GithubDeps) {
   const { token } = await githubAuth(deps);
-  const base = `/repos/${target.repo}`;
-  const [owner] = target.repo.split("/");
+  const base = `/repos/${repo}`;
+  const [owner] = repo.split("/");
   async function options<T>(path: string, schema: z.ZodType<T>, optional = false): Promise<T[]> {
     const result: T[] = [];
     try {
@@ -285,6 +318,36 @@ export async function readIssueOptions(url: string, signal?: AbortSignal, deps =
   };
 }
 
+function omittedMetadata(
+  issue: z.infer<typeof GithubManageIssueSchema>,
+  edit: Pick<z.infer<typeof GithubIssueEditSchema>, "labels" | "assignees" | "milestone" | "type">,
+) {
+  const fields: z.infer<typeof GithubIssueCreatedSchema>["omitted_fields"] = [];
+  const same = (a: string[], b: string[]) =>
+    JSON.stringify([...new Set(a.map((x) => x.toLowerCase()))].sort()) ===
+    JSON.stringify([...new Set(b.map((x) => x.toLowerCase()))].sort());
+  if (
+    edit.labels !== undefined &&
+    !same(
+      edit.labels,
+      issue.labels.map((entry) => entry.name),
+    )
+  )
+    fields.push("labels");
+  if (
+    edit.assignees !== undefined &&
+    !same(
+      edit.assignees,
+      issue.assignees.map((entry) => entry.login),
+    )
+  )
+    fields.push("assignees");
+  if (edit.type !== undefined && edit.type !== (issue.type?.name ?? null)) fields.push("type");
+  if (edit.milestone !== undefined && edit.milestone !== (issue.milestone?.number ?? null))
+    fields.push("milestone");
+  return fields;
+}
+
 export async function editIssue(
   url: string,
   edit: z.infer<typeof GithubIssueEditSchema>,
@@ -301,26 +364,12 @@ export async function editIssue(
     target,
     (await request(deps, token, target.path, { method: "PATCH", body: edit })).data,
   );
-  const same = (a: string[], b: string[]) =>
-    JSON.stringify([...new Set(a.map((x) => x.toLowerCase()))].sort()) ===
-    JSON.stringify([...new Set(b.map((x) => x.toLowerCase()))].sort());
   if (
     (edit.title !== undefined && edit.title !== issue.title) ||
     (edit.body !== undefined && edit.body.trimEnd() !== (issue.body ?? "").trimEnd()) ||
     (edit.state !== undefined && edit.state !== issue.state) ||
     (edit.state_reason !== undefined && edit.state_reason !== issue.state_reason) ||
-    (edit.labels !== undefined &&
-      !same(
-        edit.labels,
-        issue.labels.map((entry) => entry.name),
-      )) ||
-    (edit.assignees !== undefined &&
-      !same(
-        edit.assignees,
-        issue.assignees.map((entry) => entry.login),
-      )) ||
-    (edit.milestone !== undefined && edit.milestone !== (issue.milestone?.number ?? null)) ||
-    (edit.type !== undefined && edit.type !== (issue.type?.name ?? null))
+    omittedMetadata(issue, edit).length
   )
     throw new ConflictError(
       "GitHub did not apply every change. Refresh to see what was saved and check repository permissions.",

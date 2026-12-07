@@ -568,7 +568,8 @@ reads enforce their configured retention periods; see [Notifications](./notifica
 ### GitHub issues
 
 - `GET /github/issue-repositories` lists existing repositories for the selected scope.
-- `POST /github/new-issue` creates an issue on GitHub in one of those repositories.
+- `GET /github/new-issue/options?repo=<owner/repo>&project_id=<project-id>` reads assignee, label, type, and milestone choices for a repository in the selected project.
+- `POST /github/new-issue` creates an issue on GitHub in one of those repositories. It accepts assignees, labels, type, and milestone and reports any unconfirmed fields in `omitted_fields` on the created issue.
 - `GET /github/issue-search?q=<keywords>&project_id=<optional-id>` searches the selected scope's known repositories.
 - `GET /github/issue-detail?url=<issue-url>&page=<optional-page>` reads the issue and a page of comments live from GitHub.
 - `GET /github/issue-detail/options?url=<issue-url>` reads repository label, assignee, milestone, and organization type choices.

@@ -76,7 +76,8 @@ for (const [width, theme] of [
       expect(input).toMatchObject({
         repo: "demo/shop",
         title: createdTitle,
-        body: "Keep notes with the order.",
+        body: "**Keep notes with the order.**",
+        labels: ["documentation"],
       });
       return route.fulfill({
         status: 201,
@@ -85,6 +86,8 @@ for (const [width, theme] of [
           title: createdTitle,
           number: 49,
           url: createdUrl,
+          omitted_fields: [],
+          labels: [{ name: "documentation", color: "0075ca" }],
           comments: 0,
           body: input.body,
         },
@@ -128,6 +131,20 @@ for (const [width, theme] of [
         },
       }),
     );
+    await page.route("**/api/github/new-issue/options?*", (route) => {
+      expect(new URL(route.request().url()).searchParams.get("repo")).toBe("demo/shop");
+      return route.fulfill({
+        json: {
+          labels: [
+            { name: "bug", color: "d73a4a" },
+            { name: "documentation", color: "0075ca" },
+          ],
+          assignees: [{ login: "demo" }, { login: "reviewer" }],
+          types: [{ name: "Bug" }, { name: "Task" }],
+          milestones: [{ number: 3, title: "Checkout reliability" }],
+        },
+      });
+    });
     await page.route("**/api/github/issue-detail/related?*", (route) =>
       route.fulfill({
         json: {
@@ -224,10 +241,37 @@ for (const [width, theme] of [
     await expect(panel).toHaveCount(0);
     await expect(page.getByTestId("github-read-issue")).toBeFocused();
     await page.getByTestId("github-new-issue").click();
-    const newIssue = page.getByTestId("github-new-issue-dialog");
+    const newIssue = page.getByTestId("github-new-issue-page");
+    await expect(page).toHaveURL(/newIssue=1/);
     await expect(newIssue.getByTestId("github-new-issue-repository")).toHaveValue("demo/shop");
     await newIssue.getByTestId("github-new-issue-title").fill(createdTitle);
-    await newIssue.getByTestId("github-new-issue-body").fill("Keep notes with the order.");
+    const issueBody = newIssue.getByTestId("github-new-issue-body");
+    await issueBody.fill("Keep notes with the order.");
+    await issueBody.selectText();
+    await newIssue.getByTestId("github-new-issue-format-bold").click();
+    await expect(issueBody).toHaveValue("**Keep notes with the order.**");
+    await newIssue.getByTestId("github-new-issue-preview").click();
+    await expect(newIssue.getByTestId("github-new-issue-rendered")).toHaveText(
+      "Keep notes with the order.",
+    );
+    await capture("new-issue-preview");
+    await newIssue.getByTestId("github-new-issue-write").click();
+    await newIssue.getByTestId("github-new-issue-back").click();
+    await page.getByTestId("github-new-issue-keep").click();
+    await expect(newIssue.getByTestId("github-new-issue-back")).toBeFocused();
+    await expect(issueBody).toHaveValue("**Keep notes with the order.**");
+    if (width === 390) await newIssue.getByTestId("github-new-issue-fields").click();
+    const fieldSearch = newIssue.getByTestId("github-edit-labels");
+    await fieldSearch.click();
+    await fieldSearch.fill("doc");
+    await newIssue.getByRole("checkbox", { name: "documentation" }).check();
+    await capture("new-issue-fields");
+    await newIssue.getByTestId("github-field-dismiss").click();
+    await expect(newIssue.getByText("documentation", { exact: true })).toBeVisible();
+    if (width === 390) await newIssue.getByTestId("github-new-issue-fields").click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await newIssue.getByTestId("github-new-issue-back").scrollIntoViewIfNeeded();
+    await page.mouse.move(1, 1);
     await capture("new-issue");
     await newIssue.getByTestId("github-new-issue-submit").click();
     await expect(panel.getByTestId("github-detail-title")).toHaveText(createdTitle);

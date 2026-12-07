@@ -10,12 +10,14 @@ import {
   createIssue,
   editIssue,
   GithubIssueCommentSchema,
+  GithubIssueCreatedSchema,
   GithubIssueCreateSchema,
   GithubIssueDiscussionSchema,
   GithubIssueEditSchema,
   GithubIssueOptionsSchema,
   GithubIssueRelatedSchema,
   GithubIssueRepositoriesSchema,
+  GithubIssueRepositoryQuerySchema,
   GithubIssueSearchSchema,
   GithubManageIssueSchema,
   issueRepositories,
@@ -23,6 +25,7 @@ import {
   readIssueDiscussion,
   readIssueOptions,
   readIssueRelated,
+  readNewIssueOptions,
   searchGithubIssues,
 } from "../git/issue-management.js";
 import { syncGithubProject } from "../git/issue-sync.js";
@@ -207,11 +210,25 @@ export function createGithubRouter(
   );
   app.openapi(
     createRoute({
+      method: "get",
+      path: "/github/new-issue/options",
+      tags: ["GitHub"],
+      request: { query: GithubIssueRepositoryQuerySchema },
+      responses: { 200: result(GithubIssueOptionsSchema) },
+    }),
+    async (c) => {
+      const { repo, project_id } = c.req.valid("query");
+      c.header("Cache-Control", "no-store");
+      return c.json(await readNewIssueOptions(repo, project_id, c.req.raw.signal), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
       method: "post",
       path: "/github/new-issue",
       tags: ["GitHub"],
       request: { body: { content: { "application/json": { schema: GithubIssueCreateSchema } } } },
-      responses: { 201: result(GithubManageIssueSchema) },
+      responses: { 201: result(GithubIssueCreatedSchema) },
     }),
     async (c) => c.json(await createIssue(c.req.valid("json")), 201),
   );

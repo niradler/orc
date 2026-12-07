@@ -1,4 +1,5 @@
 import { GithubIssueUrlSchema } from "@orc/core/github-sync";
+import type { GithubIssueCreated } from "@orc/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CircleDot,
@@ -25,14 +26,16 @@ import { cn } from "@/lib/utils";
 
 export function GithubBoard({ projectId, active }: { projectId?: string; active: boolean }) {
   const [filter, setFilter] = useState("relevant");
-  const [creating, setCreating] = useState(false);
   const [params, setParams] = useSearchParams();
+  const creating = params.get("newIssue") === "1";
+  const [created, setCreated] = useState<GithubIssueCreated | null>(null);
   const term = (params.get("issueSearch") ?? "").trim().slice(0, 150);
   const [searchDraft, setSearchDraft] = useState({ term, text: term });
   const searchText = searchDraft.term === term ? searchDraft.text : term;
   const issue = GithubIssueUrlSchema.safeParse(params.get("githubIssue"));
   const selectedUrl = issue.success ? issue.data : undefined;
   const source = useRef<HTMLButtonElement | null>(null);
+  const newIssueButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const update = (key: string, value: string, replace = false) => {
     setParams(
@@ -48,14 +51,14 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
   const search = useQuery({
     queryKey: ["github", "issue-search", projectId, term],
     queryFn: ({ signal }) => api.git.searchGithubIssues(term, projectId, signal),
-    enabled: active && !!term,
+    enabled: active && !creating && !!term,
     staleTime: 30_000,
     retry: false,
   });
   const feed = useQuery({
     queryKey: ["github", projectId, filter],
     queryFn: () => api.git.githubItems(filter, projectId),
-    enabled: active && !term,
+    enabled: active && !creating && !term,
     staleTime: 30_000,
     retry: false,
   });
@@ -63,6 +66,30 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
   const items = term
     ? (search.data?.items ?? []).map((item) => ({ ...item, branch: null }))
     : (feed.data?.items ?? []);
+
+  if (creating && active) {
+    return (
+      <GithubIssueCreate
+        projectId={projectId}
+        onClose={() => {
+          update("newIssue", "", true);
+          requestAnimationFrame(() => newIssueButton.current?.focus());
+        }}
+        onCreated={(result) => {
+          setCreated(result);
+          setParams(
+            (current) => {
+              const next = new URLSearchParams(current);
+              next.delete("newIssue");
+              next.set("githubIssue", result.url);
+              return next;
+            },
+            { replace: true },
+          );
+        }}
+      />
+    );
+  }
 
   return (
     <section
@@ -161,6 +188,7 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
           </Button>
           <IssueStartPreference />
           <Button
+            ref={newIssueButton}
             type="button"
             variant="ghost"
             size="sm"
@@ -168,10 +196,7 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
             title="New issue"
             data-testid="github-new-issue"
             className="px-0 hover:bg-transparent max-md:min-h-11 max-md:min-w-11"
-            onClick={(event) => {
-              source.current = event.currentTarget;
-              setCreating(true);
-            }}
+            onClick={() => update("newIssue", "1")}
           >
             <span className="inline-flex h-7 items-center gap-1 rounded-md border border-control-border px-1.5 text-xs sm:px-2">
               <Plus size={14} aria-hidden /> <span className="hidden sm:inline">New issue</span>
@@ -229,28 +254,21 @@ export function GithubBoard({ projectId, active }: { projectId?: string; active:
           />
         ))}
       </div>
-      {creating && active && (
-        <GithubIssueCreate
-          projectId={projectId}
-          onClose={() => {
-            setCreating(false);
-            requestAnimationFrame(() => source.current?.focus());
-          }}
-          onCreated={(url) => {
-            setCreating(false);
-            update("githubIssue", url);
-          }}
-        />
-      )}
       {selectedUrl && active && (
         <GithubIssueDetail
           key={selectedUrl}
           url={selectedUrl}
           projectId={projectId}
           active={active}
+          omittedFields={created?.url === selectedUrl ? created.omitted_fields : undefined}
           onClose={() => update("githubIssue", "", true)}
           returnFocus={() =>
-            (source.current?.isConnected ? source.current : searchInput.current)?.focus()
+            (created?.url === selectedUrl
+              ? newIssueButton.current
+              : source.current?.isConnected
+                ? source.current
+                : searchInput.current
+            )?.focus()
           }
         />
       )}

@@ -8,6 +8,7 @@ import {
   readIssueDiscussion,
   readIssueOptions,
   readIssueRelated,
+  readNewIssueOptions,
   searchGithubIssues,
 } from "../git/issue-management.js";
 import { createGithubRouter } from "../routes/github.js";
@@ -212,6 +213,49 @@ test("creates an issue only in a configured repository for the selected project"
     url: "https://github.com/demo/shop/issues/59",
   });
   expect(posts).toBe(1);
+});
+
+test("applies create metadata and reports fields GitHub omitted without repeating the write", async () => {
+  const project = await req(app, "POST", "/projects", {
+    name: "github-create-details",
+    git_remote_url: "https://github.com/demo/shop",
+  });
+  expect(project.status).toBe(201);
+  const { id } = await project.json();
+  const metadata = { labels: ["bug"], assignees: ["demo"], type: "Bug", milestone: 2 };
+  let requests = 0;
+  const deps = github((path, init) => {
+    requests++;
+    expect(path.pathname).toBe("/repos/demo/shop/issues");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      title: "Place an order",
+      body: "Steps to reproduce",
+      ...metadata,
+    });
+    return Response.json({ ...issue, labels: [{ name: "bug", color: "ff0000" }] }, { status: 201 });
+  });
+
+  await expect(readNewIssueOptions("outside/repo", id, undefined, deps)).rejects.toThrow(
+    "current project",
+  );
+  expect(requests).toBe(0);
+  expect(
+    await createIssue(
+      {
+        repo: "demo/shop",
+        project_id: id,
+        title: "Place an order",
+        body: "Steps to reproduce",
+        ...metadata,
+      },
+      deps,
+    ),
+  ).toMatchObject({
+    url,
+    omitted_fields: ["assignees", "type", "milestone"],
+  });
+  expect(requests).toBe(1);
 });
 
 test("keeps the GitHub feed usable with terminals disabled", async () => {

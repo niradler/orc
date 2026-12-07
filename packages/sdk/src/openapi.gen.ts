@@ -28967,6 +28967,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/new-issue/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    repo: string;
+                    project_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            labels: {
+                                name: string;
+                                color: string;
+                            }[];
+                            assignees: {
+                                login: string;
+                            }[];
+                            types: {
+                                name: string;
+                                color?: string;
+                                is_enabled?: boolean;
+                            }[];
+                            milestones: {
+                                number: number;
+                                title: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/new-issue": {
         parameters: {
             query?: never;
@@ -28988,6 +29043,10 @@ export interface paths {
                     "application/json": {
                         repo: string;
                         project_id?: string;
+                        labels?: string[];
+                        assignees?: string[];
+                        milestone?: number;
+                        type?: string;
                         title: string;
                         body: string;
                     };
@@ -29031,6 +29090,7 @@ export interface paths {
                             locked: boolean;
                             url: string;
                             repo: string;
+                            omitted_fields: ("assignees" | "labels" | "type" | "milestone")[];
                         };
                     };
                 };
