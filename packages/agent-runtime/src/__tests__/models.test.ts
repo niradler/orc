@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, updateGlobalConfig } from "@orc/core/config";
 import {
+  discoverAgentCommands,
+  discoverAgentModels,
   informativeDescription,
   parseAgentCommands,
   parseAgentModels,
@@ -328,3 +334,53 @@ describe("native model discovery", () => {
     expect(models.find((m) => m.id === "haiku")).toBeUndefined();
   });
 });
+
+test("Codex model and command discovery use the same provider context", async () => {
+  const previous = loadConfig().providers;
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-catalog-"));
+  const home = join(cwd, "provider-home");
+  writeFileSync(
+    join(cwd, "app-server"),
+    `import { createInterface } from 'node:readline';
+const emit = x => console.log(JSON.stringify(x));
+for await (const line of createInterface({input:process.stdin})) {
+ const m=JSON.parse(line);
+ if (m.method==='initialize') emit({id:m.id,result:{}});
+ if (m.method==='model/list' || m.method==='skills/list') {
+  if (process.env.CODEX_HOME !== ${JSON.stringify(home)} || !process.argv.includes('features.shell_tool=true')) {emit({id:m.id,error:{message:'Wrong provider context'}});continue;}
+  emit({id:m.id,result:{data:m.method==='model/list' ? [{model:'configured-native-model'}] : [{cwd:${JSON.stringify(cwd)},skills:[{name:'configured-command',description:'Configured skill',path:'/fixture/SKILL.md',enabled:true}]}]}});
+ }
+}`,
+  );
+  try {
+    updateGlobalConfig((raw) => {
+      raw.providers = {
+        default_id: "fixture-codex",
+        instances: [
+          {
+            id: "fixture-codex",
+            name: "Fixture Codex",
+            agent: "codex",
+            enabled: true,
+            executable: process.execPath,
+            home,
+            model: "",
+            environment: [],
+            options: { runtime: "codex", args: ["-c", "features.shell_tool=true"] },
+          },
+        ],
+      };
+    });
+    expect(
+      await discoverAgentModels("codex", { kind: "local" }, cwd, "fixture-codex"),
+    ).toContainEqual(expect.objectContaining({ id: "configured-native-model" }));
+    expect(
+      await discoverAgentCommands("codex", { kind: "local" }, cwd, "fixture-codex"),
+    ).toContainEqual(expect.objectContaining({ name: "configured-command" }));
+  } finally {
+    updateGlobalConfig((raw) => {
+      raw.providers = previous;
+    });
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+}, 20_000);

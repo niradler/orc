@@ -260,6 +260,14 @@ negotiated for a saved conversation. Discovery does not launch an agent or a log
 flow. Unknown integrations report conservative capabilities. This describes ORC's
 adapter, not proof that every installed agent version supports every native feature.
 
+Codex **Agent default** inherits the selected provider's native model and reasoning
+configuration. Explicit ORC model, feature and permission choices remain authoritative.
+MCP and skill discovery use the same provider home, environment and supported launch
+options as chat. Switching between Plan and working modes preserves the effective
+native reasoning effort. Backend diagnostics report the resolved executable, its
+configuration source and the installed CLI version; ORC does not silently switch
+to a different Codex installation.
+
 Codex chat uses `codex app-server` over stdio. It supports native resume, approvals,
 questions, live permission changes, steering and interruption. While Codex is
 responding, **Send** delivers a text message into that active turn; **Queue for

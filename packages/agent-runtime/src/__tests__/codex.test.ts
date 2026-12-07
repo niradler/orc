@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CodexSession, resolveCodexLaunch } from "../codex.js";
+import { loadConfig, updateGlobalConfig } from "@orc/core/config";
+import { CodexSession, hasConfiguredOrcMcp, resolveCodexLaunch } from "../codex.js";
+import { createBackend } from "../registry.js";
 import type { AgentEvent } from "../types.js";
 
 const owned: { cwd: string; session: CodexSession }[] = [];
@@ -203,4 +205,67 @@ test("should skip offered instructions once delivery is confirmed on a codex thr
   expect(output.args).toContain("resume");
   expect(output.prompt).toBe("Question");
   await session.close();
+});
+
+test("MCP discovery uses the selected Codex home and launch options", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-config-"));
+  const script = join(cwd, "probe.ts");
+  const home = join(cwd, "provider-home");
+  writeFileSync(
+    script,
+    `const matches = process.env.CODEX_HOME === ${JSON.stringify(home)} && process.argv.includes('features.shell_tool=true'); console.log(JSON.stringify(matches ? [{name:'orc'}] : []));`,
+  );
+  try {
+    expect(
+      await hasConfiguredOrcMcp({ kind: "local" }, [process.execPath, script], cwd, {
+        env: { CODEX_HOME: home },
+        chatAgentOptions: { runtime: "codex", args: ["-c", "features.shell_tool=true"] },
+      }),
+    ).toBe(true);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("Codex diagnostics report the configured executable and its actual version", async () => {
+  const previous = loadConfig().providers;
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-version-"));
+  const executable = join(cwd, "codex.cmd");
+  const bin = join(cwd, "node_modules", "@openai", "codex", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(executable, "@echo off", { mode: 0o755 });
+  writeFileSync(
+    join(bin, "codex.js"),
+    "if(process.argv[2] !== '--version') process.exit(1); console.log('codex-cli 9.9.9');",
+  );
+  try {
+    updateGlobalConfig((raw) => {
+      raw.providers = {
+        default_id: "fixture-version",
+        instances: [
+          {
+            id: "fixture-version",
+            name: "Fixture Codex",
+            agent: "codex",
+            enabled: true,
+            executable,
+            home: "",
+            model: "",
+            environment: [],
+          },
+        ],
+      };
+    });
+    const backend = createBackend("codex-cli");
+    expect(await backend.describe?.()).toMatchObject({
+      target: executable,
+      source: "config",
+      version: "9.9.9",
+    });
+  } finally {
+    updateGlobalConfig((raw) => {
+      raw.providers = previous;
+    });
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
 });

@@ -83,6 +83,7 @@ export class CodexAppSession implements AgentSession {
   private nativeMode: string | undefined;
   private threadMode: LivePermissionMode | undefined;
   private nativeModel: string | undefined;
+  private nativeReasoningEffort: string | null = null;
   private recoveredModel: string | undefined;
 
   constructor(
@@ -628,7 +629,7 @@ export class CodexAppSession implements AgentSession {
               this.opts.orcPreviewSessionId ?? this.opts.attentionContext?.chatThreadId,
             );
       if (mcp) {
-        if (await hasConfiguredOrcMcp(this.host, command, this.opts.cwd))
+        if (await hasConfiguredOrcMcp(this.host, command, this.opts.cwd, this.opts))
           args.push("-c", "mcp_servers.orc.enabled=false");
         const key = `mcp_servers.orc_runtime_${this.id}`;
         args.push("-c", `${key}.url=${JSON.stringify(mcp.url)}`, "-c", `${key}.required=true`);
@@ -734,6 +735,8 @@ export class CodexAppSession implements AgentSession {
       const nativeMode = object(result.collaborationMode).mode;
       this.nativeMode = typeof nativeMode === "string" ? nativeMode : undefined;
       this.nativeModel = typeof result.model === "string" ? result.model : undefined;
+      this.nativeReasoningEffort =
+        typeof result.reasoningEffort === "string" ? result.reasoningEffort : null;
       // Older Codex versions persisted ORC's empty override in the native thread.
       // A turn-level model override updates that thread while preserving its identity.
       if (this.nativeModel === "" && !compact) {
@@ -807,7 +810,11 @@ export class CodexAppSession implements AgentSession {
       ...policy,
       collaborationMode: {
         mode,
-        settings: { model: this.nativeModel, reasoning_effort: null, developer_instructions: null },
+        settings: {
+          model: this.nativeModel,
+          reasoning_effort: this.nativeReasoningEffort,
+          developer_instructions: null,
+        },
       },
     };
   }

@@ -417,14 +417,10 @@ export async function discoverAgentCommands(
   const command = await agentCommand(agent, host, profile);
   const environment = resolveProviderEnvironment(profile).env;
   if (agent === "opencode") return readOpenCodeCommands(host, command, cwd, environment);
-  return readAgentCatalog(
-    "commands",
-    agent,
-    host,
-    [...command, ...agentProtocolArgs(agent)],
-    cwd,
-    environment,
-  );
+  const args = agentProtocolArgs(agent);
+  if (agent === "codex" && profile?.options?.runtime === "codex")
+    args.push(...profile.options.args);
+  return readAgentCatalog("commands", agent, host, [...command, ...args], cwd, environment);
 }
 
 export async function readOpenCodeCommands(

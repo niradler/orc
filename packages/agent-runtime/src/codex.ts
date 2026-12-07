@@ -11,7 +11,12 @@ import {
 } from "@orc/core/exec-host";
 import { ulid } from "@orc/core/ids";
 import { createLogger } from "@orc/core/logger";
-import { providerProcessEnvironment } from "@orc/core/provider-service";
+import {
+  providerExecutable,
+  providerForAgent,
+  providerProcessEnvironment,
+  resolveProviderEnvironment,
+} from "@orc/core/provider-service";
 import { CODEX_CAPABILITIES, CODEX_EXEC_CAPABILITIES } from "./capabilities.js";
 import { CodexAppSession } from "./codex-app.js";
 import { sessionExecHost } from "./execution-host.js";
@@ -88,11 +93,23 @@ export async function hasConfiguredOrcMcp(
   host: ExecHost,
   command: string[],
   cwd: string,
+  options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
 ): Promise<boolean> {
-  const result = await hostExec(host, [...command, "mcp", "list", "--json"], {
-    cwd,
-    timeoutMs: 15_000,
-  });
+  const supplied = options.chatAgentOptions
+    ? ChatAgentOptionsSchema.parse(options.chatAgentOptions)
+    : undefined;
+  if (supplied && supplied.runtime !== "codex")
+    throw new Error("Codex CLI requires Codex launch options");
+  const result = await hostExec(
+    host,
+    [...command, "mcp", "list", "--json", ...(supplied?.args ?? [])],
+    {
+      cwd,
+      timeoutMs: 15_000,
+      env: buildCodexEnv(options.env),
+      passEnv: Object.keys(options.env ?? {}),
+    },
+  );
   if (result.code !== 0 || result.stdout.length > 1_000_000)
     throw new Error("Codex MCP configuration could not be read.");
   let servers: unknown;
@@ -177,7 +194,7 @@ export class CodexSession implements AgentSession {
     const mcpKey = `mcp_servers.orc_runtime_${this.id}`;
     if (mcp) {
       // Disabling a missing entry creates a transport-less server and Codex rejects it.
-      if (await hasConfiguredOrcMcp(this.host, command, this.cwd))
+      if (await hasConfiguredOrcMcp(this.host, command, this.cwd, opts))
         args.push("-c", "mcp_servers.orc.enabled=false");
       args.push("-c", `${mcpKey}.url=${JSON.stringify(mcp.url)}`);
       args.push("-c", `${mcpKey}.required=true`);
@@ -401,13 +418,41 @@ function createCodexBackend(): AgentBackend {
 
     async describe(): Promise<BackendDescription> {
       const host = resolveExecHost();
-      const path = await hostBinary(host, "codex").catch(() => null);
+      const profile = providerForAgent("codex", undefined, true);
+      const custom = host.kind === "local" ? providerExecutable(profile) : undefined;
+      const path = custom ? Bun.which(custom) : await hostBinary(host, "codex").catch(() => null);
+      let version: string | null = null;
+      if (path) {
+        try {
+          const environment = resolveProviderEnvironment(profile).env;
+          const command = host.kind === "local" ? resolveCodexLaunch(path) : [path];
+          const result = await hostExec(host, [...command, "--version"], {
+            timeoutMs: 5_000,
+            env: buildCodexEnv(environment),
+            passEnv: Object.keys(environment),
+          });
+          if (result.code === 0 && result.stdout.length < 1000)
+            version =
+              /^codex(?:-cli)?\s+(\d+\.\d+\.\d+(?:[+.-][A-Za-z0-9.-]+)?)$/.exec(
+                result.stdout.trim(),
+              )?.[1] ?? null;
+        } catch {}
+      }
+      let requires = "the codex CLI on PATH";
+      let source = path ? "path" : null;
+      if (host.kind === "ssh") {
+        requires = `the codex CLI on ${host.alias}`;
+        source = path ? "ssh" : null;
+      } else if (custom) {
+        requires = "the configured codex CLI";
+        source = path ? "config" : null;
+      }
       return {
         kind: "cli",
-        requires: host.kind === "ssh" ? `the codex CLI on ${host.alias}` : "the codex CLI on PATH",
+        requires,
         target: path && host.kind === "ssh" ? `${host.alias}:${path}` : (path ?? null),
-        source: path ? (host.kind === "ssh" ? "ssh" : "path") : null,
-        version: null,
+        source,
+        version,
       };
     },
 
