@@ -98,6 +98,7 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
   } = useDetailRoute("/tasks", "taskId");
 
   const githubTab = projectId !== "unassigned" && searchParams.get("tab") === "github";
+  const composingIssue = githubTab && searchParams.get("newIssue") === "1";
   const sectionHref = (section: "tasks" | "github") => {
     const next = new URLSearchParams(searchParams);
     if (section === "github") next.set("tab", "github");
@@ -244,8 +245,8 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
   if (githubTab) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        {sections}
-        <ViewHeader title="GitHub" />
+        {!composingIssue && sections}
+        {!composingIssue && <ViewHeader title="GitHub" />}
         {githubView}
         <TaskDetailSheet
           projectScope={projectId}

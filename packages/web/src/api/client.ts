@@ -75,7 +75,19 @@ import type { SessionHandoff } from "@orc/core/session-handoff";
 import type { SessionAssociation } from "@orc/core/session-messages";
 import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
-import type { LinkedPullStatus, SessionArtifacts } from "@orc/sdk/types";
+import type {
+  GithubIssueComment,
+  GithubIssueCreate,
+  GithubIssueCreated,
+  GithubIssueDiscussion,
+  GithubIssueEdit,
+  GithubIssueOptions,
+  GithubIssueRelated,
+  GithubIssueRepositories,
+  GithubIssueSearch,
+  LinkedPullStatus,
+  SessionArtifacts,
+} from "@orc/sdk/types";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
 import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
@@ -2148,6 +2160,60 @@ export const api = {
         undefined,
         { url },
       ),
+    issueRepositories: (project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueRepositories>(
+        "GET",
+        "/github/issue-repositories",
+        undefined,
+        { project_id },
+        { signal },
+      ),
+    createIssue: (input: GithubIssueCreate) =>
+      req<GithubIssueCreated>("POST", "/github/new-issue", input),
+    newIssueOptions: (repo: string, project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueOptions>(
+        "GET",
+        "/github/new-issue/options",
+        undefined,
+        { repo, project_id },
+        { signal },
+      ),
+    searchGithubIssues: (q: string, project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueSearch>(
+        "GET",
+        "/github/issue-search",
+        undefined,
+        { q, project_id },
+        { signal },
+      ),
+    issueDiscussion: (url: string, page: number, signal: AbortSignal) =>
+      req<GithubIssueDiscussion>(
+        "GET",
+        "/github/issue-detail",
+        undefined,
+        { url, page },
+        { signal },
+      ),
+    issueRelated: (url: string, signal: AbortSignal) =>
+      req<GithubIssueRelated>(
+        "GET",
+        "/github/issue-detail/related",
+        undefined,
+        { url },
+        { signal },
+      ),
+    issueOptions: (url: string, signal: AbortSignal) =>
+      req<GithubIssueOptions>(
+        "GET",
+        "/github/issue-detail/options",
+        undefined,
+        { url },
+        { signal },
+      ),
+    editIssue: (url: string, edit: GithubIssueEdit, expected: string) =>
+      req<GithubIssueDiscussion["issue"]>("PATCH", "/github/issue-detail", edit, { url, expected }),
+    postIssueComment: (url: string, body: string) =>
+      req<GithubIssueComment>("POST", "/github/issue-detail/comment", { body }, { url }),
     githubItems: (filter: string, project_id?: string) =>
       req<GithubFeed>("GET", "/github/items", undefined, {
         filter,
