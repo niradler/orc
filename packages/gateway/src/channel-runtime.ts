@@ -518,7 +518,7 @@ export async function startChannelRuntime(
           ...(chatAgentOptions ? { chatAgentOptions } : {}),
           humanRequestContext: {
             projectId,
-            notify: named ? [provider] : [],
+            notify: named && provider !== "github" ? [provider] : [],
             ...(named
               ? {
                   channel: {

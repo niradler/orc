@@ -1550,6 +1550,11 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
       await Bun.sleep(15);
     }
     expect(acknowledgments).toEqual([200, 200, 200, 200, 200, 200, 401, 200, 200]);
+    expect(calls.slice(offset).map((call) => call.opts.humanRequestContext?.notify)).toEqual([
+      [],
+      [],
+      [],
+    ]);
     expect(
       calls
         .slice(offset)
