@@ -418,6 +418,7 @@ for (const [mode, sandbox, approval, reviewer] of [
   test(`should round-trip approvals and questions with ${mode} and resume the same conversation`, async () => {
     const session = fixture({
       permissionMode: mode,
+      contextCompactionTokens: 128_000,
       chatAgentOptions: { runtime: "codex", args: ["-c", 'model_reasoning_effort="low"'] },
     });
     try {
@@ -455,6 +456,7 @@ for (const [mode, sandbox, approval, reviewer] of [
         expect(result.args).toContain("features.default_mode_request_user_input=true");
         expect(result.thread.approvalsReviewer).toBe(reviewer);
         expect(result.args).toContain('model_reasoning_effort="low"');
+        expect(result.args).toContain("model_auto_compact_token_limit=128000");
         expect(events.filter((event) => event.type === "request_resolved")).toHaveLength(2);
         expect(session.getRuntimeSessionId()).toBe("native-fixture");
       }

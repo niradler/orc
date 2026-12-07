@@ -314,6 +314,9 @@ function residentFingerprint(thread: ChatThread, opts: SessionOpts): string {
     host: thread.host ?? null,
     cwd: thread.cwd,
     providerId: opts.providerId ?? null,
+    contextCompactionTokens:
+      providerForAgent(thread.config.agent, opts.providerId, true)?.context_compaction_tokens ??
+      null,
     permissionMode: opts.permissionMode ?? null,
     autoApprove: opts.autoApprove ?? false,
     toolAllowlist: opts.toolAllowlist ?? null,

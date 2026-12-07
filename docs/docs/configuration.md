@@ -291,7 +291,24 @@ belongs to the workspace path and is cleared when its dev terminal exits. Deleti
 a project removes its workspace rows. Flow nodes run in the task's checkout;
 per-node worktrees are not created yet.
 
-## Manual context compaction
+## Context compaction
+
+### Compact by context size
+
+In **Settings → Agents → Providers**, select a provider and set its context
+compaction control. Leave it blank to inherit the provider's configuration.
+
+- **Claude** accepts a context target from 100,000 to 1,000,000 tokens. ORC passes
+  it as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. Claude may compact earlier to leave
+  room for its own work.
+- **Codex** accepts a token limit through `model_auto_compact_token_limit`.
+  Explicit Codex launch arguments can override the provider default.
+- **OpenCode** accepts a token buffer through `compaction.buffer`. It begins
+  automatic compaction when the conversation reaches the model's usable context
+  limit minus the buffer. OpenCode's `compaction.auto` setting controls whether
+  it runs.
+
+### Compact manually
 
 For an existing idle Claude, Codex, OpenCode or Pi chat, choose **Compact context** from
 session actions (an icon in the expanded desktop header), or send `/compact`. This uses the
@@ -299,10 +316,9 @@ same native session: Claude's SDK command, Codex's `thread/compact/start` RPC, O
 own `/compact` command, or Pi's `compact` RPC.
 Progress, failures and completion use the normal conversation stream and history.
 Running turns, attachments and integrations without native support cannot be
-compacted this way. Keep automatic compaction under the agent's own control;
-Claude sessions with slash commands explicitly disabled must enable them first.
-There is no ORC idle-compaction timer. Compaction summarizes model context and may
-use provider quota; it does not erase the displayed ORC transcript.
+compacted this way. Claude sessions with slash commands explicitly disabled must
+enable them first. Compaction can use provider quota and keeps the displayed
+ORC transcript.
 
 The context meter beside **Send** shows how full the agent's context is. It shows a
 ring and a percentage when the agent reports its model's window (Codex, and Claude,

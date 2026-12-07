@@ -23,6 +23,7 @@ test("named providers isolate defaults and explicit session overrides", () => {
             enabled: true,
             executable: "",
             model: "work-model",
+            context_compaction_tokens: 256_000,
             environment: [{ name: "AWS_PROFILE", value: "work", secret: false }],
             options: { runtime: "claude-sdk", options: { effort: "high" } },
           },
@@ -42,7 +43,7 @@ test("named providers isolate defaults and explicit session overrides", () => {
       providerSessionOptions("claude", { cwd: process.cwd(), providerId: "work" }),
     ).toMatchObject({
       model: "work-model",
-      env: { AWS_PROFILE: "work" },
+      env: { AWS_PROFILE: "work", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
       chatAgentOptions: { runtime: "claude-sdk", options: { effort: "high" } },
     });
     expect(providerSessionOptions("claude", { providerId: "personal" })).not.toHaveProperty(
@@ -68,6 +69,47 @@ test("named providers isolate defaults and explicit session overrides", () => {
     });
     expect(job.env.AWS_PROFILE).toBe("job-override");
     expect(job.redactOutput("error job-secret")).toBe("error [REDACTED]");
+  } finally {
+    loadConfig(original);
+  }
+});
+
+test("passes Codex limits and merges OpenCode compaction without changing existing config", () => {
+  const original = loadConfig();
+  try {
+    loadConfig({
+      ...original,
+      providers: {
+        default_id: "codex",
+        instances: ["codex", "opencode"].map((agent) => ({
+          id: agent,
+          name: agent,
+          agent,
+          enabled: true,
+          executable: "",
+          model: "",
+          context_compaction_tokens: agent === "codex" ? 128_000 : 20_000,
+          environment: [],
+        })),
+      },
+    });
+    expect(providerSessionOptions("codex-cli", { providerId: "codex" })).toHaveProperty(
+      "contextCompactionTokens",
+      128_000,
+    );
+    const inline = {
+      plugins: ["fixture-plugin"],
+      compaction: { auto: false, keep: { tokens: 1000 } },
+    };
+    const options = providerSessionOptions("opencode", {
+      providerId: "opencode",
+      executionHost: null,
+      env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(inline) },
+    });
+    expect(JSON.parse(options.env.OPENCODE_CONFIG_CONTENT)).toEqual({
+      ...inline,
+      compaction: { ...inline.compaction, buffer: 20_000 },
+    });
   } finally {
     loadConfig(original);
   }

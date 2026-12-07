@@ -606,6 +606,9 @@ export class CodexAppSession implements AgentSession {
         "app-server",
         "--listen",
         "stdio://",
+        ...(this.opts.contextCompactionTokens !== undefined
+          ? ["-c", `model_auto_compact_token_limit=${this.opts.contextCompactionTokens}`]
+          : []),
         ...(supplied?.runtime === "codex" ? supplied.args : []),
         "-c",
         'approvals_reviewer="user"',

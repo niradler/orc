@@ -11,6 +11,7 @@ import {
   type ProviderProfile,
   type ProviderSettings,
   ProviderSettingsSchema,
+  providerCompactionRange,
   providerSecretName,
 } from "@orc/core/providers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +77,9 @@ export function AgentSettings() {
   const profile =
     settings?.providers.find((item) => item.id === (editing || settings.default_provider_id)) ??
     settings?.providers[0];
+  const compactionRange = profile && providerCompactionRange(profile.agent);
+  const compactionLabel =
+    profile?.agent === "opencode" ? "Compaction buffer (tokens)" : "Auto-compact after (tokens)";
   const selectedButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (profile?.id)
@@ -774,13 +778,40 @@ export function AgentSettings() {
                 )}
               </div>
             </details>
-            <div className="flex items-center gap-1 border-t border-border pt-3">
-              <h3 className="text-sm font-medium">Context compaction</h3>
-              <HelpPopover label="Context compaction" testId="provider-compact-help">
-                {supportsManualCompaction(profile.agent)
-                  ? "Compact an idle conversation from its actions or send /compact. Automatic compaction stays under the agent's control."
-                  : "Manual compaction is not available through this adapter."}
-              </HelpPopover>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <div className="flex items-center gap-1">
+                <Label htmlFor={compactionRange ? "provider-compaction-tokens" : undefined}>
+                  {compactionRange ? compactionLabel : "Context compaction"}
+                </Label>
+                <HelpPopover label="Context compaction" testId="provider-compact-help">
+                  {profile.agent === "opencode"
+                    ? "Tokens OpenCode keeps free before it compacts. A larger buffer compacts earlier. Leave blank to use your OpenCode config."
+                    : compactionRange
+                      ? "Set the context size for provider-managed compaction. The model’s context limit and the provider’s reserved headroom also apply. Leave blank to use the provider’s default."
+                      : supportsManualCompaction(profile.agent)
+                        ? "Compact an idle conversation from its actions or send /compact. Automatic compaction uses the agent’s own configuration."
+                        : "Manual compaction is not available through this adapter."}
+                </HelpPopover>
+              </div>
+              {compactionRange && (
+                <Input
+                  id="provider-compaction-tokens"
+                  data-testid="provider-compaction-tokens"
+                  type="number"
+                  min={compactionRange.min}
+                  max={compactionRange.max}
+                  value={profile.context_compaction_tokens ?? ""}
+                  placeholder="Provider default"
+                  disabled={busy}
+                  className="min-h-11 w-full sm:w-48"
+                  onChange={(event) =>
+                    patch({
+                      context_compaction_tokens:
+                        event.target.value === "" ? undefined : event.target.valueAsNumber,
+                    })
+                  }
+                />
+              )}
             </div>
             {["claude", "codex"].includes(profile.agent) && (
               <details className="space-y-2 border-t border-border pt-3">

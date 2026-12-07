@@ -11139,6 +11139,7 @@ export interface paths {
                                 home?: string;
                                 /** @default  */
                                 model: string;
+                                context_compaction_tokens?: number;
                                 options?: {
                                     /** @enum {string} */
                                     runtime: "opencode";
@@ -11233,6 +11234,7 @@ export interface paths {
                             home?: string;
                             /** @default  */
                             model?: string;
+                            context_compaction_tokens?: number;
                             options?: {
                                 /** @enum {string} */
                                 runtime: "opencode";
@@ -11322,6 +11324,7 @@ export interface paths {
                                 home?: string;
                                 /** @default  */
                                 model: string;
+                                context_compaction_tokens?: number;
                                 options?: {
                                     /** @enum {string} */
                                     runtime: "opencode";
