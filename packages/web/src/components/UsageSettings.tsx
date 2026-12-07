@@ -8,8 +8,8 @@ import {
   type UsageTokenTotals,
 } from "@orc/core/usage";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, RefreshCw } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -21,6 +21,7 @@ import {
 } from "recharts";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { UsageQuotaOverview } from "@/components/UsageQuotaOverview";
 import { Button } from "@/components/ui/button";
 import { formatTokenCount } from "@/lib/live-sessions";
 import { cn } from "@/lib/utils";
@@ -34,11 +35,6 @@ const agentNames: Record<string, string> = {
   gemini: "Gemini",
   cursor: "Cursor",
   pi: "Pi",
-};
-const quotaNames: Record<string, string> = {
-  codex: "Codex",
-  claude: "Claude",
-  alibaba: "Alibaba Cloud",
 };
 const AGENT_COLORS = [
   "var(--color-series-1)",
@@ -290,18 +286,26 @@ function ModelRow({
   onToggle: () => void;
 }) {
   const value = tokenTotal(row);
+  const detailId = useId();
+  const input = row.input_tokens + row.cache_read_tokens + row.cache_write_tokens;
   return (
     <div className="border-b border-border">
       <button
         type="button"
         data-testid="usage-model-row"
         aria-expanded={expanded}
+        aria-controls={detailId}
         onClick={onToggle}
         className="flex min-h-11 w-full flex-col justify-center gap-1.5 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-0"
       >
         <span className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-          <span className="min-w-0 break-words text-sm">
-            {modelLabel(row.model)}
+          <span className="flex min-w-0 items-baseline gap-1.5 text-sm">
+            <ChevronDown
+              aria-hidden="true"
+              size={12}
+              className={cn("shrink-0 self-center transition-transform", !expanded && "-rotate-90")}
+            />
+            <span className="min-w-0 break-words">{modelLabel(row.model)}</span>
             <span className="ml-2 text-xs text-muted-foreground">{agentName(row.agent)}</span>
           </span>
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -313,9 +317,15 @@ function ModelRow({
           color={color}
           label={`${modelLabel(row.model)} share`}
         />
+        <span className="text-xs text-muted-foreground">
+          {count.format(row.requests)} requests · {count.format(row.sessions)} sessions
+        </span>
       </button>
       {expanded && (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/60 px-1 py-3 text-xs sm:grid-cols-4">
+        <div
+          id={detailId}
+          className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/60 px-1 py-3 text-xs sm:grid-cols-4"
+        >
           {TOKEN_TYPES.map((type) => (
             <div key={type.key}>
               <p className="text-muted-foreground">{type.label}</p>
@@ -334,6 +344,18 @@ function ModelRow({
             <p className="text-muted-foreground">Estimated</p>
             <p className="tabular-nums">{count.format(row.estimated_requests)}</p>
           </div>
+          <div>
+            <p className="text-muted-foreground">Tokens / request</p>
+            <p className="tabular-nums">
+              {row.requests ? count.format(Math.round(value / row.requests)) : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-muted-foreground">Cache hit</p>
+            <p className="tabular-nums">
+              {input ? `${((row.cache_read_tokens / input) * 100).toFixed(1)}%` : "—"}
+            </p>
+          </div>
         </div>
       )}
     </div>
@@ -341,6 +363,7 @@ function ModelRow({
 }
 
 export function UsageSettings() {
+  const queryClient = useQueryClient();
   const [days, setDays] = useState("30");
   const [granularity, setGranularity] = useState<Granularity>("day");
   const [agent, setAgent] = useState("");
@@ -362,8 +385,9 @@ export function UsageSettings() {
   });
   const quotas = useQuery({
     queryKey: ["usage-quotas"],
-    queryFn: api.settings.usageQuotas,
+    queryFn: () => api.settings.usageQuotas(),
     staleTime: 60_000,
+    refetchInterval: 60_000,
   });
   const busy = report.isFetching || quotas.isFetching;
   const data = report.data;
@@ -393,6 +417,7 @@ export function UsageSettings() {
   const agentsTotal = agents.reduce((sum, row) => sum + tokenTotal(row), 0);
   const selectedModel = model ? models.find((row) => modelKey(row.model) === model) : undefined;
   const filtered = Boolean(agent || model);
+  const accounts = quotas.data?.accounts ?? [];
 
   function chooseDays(value: string) {
     setDays(value);
@@ -420,16 +445,9 @@ export function UsageSettings() {
             Usage
           </h2>
           <HelpPopover label="Token usage" testId="usage-help">
-            <p>
-              Indexed per request from local agent sessions; filters and buckets use request time.
-            </p>
-            <p className="mt-2">
-              Gemini totals and Cursor context estimates are marked estimated; unindexed sessions
-              are excluded.
-            </p>
-            <p className="mt-2">
-              Requests older than 95 days are rolled up. Costs are hidden since prices vary by plan.
-            </p>
+            Local session tokens, grouped by request time. Estimates are marked; unindexed sessions
+            are excluded. Older requests roll up after 95 days. Account quotas are separate from
+            these totals.
           </HelpPopover>
         </div>
         <Button
@@ -437,8 +455,14 @@ export function UsageSettings() {
           data-testid="usage-refresh"
           disabled={busy}
           onClick={() => {
-            void report.refetch();
-            void quotas.refetch();
+            void Promise.allSettled([
+              report.refetch(),
+              queryClient.fetchQuery({
+                queryKey: ["usage-quotas"],
+                queryFn: () => api.settings.usageQuotas(true),
+                staleTime: 0,
+              }),
+            ]);
           }}
         >
           <RefreshCw size={14} aria-hidden="true" />
@@ -446,6 +470,9 @@ export function UsageSettings() {
         </Button>
       </div>
 
+      <UsageQuotaOverview accounts={accounts} loading={quotas.isPending} error={quotas.isError} />
+
+      <h3 className="text-sm font-medium">Session activity</h3>
       <section aria-label="Filters" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           Period
@@ -782,101 +809,6 @@ export function UsageSettings() {
           </section>
         </>
       )}
-
-      <details className="border-t border-border pt-4" data-testid="usage-quotas">
-        <summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-          <span className="flex items-center gap-1">
-            Account quotas
-            <HelpPopover label="account quotas" testId="usage-quotas-help">
-              Local CLI accounts on the API host. SSH accounts are excluded. Credentials stay on the
-              server.
-            </HelpPopover>
-          </span>
-          <span className="text-xs font-normal text-muted-foreground">
-            {quotas.isPending
-              ? "Loading…"
-              : quotas.isError
-                ? "Unavailable"
-                : `${count.format(quotas.data?.accounts.length ?? 0)} accounts · refresh to update`}
-          </span>
-        </summary>
-        {quotas.isPending && (
-          <p role="status" className="mt-3 text-sm text-muted-foreground">
-            Loading account quotas…
-          </p>
-        )}
-        {quotas.isError && (
-          <p role="alert" className="mt-3 text-sm text-error">
-            Account quotas could not be loaded. Use Refresh to retry.
-          </p>
-        )}
-        {quotas.data?.accounts.map((account) => (
-          <div
-            key={account.provider_id ?? account.provider}
-            data-testid={`usage-quota-${account.provider_id ?? account.provider}`}
-            className="border-b border-border py-3 last:border-b-0"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h4 className="text-sm font-medium">
-                {quotaNames[account.provider] ?? account.provider}
-                {account.provider_id && account.provider_id !== account.provider && account.name
-                  ? ` · ${account.name}`
-                  : ""}
-              </h4>
-              <span className="text-xs text-muted-foreground">
-                Checked {new Date(account.checked_at).toLocaleTimeString()}
-              </span>
-            </div>
-            {account.status !== "available" && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {account.message ?? "Quota data is unavailable."}
-              </p>
-            )}
-            {account.windows.map((window) => {
-              const tone =
-                window.used_percent >= 90
-                  ? "bg-error"
-                  : window.used_percent >= 70
-                    ? "bg-warning"
-                    : "bg-foreground";
-              return (
-                <div
-                  key={window.label}
-                  className="mt-3 grid min-w-0 gap-1.5 sm:grid-cols-[140px_minmax(0,1fr)_80px] sm:items-center sm:gap-x-4"
-                >
-                  <span className="text-xs">{window.label}</span>
-                  <div
-                    role="progressbar"
-                    aria-label={`${quotaNames[account.provider] ?? account.provider} ${window.label} used`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={window.used_percent}
-                    className="h-1.5 overflow-hidden rounded-full bg-muted"
-                  >
-                    <div
-                      className={cn("h-full", tone)}
-                      style={{ width: `${window.used_percent}%` }}
-                    />
-                  </div>
-                  <span className="text-xs tabular-nums sm:text-right">
-                    {window.used_percent}% used
-                  </span>
-                  <span className="text-xs text-muted-foreground sm:col-span-3">
-                    {window.resets_at
-                      ? `Resets ${new Date(window.resets_at).toLocaleString()}`
-                      : "Reset time unavailable"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-        {!quotas.isPending && !quotas.isError && !quotas.data?.accounts.length && (
-          <p className="mt-3 text-sm text-muted-foreground">
-            No supported local account logins were found.
-          </p>
-        )}
-      </details>
 
       <ModelPricingSection
         observedModels={models.map((row) => row.model).filter((m): m is string => Boolean(m))}

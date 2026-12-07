@@ -342,6 +342,7 @@ app.openapi(
     tags: ["Usage"],
     summary:
       "Read local Codex, Claude and Alibaba Cloud account quota windows (cached for 60 seconds)",
+    request: { query: z.object({ refresh: z.enum(["true", "false"]).optional() }) },
     responses: {
       200: {
         description: "Per-provider quota availability and reset times; no credentials",
@@ -351,7 +352,7 @@ app.openapi(
   }),
   async (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json({ accounts: await readUsageQuotas() });
+    return c.json({ accounts: await readUsageQuotas(c.req.valid("query").refresh === "true") });
   },
 );
 

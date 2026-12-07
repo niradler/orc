@@ -12245,7 +12245,9 @@ export interface paths {
         /** Read local Codex, Claude and Alibaba Cloud account quota windows (cached for 60 seconds) */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    refresh?: "true" | "false";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

@@ -124,7 +124,7 @@ export function AgentSettings() {
     : null;
   const quotas = useQuery({
     queryKey: ["usage-quotas"],
-    queryFn: api.settings.usageQuotas,
+    queryFn: () => api.settings.usageQuotas(),
     enabled: false,
   });
   const quota = quotas.data?.accounts.find(
