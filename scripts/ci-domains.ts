@@ -93,13 +93,14 @@ export function readPackageDomains(root: string): PackageDomain[] {
     const manifest = readManifest(root, folder);
     if (!manifest.name) throw new Error(`packages/${folder}/package.json has no name`);
     const testScript = manifest.scripts?.test;
+    const testTimeout =
+      typeof testScript === "string" ? testScript.match(/--timeout[= ](\d+)/)?.[1] : undefined;
     domains.push({
       name: manifest.name,
       folder,
       hasTestScript: typeof testScript === "string",
       serialTests: typeof testScript === "string" && testScript.includes("--max-concurrency=1"),
-      testTimeout:
-        typeof testScript === "string" ? testScript.match(/--timeout[= ](\d+)/)?.[1] : undefined,
+      ...(testTimeout ? { testTimeout } : {}),
     });
   }
   return domains;
