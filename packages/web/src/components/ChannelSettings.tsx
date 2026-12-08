@@ -31,6 +31,7 @@ import {
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useEnabledAgents } from "@/hooks/useAgents";
 import { useBackends } from "@/hooks/useBackends";
 import { useJobs } from "@/hooks/useJobs";
@@ -633,6 +634,13 @@ function ConnectionEditor({
       }}
     />
   );
+  const setupSteps = (
+    <ol className="list-decimal space-y-1 pl-5" data-testid="channel-setup-steps">
+      {provider.setup.map((step) => (
+        <li key={step}>{step}</li>
+      ))}
+    </ol>
+  );
   const fallback = draft.routes.find((route) => isChannelCatchAll(route.condition));
   return (
     <div className="space-y-4 border-t border-border pt-4" data-testid="channel-editor">
@@ -640,867 +648,923 @@ function ConnectionEditor({
         <h3 className="text-base font-medium">
           {draft.revision ? "Edit connection" : "Set up connection"}
         </h3>
-        <Button type="button" variant="ghost" onClick={onClose}>
-          Close
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            data-testid="channel-save"
+            disabled={!!target || !!rule || !!shortcut || !!replyTarget || !!configError}
+            onClick={() =>
+              void run(async () => {
+                const result = await api.channels.save(draft);
+                update(connectionDraft(result));
+                setConfigText(JSON.stringify(result.config, null, 2));
+                await client.invalidateQueries({ queryKey: ["channels"] });
+                return result.error ? `Saved. ${result.error}` : "Connection saved.";
+              })
+            }
+          >
+            Save connection
+          </Button>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Connection ID">
-          <Input
-            data-testid="channel-id"
-            disabled={draft.revision > 0}
-            value={draft.id}
-            onChange={(e) => update({ ...draft, id: e.target.value })}
-          />
-        </Field>
-        <Field label="Name">
-          <Input
-            data-testid="channel-name"
-            value={draft.name}
-            onChange={(e) => update({ ...draft, name: e.target.value })}
-          />
-        </Field>
-      </div>
-      <div className="flex items-start gap-1">
-        <ol className="space-y-1 text-xs text-muted-foreground" data-testid="channel-setup-steps">
-          {provider.setup.map((step, index) => (
-            <li key={step} className="flex gap-2">
-              <span aria-hidden="true" className="text-outline tabular-nums">
-                {index + 1}.
-              </span>
-              <span>{step}</span>
-            </li>
-          ))}
-        </ol>
-        {draft.provider === "slack-user" && (
-          <HelpPopover label="Slack session credentials" testId="channel-slack-user-help">
-            <p>
-              The session cookie is full access to your Slack account — treat it like a password.
-              Stored values are encrypted; environment references keep them out of the database.
-            </p>
-            <p className="mt-2">
-              Trigger keywords default to <code>@orc</code>; set <code>config.triggers</code> under
-              Provider configuration.
-            </p>
-          </HelpPopover>
-        )}
-      </div>
-      {draft.provider === "github" && (
-        <Field label="Repository">
-          <Input
-            data-testid="channel-github-repository"
-            placeholder="owner/repository"
-            value={String(draft.config.repository ?? "")}
-            onChange={(e) => {
-              const config = { ...draft.config, repository: e.target.value };
-              update({ ...draft, config });
-              setConfigText(JSON.stringify(config, null, 2));
-            }}
-          />
-        </Field>
-      )}
-      {github && (
-        <>
-          <Field label="Delivery">
-            <select
-              className={control}
-              data-testid="channel-github-transport"
-              value={signedWebhook ? "webhook" : "relay"}
-              onChange={(event) => {
-                const config = { ...draft.config, transport: event.target.value };
-                update({ ...draft, config });
-                setConfigText(JSON.stringify(config, null, 2));
-              }}
-            >
-              <option value="webhook">Signed webhook</option>
-              <option value="relay">Development relay</option>
-            </select>
-          </Field>
-          {signedWebhook && (
-            <Field label="Webhook URL">
+      <Tabs defaultValue="connection" activationMode="automatic">
+        <TabsList
+          aria-label="Channel configuration"
+          className="mb-2 flex w-full justify-start gap-0.5 overflow-x-auto p-0 sm:w-auto"
+        >
+          <TabsTrigger
+            value="connection"
+            data-testid="channel-connection-tab"
+            className="px-2 text-xs sm:px-3 sm:text-sm"
+          >
+            Connection
+          </TabsTrigger>
+          <TabsTrigger
+            value="recipients"
+            data-testid="channel-recipients"
+            className="px-2 text-xs sm:px-3 sm:text-sm"
+          >
+            Recipients ({draft.targets.length})
+          </TabsTrigger>
+          <TabsTrigger
+            value="routing"
+            data-testid="channel-routing"
+            className="px-2 text-xs sm:px-3 sm:text-sm"
+          >
+            Routing ({draft.routes.length})
+          </TabsTrigger>
+          <TabsTrigger
+            value="commands"
+            data-testid="channel-commands"
+            className="px-2 text-xs sm:px-3 sm:text-sm"
+          >
+            Commands ({shortcuts.length})
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent
+          value="connection"
+          forceMount
+          className="space-y-4 data-[state=inactive]:hidden"
+          data-testid="channel-connection-panel"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Connection ID">
               <Input
-                data-testid="channel-github-webhook-url"
-                readOnly
-                value={webhookUrl}
-                onFocus={(event) => event.currentTarget.select()}
+                data-testid="channel-id"
+                disabled={draft.revision > 0}
+                value={draft.id}
+                onChange={(e) => update({ ...draft, id: e.target.value })}
+              />
+            </Field>
+            <Field label="Name">
+              <Input
+                data-testid="channel-name"
+                value={draft.name}
+                onChange={(e) => update({ ...draft, name: e.target.value })}
+              />
+            </Field>
+          </div>
+          {!github && (
+            <div className="flex items-start gap-1 text-xs text-muted-foreground">
+              {setupSteps}
+              {draft.provider === "slack-user" && (
+                <HelpPopover label="Slack session credentials" testId="channel-slack-user-help">
+                  <p>
+                    The session cookie is full access to your Slack account — treat it like a
+                    password. Stored values are encrypted; environment references keep them out of
+                    the database.
+                  </p>
+                  <p className="mt-2">
+                    Trigger keywords default to <code>@orc</code>; set <code>config.triggers</code>{" "}
+                    under Provider configuration.
+                  </p>
+                </HelpPopover>
+              )}
+            </div>
+          )}
+          {github && (
+            <Field
+              label="Repository"
+              help={
+                <HelpPopover label="GitHub channel setup" testId="channel-github-setup-help">
+                  {setupSteps}
+                </HelpPopover>
+              }
+            >
+              <Input
+                data-testid="channel-github-repository"
+                placeholder="owner/repository"
+                value={String(draft.config.repository ?? "")}
+                onChange={(e) => {
+                  const config = { ...draft.config, repository: e.target.value };
+                  update({ ...draft, config });
+                  setConfigText(JSON.stringify(config, null, 2));
+                }}
               />
             </Field>
           )}
-        </>
-      )}
-      {provider.credentials
-        .filter((field) => field.key !== "webhook_secret" || signedWebhook)
-        .map((field) => (
-          <div key={field.key} className="flex flex-wrap items-end gap-2">
-            <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-              <Field label={field.label}>
-                <Input
-                  autoComplete="off"
-                  type="password"
-                  data-testid={`channel-credential-${field.key}`}
-                  value={draft.credentials[field.key] ?? ""}
-                  placeholder="Leave blank to keep the configured credential"
-                  onChange={(e) =>
+          {github && (
+            <>
+              <Field label="Delivery">
+                <select
+                  className={control}
+                  data-testid="channel-github-transport"
+                  value={signedWebhook ? "webhook" : "relay"}
+                  onChange={(event) => {
+                    const config = { ...draft.config, transport: event.target.value };
+                    update({ ...draft, config });
+                    setConfigText(JSON.stringify(config, null, 2));
+                  }}
+                >
+                  <option value="webhook">Signed webhook</option>
+                  <option value="relay">Development relay</option>
+                </select>
+              </Field>
+              {signedWebhook && (
+                <Field label="Webhook URL">
+                  <Input
+                    data-testid="channel-github-webhook-url"
+                    readOnly
+                    value={webhookUrl}
+                    onFocus={(event) => event.currentTarget.select()}
+                  />
+                </Field>
+              )}
+            </>
+          )}
+          {provider.credentials
+            .filter((field) => field.key !== "webhook_secret" || signedWebhook)
+            .map((field) => (
+              <div key={field.key} className="flex flex-wrap items-end gap-2">
+                <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+                  <Field label={field.label}>
+                    <Input
+                      autoComplete="off"
+                      type="password"
+                      data-testid={`channel-credential-${field.key}`}
+                      value={draft.credentials[field.key] ?? ""}
+                      placeholder="Leave blank to keep the configured credential"
+                      onChange={(e) =>
+                        update({
+                          ...draft,
+                          credentials: { ...draft.credentials, [field.key]: e.target.value },
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
                     update({
                       ...draft,
-                      credentials: { ...draft.credentials, [field.key]: e.target.value },
+                      credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
                     })
                   }
-                />
-              </Field>
-            </div>
+                >
+                  Use {field.env}
+                </Button>
+              </div>
+            ))}
+          {draft.provider === "slack-user" && (
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="channel-slack-user-fill"
+              onClick={() =>
+                void run(async () => {
+                  const session = await api.channels.slackUserSession();
+                  update({
+                    ...draft,
+                    credentials: {
+                      ...draft.credentials,
+                      token: session.token,
+                      cookie: session.cookie,
+                    },
+                  });
+                  return "Filled the token and cookie from the local Slack app.";
+                })
+              }
+            >
+              Fill from local Slack
+            </Button>
+          )}
+          {draft.provider === "slack-user" && (
+            <details className="text-xs text-muted-foreground">
+              <summary className="flex min-h-11 cursor-pointer items-center sm:min-h-8">
+                Manual token and cookie
+              </summary>
+              <p className="pb-2">
+                Open app.slack.com → DevTools → Console for <code>TS.boot_data.api_token</code>{" "}
+                (xoxc), then Application → Cookies → <code>d</code> (xoxd).
+              </p>
+            </details>
+          )}
+          {draft.provider === "slack" && (
             <Button
               type="button"
               variant="outline"
               onClick={() =>
-                update({
-                  ...draft,
-                  credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
+                void run(async () => {
+                  const manifest = await api.channels.manifest();
+                  await navigator.clipboard.writeText(JSON.stringify(manifest, null, 2));
+                  return "Slack app manifest copied. Create an app at api.slack.com/apps using this manifest.";
                 })
               }
             >
-              Use {field.env}
+              Copy Slack app manifest
             </Button>
-          </div>
-        ))}
-      {draft.provider === "slack-user" && (
-        <Button
-          type="button"
-          variant="outline"
-          data-testid="channel-slack-user-fill"
-          onClick={() =>
-            void run(async () => {
-              const session = await api.channels.slackUserSession();
-              update({
-                ...draft,
-                credentials: {
-                  ...draft.credentials,
-                  token: session.token,
-                  cookie: session.cookie,
-                },
-              });
-              return "Filled the token and cookie from the local Slack app.";
-            })
-          }
-        >
-          Fill from local Slack
-        </Button>
-      )}
-      {draft.provider === "slack-user" && (
-        <details className="text-xs text-muted-foreground">
-          <summary className="flex min-h-11 cursor-pointer items-center sm:min-h-8">
-            Manual token and cookie
-          </summary>
-          <p className="pb-2">
-            Open app.slack.com → DevTools → Console for <code>TS.boot_data.api_token</code> (xoxc),
-            then Application → Cookies → <code>d</code> (xoxd).
-          </p>
-        </details>
-      )}
-      {draft.provider === "slack" && (
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() =>
-            void run(async () => {
-              const manifest = await api.channels.manifest();
-              await navigator.clipboard.writeText(JSON.stringify(manifest, null, 2));
-              return "Slack app manifest copied. Create an app at api.slack.com/apps using this manifest.";
-            })
-          }
-        >
-          Copy Slack app manifest
-        </Button>
-      )}
-      <details>
-        <summary className="min-h-11 cursor-pointer py-3 text-sm">
-          <span className="inline-flex items-center gap-1">
-            Provider configuration (advanced)
-            <HelpPopover label="Provider configuration" testId="channel-provider-config-help">
-              Set connection-wide native message options under message_defaults. Per-message
-              overrides take precedence. Keep credentials in the credential fields above.
-            </HelpPopover>
-          </span>
-        </summary>
-        <textarea
-          aria-label="Provider configuration JSON"
-          className="form-control min-h-28 w-full font-mono text-xs"
-          value={configText}
-          onChange={(e) => {
-            setConfigText(e.target.value);
-            try {
-              const parsed = ChannelConnectionSchema.parse({
-                ...draft,
-                config: JSON.parse(e.target.value),
-              });
-              update(parsed);
-              setConfigError("");
-            } catch {
-              setConfigError("Enter a valid JSON object for provider configuration.");
-            }
-          }}
-        />
-        {configError && (
-          <p role="alert" className="text-sm text-error">
-            {configError}
-          </p>
-        )}
-      </details>
-      <Check
-        label="Connection enabled"
-        checked={draft.enabled}
-        onChange={(enabled) => update({ ...draft, enabled })}
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          data-testid="channel-save"
-          disabled={!!target || !!rule || !!shortcut || !!replyTarget || !!configError}
-          onClick={() =>
-            void run(async () => {
-              const result = await api.channels.save(draft);
-              update(connectionDraft(result));
-              setConfigText(JSON.stringify(result.config, null, 2));
-              await client.invalidateQueries({ queryKey: ["channels"] });
-              return result.error ? `Saved. ${result.error}` : "Connection saved.";
-            })
-          }
-        >
-          Save connection
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() =>
-            void run(async () => {
-              const identity = await api.channels.verify(draft.id);
-              return `Verified ${identity.name} (${identity.id}).`;
-            })
-          }
-        >
-          Verify identity
-        </Button>
-        {draft.provider !== "github" && (
-          <Button
-            variant="outline"
-            onClick={() =>
-              void run(async () => {
-                const result = await api.channels.pair(draft.id);
-                setPair(result);
-                return draft.provider === "telegram"
-                  ? "Open the pairing link, start the bot, then confirm the recipient here."
-                  : draft.provider === "slack-user"
-                    ? "Open your workspace, send the pairing text below in a direct message to yourself, then confirm the recipient here."
-                    : "Open your workspace, message the ORC app with the pairing text below, then confirm the recipient here.";
-              })
-            }
-          >
-            Pair my {draft.provider === "telegram" ? "Telegram" : "Slack"}
-          </Button>
-        )}
-      </div>
-      {pair && (
-        <div className="space-y-2 border-l-2 border-border pl-3">
-          <a
-            href={pair.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-11 items-center underline"
-          >
-            {draft.provider === "telegram" ? "Open Telegram pairing link" : "Open Slack workspace"}
-          </a>
-          {draft.provider !== "telegram" && (
-            <div>
-              <p className="text-sm">
-                {draft.provider === "slack-user"
-                  ? "Send this text in a direct message to yourself (the “you” conversation):"
-                  : "Send this text in a direct message to the ORC app:"}
-              </p>
-              <code className="break-all text-xs">{pair.message}</code>
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  void run(async () => {
-                    await navigator.clipboard.writeText(pair.message);
-                    return "Pairing text copied.";
-                  })
-                }
-              >
-                Copy pairing text
-              </Button>
-            </div>
           )}
-          {pairState.error && <p role="alert">{pairState.error.message}</p>}
-          {pairState.data?.candidate && !pairState.data.confirmed && (
-            <>
-              <p className="text-sm">
-                Confirm user {pairState.data.candidate.user_id} in chat{" "}
-                {pairState.data.candidate.chat_id}. This sets the recipient alias “me”.
-              </p>
-              <Button
-                onClick={() =>
-                  void run(async () => {
-                    await api.channels.confirmPairing(pair.id);
-                    const saved = (await api.channels.list()).find((c) => c.id === draft.id);
-                    if (saved) update(connectionDraft(saved));
-                    setPair(null);
-                    await client.invalidateQueries({ queryKey: ["channels"] });
-                    return "Recipient me paired. Enable inbound and add a route to invoke an agent.";
-                  })
+          <details>
+            <summary className="min-h-11 cursor-pointer py-3 text-sm">
+              <span className="inline-flex items-center gap-1">
+                Provider configuration (advanced)
+                <HelpPopover label="Provider configuration" testId="channel-provider-config-help">
+                  Set connection-wide native message options under message_defaults. Per-message
+                  overrides take precedence. Keep credentials in the credential fields above.
+                </HelpPopover>
+              </span>
+            </summary>
+            <textarea
+              aria-label="Provider configuration JSON"
+              className="form-control min-h-28 w-full font-mono text-xs"
+              value={configText}
+              onChange={(e) => {
+                setConfigText(e.target.value);
+                try {
+                  const parsed = ChannelConnectionSchema.parse({
+                    ...draft,
+                    config: JSON.parse(e.target.value),
+                  });
+                  update(parsed);
+                  setConfigError("");
+                } catch {
+                  setConfigError("Enter a valid JSON object for provider configuration.");
                 }
-              >
-                Confirm recipient
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-      <details>
-        <summary data-testid="channel-recipients" className="min-h-11 cursor-pointer py-3 text-sm">
-          Recipients ({draft.targets.length})
-        </summary>
-        <div className="divide-y divide-border">
-          {draft.targets.map((t) => (
-            <div
-              key={t.id}
-              className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-1"
+              }}
+            />
+            {configError && (
+              <p role="alert" className="text-sm text-error">
+                {configError}
+              </p>
+            )}
+          </details>
+          <Check
+            label="Connection enabled"
+            checked={draft.enabled}
+            onChange={(enabled) => update({ ...draft, enabled })}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() =>
+                void run(async () => {
+                  const identity = await api.channels.verify(draft.id);
+                  return `Verified ${identity.name} (${identity.id}).`;
+                })
+              }
             >
-              <div className="min-w-0 text-sm">
-                <span className="font-medium">{t.name}</span>
-                <span className="ml-2 text-muted-foreground">
-                  {t.id} ·{" "}
-                  {t.inbound && t.outbound
-                    ? "send + receive"
-                    : t.inbound
-                      ? "receive only"
-                      : "send only"}
-                </span>
-              </div>
-              <div className="flex gap-1">
-                <Button
-                  variant="ghost"
-                  data-testid={`channel-enable-replies-${t.id}`}
-                  onClick={() => {
-                    setReplyTarget(t.id);
-                    setReplyProject(t.project_ids[0] ?? projects[0]?.id ?? "");
-                  }}
-                >
-                  Set up agent replies
-                </Button>
-                <Button variant="ghost" onClick={() => setTarget({ original: t.id, value: t })}>
-                  Edit {t.id}
-                </Button>
-                {(draft.provider !== "github" || t.thread_id) && (
+              Verify identity
+            </Button>
+            {draft.provider !== "github" && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  void run(async () => {
+                    const result = await api.channels.pair(draft.id);
+                    setPair(result);
+                    return draft.provider === "telegram"
+                      ? "Open the pairing link, start the bot, then confirm the recipient here."
+                      : draft.provider === "slack-user"
+                        ? "Open your workspace, send the pairing text below in a direct message to yourself, then confirm the recipient here."
+                        : "Open your workspace, message the ORC app with the pairing text below, then confirm the recipient here.";
+                  })
+                }
+              >
+                Pair my {draft.provider === "telegram" ? "Telegram" : "Slack"}
+              </Button>
+            )}
+          </div>
+          {pair && (
+            <div className="space-y-2 border-l-2 border-border pl-3">
+              <a
+                href={pair.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center underline"
+              >
+                {draft.provider === "telegram"
+                  ? "Open Telegram pairing link"
+                  : "Open Slack workspace"}
+              </a>
+              {draft.provider !== "telegram" && (
+                <div>
+                  <p className="text-sm">
+                    {draft.provider === "slack-user"
+                      ? "Send this text in a direct message to yourself (the “you” conversation):"
+                      : "Send this text in a direct message to the ORC app:"}
+                  </p>
+                  <code className="break-all text-xs">{pair.message}</code>
                   <Button
                     variant="ghost"
                     onClick={() =>
                       void run(async () => {
-                        const r = await api.channels.send({
-                          connection: draft.id,
-                          target: t.id,
-                          message: {
-                            text: "**ORC connected**\nYour channel is ready for messages.",
-                            format: "markdown",
-                            links: [],
-                          },
-                          idempotency_key: crypto.randomUUID(),
-                        });
-                        if (r.status !== "accepted") throw new Error(r.error ?? r.status);
-                        return `Test accepted by provider. Receipt ${r.id}.`;
+                        await navigator.clipboard.writeText(pair.message);
+                        return "Pairing text copied.";
                       })
                     }
                   >
-                    Test {t.id}
+                    Copy pairing text
                   </Button>
-                )}
-              </div>
+                </div>
+              )}
+              {pairState.error && <p role="alert">{pairState.error.message}</p>}
+              {pairState.data?.candidate && !pairState.data.confirmed && (
+                <>
+                  <p className="text-sm">
+                    Confirm user {pairState.data.candidate.user_id} in chat{" "}
+                    {pairState.data.candidate.chat_id}. This sets the recipient alias “me”.
+                  </p>
+                  <Button
+                    onClick={() =>
+                      void run(async () => {
+                        await api.channels.confirmPairing(pair.id);
+                        const saved = (await api.channels.list()).find((c) => c.id === draft.id);
+                        if (saved) update(connectionDraft(saved));
+                        setPair(null);
+                        await client.invalidateQueries({ queryKey: ["channels"] });
+                        return "Recipient me paired. Enable inbound and add a route to invoke an agent.";
+                      })
+                    }
+                  >
+                    Confirm recipient
+                  </Button>
+                </>
+              )}
             </div>
-          ))}
-        </div>
-        <Button
-          variant="outline"
-          data-testid="channel-target-add"
-          disabled={draft.provider === "github" && !draft.config.repository}
-          onClick={() =>
-            setTarget({
-              original: null,
-              value: {
-                id: draft.targets.length ? `recipient-${draft.targets.length + 1}` : "me",
-                name: "",
-                chat_id:
-                  draft.provider === "github"
-                    ? String(draft.config.repository).trim().toLowerCase()
-                    : "",
-                user_ids: [],
-                project_ids: [],
-                inbound: false,
-                outbound: true,
-                attention: false,
-              },
-            })
-          }
+          )}
+        </TabsContent>
+        <TabsContent
+          value="recipients"
+          forceMount
+          className="space-y-3 data-[state=inactive]:hidden"
+          data-testid="channel-recipients-panel"
         >
-          Add recipient
-        </Button>
-        {replyTarget && (
-          <div
-            className="space-y-2 border-t border-border py-3"
-            data-testid="channel-replies-setup"
-          >
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Field
-                label="Reply project"
-                help={
-                  <HelpPopover label="Agent replies" testId="channel-replies-senders-help">
-                    Allow approved senders for {replyTarget} to talk to an agent and answer its
-                    questions.
-                  </HelpPopover>
-                }
+          <div className="divide-y divide-border">
+            {draft.targets.map((t) => (
+              <div
+                key={t.id}
+                className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-1"
               >
-                <select
-                  className={control}
-                  value={replyProject}
-                  onChange={(e) => setReplyProject(e.target.value)}
-                  data-testid="channel-replies-project"
-                >
-                  <option value="">Choose project</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Reply agent">
-                <select
-                  className={control}
-                  value={replyAgent}
-                  onChange={(e) => setReplyAgent(e.target.value)}
-                  data-testid="channel-replies-agent"
-                >
-                  {replyAgents.map((agent) => (
-                    <option key={agent} value={agent}>
-                      {agent === "default" ? "Default (Chat Settings)" : agent}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <Field label="Reply model (optional)">
-              <Input
-                data-testid="channel-replies-model"
-                value={replyModel}
-                onChange={(e) => setReplyModel(e.target.value)}
-                placeholder="Use the agent default"
-              />
-            </Field>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                data-testid="channel-replies-apply"
-                disabled={!replyProject || !replyAgent.trim()}
-                onClick={() =>
-                  void run(async () => {
-                    const recipient = draft.targets.find((t) => t.id === replyTarget);
-                    if (!recipient?.user_ids.length)
-                      throw new Error("Pair this recipient or add approved sender IDs first.");
-                    const rule = ChannelRouteSchema.parse({
-                      id: `replies-${recipient.id}`,
-                      name: `Replies to ${recipient.name}`,
-                      enabled: true,
-                      condition: {
-                        all: [
-                          { field: "kind", op: "is", value: "message" },
-                          { field: "chat", op: "is", value: recipient.chat_id },
-                          ...(draft.provider === "github"
-                            ? [{ field: "is_mention", op: "is", value: true }]
-                            : []),
-                          ...(recipient.thread_id
-                            ? [{ field: "thread", op: "is", value: recipient.thread_id }]
-                            : []),
-                        ],
-                      },
-                      action: {
-                        type: "agent",
-                        agent: replyAgent.trim(),
-                        project_id: replyProject,
-                        ...(replyModel.trim() ? { model: replyModel.trim() } : {}),
-                      },
-                    });
-                    update({
-                      ...draft,
-                      targets: draft.targets.map((t) =>
-                        t.id === recipient.id
-                          ? {
-                              ...t,
-                              inbound: true,
-                              outbound: true,
-                              attention: true,
-                              project_ids: t.project_ids.length
-                                ? [...new Set([...t.project_ids, replyProject])]
-                                : [],
-                            }
-                          : t,
-                      ),
-                      routes: [
-                        ...draft.routes.filter(
-                          (r) => r.id !== rule.id && !isChannelCatchAll(r.condition),
-                        ),
-                        rule,
-                        ...draft.routes.filter((r) => isChannelCatchAll(r.condition)),
-                      ],
-                    });
-                    setReplyTarget(null);
-                    return "Agent replies configured. Save the connection to activate them.";
-                  })
-                }
-              >
-                Apply agent replies
-              </Button>
-              <HelpPopover label="Agent reply routing" testId="channel-replies-help">
-                The reply project is the default; “default” follows Chat Settings. /projects, /agent
-                and /model change this conversation within recipient permissions. Apply, then save
-                the connection.
-              </HelpPopover>
-              <Button variant="ghost" onClick={() => setReplyTarget(null)}>
-                Cancel
-              </Button>
-            </div>
+                <div className="min-w-0 text-sm">
+                  <span className="font-medium">{t.name}</span>
+                  <span className="ml-2 text-muted-foreground">
+                    {t.id} ·{" "}
+                    {t.inbound && t.outbound
+                      ? "send + receive"
+                      : t.inbound
+                        ? "receive only"
+                        : "send only"}
+                  </span>
+                </div>
+                <div className="flex gap-1">
+                  <Button
+                    variant="ghost"
+                    data-testid={`channel-enable-replies-${t.id}`}
+                    onClick={() => {
+                      setReplyTarget(t.id);
+                      setReplyProject(t.project_ids[0] ?? projects[0]?.id ?? "");
+                    }}
+                  >
+                    Set up agent replies
+                  </Button>
+                  <Button variant="ghost" onClick={() => setTarget({ original: t.id, value: t })}>
+                    Edit {t.id}
+                  </Button>
+                  {(draft.provider !== "github" || t.thread_id) && (
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        void run(async () => {
+                          const r = await api.channels.send({
+                            connection: draft.id,
+                            target: t.id,
+                            message: {
+                              text: "**ORC connected**\nYour channel is ready for messages.",
+                              format: "markdown",
+                              links: [],
+                            },
+                            idempotency_key: crypto.randomUUID(),
+                          });
+                          if (r.status !== "accepted") throw new Error(r.error ?? r.status);
+                          return `Test accepted by provider. Receipt ${r.id}.`;
+                        })
+                      }
+                    >
+                      Test {t.id}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
-        )}
-        {target && (
-          <TargetEditor
-            key={target.original ?? "new"}
-            value={target.value}
-            provider={draft.provider}
-            projects={projects}
-            onCancel={() => setTarget(null)}
-            onSave={(v) => {
-              if (draft.targets.some((t) => t.id === v.id && t.id !== target.original))
-                throw new Error("Recipient alias already exists");
-              update({
-                ...draft,
-                targets: [...draft.targets.filter((t) => t.id !== target.original), v],
-              });
-              setTarget(null);
-            }}
-          />
-        )}
-      </details>
-      <details>
-        <summary className="min-h-11 cursor-pointer py-3 text-sm">
-          <span className="inline-flex items-center gap-1">
-            Custom commands ({shortcuts.length})
-            <HelpPopover label="Custom commands" testId="channel-commands-help">
-              Shortcuts send a configured prompt to the routed agent. Use $ARGUMENTS for command
-              arguments. Telegram: /summary. Slack: /orc summary. ORC controls cannot be replaced.
-            </HelpPopover>
-          </span>
-        </summary>
-        {shortcuts.map((c) => (
-          <div
-            key={c.command}
-            className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border py-1"
-          >
-            <span className="min-w-0 text-sm">
-              /{c.command} · {c.description}
-            </span>
-            <Button variant="ghost" onClick={() => setShortcut({ ...c, original: c.command })}>
-              Edit /{c.command}
-            </Button>
-          </div>
-        ))}
-        {!shortcut && (
           <Button
             variant="outline"
+            data-testid="channel-target-add"
+            disabled={draft.provider === "github" && !draft.config.repository}
             onClick={() =>
-              setShortcut({ original: null, command: "", description: "", prompt: "" })
+              setTarget({
+                original: null,
+                value: {
+                  id: draft.targets.length ? `recipient-${draft.targets.length + 1}` : "me",
+                  name: "",
+                  chat_id:
+                    draft.provider === "github"
+                      ? String(draft.config.repository).trim().toLowerCase()
+                      : "",
+                  user_ids: [],
+                  project_ids: [],
+                  inbound: false,
+                  outbound: true,
+                  attention: false,
+                },
+              })
             }
           >
-            Add custom command
+            Add recipient
           </Button>
-        )}
-        {shortcut && (
-          <div className="space-y-2 py-3" data-testid="channel-command-editor">
-            <Field label="Command name">
-              <Input
-                data-testid="channel-command-name"
-                value={shortcut.command}
-                onChange={(e) => setShortcut({ ...shortcut, command: e.target.value })}
-                placeholder="summary"
-              />
-            </Field>
-            <Field label="Command description">
-              <Input
-                data-testid="channel-command-description"
-                value={shortcut.description}
-                onChange={(e) => setShortcut({ ...shortcut, description: e.target.value })}
-              />
-            </Field>
-            <Field label="Agent prompt">
-              <textarea
-                className="form-control min-h-24 w-full"
-                data-testid="channel-command-prompt"
-                value={shortcut.prompt}
-                onChange={(e) => setShortcut({ ...shortcut, prompt: e.target.value })}
-              />
-            </Field>
-            <div className="flex flex-wrap gap-2">
+          {replyTarget && (
+            <div
+              className="space-y-2 border-t border-border py-3"
+              data-testid="channel-replies-setup"
+            >
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Field
+                  label="Reply project"
+                  help={
+                    <HelpPopover label="Agent replies" testId="channel-replies-senders-help">
+                      Allow approved senders for {replyTarget} to talk to an agent and answer its
+                      questions.
+                    </HelpPopover>
+                  }
+                >
+                  <select
+                    className={control}
+                    value={replyProject}
+                    onChange={(e) => setReplyProject(e.target.value)}
+                    data-testid="channel-replies-project"
+                  >
+                    <option value="">Choose project</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Reply agent">
+                  <select
+                    className={control}
+                    value={replyAgent}
+                    onChange={(e) => setReplyAgent(e.target.value)}
+                    data-testid="channel-replies-agent"
+                  >
+                    {replyAgents.map((agent) => (
+                      <option key={agent} value={agent}>
+                        {agent === "default" ? "Default (Chat Settings)" : agent}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <Field label="Reply model (optional)">
+                <Input
+                  data-testid="channel-replies-model"
+                  value={replyModel}
+                  onChange={(e) => setReplyModel(e.target.value)}
+                  placeholder="Use the agent default"
+                />
+              </Field>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  data-testid="channel-replies-apply"
+                  disabled={!replyProject || !replyAgent.trim()}
+                  onClick={() =>
+                    void run(async () => {
+                      const recipient = draft.targets.find((t) => t.id === replyTarget);
+                      if (!recipient?.user_ids.length)
+                        throw new Error("Pair this recipient or add approved sender IDs first.");
+                      const rule = ChannelRouteSchema.parse({
+                        id: `replies-${recipient.id}`,
+                        name: `Replies to ${recipient.name}`,
+                        enabled: true,
+                        condition: {
+                          all: [
+                            { field: "kind", op: "is", value: "message" },
+                            { field: "chat", op: "is", value: recipient.chat_id },
+                            ...(draft.provider === "github"
+                              ? [{ field: "is_mention", op: "is", value: true }]
+                              : []),
+                            ...(recipient.thread_id
+                              ? [{ field: "thread", op: "is", value: recipient.thread_id }]
+                              : []),
+                          ],
+                        },
+                        action: {
+                          type: "agent",
+                          agent: replyAgent.trim(),
+                          project_id: replyProject,
+                          ...(replyModel.trim() ? { model: replyModel.trim() } : {}),
+                        },
+                      });
+                      update({
+                        ...draft,
+                        targets: draft.targets.map((t) =>
+                          t.id === recipient.id
+                            ? {
+                                ...t,
+                                inbound: true,
+                                outbound: true,
+                                attention: true,
+                                project_ids: t.project_ids.length
+                                  ? [...new Set([...t.project_ids, replyProject])]
+                                  : [],
+                              }
+                            : t,
+                        ),
+                        routes: [
+                          ...draft.routes.filter(
+                            (r) => r.id !== rule.id && !isChannelCatchAll(r.condition),
+                          ),
+                          rule,
+                          ...draft.routes.filter((r) => isChannelCatchAll(r.condition)),
+                        ],
+                      });
+                      setReplyTarget(null);
+                      return "Agent replies configured. Save the connection to activate them.";
+                    })
+                  }
+                >
+                  Apply agent replies
+                </Button>
+                <HelpPopover label="Agent reply routing" testId="channel-replies-help">
+                  The reply project is the default; “default” follows Chat Settings. /projects,
+                  /agent and /model change this conversation within recipient permissions. Apply,
+                  then save the connection.
+                </HelpPopover>
+                <Button variant="ghost" onClick={() => setReplyTarget(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+          {target && (
+            <TargetEditor
+              key={target.original ?? "new"}
+              value={target.value}
+              provider={draft.provider}
+              projects={projects}
+              onCancel={() => setTarget(null)}
+              onSave={(v) => {
+                if (draft.targets.some((t) => t.id === v.id && t.id !== target.original))
+                  throw new Error("Recipient alias already exists");
+                update({
+                  ...draft,
+                  targets: [...draft.targets.filter((t) => t.id !== target.original), v],
+                });
+                setTarget(null);
+              }}
+            />
+          )}
+        </TabsContent>
+        <TabsContent
+          value="routing"
+          forceMount
+          className="space-y-3 data-[state=inactive]:hidden"
+          data-testid="channel-routing-panel"
+        >
+          <div className="flex items-center gap-1">
+            <h4 className="text-sm font-medium">Inbound routing</h4>
+            <HelpPopover label="Inbound routing" testId="channel-routing-help">
+              The first enabled rule that matches handles the message. Only approved senders and
+              permitted projects can invoke an agent.
+            </HelpPopover>
+          </div>
+          <ol className="divide-y divide-border" data-testid="channel-route-order">
+            {draft.routes
+              .filter((r) => !isChannelCatchAll(r.condition))
+              .map((r, i, routes) => (
+                <li key={r.id} className="min-w-0 py-3" data-testid="channel-route-row">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <span
+                      className="flex size-8 shrink-0 items-center justify-center text-sm text-muted-foreground"
+                      title={`Priority ${i + 1}`}
+                    >
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="break-words text-sm font-medium">
+                        {r.name}
+                        {!r.enabled && (
+                          <span className="ml-2 font-normal text-muted-foreground">
+                            Disabled · skipped
+                          </span>
+                        )}
+                      </p>
+                      <p
+                        className="line-clamp-2 break-words text-xs text-muted-foreground"
+                        title={channelConditionSummary(r.condition)}
+                      >
+                        {channelConditionSummary(r.condition)}
+                      </p>
+                      <p className="break-words text-xs">{routeActionLabel(r, projects)}</p>
+                    </div>
+                    <div className="flex shrink-0 gap-0.5">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={i === 0}
+                        aria-label={`Move ${r.name} up`}
+                        onClick={() => {
+                          const ordered = [...draft.routes];
+                          [ordered[i - 1], ordered[i]] = [
+                            ordered[i] as ChannelRoute,
+                            ordered[i - 1] as ChannelRoute,
+                          ];
+                          update({ ...draft, routes: ordered });
+                        }}
+                      >
+                        <ArrowUp className="size-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={i === routes.length - 1}
+                        aria-label={`Move ${r.name} down`}
+                        onClick={() => {
+                          const ordered = [...draft.routes];
+                          [ordered[i], ordered[i + 1]] = [
+                            ordered[i + 1] as ChannelRoute,
+                            ordered[i] as ChannelRoute,
+                          ];
+                          update({ ...draft, routes: ordered });
+                        }}
+                      >
+                        <ArrowDown className="size-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Edit rule ${r.name}`}
+                        onClick={() => setRule(r)}
+                      >
+                        <Pencil className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
+                  {rule?.id === r.id && ruleEditor}
+                </li>
+              ))}
+          </ol>
+          {!draft.routes.some((r) => !isChannelCatchAll(r.condition)) && (
+            <p className="py-3 text-sm text-muted-foreground">
+              No conditions yet. Add a rule for messages that need a specific agent or project.
+            </p>
+          )}
+          <Button
+            variant="outline"
+            className="mt-2"
+            data-testid="channel-route-add"
+            onClick={() =>
+              setRule({
+                id: crypto.randomUUID(),
+                name: "New rule",
+                enabled: true,
+                condition:
+                  draft.provider === "github" ? githubRouteCondition : defaultRouteCondition,
+                action: {
+                  type: "agent",
+                  agent: "default",
+                  project_id: projects[0]?.id ?? "",
+                  session: "continue",
+                  permissions: "ask",
+                },
+              })
+            }
+          >
+            Add routing rule
+          </Button>
+          {rule &&
+            !isChannelCatchAll(rule.condition) &&
+            !draft.routes.some((route) => route.id === rule.id) &&
+            ruleEditor}
+          <div className="my-3 border-y border-border py-3" data-testid="channel-route-default">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-medium">Otherwise</p>
+                <p className="break-words text-sm">
+                  {fallback?.enabled
+                    ? routeActionLabel(fallback, projects)
+                    : `${fallback ? "Default disabled. " : ""}${draft.provider === "github" ? "Ignore silently · no agent starts." : "Show setup guidance; no agent starts."}`}
+                </p>
+              </div>
               <Button
-                data-testid="channel-command-apply"
+                variant="ghost"
                 onClick={() =>
-                  void run(async () => {
-                    const { original, ...value } = shortcut;
-                    const parsed = ChannelCommandsSchema.parse([
-                      ...shortcuts.filter((c) => c.command !== original),
-                      value,
-                    ]);
-                    setShortcuts(parsed);
-                    setShortcut(null);
-                    return "Command applied. Save the connection to activate it.";
-                  })
+                  setRule(
+                    draft.routes.find((r) => isChannelCatchAll(r.condition)) ?? {
+                      id: crypto.randomUUID(),
+                      name: "Otherwise",
+                      enabled: true,
+                      condition: { always: true },
+                      action: { type: "ignore" },
+                    },
+                  )
                 }
               >
-                Apply command
-              </Button>
-              {shortcut.original && (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setShortcuts(shortcuts.filter((c) => c.command !== shortcut.original));
-                    setShortcut(null);
-                  }}
-                >
-                  Remove command
-                </Button>
-              )}
-              <Button variant="ghost" onClick={() => setShortcut(null)}>
-                Cancel
+                {fallback ? "Edit default" : "Set default"}
               </Button>
             </div>
+            {rule && isChannelCatchAll(rule.condition) && ruleEditor}
           </div>
-        )}
-      </details>
-      <details>
-        <summary data-testid="channel-routing" className="min-h-11 cursor-pointer py-3 text-sm">
-          <span className="inline-flex items-center gap-1">
-            Inbound routing ({draft.routes.length})
-            <HelpPopover label="Inbound routing" testId="channel-routing-help">
-              Checked from top to bottom. The first enabled match handles the message; later rules
-              do not run. Only approved senders and permitted projects can invoke an agent.
-            </HelpPopover>
-          </span>
-        </summary>
-        <ol className="divide-y divide-border" data-testid="channel-route-order">
-          {draft.routes
-            .filter((r) => !isChannelCatchAll(r.condition))
-            .map((r, i, routes) => (
-              <li key={r.id} className="min-w-0 py-3" data-testid="channel-route-row">
-                <div className="flex min-w-0 items-start gap-2">
-                  <span
-                    className="flex size-8 shrink-0 items-center justify-center text-sm text-muted-foreground"
-                    title={`Priority ${i + 1}`}
-                  >
-                    {i + 1}
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="break-words text-sm font-medium">
-                      {r.name}
-                      {!r.enabled && (
-                        <span className="ml-2 font-normal text-muted-foreground">
-                          Disabled · skipped
-                        </span>
-                      )}
-                    </p>
-                    <p
-                      className="line-clamp-2 break-words text-xs text-muted-foreground"
-                      title={channelConditionSummary(r.condition)}
-                    >
-                      {channelConditionSummary(r.condition)}
-                    </p>
-                    <p className="break-words text-xs">{routeActionLabel(r, projects)}</p>
-                  </div>
-                  <div className="flex shrink-0 gap-0.5">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={i === 0}
-                      aria-label={`Move ${r.name} up`}
-                      onClick={() => {
-                        const ordered = [...draft.routes];
-                        [ordered[i - 1], ordered[i]] = [
-                          ordered[i] as ChannelRoute,
-                          ordered[i - 1] as ChannelRoute,
-                        ];
-                        update({ ...draft, routes: ordered });
-                      }}
-                    >
-                      <ArrowUp className="size-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={i === routes.length - 1}
-                      aria-label={`Move ${r.name} down`}
-                      onClick={() => {
-                        const ordered = [...draft.routes];
-                        [ordered[i], ordered[i + 1]] = [
-                          ordered[i + 1] as ChannelRoute,
-                          ordered[i] as ChannelRoute,
-                        ];
-                        update({ ...draft, routes: ordered });
-                      }}
-                    >
-                      <ArrowDown className="size-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Edit rule ${r.name}`}
-                      onClick={() => setRule(r)}
-                    >
-                      <Pencil className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-                {rule?.id === r.id && ruleEditor}
-              </li>
-            ))}
-        </ol>
-        {!draft.routes.some((r) => !isChannelCatchAll(r.condition)) && (
-          <p className="py-3 text-sm text-muted-foreground">
-            No conditions yet. Add a rule for messages that need a specific agent or project.
+          <p className="text-xs text-muted-foreground">
+            Apply each rule, then save the connection to activate changes. Preview below uses the
+            last saved rules.
           </p>
-        )}
-        <Button
-          variant="outline"
-          className="mt-2"
-          data-testid="channel-route-add"
-          onClick={() =>
-            setRule({
-              id: crypto.randomUUID(),
-              name: "New rule",
-              enabled: true,
-              condition: draft.provider === "github" ? githubRouteCondition : defaultRouteCondition,
-              action: {
-                type: "agent",
-                agent: "default",
-                project_id: projects[0]?.id ?? "",
-                session: "continue",
-                permissions: "ask",
-              },
-            })
-          }
-        >
-          Add routing rule
-        </Button>
-        {rule &&
-          !isChannelCatchAll(rule.condition) &&
-          !draft.routes.some((route) => route.id === rule.id) &&
-          ruleEditor}
-        <div className="my-3 border-y border-border py-3" data-testid="channel-route-default">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium">Otherwise</p>
-              <p className="break-words text-sm">
-                {fallback?.enabled
-                  ? routeActionLabel(fallback, projects)
-                  : `${fallback ? "Default disabled. " : ""}${draft.provider === "github" ? "Ignore silently · no agent starts." : "Show setup guidance; no agent starts."}`}
-              </p>
+          <details className="mt-3">
+            <summary
+              data-testid="channel-preview-toggle"
+              className="min-h-11 cursor-pointer py-3 text-sm"
+            >
+              Preview saved routing
+            </summary>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Sender ID">
+                <Input
+                  data-testid="channel-preview-sender"
+                  value={probe.sender}
+                  onChange={(e) => updateProbe({ sender: e.target.value })}
+                />
+              </Field>
+              <Field label={github ? "Repository" : "Chat ID"}>
+                <Input
+                  data-testid="channel-preview-chat"
+                  readOnly={github}
+                  value={github ? String(draft.config.repository ?? "") : probe.chat}
+                  onChange={(e) => updateProbe({ chat: e.target.value })}
+                />
+              </Field>
+              <Field label={github ? "Issue or PR number" : "Thread ID"}>
+                <Input
+                  data-testid="channel-preview-thread"
+                  value={probe.thread}
+                  onChange={(e) => updateProbe({ thread: e.target.value })}
+                />
+              </Field>
+              <Field label={github ? "Comment text" : "Incoming text"}>
+                <Input
+                  data-testid="channel-preview-text"
+                  value={probe.text}
+                  onChange={(e) => updateProbe({ text: e.target.value })}
+                />
+              </Field>
+              {!github && (
+                <div className="flex flex-wrap gap-x-4 sm:col-span-2">
+                  <Check
+                    label="Direct message"
+                    checked={probe.is_direct}
+                    onChange={(v) => updateProbe({ is_direct: v })}
+                  />
+                  <Check
+                    label="Mentions bot"
+                    checked={probe.is_mention}
+                    onChange={(v) => updateProbe({ is_mention: v })}
+                  />
+                </div>
+              )}
             </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button
+                data-testid="channel-preview-run"
+                variant="outline"
+                disabled={!draft.revision || previewing}
+                onClick={() => void previewRule()}
+              >
+                {previewing ? "Checking…" : "Preview rule"}
+              </Button>
+              {preview && (
+                <p
+                  data-testid="channel-preview-result"
+                  className={preview.error ? "text-sm text-error" : "text-sm"}
+                  role="status"
+                >
+                  {preview.message}
+                </p>
+              )}
+            </div>
+          </details>
+        </TabsContent>
+        <TabsContent
+          value="commands"
+          forceMount
+          className="space-y-3 data-[state=inactive]:hidden"
+          data-testid="channel-commands-panel"
+        >
+          <div className="flex items-center gap-1">
+            <h4 className="text-sm font-medium">Custom commands</h4>
+            <HelpPopover label="Custom commands" testId="channel-commands-help">
+              Shortcuts send a prompt to the routed agent. Use $ARGUMENTS for the rest of the
+              comment or message. Built-in ORC commands are reserved.
+            </HelpPopover>
+          </div>
+          {shortcuts.map((c) => (
+            <div
+              key={c.command}
+              className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border py-1"
+            >
+              <span className="min-w-0 text-sm">
+                /{c.command} · {c.description}
+              </span>
+              <Button variant="ghost" onClick={() => setShortcut({ ...c, original: c.command })}>
+                Edit /{c.command}
+              </Button>
+            </div>
+          ))}
+          {!shortcut && (
             <Button
-              variant="ghost"
+              variant="outline"
               onClick={() =>
-                setRule(
-                  draft.routes.find((r) => isChannelCatchAll(r.condition)) ?? {
-                    id: crypto.randomUUID(),
-                    name: "Otherwise",
-                    enabled: true,
-                    condition: { always: true },
-                    action: { type: "ignore" },
-                  },
-                )
+                setShortcut({ original: null, command: "", description: "", prompt: "" })
               }
             >
-              {fallback ? "Edit default" : "Set default"}
+              Add custom command
             </Button>
-          </div>
-          {rule && isChannelCatchAll(rule.condition) && ruleEditor}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Apply each rule, then save the connection to activate changes. Preview below uses the last
-          saved rules.
-        </p>
-        <details className="mt-3">
-          <summary
-            data-testid="channel-preview-toggle"
-            className="min-h-11 cursor-pointer py-3 text-sm"
-          >
-            Preview saved routing
-          </summary>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Field label="Sender ID">
-              <Input
-                data-testid="channel-preview-sender"
-                value={probe.sender}
-                onChange={(e) => updateProbe({ sender: e.target.value })}
-              />
-            </Field>
-            <Field label={github ? "Repository" : "Chat ID"}>
-              <Input
-                data-testid="channel-preview-chat"
-                readOnly={github}
-                value={github ? String(draft.config.repository ?? "") : probe.chat}
-                onChange={(e) => updateProbe({ chat: e.target.value })}
-              />
-            </Field>
-            <Field label={github ? "Issue or PR number" : "Thread ID"}>
-              <Input
-                data-testid="channel-preview-thread"
-                value={probe.thread}
-                onChange={(e) => updateProbe({ thread: e.target.value })}
-              />
-            </Field>
-            <Field label={github ? "Comment text" : "Incoming text"}>
-              <Input
-                data-testid="channel-preview-text"
-                value={probe.text}
-                onChange={(e) => updateProbe({ text: e.target.value })}
-              />
-            </Field>
-            {!github && (
-              <div className="flex flex-wrap gap-x-4 sm:col-span-2">
-                <Check
-                  label="Direct message"
-                  checked={probe.is_direct}
-                  onChange={(v) => updateProbe({ is_direct: v })}
+          )}
+          {shortcut && (
+            <div className="space-y-2 py-3" data-testid="channel-command-editor">
+              <Field label="Command name">
+                <Input
+                  data-testid="channel-command-name"
+                  value={shortcut.command}
+                  onChange={(e) => setShortcut({ ...shortcut, command: e.target.value })}
+                  placeholder="summary"
                 />
-                <Check
-                  label="Mentions bot"
-                  checked={probe.is_mention}
-                  onChange={(v) => updateProbe({ is_mention: v })}
+              </Field>
+              <Field label="Command description">
+                <Input
+                  data-testid="channel-command-description"
+                  value={shortcut.description}
+                  onChange={(e) => setShortcut({ ...shortcut, description: e.target.value })}
                 />
+              </Field>
+              <Field label="Agent prompt">
+                <textarea
+                  className="form-control min-h-24 w-full"
+                  data-testid="channel-command-prompt"
+                  value={shortcut.prompt}
+                  onChange={(e) => setShortcut({ ...shortcut, prompt: e.target.value })}
+                />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  data-testid="channel-command-apply"
+                  onClick={() =>
+                    void run(async () => {
+                      const { original, ...value } = shortcut;
+                      const parsed = ChannelCommandsSchema.parse([
+                        ...shortcuts.filter((c) => c.command !== original),
+                        value,
+                      ]);
+                      setShortcuts(parsed);
+                      setShortcut(null);
+                      return "Command applied. Save the connection to activate it.";
+                    })
+                  }
+                >
+                  Apply command
+                </Button>
+                {shortcut.original && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setShortcuts(shortcuts.filter((c) => c.command !== shortcut.original));
+                      setShortcut(null);
+                    }}
+                  >
+                    Remove command
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={() => setShortcut(null)}>
+                  Cancel
+                </Button>
               </div>
-            )}
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button
-              data-testid="channel-preview-run"
-              variant="outline"
-              disabled={!draft.revision || previewing}
-              onClick={() => void previewRule()}
-            >
-              {previewing ? "Checking…" : "Preview rule"}
-            </Button>
-            {preview && (
-              <p
-                data-testid="channel-preview-result"
-                className={preview.error ? "text-sm text-error" : "text-sm"}
-                role="status"
-              >
-                {preview.message}
-              </p>
-            )}
-          </div>
-        </details>
-      </details>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

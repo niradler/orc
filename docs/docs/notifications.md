@@ -316,7 +316,7 @@ socket transport when `rtm.connect` is blocked on your workspace, and
 Add a **GitHub** connection in **Settings → Channels** and enter a GitHub.com
 repository as `owner/repository`. Enter a token for your GitHub user with
 permission to comment or reference `ORC_GITHUB_CHANNEL_TOKEN`. Use **Verify
-identity** to find your numeric user ID.
+identity** in the **Connection** tab to find your numeric user ID.
 
 Choose a delivery mode:
 
@@ -331,9 +331,9 @@ Choose a delivery mode:
   while ORC is online. GitHub allows one development relay per repository and
   supports it for development and testing.
 
-Add a recipient with your user ID and enable inbound and outbound messages.
+In **Recipients**, add your user ID and enable inbound and outbound messages.
 Set an issue or PR number to restrict the recipient or leave it blank to allow
-any conversation in the connected repository. Add an inbound rule to invoke
+any conversation in the connected repository. In **Routing**, add a rule to invoke
 an agent, run a job, or ignore the comment. For example, match **Message text
 starts with** `/orc summarize`. **Preview saved routing** shows which saved
 rule a sender, issue or PR number, and comment would match.
