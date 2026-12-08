@@ -26,7 +26,7 @@ import { remarkWikiLinks, type WikiLinks, wikiLinkKey } from "@/lib/wiki-links";
 
 const plugins = { code, mermaid };
 const DefaultMarkdownLink = defaultComponents.a;
-const MarkdownLinkOptions = createContext<{
+const MarkdownLinkContext = createContext<{
   wikiLinks: WikiLinks | undefined;
   previewLinks: boolean;
 }>({ wikiLinks: undefined, previewLinks: false });
@@ -130,7 +130,7 @@ function PreviewMarkdownLink({
 
 // A stable component type keeps Streamdown's open dialog mounted through chat/context updates.
 function MarkdownAnchor(props: ComponentProps<"a"> | Record<string, unknown>) {
-  const { wikiLinks, previewLinks } = useContext(MarkdownLinkOptions);
+  const { wikiLinks, previewLinks } = useContext(MarkdownLinkContext);
   const href = typeof props.href === "string" ? props.href : undefined;
   const children = props.children as ReactNode;
   if (href?.startsWith("#wiki-")) {
@@ -221,9 +221,9 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   const preview = useDesktopPreview();
   const filePreview = useContext(ChatFilePreviewContext);
   const linkPreview = preview || filePreview;
-  const linkOptions = useMemo(() => ({ wikiLinks, previewLinks }), [wikiLinks, previewLinks]);
+  const linkSettings = useMemo(() => ({ wikiLinks, previewLinks }), [wikiLinks, previewLinks]);
   return (
-    <MarkdownLinkOptions.Provider value={linkOptions}>
+    <MarkdownLinkContext.Provider value={linkSettings}>
       <Streamdown
         mode="static"
         plugins={plugins}
@@ -272,6 +272,6 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       >
         {children}
       </Streamdown>
-    </MarkdownLinkOptions.Provider>
+    </MarkdownLinkContext.Provider>
   );
 });
