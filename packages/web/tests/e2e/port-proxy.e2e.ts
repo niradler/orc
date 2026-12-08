@@ -105,6 +105,8 @@ for (const mode of ["hostname", "path"] as const) {
     browser,
   }) => {
     await inspector(page);
+    await page.getByTestId("inspector-ports-toggle").click();
+    await expect(page.getByTestId("inspector-ports-add")).toBeVisible();
     const created = await forward(page, mode);
     if (mode === "path") {
       const response = await page.request.post(`${fixture.origin}/_fixture/path`, {
