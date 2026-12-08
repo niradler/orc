@@ -104,7 +104,7 @@ if [[ -n "$NEW_DOC_SCREENS" ]]; then
 fi
 
 if command -v node >/dev/null 2>&1; then
-  NODE_VER="$(node -v | sed 's/^v//')"
+  NODE_VER="$(node --version | sed 's/^v//')"
   NODE_MAJOR="$(printf '%s' "$NODE_VER" | cut -d. -f1)"
   NODE_MINOR="$(printf '%s' "$NODE_VER" | cut -d. -f2)"
   if (( NODE_MAJOR < 22 || (NODE_MAJOR == 22 && NODE_MINOR < 19) )); then
