@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import {
@@ -533,6 +534,55 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     );
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth).toBeLessThanOrEqual(390);
+    const dbPath = process.env.PW_DB_PATH;
+    if (!dbPath) throw new Error("Run with the isolated Playwright API harness");
+    const fixture = {
+      text: "/orc summarize this issue",
+      origin: { url: "https://github.com/demo/workspace/issues/17#issuecomment-42" },
+    };
+    execFileSync(
+      "bun",
+      [
+        "-e",
+        `
+      import { Database } from "bun:sqlite";
+      const [path, id, payload] = process.argv.slice(1);
+      const db = new Database(path);
+      db.query("INSERT INTO channel_retries VALUES (?,?,?,?)").run(id,"demo-retry",payload,Date.now());
+      db.close();
+    `,
+        dbPath,
+        id,
+        JSON.stringify(fixture),
+      ],
+      { timeout: 5000, windowsHide: true },
+    );
+    await page.reload();
+    await settingsSection(page, "channels");
+    await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
+    await editor.getByTestId("channel-routing").click();
+    await editor.getByTestId("channel-retry-list").press("Enter");
+    await expect(editor.getByText("Retry uses the current agent and permissions.")).toBeVisible();
+    await expect(editor.getByRole("link", { name: fixture.text })).toHaveAttribute(
+      "href",
+      fixture.origin.url,
+    );
+    if (screenshots) {
+      await editor
+        .getByTestId("channel-retry-list")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${screenshots}/github-retries-phone.png` });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await editor
+        .getByTestId("channel-retry-list")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${screenshots}/github-retries-desktop.png` });
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    await editor.getByTestId("channel-retry").click();
+    await expect(editor.getByRole("alert")).toContainText(
+      "GitHub must be connected before retrying",
+    );
     if (screenshots) {
       await editor
         .getByTestId("channel-routing")

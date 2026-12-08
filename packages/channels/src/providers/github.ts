@@ -47,12 +47,17 @@ export function githubChannelComment(
     !thread ||
     !root ||
     !text ||
+    text.length > 100_000 ||
     text.includes(replyMarker)
   )
     return null;
   const kind = event === "pull_request_review_comment" || item.pull_request ? "pull" : "issues";
+  const discussionUrl = `https://github.com/${repository}/${kind}/${thread}`;
+  const anchor = event === "pull_request_review_comment" ? "discussion_r" : "issuecomment-";
+  const commentUrl = `${discussionUrl}#${anchor}${root}`;
   return {
     connection,
+    origin: { url: commentUrl },
     sender: self.id,
     sender_name: self.name,
     chat: repository,
@@ -60,7 +65,7 @@ export function githubChannelComment(
     root,
     text,
     message_id: `${event}:${root}`,
-    context: `GitHub discussion: https://github.com/${repository}/${kind}/${thread}`,
+    context: `GitHub discussion: ${commentUrl}`,
     kind: "message",
     is_direct: false,
     is_mention: /^\/orc(?:\s|$)/i.test(text),

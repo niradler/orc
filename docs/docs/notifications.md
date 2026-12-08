@@ -350,3 +350,12 @@ The signed receiver verifies GitHub's HMAC and saves accepted comments before
 acknowledging them. Queued comments resume on startup. An already started turn
 is not automatically repeated after a crash. If ORC was unreachable or returned
 503, redeliver the event from the repository's webhook delivery history.
+
+GitHub replies quote a short excerpt and link to the original comment, including
+inline review comments. Text you quote in your comment goes to the agent as
+part of your request. If the agent fails before opening a session, open
+**Routing → Failed starts** and select **Retry**. ORC checks the original
+recipient, conversation, rule, and project again. A retry starts a fresh turn
+using the rule's current agent and permissions. Failed starts are available
+for seven days. Jobs, turns that started, and failed reply deliveries are
+excluded from retry.

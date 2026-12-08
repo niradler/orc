@@ -469,7 +469,17 @@ export type ChannelRoute = z.infer<typeof ChannelRouteSchema>;
 export type ChannelMessage = z.infer<typeof ChannelMessageSchema>;
 export type ChannelSend = z.infer<typeof ChannelSendSchema>;
 export type ChannelReceipt = z.infer<typeof ChannelReceiptSchema>;
+export const ChannelRetryViewSchema = z.object({
+  id: z.string(),
+  comment_url: z.url(),
+  preview: z.string(),
+  created_at: z.number(),
+});
+export type ChannelRetryView = z.infer<typeof ChannelRetryViewSchema>;
+
 export type ChannelInbound = {
+  origin?: { url: string };
+  retry?: { route_id: string; target_id: string; project_id: string };
   attachments?: {
     fileId: string;
     name: string;

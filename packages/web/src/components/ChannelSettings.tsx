@@ -28,6 +28,7 @@ import {
   ChannelNotificationFilters,
   ChannelNotificationSettings,
 } from "@/components/ChannelNotificationSettings";
+import { ChannelRetryList } from "@/components/ChannelRetryList";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1394,6 +1395,7 @@ function ConnectionEditor({
             Apply each rule, then save the connection to activate changes. Preview below uses the
             last saved rules.
           </p>
+          {github && draft.revision > 0 && <ChannelRetryList connection={draft.id} />}
           <details className="mt-3">
             <summary
               data-testid="channel-preview-toggle"

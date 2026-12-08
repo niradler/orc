@@ -274,6 +274,8 @@ setup.
 | `PATCH` `DELETE` | `/webhooks/{id}` | Update / delete |
 | `POST` | `/webhooks/{token}` (no `/api`) | Receive a signed job webhook |
 | `POST` | `/webhooks/github-channels/{id}` (no `/api`) | Verify and queue a GitHub channel comment |
+| `GET` | `/channels/{id}/retries` | List retryable GitHub comments |
+| `POST` | `/channels/{id}/retries/{retryId}` | Queue a retry for a failed GitHub agent startup |
 | `GET` | `/channels`, `/channels/providers` | Channels and providers |
 | `POST` | `/channels/{id}/route-test` | Preview the first matching inbound rule, without invoking an agent |
 | `POST` | `/channels/messages` | Send a message to a fixed destination; `*` (any chat) destinations only carry replies and refuse API sends |

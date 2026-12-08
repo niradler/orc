@@ -109,6 +109,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
   audit: ["knowledge-audit", "skill-history"],
   workspaces: ["workspaces", "terminals", "project-summary"],
   channels: [
+    "channel-retries",
     "channels",
     "channel-pairing",
     "channel-notification-deliveries",

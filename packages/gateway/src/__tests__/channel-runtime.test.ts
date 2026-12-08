@@ -42,6 +42,7 @@ let requireQuestion = false;
 let requireSecretQuestion = false;
 let fixtureOutput = "**Reply received**";
 let fixtureError = false;
+let fixtureStartError = false;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
@@ -157,7 +158,10 @@ beforeAll(async () => {
   registerBackend("channels-fixture", () => ({
     name: "channels-fixture",
     profileCapabilities: { model: true, toolAllowlist: true },
-    startSession: async (opts) => fixture(opts, false),
+    startSession: async (opts) => {
+      if (fixtureStartError) throw new Error("Fixture start failed");
+      return fixture(opts, false);
+    },
     resumeSession: async (_id, opts) => fixture(opts, true),
     preflight: async () => ({ ok: true }),
     stop: async () => {},
@@ -1577,10 +1581,54 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     expect([...comments.values()].sort((a, b) => a.thread.localeCompare(b.thread))).toEqual(
       ["17", "18", "19"].map((thread) => ({
         thread,
-        body: "<!-- orc-channel -->\n**GitHub route reply**",
+        body: `<!-- orc-channel -->\n> ${
+          {
+            "17": "/orc summarize this issue",
+            "18": "/orc summarize this PR",
+            "19": "\\!status code review",
+          }[thread]
+        }\n>\n> [Original comment](https://github.com/demo/workspace/${
+          {
+            "17": "issues/17#issuecomment-1",
+            "18": "pull/18#issuecomment-2",
+            "19": "pull/19#discussion_r3",
+          }[thread]
+        })\n\n**GitHub route reply**`,
       })),
     );
+    fixtureStartError = true;
+    deliver({
+      id: 9,
+      thread: 21,
+      text: "/orc summarize retry @someone <img> [link](https://example.com)",
+    });
+    for (let wait = 0; wait < 100 && !service.githubRetries(settings.id).length; wait++)
+      await Bun.sleep(10);
+    const [failed] = service.githubRetries(settings.id);
+    if (!failed) throw new Error("Expected retry for agent startup failure");
+    expect(failed.comment_url).toBe("https://github.com/demo/workspace/issues/21#issuecomment-9");
+    fixtureStartError = false;
+    const beforeRetry = calls.length;
+    service.retryGitHubComment(settings.id, failed.id);
+    expect(() => service.retryGitHubComment(settings.id, failed.id)).toThrow();
+    for (let wait = 0; wait < 100; wait++) {
+      if (
+        [...comments.values()].some(
+          ({ thread, body }) => thread === "21" && body.includes("GitHub route reply"),
+        )
+      )
+        break;
+      await Bun.sleep(10);
+    }
+    expect(calls.slice(beforeRetry).map(({ resume }) => resume)).toEqual([false]);
+    expect(service.githubRetries(settings.id)).toEqual([]);
+    const retried = [...comments.values()].find(
+      ({ thread, body }) => thread === "21" && body.includes("GitHub route reply"),
+    );
+    expect(retried?.body).toContain("&#64;someone &lt;img&gt;");
+    expect(retried?.body).toContain(failed.comment_url);
   } finally {
+    fixtureStartError = false;
     fixtureOutput = fixtureBefore;
     try {
       const saved = service.connections().find(({ id }) => id === settings.id);

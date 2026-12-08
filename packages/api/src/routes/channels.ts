@@ -5,6 +5,7 @@ import { localSlackSession } from "@orc/channels/providers/slack-user";
 import { routeMessage } from "@orc/channels/routing";
 import {
   ChannelReceiptSchema,
+  ChannelRetryViewSchema,
   ChannelSaveSchema,
   ChannelSendSchema,
   ChannelUpdateSchema,
@@ -298,6 +299,33 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
     async (c) => c.json(await service().edit(c.req.valid("param").id, c.req.valid("json"))),
   );
 
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/channels/{id}/retries",
+      tags: ["Channels"],
+      summary: "List GitHub comments whose agent failed to start",
+      request: { params: id },
+      responses: { 200: json(z.array(ChannelRetryViewSchema)) },
+    }),
+    (c) => c.json(service().githubRetries(c.req.valid("param").id), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/channels/{id}/retries/{retryId}",
+      tags: ["Channels"],
+      summary: "Queue a new attempt for an authorised GitHub comment",
+      request: { params: id.extend({ retryId: z.string().min(1).max(100) }) },
+      responses: { 202: json(z.object({ queued: z.literal(true) })) },
+    }),
+    (c) => {
+      const { id, retryId } = c.req.valid("param");
+      service().retryGitHubComment(id, retryId);
+      return c.json({ queued: true as const }, 202);
+    },
+  );
+
   const probe = z
     .object({
       sender: z.string().max(100),
@@ -347,10 +375,9 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
             message_id: "preview",
           })
         : undefined;
+      const projectId = route && service().routeProject(route);
       const allowed =
-        route?.action.type !== "agent" ||
-        !target?.project_ids.length ||
-        target.project_ids.includes(route.action.project_id);
+        !projectId || !target?.project_ids.length || target.project_ids.includes(projectId);
       const blockedBy: "destination" | "sender" | "project" | null = !destinations.length
         ? "destination"
         : !target
