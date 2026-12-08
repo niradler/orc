@@ -405,11 +405,31 @@ test("custom snooze inside expanded question and command cards never submits res
 
     // Expand command card and submit Custom snooze via Enter key on the datetime input.
     const cmdCard = page.getByTestId(`attention-request-${commandReq.id}`);
+    let releaseRead = () => {};
+    const readAllowed = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    await page.route("**/api/notifications/*", async (route) => {
+      if (route.request().method() === "PATCH") await readAllowed;
+      await route.continue();
+    });
     await cmdCard.getByTestId("attention-review").click();
     await expect(cmdCard.getByTestId("attention-snooze")).toBeVisible();
     await cmdCard.getByTestId("attention-snooze").click();
     await page.getByTestId("snooze-option-custom").click();
     const customInput = page.getByTestId("snooze-custom-input");
+    const notificationRefresh = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/notifications",
+    );
+    releaseRead();
+    await notificationRefresh;
+    const commandRow = page.locator(
+      `[data-testid="notification-item"][data-source-id="${commandReq.id}"]`,
+    );
+    await expect(commandRow.getByRole("img", { name: "Unread", exact: true })).toHaveCount(0);
+    await expect(customInput).toBeVisible();
     await customInput.focus();
     await page.keyboard.press("Enter");
 
