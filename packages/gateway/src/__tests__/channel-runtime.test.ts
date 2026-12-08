@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
 } from "@orc/agent-runtime";
 import { ChannelService } from "@orc/channels";
 import type { ChannelTransport } from "@orc/channels/providers/base";
+import { githubTransport } from "@orc/channels/providers/github";
 import { resetConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { getLogDir } from "@orc/core/logger";
@@ -29,6 +31,7 @@ const original = {
 const home = mkdtempSync(join(tmpdir(), "orc-channel-runtime-"));
 let service: ChannelService;
 let stop: () => Promise<void>;
+let githubFixture: ReturnType<typeof githubTransport>;
 // `prompt` is what the user asked for; `sent` is the full turn including ORC's context block.
 const calls: Array<{ resume: boolean; opts: SessionOpts; prompt: string; sent: string }> = [];
 const sent: Record<string, unknown>[] = [];
@@ -39,6 +42,7 @@ let requireQuestion = false;
 let requireSecretQuestion = false;
 let fixtureOutput = "**Reply received**";
 let fixtureError = false;
+let fixtureStartError = false;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
@@ -154,7 +158,10 @@ beforeAll(async () => {
   registerBackend("channels-fixture", () => ({
     name: "channels-fixture",
     profileCapabilities: { model: true, toolAllowlist: true },
-    startSession: async (opts) => fixture(opts, false),
+    startSession: async (opts) => {
+      if (fixtureStartError) throw new Error("Fixture start failed");
+      return fixture(opts, false);
+    },
     resumeSession: async (_id, opts) => fixture(opts, true),
     preflight: async () => ({ ok: true }),
     stop: async () => {},
@@ -182,7 +189,9 @@ beforeAll(async () => {
     start: async () => {},
     stop: async () => {},
   };
-  service = new ChannelService(new ChannelStore(getSqlite()), () => transport);
+  service = new ChannelService(new ChannelStore(getSqlite()), (connection, credentials, state) =>
+    connection.provider === "github" ? githubFixture(connection, credentials, state) : transport,
+  );
   await service.save({
     id: "test",
     name: "Telegram",
@@ -1368,4 +1377,265 @@ test("a secret question in a channel turn fails visibly without hanging or persi
       )
       .get(record?.id ?? ""),
   ).toMatchObject({ status: "idle", last_error: null });
+});
+
+test("GitHub relay routes signed issue and PR comments through rules and sends replies", async () => {
+  const base = "/repos/demo/workspace";
+  const requests: string[] = [];
+  const comments = new Map<string, { thread: string; body: string }>();
+  const acknowledgments: number[] = [];
+  let socket: import("bun").ServerWebSocket<undefined> | undefined;
+  let secret = "";
+  let id = 400;
+  const github = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request, server) {
+      const { pathname } = new URL(request.url);
+      const method = request.method;
+      expect(request.headers.get("Authorization")).toBe(
+        pathname === "/forward" ? "github-fixture" : "Bearer github-fixture",
+      );
+      if (pathname === "/forward" && server.upgrade(request, { data: undefined })) return;
+      requests.push(`${method} ${pathname}`);
+      if (method === "GET" && pathname === "/user")
+        return Response.json({ id: 42, login: "owner" });
+      if (method === "POST" && pathname === `${base}/hooks`) {
+        const input = (await request.json()) as {
+          name: string;
+          active: boolean;
+          events: string[];
+          config: { secret: string };
+        };
+        expect(input).toMatchObject({
+          name: "cli",
+          active: false,
+          events: ["issue_comment", "pull_request_review_comment"],
+        });
+        secret = input.config.secret;
+        return Response.json(
+          { id: 9, ws_url: `ws://127.0.0.1:${server.port}/forward` },
+          { status: 201 },
+        );
+      }
+      if (method === "PATCH" && pathname === `${base}/hooks/9`) {
+        expect(socket).toBeDefined();
+        expect(await request.json()).toEqual({ active: true });
+        return Response.json({ active: true });
+      }
+      if (method === "DELETE" && pathname === `${base}/hooks/9`)
+        return new Response(null, { status: 204 });
+      const posted = pathname.match(/^\/repos\/demo\/workspace\/issues\/(\d+)\/comments$/);
+      if (method === "POST" && posted?.[1]) {
+        const reply = String(++id);
+        comments.set(reply, {
+          thread: posted[1],
+          body: ((await request.json()) as { body: string }).body,
+        });
+        return Response.json({ id }, { status: 201 });
+      }
+      const edited = pathname.match(/^\/repos\/demo\/workspace\/issues\/comments\/(\d+)$/)?.[1];
+      const previous = edited ? comments.get(edited) : undefined;
+      if (method === "PATCH" && edited && previous) {
+        comments.set(edited, {
+          ...previous,
+          body: ((await request.json()) as { body: string }).body,
+        });
+        return Response.json({ id: Number(edited) });
+      }
+      return new Response(null, { status: 404 });
+    },
+    websocket: {
+      open: (ws) => {
+        socket = ws;
+      },
+      message: (_ws, value) => {
+        acknowledgments.push((JSON.parse(String(value)) as { Status: number }).Status);
+      },
+    },
+  });
+  githubFixture = githubTransport(github.url.origin, (url) => url.host === github.url.host);
+  const offset = calls.length;
+  const fixtureBefore = fixtureOutput;
+  fixtureOutput = "**GitHub route reply**";
+  const settings = {
+    id: "github-e2e",
+    name: "GitHub fixture",
+    provider: "github",
+    enabled: true,
+    credentials: { token: "github-fixture" },
+    config: { repository: "Demo/Workspace" },
+    targets: [
+      {
+        id: "me",
+        name: "Owner",
+        chat_id: "demo/workspace",
+        user_ids: ["42"],
+        inbound: true,
+        outbound: true,
+      },
+    ],
+    routes: [
+      {
+        id: "ignore",
+        name: "Skip draft requests",
+        condition: { field: "text", op: "contains", value: "draft-only" },
+        action: { type: "ignore" },
+      },
+      {
+        id: "summaries",
+        name: "Summaries",
+        condition: { field: "text", op: "starts_with", value: "/orc summarize" },
+        action: { type: "agent", agent: "channels-fixture", project_id: "p1", session: "thread" },
+      },
+      {
+        id: "custom",
+        name: "Custom trigger",
+        condition: { field: "text", op: "starts_with", value: "!status" },
+        action: { type: "agent", agent: "channels-fixture", project_id: "p1", session: "thread" },
+      },
+    ],
+  };
+  const deliver = (input: {
+    id: number;
+    thread: number;
+    text: string;
+    review?: boolean;
+    pr?: boolean;
+    sender?: number;
+    signed?: boolean;
+  }) => {
+    const user = { id: input.sender ?? 42 };
+    const body = Buffer.from(
+      JSON.stringify({
+        action: "created",
+        repository: { full_name: "Demo/Workspace" },
+        sender: user,
+        comment: { id: input.id, body: input.text, user },
+        ...(input.review
+          ? { pull_request: { number: input.thread } }
+          : { issue: { number: input.thread, ...(input.pr ? { pull_request: {} } : {}) } }),
+      }),
+    );
+    const signature = createHmac("sha256", input.signed === false ? "bad-secret" : secret)
+      .update(body)
+      .digest("hex");
+    socket?.send(
+      JSON.stringify({
+        Header: {
+          "X-GitHub-Event": [input.review ? "pull_request_review_comment" : "issue_comment"],
+          "X-Hub-Signature-256": [`sha256=${signature}`],
+        },
+        Body: body.toString("base64"),
+      }),
+    );
+  };
+  try {
+    expect(await service.save(settings)).toMatchObject({
+      status: "ready",
+      identity: { id: "42", name: "owner" },
+    });
+    deliver({ id: 1, thread: 17, text: "/orc summarize this issue" });
+    deliver({ id: 1, thread: 17, text: "/orc summarize this issue" });
+    deliver({ id: 2, thread: 18, text: "/orc summarize this PR", pr: true });
+    deliver({ id: 3, thread: 19, text: "!status code review", review: true });
+    deliver({ id: 4, thread: 20, text: "/orc summarize draft-only" });
+    deliver({ id: 5, thread: 20, text: "/orc summarize outsider", sender: 43 });
+    deliver({ id: 6, thread: 20, text: "/orc summarize forged", signed: false });
+    deliver({ id: 7, thread: 20, text: "Thanks!" });
+    deliver({ id: 8, thread: 20, text: "<!-- orc-channel -->\n/orc summarize echo" });
+    for (let wait = 0; wait < 200; wait++) {
+      if (
+        acknowledgments.length === 9 &&
+        [...comments.values()].filter((comment) => comment.body.includes("GitHub route reply"))
+          .length === 3
+      )
+        break;
+      await Bun.sleep(15);
+    }
+    expect(acknowledgments).toEqual([200, 200, 200, 200, 200, 200, 401, 200, 200]);
+    expect(calls.slice(offset).map((call) => call.opts.humanRequestContext?.notify)).toEqual([
+      [],
+      [],
+      [],
+    ]);
+    expect(
+      calls
+        .slice(offset)
+        .map((call) => call.prompt.split("\n\n")[0])
+        .sort(),
+    ).toEqual(["!status code review", "summarize this PR", "summarize this issue"]);
+    expect(
+      calls
+        .slice(offset)
+        .map(
+          (call) =>
+            call.sent.match(/https:\/\/github.com\/demo\/workspace\/(issues|pull)\/\d+/)?.[0],
+        )
+        .sort(),
+    ).toEqual([
+      "https://github.com/demo/workspace/issues/17",
+      "https://github.com/demo/workspace/pull/18",
+      "https://github.com/demo/workspace/pull/19",
+    ]);
+    expect([...comments.values()].sort((a, b) => a.thread.localeCompare(b.thread))).toEqual(
+      ["17", "18", "19"].map((thread) => ({
+        thread,
+        body: `<!-- orc-channel -->\n> ${
+          {
+            "17": "/orc summarize this issue",
+            "18": "/orc summarize this PR",
+            "19": "\\!status code review",
+          }[thread]
+        }\n>\n> [Original comment](https://github.com/demo/workspace/${
+          {
+            "17": "issues/17#issuecomment-1",
+            "18": "pull/18#issuecomment-2",
+            "19": "pull/19#discussion_r3",
+          }[thread]
+        })\n\n**GitHub route reply**`,
+      })),
+    );
+    fixtureStartError = true;
+    deliver({
+      id: 9,
+      thread: 21,
+      text: "/orc summarize retry @someone <img> [link](https://example.com)",
+    });
+    for (let wait = 0; wait < 100 && !service.githubRetries(settings.id).length; wait++)
+      await Bun.sleep(10);
+    const [failed] = service.githubRetries(settings.id);
+    if (!failed) throw new Error("Expected retry for agent startup failure");
+    expect(failed.comment_url).toBe("https://github.com/demo/workspace/issues/21#issuecomment-9");
+    fixtureStartError = false;
+    const beforeRetry = calls.length;
+    service.retryGitHubComment(settings.id, failed.id);
+    expect(() => service.retryGitHubComment(settings.id, failed.id)).toThrow();
+    for (let wait = 0; wait < 100; wait++) {
+      if (
+        [...comments.values()].some(
+          ({ thread, body }) => thread === "21" && body.includes("GitHub route reply"),
+        )
+      )
+        break;
+      await Bun.sleep(10);
+    }
+    expect(calls.slice(beforeRetry).map(({ resume }) => resume)).toEqual([false]);
+    expect(service.githubRetries(settings.id)).toEqual([]);
+    const retried = [...comments.values()].find(
+      ({ thread, body }) => thread === "21" && body.includes("GitHub route reply"),
+    );
+    expect(retried?.body).toContain("&#64;someone &lt;img&gt;");
+    expect(retried?.body).toContain(failed.comment_url);
+  } finally {
+    fixtureStartError = false;
+    fixtureOutput = fixtureBefore;
+    try {
+      const saved = service.connections().find(({ id }) => id === settings.id);
+      if (saved) await service.save({ ...saved, enabled: false, credentials: {} });
+      expect(requests).toContain(`DELETE ${base}/hooks/9`);
+    } finally {
+      await github.stop(true);
+    }
+  }
 });

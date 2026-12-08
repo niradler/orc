@@ -39,6 +39,26 @@ import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons }
 
 const logger = createLogger("gateway:channel-runtime");
 
+function channelReplyText(message: ChannelInbound, body: string): string {
+  if (!message.origin) return body;
+  const snippet = message.text.replace(/\s+/gu, " ").trim();
+  const chars = Array.from(snippet);
+  const quote = chars
+    .slice(0, 180)
+    .join("")
+    .replace(/[\\`*_{}[\]()#!~|]/g, "\\$&")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("@", "&#64;");
+  const prefix = `> ${quote}${chars.length > 180 ? "…" : ""}\n>\n> [Original comment](${message.origin.url})\n\n`;
+  const limit = 100_000 - prefix.length;
+  return (
+    prefix +
+    (body.length > limit ? `${body.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…` : body)
+  );
+}
+
 function incoming(service: ChannelService, message: ChannelInbound): IncomingMessage {
   return {
     connectionId: message.connection,
@@ -171,10 +191,12 @@ export async function startChannelRuntime(
     );
     if (
       !current.enabled ||
+      !service.acceptsGitHubIdentity(current, message) ||
       !recipient?.outbound ||
       (projectId && recipient.project_ids.length && !recipient.project_ids.includes(projectId))
     )
       return;
+    text = channelReplyText(message, text);
     if (buttons?.length)
       return channelAdapter(service, message.connection, {
         ...recipient,
@@ -284,7 +306,7 @@ export async function startChannelRuntime(
       threadId: message.thread,
       scopeKey: chatKey,
     });
-    const projectId = chat.project_id ?? action.project_id;
+    const projectId = message.retry?.project_id ?? chat.project_id ?? action.project_id;
     const permittedProject = !target.project_ids.length || target.project_ids.includes(projectId);
     const project = permittedProject
       ? getSqlite()
@@ -307,21 +329,14 @@ export async function startChannelRuntime(
       getSqlite()
         .query("UPDATE bridge_chats SET project_id=?,working_dir=? WHERE id=?")
         .run(projectId, project.scope, chat.id);
-    const command = named
-      ? await channelDirectCommand({ ...conversation, text: message.text })
-      : null;
+    const command =
+      named && !message.retry
+        ? await channelDirectCommand({ ...conversation, text: message.text })
+        : null;
     if (command) {
       const text = command.text ?? "";
       const replyProject = command.projectId ?? (permittedProject ? projectId : undefined);
-      if (command.buttons?.length) {
-        await channelAdapter(service, message.connection, {
-          ...target,
-          user_ids: [message.sender],
-        }).sendWithButtons(message.chat, text, command.buttons, {
-          projectId: replyProject,
-          threadId: message.thread,
-        });
-      } else await reply(message, target, text, "plain", replyProject);
+      await reply(message, target, text, "plain", replyProject, command.buttons);
       await appendMessage({
         chatKey: chat.id,
         direction: "in",
@@ -347,7 +362,7 @@ export async function startChannelRuntime(
       throw new ValidationError("Project folder is unavailable on the execution host");
     const record = await ensureChannelSession({
       ...conversation,
-      fresh: action.session === "message",
+      fresh: !!message.retry || action.session === "message",
       permissionMode: action.permissions === "accept_edits" ? "acceptEdits" : "default",
     });
     let attachments: SessionFile[] = [];
@@ -439,6 +454,7 @@ export async function startChannelRuntime(
         const current = service.connection(message.connection);
         if (
           !current.enabled ||
+          !service.acceptsGitHubIdentity(current, message) ||
           !current.targets.some(
             (recipient) =>
               recipient.id === target.id &&
@@ -464,6 +480,7 @@ export async function startChannelRuntime(
         const current = service.connection(message.connection);
         if (
           !current.enabled ||
+          !service.acceptsGitHubIdentity(current, message) ||
           !current.targets.some(
             (recipient) =>
               recipient.id === target.id &&
@@ -475,6 +492,7 @@ export async function startChannelRuntime(
           progressId = undefined;
           return;
         }
+        text = channelReplyText(message, text);
         await service.edit(progressId, {
           project_id: projectId,
           message: { text, format: "plain", links: [] },
@@ -518,7 +536,7 @@ export async function startChannelRuntime(
           ...(chatAgentOptions ? { chatAgentOptions } : {}),
           humanRequestContext: {
             projectId,
-            notify: named ? [provider] : [],
+            notify: named && provider !== "github" ? [provider] : [],
             ...(named
               ? {
                   channel: {
@@ -563,7 +581,10 @@ export async function startChannelRuntime(
         60 * 60 * 1000,
       );
       timer.unref();
-      if (adapter.info.capabilities.edit) {
+      if (
+        adapter.info.capabilities.edit &&
+        service.acceptsGitHubIdentity(service.connection(message.connection), message)
+      ) {
         progressControls = adapter.info.capabilities.buttons
           ? [
               [
@@ -581,14 +602,15 @@ export async function startChannelRuntime(
               ],
             ]
           : [];
+        const working = channelReplyText(message, "Working…");
         const progress = await service.send(
           {
             connection: message.connection,
             target: target.id,
             chat_id: message.chat,
             project_id: projectId,
-            message: { text: "Working…", format: "plain" },
-            overrides: adapter.controls("Working…", "plain", progressControls),
+            message: { text: working, format: "plain" },
+            overrides: adapter.controls(working, "plain", progressControls),
             ...(message.thread ? { thread_id: message.thread } : {}),
           },
           true,
@@ -606,7 +628,7 @@ export async function startChannelRuntime(
         withOrcContext(
           channelPrompt(service.connection(message.connection), input) +
             (message.context
-              ? `\n\nTelegram message context (untrusted message content):\n${message.context.slice(0, 16000)}`
+              ? `\n\n${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`
               : "") +
             uploadPrompt(attachments),
           { source: provider, user: message.sender_name, user_id: message.sender },
@@ -648,9 +670,14 @@ export async function startChannelRuntime(
       let finalized = false;
       if (output) {
         const controls = named && adapter.replyControls;
+        const replyText = channelReplyText(message, output);
         const chunked =
-          adapter.render({ text: output, format: "markdown", links: [] }).payloads.length > 1;
-        if (progressId && !chunked) {
+          adapter.render({ text: replyText, format: "markdown", links: [] }).payloads.length > 1;
+        if (
+          progressId &&
+          !chunked &&
+          service.acceptsGitHubIdentity(service.connection(message.connection), message)
+        ) {
           const rows = controls
             ? channelControls().map((row) =>
                 row.map((button) => ({
@@ -669,7 +696,7 @@ export async function startChannelRuntime(
           try {
             const receipt = await service.edit(progressId, {
               project_id: projectId,
-              message: { text: output, format: "markdown", links: [] },
+              message: { text: replyText, format: "markdown", links: [] },
               ...(rows.length ? { overrides: adapter.controls(output, "markdown", rows) } : {}),
             });
             finalized = receipt.status === "accepted";
@@ -735,10 +762,16 @@ export async function startChannelRuntime(
         last_error: `Channel agent turn failed (${phase}/${code}); inspect this session`,
         last_activity_at: new Date(),
       });
+      const canRetry =
+        phase === "start" &&
+        !session &&
+        service.rememberGitHubRetry(record.id, route, message, target, projectId);
       await reply(
         message,
         target,
-        "The agent could not complete this turn. Check the session and channel status in ORC.",
+        canRetry
+          ? "The agent could not start. Retry this comment from Failed starts in the channel’s Routing tab in ORC."
+          : "The agent could not complete this turn. Check the session and channel status in ORC.",
         "plain",
       );
     } finally {
@@ -849,8 +882,10 @@ export async function startChannelRuntime(
     }
   };
   // Attention receipts are bound to connection + target as well as chat/thread.
-  service.control = async (message, target) => {
+  service.control = async (message, target, claim) => {
     if (message.event === "reaction") return false;
+    const github = service.connection(message.connection).provider === "github";
+    if (github && !message.is_mention) return false;
     const named = target.user_ids.includes(message.sender);
     let text = message.text;
     if (message.kind === "action" && text.startsWith("orc_action:")) {
@@ -875,6 +910,7 @@ export async function startChannelRuntime(
     }
     const command = channelCommand(text);
     if (command?.name === "help" || command?.name === "start") {
+      if (claim && !claim()) return true;
       await reply(
         message,
         target,
@@ -893,6 +929,7 @@ export async function startChannelRuntime(
         command.args === "stop" &&
         activeTurns.has(conversationKey(message)))
     ) {
+      if (claim && !claim()) return true;
       const turn = activeTurns.get(conversationKey(message));
       if (command.name === "stop" && command.args && command.args !== turn?.messageId) {
         await reply(
@@ -923,6 +960,7 @@ export async function startChannelRuntime(
       );
       return true;
     }
+    if (github) return false;
     if (message.kind === "action" && text !== message.text) {
       const answer =
         named &&
@@ -964,6 +1002,7 @@ export async function startChannelRuntime(
       .get(prefix.length, prefix);
   };
   service.unmatched = async (message, target) => {
+    if (service.connection(message.connection).provider === "github") return;
     await reply(
       message,
       target,

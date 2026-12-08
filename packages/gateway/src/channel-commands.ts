@@ -377,8 +377,10 @@ export function channelPrompt(connection: ChannelConnection, text: string): stri
   const command = channelCommand(text);
   const shortcut =
     command && channelCommands(connection.config).find((c) => c.command === command.name);
-  if (!shortcut)
+  if (!shortcut) {
+    if (connection.provider === "github") return text.replace(/^\/orc\s*/i, "");
     return command ? `/${command.name}${command.args ? ` ${command.args}` : ""}` : text;
+  }
   const prompt = shortcut.prompt.replace(/\$ARGUMENTS/g, () => command.args);
   return shortcut.prompt.includes("$ARGUMENTS") || !command.args
     ? prompt

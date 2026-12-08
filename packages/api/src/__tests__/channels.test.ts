@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { bearerAuth } from "../middleware/auth.js";
 import { createChannelsRouter } from "../routes/channels.js";
+import { createWebhookPublicRouter } from "../routes/webhooks.js";
 
 // Keep the real earshot/session exports for other test files; only the desktop
 // extraction is faked so tests never touch a real Slack installation.
@@ -390,4 +392,257 @@ test("Otherwise persists last and previews without bypassing approved sender che
       .connection("fallback-test")
       .routes.at(-1)?.condition,
   ).toEqual({ always: true });
+});
+
+test("queues signed GitHub comments and applies recipient, thread and rule checks", async () => {
+  let now = Date.now();
+  const webhookStore = new ChannelStore(db, () => now);
+  const webhookService = new ChannelService(
+    webhookStore,
+    () => ({
+      ...transport,
+      identity: async () => ({ id: "42", name: "owner" }),
+    }),
+    () => now,
+  );
+  const router = createWebhookPublicRouter(() => webhookService);
+  const routed: { rule: string; thread: string | undefined; text: string }[] = [];
+  webhookService.handler = async (route, message, target) => {
+    routed.push({ rule: route.name, thread: message.thread, text: message.text });
+    await webhookService.send(
+      {
+        connection: message.connection,
+        target: target.id,
+        thread_id: message.thread,
+        project_id: "p1",
+        message: { text: "Reply verified", format: "plain" },
+      },
+      true,
+    );
+  };
+  const secret = "an-isolated-github-webhook-fixture-secret";
+  const id = "github-webhook-api";
+  const endpoint = `/webhooks/github-channels/${id}`;
+  const send = (commentId: number, text: string, thread = 17, who = 42, valid = true) => {
+    const body = JSON.stringify({
+      action: "created",
+      repository: { full_name: "demo/workspace" },
+      issue: { number: thread },
+      sender: { id: who },
+      comment: { id: commentId, body: text, user: { id: who } },
+    });
+    return router.request(endpoint, {
+      method: "POST",
+      body,
+      headers: {
+        "Content-Type": "application/json",
+        "X-GitHub-Event": "issue_comment",
+        "X-GitHub-Delivery": `delivery-${commentId}`,
+        "X-Hub-Signature-256": `sha256=${createHmac("sha256", valid ? secret : "bad-secret")
+          .update(body)
+          .digest("hex")}`,
+      },
+    });
+  };
+  await webhookService.start();
+  try {
+    expect(
+      await webhookService.save({
+        id,
+        name: "Fixture",
+        provider: "github",
+        enabled: true,
+        config: { repository: "demo/workspace", transport: "webhook" },
+        credentials: { token: "fixture-token", webhook_secret: secret },
+        targets: [
+          {
+            id: "me",
+            name: "Owner",
+            chat_id: "demo/workspace",
+            thread_id: "17",
+            user_ids: ["42"],
+            inbound: true,
+            outbound: true,
+          },
+        ],
+        routes: [
+          {
+            id: "summaries",
+            name: "Summaries",
+            condition: { field: "text", op: "starts_with", value: "/orc summarize" },
+            action: { type: "agent", agent: "default", project_id: "p1" },
+          },
+        ],
+      }),
+    ).toMatchObject({ status: "ready" });
+    const offset = sent.length;
+    expect((await send(1, "/orc summarize forged", 17, 42, false)).status).toBe(401);
+    expect(await (await send(2, "/orc summarize elsewhere", 18)).json()).toEqual({
+      accepted: false,
+    });
+    expect(await (await send(3, "/orc summarize caller", 17, 43)).json()).toEqual({
+      accepted: false,
+    });
+    const accepted = await send(4, "/orc summarize this");
+    expect(accepted.status).toBe(202);
+    expect(await accepted.json()).toEqual({ accepted: true });
+    expect(await (await send(4, "/orc summarize this")).json()).toEqual({ accepted: false });
+    expect(await (await send(5, "Thanks")).json()).toEqual({ accepted: true });
+    for (let count = 0; count < 100 && webhookStore.nextWebhookComment(id); count++)
+      await Bun.sleep(10);
+    expect(webhookStore.nextWebhookComment(id)).toBeUndefined();
+    expect(routed).toEqual([{ rule: "Summaries", thread: "17", text: "/orc summarize this" }]);
+    expect(sent.slice(offset)).toEqual([
+      { repository: "demo/workspace", thread: "17", body: "<!-- orc-channel -->\nReply verified" },
+    ]);
+
+    await webhookService.stop();
+    expect((await send(6, "/orc summarize after restart")).status).toBe(503);
+    expect(
+      webhookStore.queueWebhookComment({
+        connection: id,
+        sender: "42",
+        chat: "demo/workspace",
+        thread: "17",
+        text: "/orc summarize after restart",
+        message_id: "issue_comment:6",
+        kind: "message",
+        is_direct: false,
+        is_mention: true,
+      }),
+    ).toBe("queued");
+    await webhookService.start();
+    for (let count = 0; count < 100 && webhookStore.nextWebhookComment(id); count++)
+      await Bun.sleep(10);
+    expect(routed.at(-1)).toMatchObject({ text: "/orc summarize after restart" });
+
+    const beforeBurst = routed.length;
+    for (let i = 100; i < 131; i++) {
+      const accepted = await send(i, `/orc summarize ${i}`);
+      expect(accepted.status).toBe(202);
+      expect(await accepted.json()).toEqual({ accepted: true });
+    }
+    for (let attempts = 0; attempts < 100 && routed.length < 30; attempts++) await Bun.sleep(5);
+    expect(routed.length).toBe(30);
+    expect(webhookStore.pendingWebhookComments(id).length).toBe(31 - (30 - beforeBurst));
+    expect(await (await send(130, "/orc summarize 130")).json()).toEqual({ accepted: false });
+    now += 61_000;
+    await webhookService.reconcile();
+    for (let attempts = 0; attempts < 100 && webhookStore.nextWebhookComment(id); attempts++)
+      await Bun.sleep(5);
+    expect(routed.length).toBe(beforeBurst + 31);
+    expect(new Set(routed.slice(beforeBurst).map(({ text }) => text)).size).toBe(31);
+
+    const routes = new Hono();
+    routes.onError((err, c) =>
+      c.json(
+        { error: err.message },
+        err instanceof OrcError ? (err.statusCode as 403 | 404 | 409) : 500,
+      ),
+    );
+    routes.route(
+      "/",
+      createChannelsRouter(() => webhookService),
+    );
+    const original = webhookService.connection(id);
+    const origin = "https://github.com/demo/workspace/issues/17#issuecomment-400";
+    const [route] = original.routes;
+    const [recipient] = original.targets;
+    if (!route || !recipient) throw new Error("Expected a fixture route and recipient");
+    webhookService.rememberGitHubRetry(
+      "gateway-400",
+      route,
+      {
+        connection: id,
+        sender: "42",
+        chat: "demo/workspace",
+        thread: "17",
+        text: "/orc summarize retry",
+        origin: { url: origin },
+        kind: "message",
+        is_direct: false,
+        is_mention: true,
+        message_id: "issue_comment:400",
+      },
+      recipient,
+      "p1",
+    );
+    const list = await routes.request(`/channels/${id}/retries`);
+    expect(await list.json()).toMatchObject([{ id: "gateway-400", comment_url: origin }]);
+    const retryPath = `/channels/${id}/retries/gateway-400`;
+    const retry = await routes.request(retryPath, { method: "POST" });
+    expect(retry.status).toBe(202);
+    expect(await retry.json()).toEqual({ queued: true });
+    const duplicate = await routes.request(retryPath, { method: "POST" });
+    expect(duplicate.status).toBe(404);
+    for (let attempts = 0; attempts < 100 && webhookStore.nextWebhookComment(id); attempts++)
+      await Bun.sleep(5);
+    expect(routed.filter(({ text }) => text === "/orc summarize retry")).toHaveLength(1);
+    expect(await (await routes.request(`/channels/${id}/retries`)).json()).toEqual([]);
+
+    // The signed inbox must pass controls and other conversations while an agent is running.
+    const updated = webhookService.connection(id);
+    await webhookService.save({
+      ...updated,
+      credentials: {},
+      targets: [{ ...recipient, thread_id: undefined }],
+    });
+    const held = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    let otherConversation = false;
+    let stopReached = false;
+    let waitingWasChecked = false;
+    let waitingStarted = false;
+    webhookService.handler = async (_route, message) => {
+      if (message.thread === "17") {
+        if (message.text.endsWith("waiting")) waitingStarted = true;
+        started.resolve();
+        await held.promise;
+      } else otherConversation = true;
+    };
+    webhookService.control = async (message, _target, claim) => {
+      if (message.text.endsWith("waiting")) waitingWasChecked = true;
+      if (message.text !== "/orc stop") return false;
+      if (claim && !claim()) return true;
+      stopReached = true;
+      return true;
+    };
+    try {
+      expect((await send(501, "/orc summarize start")).status).toBe(202);
+      await started.promise;
+      expect((await send(502, "/orc summarize another", 18)).status).toBe(202);
+      expect((await send(503, "/orc stop")).status).toBe(202);
+      for (let attempts = 0; attempts < 100 && (!otherConversation || !stopReached); attempts++)
+        await Bun.sleep(5);
+      expect(otherConversation).toBe(true);
+      expect(stopReached).toBe(true);
+      expect((await send(504, "/orc summarize waiting")).status).toBe(202);
+      for (let attempts = 0; attempts < 100 && !waitingWasChecked; attempts++) await Bun.sleep(5);
+      expect(waitingWasChecked).toBe(true);
+      const changed = webhookService.connection(id);
+      await webhookService.save({
+        ...changed,
+        credentials: {},
+        routes: [
+          {
+            id: "ignore-waiting",
+            name: "Ignore waiting",
+            condition: { field: "text", op: "contains", value: "waiting" },
+            action: { type: "ignore" },
+          },
+          ...changed.routes,
+        ],
+      });
+    } finally {
+      held.resolve();
+    }
+    for (let attempts = 0; attempts < 100 && webhookStore.nextWebhookComment(id); attempts++)
+      await Bun.sleep(5);
+    expect(waitingStarted).toBe(false);
+    expect(webhookStore.nextWebhookComment(id)).toBeUndefined();
+  } finally {
+    const saved = webhookService.connection(id);
+    await webhookService.save({ ...saved, credentials: {}, enabled: false });
+    await webhookService.stop();
+  }
 });

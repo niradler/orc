@@ -4,6 +4,7 @@ import { changes } from "@orc/core/changes";
 import {
   type ChannelConnection,
   ChannelConnectionSchema,
+  type ChannelInbound,
   type ChannelReceipt,
   ChannelRouteSchema,
 } from "@orc/core/channels";
@@ -23,6 +24,13 @@ export type ChannelPairing = {
   confirmed: boolean;
   revision: number;
 };
+type RetryRow = {
+  id: string;
+  message: ChannelInbound;
+  created_at: number;
+};
+const retryRetentionMs = 7 * 86_400_000;
+
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export class ChannelStore {
@@ -56,7 +64,18 @@ export class ChannelStore {
       CREATE TABLE IF NOT EXISTS channel_routes (
       channel_id TEXT NOT NULL REFERENCES channels(id), id TEXT NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, position INTEGER NOT NULL,
       condition TEXT NOT NULL, action TEXT NOT NULL, PRIMARY KEY(channel_id,id));
-      CREATE INDEX IF NOT EXISTS channel_routes_order ON channel_routes(channel_id,position);`);
+      CREATE INDEX IF NOT EXISTS channel_routes_order ON channel_routes(channel_id,position);
+      CREATE TABLE IF NOT EXISTS channel_webhook_inbox (
+        connection TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL,
+        PRIMARY KEY(connection,event_id)
+      );
+      CREATE INDEX IF NOT EXISTS channel_webhook_inbox_order ON channel_webhook_inbox(connection,created_at);
+      CREATE TABLE IF NOT EXISTS channel_retries (
+        connection TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        id TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL,
+        PRIMARY KEY(connection,id)
+      );`);
   }
   connections(): ChannelConnection[] {
     const rows = this.db
@@ -307,6 +326,94 @@ export class ChannelStore {
         .run(connection, id, this.now()).changes > 0
     );
   }
+  queueWebhookComment(message: ChannelInbound): "queued" | "duplicate" | "full" {
+    return this.db
+      .transaction(() => {
+        if (
+          this.db
+            .query(
+              "SELECT 1 FROM channel_inbound WHERE connection=? AND event_id=? UNION ALL SELECT 1 FROM channel_webhook_inbox WHERE connection=? AND event_id=?",
+            )
+            .get(message.connection, message.message_id, message.connection, message.message_id)
+        )
+          return "duplicate";
+        const pending = this.db
+          .query<{ count: number }, [string]>(
+            "SELECT count(*) AS count FROM channel_webhook_inbox WHERE connection=?",
+          )
+          .get(message.connection);
+        if ((pending?.count ?? 0) >= 100) return "full";
+        this.db
+          .query("INSERT INTO channel_webhook_inbox VALUES (?,?,?,?)")
+          .run(message.connection, message.message_id, JSON.stringify(message), this.now());
+        return "queued";
+      })
+      .immediate();
+  }
+  pendingWebhookComments(connection: string): ChannelInbound[] {
+    return this.db
+      .query<{ payload: string }, [string]>(
+        "SELECT payload FROM channel_webhook_inbox WHERE connection=? ORDER BY created_at,rowid",
+      )
+      .all(connection)
+      .map(({ payload }) => JSON.parse(payload) as ChannelInbound);
+  }
+  nextWebhookComment(connection: string): ChannelInbound | undefined {
+    return this.pendingWebhookComments(connection)[0];
+  }
+  claimed(connection: string, eventId: string): boolean {
+    return !!this.db
+      .query("SELECT 1 FROM channel_inbound WHERE connection=? AND event_id=?")
+      .get(connection, eventId);
+  }
+  rememberRetry(id: string, message: ChannelInbound): void {
+    this.db
+      .transaction(() => {
+        this.db
+          .query("INSERT OR IGNORE INTO channel_retries VALUES (?,?,?,?)")
+          .run(message.connection, id, JSON.stringify(message), this.now());
+        this.db
+          .query(
+            "DELETE FROM channel_retries WHERE connection=? AND id IN (SELECT id FROM channel_retries WHERE connection=? ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET 25)",
+          )
+          .run(message.connection, message.connection);
+      })
+      .immediate();
+  }
+  retries(connection: string, id?: string): RetryRow[] {
+    return this.db
+      .query<
+        { id: string; payload: string; created_at: number },
+        [string, number, string | null, string | null]
+      >(
+        "SELECT id,payload,created_at FROM channel_retries WHERE connection=? AND created_at>=? AND (? IS NULL OR id=?) ORDER BY created_at DESC,rowid DESC",
+      )
+      .all(connection, this.now() - retryRetentionMs, id ?? null, id ?? null)
+      .map(({ id, payload, created_at }) => ({
+        id,
+        message: JSON.parse(payload) as ChannelInbound,
+        created_at,
+      }));
+  }
+  queueRetry(connection: string, id: string): "queued" | "missing" | "full" {
+    return this.db
+      .transaction(() => {
+        const row = this.retries(connection, id)[0];
+        if (!row) return "missing";
+        const result = this.queueWebhookComment({ ...row.message, message_id: `retry:${ulid()}` });
+        if (result !== "queued") return "full";
+        this.db
+          .query("DELETE FROM channel_retries WHERE connection=? AND id=?")
+          .run(connection, id);
+        return "queued";
+      })
+      .immediate();
+  }
+  finishWebhookComment(connection: string, eventId: string): void {
+    this.db
+      .query("DELETE FROM channel_webhook_inbox WHERE connection=? AND event_id=?")
+      .run(connection, eventId);
+  }
   createPairing(connection: string, revision = 0) {
     const id = ulid();
     const token = randomBytes(24).toString("base64url");
@@ -424,6 +531,10 @@ export class ChannelStore {
       .query(`DELETE FROM channel_receipts WHERE updated_at<? AND NOT EXISTS (
       SELECT 1 FROM notification_receipt_pins p WHERE p.connection=channel_receipts.connection AND p.idem=channel_receipts.idem AND p.expires_at>?)`)
       .run(cutoff, this.now());
+    this.db.query("DELETE FROM channel_webhook_inbox WHERE created_at<?").run(cutoff);
+    this.db
+      .query("DELETE FROM channel_retries WHERE created_at<?")
+      .run(this.now() - retryRetentionMs);
     this.db.query("DELETE FROM channel_inbound WHERE created_at<?").run(cutoff);
     this.db.query("DELETE FROM channel_pairings WHERE expires_at<?").run(this.now() - 86400000);
     this.db.query("DELETE FROM channel_actions WHERE expires_at<?").run(this.now() - 86400000);

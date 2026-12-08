@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import {
@@ -35,10 +36,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("channel-save").click();
       await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
       const editor = page.getByTestId("channel-editor").filter({ visible: true });
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Recipients/ })
-        .click();
+      await editor.getByTestId("channel-recipients").click();
       await editor.getByRole("button", { name: "Add recipient", exact: true }).click();
       await page.getByTestId("channel-target-name").fill("Nir");
       await page.getByTestId("channel-target-chat").fill("123");
@@ -50,10 +48,7 @@ for (const width of [1440, 390]) {
         "123",
       );
       await editor.getByTestId("channel-target-apply").click();
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Inbound routing/ })
-        .press("Enter");
+      await editor.getByTestId("channel-routing").click();
       await editor.getByRole("button", { name: "Add routing rule", exact: true }).click();
       await editor.getByTestId("channel-route-name").fill("Private messages for Nir");
       await editor.getByTestId("channel-route-project").selectOption(project.id);
@@ -101,10 +96,7 @@ for (const width of [1440, 390]) {
       expect(stored?.revision).toBe(2);
       expect(stored?.targets).toHaveLength(1);
       expect(stored?.routes[0]?.condition).toEqual(condition);
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Custom commands/ })
-        .press("Enter");
+      await editor.getByTestId("channel-commands").click();
       await editor.getByRole("button", { name: "Add custom command", exact: true }).click();
       await editor.getByTestId("channel-command-name").fill("summary");
       await editor.getByTestId("channel-command-description").fill("Summarize a task");
@@ -116,10 +108,7 @@ for (const width of [1440, 390]) {
       ).toBe(true);
       await page.screenshot({ path: `../../.claude/docs/channels-command-${width}.png` });
       await editor.getByTestId("channel-command-apply").click();
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Recipients/ })
-        .click();
+      await editor.getByTestId("channel-recipients").click();
       await editor.getByTestId("channel-enable-replies-me").click();
       await editor.getByTestId("channel-replies-project").selectOption(project.id);
       await expect(
@@ -157,10 +146,7 @@ for (const width of [1440, 390]) {
       await page.reload();
       await settingsSection(page, "channels");
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Custom commands/ })
-        .press("Enter");
+      await editor.getByTestId("channel-commands").click();
       await expect(
         editor.getByRole("button", { name: "Edit /summary", exact: true }),
       ).toBeVisible();
@@ -170,10 +156,7 @@ for (const width of [1440, 390]) {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
       await page.screenshot({ path: `../../.claude/docs/channels-${width}.png`, fullPage: true });
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Inbound routing/ })
-        .press("Enter");
+      await editor.getByTestId("channel-routing").click();
       await expect(editor.getByTestId("channel-route-default")).toContainText(
         "Show setup guidance; no agent starts.",
       );
@@ -237,10 +220,7 @@ for (const width of [1440, 390]) {
       await page.reload();
       await settingsSection(page, "channels");
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Inbound routing/ })
-        .press("Enter");
+      await editor.getByTestId("channel-routing").click();
       await editor
         .getByRole("button", { name: "Edit rule Private messages for Nir", exact: true })
         .click();
@@ -332,10 +312,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("channel-save").click();
       await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
       const editor = page.getByTestId("channel-editor").filter({ visible: true });
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Recipients/ })
-        .click();
+      await editor.getByTestId("channel-recipients").click();
       await editor.getByRole("button", { name: "Add recipient", exact: true }).click();
       await page.getByTestId("channel-target-id").fill("anyone");
       await page.getByTestId("channel-target-name").fill("Any DM");
@@ -346,10 +323,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("channel-target-editor").scrollIntoViewIfNeeded();
       await page.screenshot({ path: `../../.claude/docs/channels-any-dm-${width}.png` });
       await editor.getByTestId("channel-target-apply").click();
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Inbound routing/ })
-        .press("Enter");
+      await editor.getByTestId("channel-routing").click();
       await editor.getByRole("button", { name: "Add routing rule", exact: true }).click();
       await editor.getByTestId("channel-route-name").fill("Ops deploys in work hours");
       await editor.getByTestId("channel-route-project").selectOption(project.id);
@@ -367,6 +341,7 @@ for (const width of [1440, 390]) {
       await keywords.getByLabel("Condition comparison").selectOption("contains_any");
       await keywords.getByLabel("Condition value").fill("deploy, rollback");
       await editor.getByTestId("channel-route-session").selectOption("thread");
+      await editor.getByTestId("channel-route-agent-settings").press("Enter");
       await editor.getByTestId("channel-route-run-permissions").selectOption("read_only");
       await expect(editor.getByTestId("channel-route-run-model")).toBeDisabled();
       await editor.getByTestId("channel-route-editor").scrollIntoViewIfNeeded();
@@ -412,3 +387,207 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("GitHub comments use the shared inbound rules on desktop and phone @sanity", async ({
+  page,
+  request,
+}) => {
+  const id = tid("github");
+  const project = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("demo-reviews"),
+  });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await apiPatch(request, "/settings", { theme: "dark" });
+    await gotoView(page, "settings");
+    await settingsSection(page, "channels");
+    await page.getByTestId("channel-provider").selectOption("github");
+    await page.getByTestId("channel-add").click();
+    const editor = page.getByTestId("channel-editor");
+    await editor.getByTestId("channel-id").fill(id);
+    const setup = editor.getByTestId("channel-github-setup-help");
+    const instructions = page.getByTestId("channel-github-setup-help-content");
+    await expect(page.getByTestId("channel-setup-steps")).toHaveCount(0);
+    await setup.hover();
+    await expect(instructions.locator("li")).toHaveCount(3);
+    await expect(instructions).toContainText("Use a GitHub token");
+    await setup.press("Escape");
+    await expect(instructions).toBeHidden();
+    await editor.getByTestId("channel-github-repository").fill("demo/workspace");
+    await editor.getByTestId("channel-credential-token").fill("synthetic-token");
+    await expect(editor.getByTestId("channel-github-transport")).toHaveValue("webhook");
+    await expect(editor.getByTestId("channel-github-webhook-url")).toHaveValue(
+      new RegExp(`/webhooks/github-channels/${id}$`),
+    );
+    await editor
+      .getByTestId("channel-credential-webhook_secret")
+      .fill("synthetic-local-webhook-secret-0000000");
+    await editor.getByTestId("channel-recipients").click();
+    await editor.getByTestId("channel-target-add").click();
+    await expect(editor.getByTestId("channel-target-chat")).toHaveValue("demo/workspace");
+    await editor.getByTestId("channel-target-name").fill("Demo maintainer");
+    await editor.getByTestId("channel-target-users").fill("42");
+    await editor.getByTestId("channel-target-thread").fill("17");
+    await editor.getByTestId("channel-commands").click();
+    await expect(editor.getByTestId("channel-commands-panel")).toBeVisible();
+    await expect(editor.getByTestId("channel-recipients-panel")).toBeHidden();
+    await editor.getByTestId("channel-recipients").click();
+    await expect(editor.getByTestId("channel-target-thread")).toHaveValue("17");
+    await editor.getByLabel("Allow inbound", { exact: true }).check();
+    await editor.getByTestId("channel-target-apply").click();
+    await editor.getByTestId("channel-routing").click();
+    await editor.getByTestId("channel-route-add").click();
+    await editor.getByTestId("channel-route-name").fill("Summarize review requests");
+    const condition = editor.getByTestId("channel-condition-row").first();
+    await condition.getByLabel("Condition field").selectOption("text");
+    await condition.getByLabel("Condition comparison").selectOption("starts_with");
+    await condition.getByLabel("Condition value").fill("/orc summarize");
+    await editor.getByTestId("channel-route-project").selectOption(project.id);
+    const screenshotDir = process.env.ORC_SCREENSHOT_DIR;
+    if (screenshotDir) {
+      await editor
+        .getByTestId("channel-route-editor")
+        .evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: `${screenshotDir}/rules-editor-desktop.png` });
+    }
+    await editor.getByTestId("channel-route-apply").click();
+    await editor.getByTestId("channel-save").click();
+    await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
+
+    const stored = (await apiGet<Array<{ id: string }>>(request, "/channels")).find(
+      (channel) => channel.id === id,
+    );
+    expect(stored).toMatchObject({
+      config: { repository: "demo/workspace" },
+      credentials: { token: { configured: true, source: "stored" } },
+      targets: [{ chat_id: "demo/workspace", user_ids: ["42"], inbound: true, outbound: true }],
+      routes: [
+        { name: "Summarize review requests", action: { type: "agent", project_id: project.id } },
+      ],
+    });
+    const probe = {
+      chat: "demo/workspace",
+      sender: "42",
+      thread: "17",
+      is_direct: false,
+      is_mention: true,
+    };
+    for (const [text, matches] of [
+      ["/orc summarize issue", true],
+      ["/orc explain issue", false],
+    ] as const) {
+      const result = await apiPost<{ authorized: boolean; route_id: string | null }>(
+        request,
+        `/channels/${id}/route-test`,
+        { ...probe, text },
+      );
+      expect(result.authorized).toBe(true);
+      expect(!!result.route_id).toBe(matches);
+    }
+    const screenshots = process.env.ORC_SCREENSHOT_DIR;
+    await editor.getByTestId("channel-routing").scrollIntoViewIfNeeded();
+    if (screenshots) {
+      await editor.getByTestId("channel-connection-tab").click();
+      await setup.hover();
+      await expect(instructions).toBeVisible();
+      await page.screenshot({ path: `${screenshots}/github-setup-info-desktop.png` });
+      await setup.press("Escape");
+      await editor.getByTestId("channel-routing").click();
+      await editor
+        .getByTestId("channel-route-row")
+        .first()
+        .evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${screenshots}/github-channel-rule-desktop.png` });
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await settingsSection(page, "channels");
+    await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
+    await expect(editor.getByTestId("channel-github-repository")).toHaveValue("demo/workspace");
+    await expect(editor.getByTestId("channel-credential-token")).toHaveValue("");
+    await setup.click();
+    await expect(instructions).toBeVisible();
+    await setup.press("Escape");
+    await expect(instructions).toBeHidden();
+    await editor.getByTestId("channel-connection-tab").focus();
+    await editor.getByTestId("channel-connection-tab").press("ArrowRight");
+    await expect(editor.getByTestId("channel-recipients")).toHaveAttribute("aria-selected", "true");
+    await editor.getByTestId("channel-recipients").press("ArrowRight");
+    await expect(editor.getByTestId("channel-routing")).toHaveAttribute("aria-selected", "true");
+    await expect(editor.getByTestId("channel-route-row").first()).toBeVisible();
+    await expect(editor.getByTestId("channel-route-row").first()).toContainText(
+      "Summarize review requests",
+    );
+    await editor.getByTestId("channel-preview-toggle").press("Enter");
+    await editor.getByTestId("channel-preview-sender").fill("42");
+    await editor.getByTestId("channel-preview-thread").fill("18");
+    await editor.getByTestId("channel-preview-text").fill("/orc summarize this issue");
+    await editor.getByTestId("channel-preview-run").click();
+    await expect(editor.getByTestId("channel-preview-result")).toContainText(
+      "No inbound recipient",
+    );
+    await editor.getByTestId("channel-preview-thread").fill("17");
+    await editor.getByTestId("channel-preview-run").click();
+    await expect(editor.getByTestId("channel-preview-result")).toContainText(
+      "Matched Summarize review requests",
+    );
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(scrollWidth).toBeLessThanOrEqual(390);
+    const dbPath = process.env.PW_DB_PATH;
+    if (!dbPath) throw new Error("Run with the isolated Playwright API harness");
+    const fixture = {
+      text: "/orc summarize this issue",
+      origin: { url: "https://github.com/demo/workspace/issues/17#issuecomment-42" },
+    };
+    execFileSync(
+      "bun",
+      [
+        "-e",
+        `
+      import { Database } from "bun:sqlite";
+      const [path, id, payload] = process.argv.slice(1);
+      const db = new Database(path);
+      db.query("INSERT INTO channel_retries VALUES (?,?,?,?)").run(id,"demo-retry",payload,Date.now());
+      db.close();
+    `,
+        dbPath,
+        id,
+        JSON.stringify(fixture),
+      ],
+      { timeout: 5000, windowsHide: true },
+    );
+    await page.reload();
+    await settingsSection(page, "channels");
+    await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
+    await editor.getByTestId("channel-routing").click();
+    await editor.getByTestId("channel-retry-list").press("Enter");
+    await expect(editor.getByText("Enable and connect GitHub to retry.")).toBeVisible();
+    await expect(editor.getByRole("link", { name: fixture.text })).toHaveAttribute(
+      "href",
+      fixture.origin.url,
+    );
+    if (screenshots) {
+      await editor
+        .getByTestId("channel-retry-list")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${screenshots}/github-retries-phone.png` });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await editor
+        .getByTestId("channel-retry-list")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${screenshots}/github-retries-desktop.png` });
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    await expect(editor.getByTestId("channel-retry")).toBeDisabled();
+    if (screenshots) {
+      await editor
+        .getByTestId("channel-routing")
+        .evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${screenshots}/channel-tabs-phone.png` });
+    }
+  } finally {
+    await apiDelete(request, `/channels/${id}`).catch(() => {});
+    await apiDelete(request, `/projects/${project.id}`).catch(() => {});
+  }
+});

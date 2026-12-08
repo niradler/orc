@@ -57,10 +57,7 @@ for (const width of [1440, 390])
       ).toBeVisible();
       await edit.click();
       const editor = page.getByTestId("channel-editor").filter({ visible: true });
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Recipients/ })
-        .click();
+      await editor.getByTestId("channel-recipients").click();
       await editor.getByRole("button", { name: "Edit me", exact: true }).click();
       const filters = editor.getByTestId("channel-notification-filters");
       await expect(filters.getByLabel("Forward notifications", { exact: true })).not.toBeChecked();
@@ -98,10 +95,7 @@ for (const width of [1440, 390])
       await settingsSection(page, "channels");
       await page.getByRole("button", { name: `Edit ${name}`, exact: true }).click();
       const reopened = page.getByTestId("channel-editor").filter({ visible: true });
-      await reopened
-        .locator("summary")
-        .filter({ hasText: /^Recipients/ })
-        .click();
+      await reopened.getByTestId("channel-recipients").click();
       await reopened.getByRole("button", { name: "Edit me", exact: true }).click();
       const restored = reopened.getByTestId("channel-notification-filters");
       await expect(restored.getByLabel("Forward notifications", { exact: true })).toBeChecked();

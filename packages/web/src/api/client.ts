@@ -3,6 +3,7 @@ import type {
   ChannelPairingView,
   ChannelProviderInfo,
   ChannelReceipt,
+  ChannelRetryView,
   ChannelSend,
   ChannelView,
 } from "@orc/core/channels";
@@ -847,12 +848,16 @@ export const api = {
     manifest: () => req<Record<string, unknown>>("GET", "/channels/slack-manifest"),
     slackUserSession: () =>
       req<{ token: string; cookie: string }>("POST", "/channels/slack-user/session"),
+    retries: (id: string) => req<ChannelRetryView[]>("GET", `/channels/${enc(id)}/retries`),
+    retry: (id: string, retryId: string) =>
+      req<{ queued: true }>("POST", `/channels/${enc(id)}/retries/${enc(retryId)}`),
     routeTest: (id: string, input: Record<string, unknown>) =>
-      req<{ authorized: boolean; route_id: string | null; action: unknown }>(
-        "POST",
-        `/channels/${enc(id)}/route-test`,
-        input,
-      ),
+      req<{
+        authorized: boolean;
+        route_id: string | null;
+        action: unknown;
+        blocked_by: "destination" | "sender" | "project" | null;
+      }>("POST", `/channels/${enc(id)}/route-test`, input),
   },
   push: {
     config: () => req<PushConfig>("GET", "/push/config"),

@@ -312,3 +312,52 @@ Advanced: the connection's provider configuration accepts
 `{"transport": "auto" | "rtm" | "gateway"}` (default `auto`) to force earshot's
 socket transport when `rtm.connect` is blocked on your workspace, and
 `{"triggers": ["@orc", "jarvis"]}` to set the mention keywords.
+
+## GitHub comments
+
+Add a **GitHub** connection in **Settings → Channels** and enter a GitHub.com
+repository as `owner/repository`. Enter a token for your GitHub user with
+permission to comment or reference `ORC_GITHUB_CHANNEL_TOKEN`. Use **Verify
+identity** in the **Connection** tab to find your numeric user ID.
+
+Choose a delivery mode:
+
+- **Signed webhook** uses GitHub's regular repository webhooks. Set a random
+  secret of at least 32 characters in ORC and GitHub. You can reference
+  `ORC_GITHUB_CHANNEL_WEBHOOK_SECRET` in ORC. In GitHub, add a repository webhook
+  with content type `application/json`, the ORC webhook URL, and the **Issue
+  comments** and **Pull request review comments** events. GitHub must be able to
+  reach the URL over HTTPS. Enable the connection before testing delivery.
+- **Development relay** uses GitHub's outbound WebSocket and needs permission
+  to manage repository webhooks. It works on localhost without a public port
+  while ORC is online. GitHub allows one development relay per repository and
+  supports it for development and testing.
+
+In **Recipients**, add your user ID and enable inbound and outbound messages.
+Set an issue or PR number to restrict the recipient or leave it blank to allow
+any conversation in the connected repository. In **Routing**, add a rule to invoke
+an agent, run a job, or ignore the comment. For example, match **Message text
+starts with** `/orc summarize`. **Preview saved routing** shows which saved
+rule a sender, issue or PR number, and comment would match.
+
+ORC routes new `issue_comment` and `pull_request_review_comment` events from the
+connected account. Comment edits, deletions, review submissions, and other
+GitHub activity are ignored. ORC posts as the connected account. Inline review
+comment replies appear in the main PR conversation. Use a fixed issue or PR
+number for outbound tests or notifications. Approvals, questions, buttons, and
+file transfer are unavailable through GitHub comments. Replies are visible to
+everyone who can read the conversation.
+
+The signed receiver verifies GitHub's HMAC and saves accepted comments before
+acknowledging them. Queued comments resume on startup. An already started turn
+is not automatically repeated after a crash. If ORC was unreachable or returned
+503, redeliver the event from the repository's webhook delivery history.
+
+GitHub replies quote a short excerpt and link to the original comment, including
+inline review comments. Text you quote in your comment goes to the agent as
+part of your request. If the agent fails before opening a session, open
+**Routing → Failed starts** and select **Retry**. ORC checks the original
+recipient, conversation, rule, and project again. A retry starts a fresh turn
+using the rule's current agent and permissions. Failed starts are available
+for seven days. Jobs, turns that started, and failed reply deliveries are
+excluded from retry.
