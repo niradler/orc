@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -86,7 +87,7 @@ test("@sanity a goal loops worker and check until the check passes", async ({ pa
   } finally {
     if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
     if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});
-    rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
+    await rm(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
   }
 });
 
@@ -142,6 +143,6 @@ test("a running goal shows its iteration count advance and stops from the task s
   } finally {
     if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
     if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});
-    rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
+    await rm(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
   }
 });

@@ -295,7 +295,7 @@ test("clicking a desktop OS notification marks it read and still navigates", asy
   }
 });
 
-test("reading a request preserves the active draft and focus as its inbox row disappears", async ({
+test("reading a request keeps its selected card, draft and focus until closed", async ({
   page,
   request,
 }) => {
@@ -322,9 +322,12 @@ test("reading a request preserves the active draft and focus as its inbox row di
       .getByTestId("attention-answer");
     await answer.fill("Tomorrow at 09:00");
     releaseRead();
-    await expect(row).toHaveCount(0);
+    await expect(row.getByRole("img", { name: "Unread", exact: true })).toHaveCount(0);
+    await expect(row).toHaveCount(1);
     await expect(answer).toHaveValue("Tomorrow at 09:00");
     await expect(answer).toBeFocused();
+    await row.getByTestId("attention-review").click();
+    await expect(row).toHaveCount(0);
   } finally {
     releaseRead();
   }
@@ -372,7 +375,7 @@ for (const theme of ["dark", "light"] as const)
       await toggle.click();
       await expect(rows).toHaveCount(2);
       await first.getByTestId("attention-review").click();
-      await expect(first).toHaveCount(0);
+      await expect(first).toHaveCount(1);
       await expect(
         page.getByTestId(`attention-request-${sources[0]?.id}`).getByTestId("attention-answer"),
       ).toBeVisible();

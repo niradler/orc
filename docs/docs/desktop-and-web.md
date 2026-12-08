@@ -183,6 +183,9 @@ replay, and what that replay included.
 <img src="/screens/chat-fork-desktop.png" alt="Fork notice above the copied messages in a forked chat" width="320">
 <img src="/screens/chat-fork-phone.png" alt="The same fork notice on a phone" width="260">
 
+In web chat, external Markdown links open a confirmation dialog with **Copy link**
+and **Open link** actions. Workspace file links open the Inspector preview.
+
 ## Live components in chat
 
 In a web chat an agent can answer with an `orc-ui` block instead of Markdown: a

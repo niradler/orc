@@ -288,7 +288,12 @@ try {
             shards.length === 1
               ? playwrightArgs
               : [...playwrightArgs, `--shard=${index + 1}/${shards.length}`];
-          return runExit(["bun", "x", "playwright", "test", ...shardArgs], shard.env, 25 * 60_000);
+          const budgetMinutes = shards.length === 1 ? 50 : 25;
+          return runExit(
+            ["bun", "x", "playwright", "test", ...shardArgs],
+            shard.env,
+            budgetMinutes * 60_000,
+          );
         }),
       );
       if (results.some((code) => code !== 0)) exitCode = 1;
