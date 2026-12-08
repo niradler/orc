@@ -591,13 +591,17 @@ test("queues signed GitHub comments and applies recipient, thread and rule check
     const started = Promise.withResolvers<void>();
     let otherConversation = false;
     let stopReached = false;
+    let waitingWasChecked = false;
+    let waitingStarted = false;
     webhookService.handler = async (_route, message) => {
       if (message.thread === "17") {
+        if (message.text.endsWith("waiting")) waitingStarted = true;
         started.resolve();
         await held.promise;
       } else otherConversation = true;
     };
     webhookService.control = async (message, _target, claim) => {
+      if (message.text.endsWith("waiting")) waitingWasChecked = true;
       if (message.text !== "/orc stop") return false;
       if (claim && !claim()) return true;
       stopReached = true;
@@ -612,9 +616,30 @@ test("queues signed GitHub comments and applies recipient, thread and rule check
         await Bun.sleep(5);
       expect(otherConversation).toBe(true);
       expect(stopReached).toBe(true);
+      expect((await send(504, "/orc summarize waiting")).status).toBe(202);
+      for (let attempts = 0; attempts < 100 && !waitingWasChecked; attempts++) await Bun.sleep(5);
+      expect(waitingWasChecked).toBe(true);
+      const changed = webhookService.connection(id);
+      await webhookService.save({
+        ...changed,
+        credentials: {},
+        routes: [
+          {
+            id: "ignore-waiting",
+            name: "Ignore waiting",
+            condition: { field: "text", op: "contains", value: "waiting" },
+            action: { type: "ignore" },
+          },
+          ...changed.routes,
+        ],
+      });
     } finally {
       held.resolve();
     }
+    for (let attempts = 0; attempts < 100 && webhookStore.nextWebhookComment(id); attempts++)
+      await Bun.sleep(5);
+    expect(waitingStarted).toBe(false);
+    expect(webhookStore.nextWebhookComment(id)).toBeUndefined();
   } finally {
     const saved = webhookService.connection(id);
     await webhookService.save({ ...saved, credentials: {}, enabled: false });

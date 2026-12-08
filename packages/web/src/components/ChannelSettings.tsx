@@ -498,6 +498,7 @@ function RouteEditor({
 
 function ConnectionEditor({
   draft,
+  connected,
   provider,
   projects,
   update,
@@ -505,6 +506,7 @@ function ConnectionEditor({
   onClose,
 }: {
   draft: ChannelConnection;
+  connected: boolean;
   provider: ChannelProviderInfo;
   projects: Project[];
   update: (v: ChannelConnection) => void;
@@ -1395,7 +1397,9 @@ function ConnectionEditor({
             Apply each rule, then save the connection to activate changes. Preview below uses the
             last saved rules.
           </p>
-          {github && draft.revision > 0 && <ChannelRetryList connection={draft.id} />}
+          {github && draft.revision > 0 && (
+            <ChannelRetryList connection={draft.id} connected={connected} />
+          )}
           <details className="mt-3">
             <summary
               data-testid="channel-preview-toggle"
@@ -1736,6 +1740,9 @@ export function ChannelSettings({ active }: { active: boolean }) {
               <div key={editorId} hidden={selected !== editorId}>
                 <ConnectionEditor
                   draft={draft}
+                  connected={
+                    channels.data?.find((channel) => channel.id === draft.id)?.status === "ready"
+                  }
                   provider={
                     providers.data.find((p) => p.id === draft.provider) as ChannelProviderInfo
                   }

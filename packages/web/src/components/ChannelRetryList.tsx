@@ -2,7 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 
-export function ChannelRetryList({ connection }: { connection: string }) {
+export function ChannelRetryList({
+  connection,
+  connected,
+}: {
+  connection: string;
+  connected: boolean;
+}) {
   const client = useQueryClient();
   const queryKey = ["channel-retries", connection] as const;
   const retries = useQuery({ queryKey, queryFn: () => api.channels.retries(connection) });
@@ -17,8 +23,10 @@ export function ChannelRetryList({ connection }: { connection: string }) {
         Failed starts ({retries.data?.length ?? 0})
       </summary>
       {!!retries.data?.length && (
-        <p className="text-xs text-muted-foreground">
-          Retry uses the current agent and permissions.
+        <p className="mt-2 text-xs text-muted-foreground">
+          {connected
+            ? "Retry uses the current agent and permissions."
+            : "Enable and connect GitHub to retry."}
         </p>
       )}
       <ul className="divide-y divide-border">
@@ -35,7 +43,7 @@ export function ChannelRetryList({ connection }: { connection: string }) {
             </a>
             <Button
               variant="outline"
-              disabled={retry.isPending}
+              disabled={!connected || retry.isPending}
               onClick={() => retry.mutate(item.id)}
               data-testid="channel-retry"
             >

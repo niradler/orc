@@ -562,7 +562,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
     await editor.getByTestId("channel-routing").click();
     await editor.getByTestId("channel-retry-list").press("Enter");
-    await expect(editor.getByText("Retry uses the current agent and permissions.")).toBeVisible();
+    await expect(editor.getByText("Enable and connect GitHub to retry.")).toBeVisible();
     await expect(editor.getByRole("link", { name: fixture.text })).toHaveAttribute(
       "href",
       fixture.origin.url,
@@ -579,10 +579,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
       await page.screenshot({ path: `${screenshots}/github-retries-desktop.png` });
       await page.setViewportSize({ width: 390, height: 844 });
     }
-    await editor.getByTestId("channel-retry").click();
-    await expect(editor.getByRole("alert")).toContainText(
-      "GitHub must be connected before retrying",
-    );
+    await expect(editor.getByTestId("channel-retry")).toBeDisabled();
     if (screenshots) {
       await editor
         .getByTestId("channel-routing")

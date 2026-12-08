@@ -906,7 +906,8 @@ export class ChannelService {
     if (!message.retry && (await this.control?.(message, target, durable ? claim : undefined)))
       return;
     if (epoch !== (this.turnEpoch.get(conversation) ?? 0)) return;
-    const route = routeMessage(c.routes, message);
+    const routedAt = new Date();
+    const route = routeMessage(c.routes, message, routedAt);
     if (message.retry && !this.validRetry(message, target, route)) return;
     if (!route) {
       if (message.kind === "message") await this.unmatched?.(message, target);
@@ -957,19 +958,16 @@ export class ChannelService {
         }
         const current = this.connection(c.id);
         const recipient = current.targets.find(
-          (t) =>
-            t.id === target.id &&
-            t.inbound &&
-            targetAccepts(t, message.chat, message.thread, message.sender),
+          (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
         );
-        const selected = current.routes.find((r) => r.id === route.id);
+        const selected = routeMessage(current.routes, message, routedAt);
         const selectedProject = selected && this.routeProject(selected);
         if (
           this.stopped ||
           epoch !== (this.turnEpoch.get(conversation) ?? 0) ||
           !current.enabled ||
           !this.acceptsGitHubIdentity(current, message) ||
-          !recipient ||
+          recipient?.id !== target.id ||
           !selected?.enabled ||
           fingerprint(selected) !== fingerprint(route) ||
           (message.retry && !this.validRetry(message, recipient, selected)) ||
