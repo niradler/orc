@@ -64,6 +64,7 @@ test("should authenticate, validate and persist proxy settings without changing 
       { ...settings, dashboard_origin: "not a URL" },
       { ...settings, hostname_template: "{id} is not a URL" },
       { ...settings, hostname_template: "https://example.com/{id}" },
+      { ...settings, hostname_template: "https://test.example/{id}/.." },
       { ...settings, api: { port: 7777 } },
       { ...settings, secret: "unexpected" },
     ])
@@ -73,6 +74,16 @@ test("should authenticate, validate and persist proxy settings without changing 
     expect(readFileSync(globalConfigPath(), "utf8")).toBe(persisted);
     expect(JSON.parse(persisted).api).toEqual(JSON.parse(previous).api);
     expect(JSON.parse(persisted).custom).toEqual({ keep: true });
+    const markerTemplate = {
+      ...settings,
+      hostname_template: "https://orcmarker-preview-{id}.example",
+    };
+    expect(
+      (await app.request(url, { method: "PUT", headers, body: JSON.stringify(markerTemplate) }))
+        .status,
+    ).toBe(200);
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(markerTemplate);
     const { hostname_template: _hostname, ...pathOnly } = settings;
     await app.request(url, { method: "PUT", headers, body: JSON.stringify(pathOnly) });
     resetConfig();
@@ -81,7 +92,7 @@ test("should authenticate, validate and persist proxy settings without changing 
       getSqlite()
         .query("SELECT COUNT(*) AS count FROM audit_log WHERE action='settings.port_proxy_changed'")
         .get(),
-    ).toEqual({ count: 2 });
+    ).toEqual({ count: 3 });
   } finally {
     portProxy.close();
     writeFileSync(globalConfigPath(), previous);

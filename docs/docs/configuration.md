@@ -7,7 +7,7 @@ ORC starts, such as `ORC_API_PORT`, `ORC_API_HOST`, `ORC_DB_PATH` and
 ::: warning Deprecated: manual config-file editing
 Editing `config.json` is a legacy configuration interface. Existing files remain
 readable for compatibility and ORC may use them as internal settings storage;
-do not edit them to manage new features. Use Settings or the authenticated,
+do not edit them to manage new capabilities. Use Settings or the authenticated,
 schema-validated settings API. Runtime environment variables still take precedence.
 :::
 
@@ -34,7 +34,9 @@ schema and SDK expose the same contract.
 `hostname_template` is optional; without wildcard ingress, only URL path mode is
 available. Public origins must use HTTPS; HTTP is accepted only for local
 loopback development. Origins contain no path, query, credentials or fragment.
-The hostname template contains exactly one `{id}` placeholder in its hostname.
+The hostname template contains exactly one `{id}` placeholder in an ASCII DNS
+hostname. Use punycode for internationalized domain names; paths and credentials
+are not accepted in a template.
 
 The session inspector's **Ports** disclosure lets you choose a port, routing mode
 and TTL. TTL defaults to 60 minutes (or the smaller operator maximum in the UI).

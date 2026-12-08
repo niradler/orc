@@ -100,7 +100,7 @@ Product settings belong in the Settings page and an authenticated, shared-schema
 API. Use environment variables for process startup options such as API host/port,
 database path and bootstrap credentials. Manual `config.json` editing is deprecated;
 retain legacy reads and internal persistence compatibility without making users
-edit files to configure new features.
+edit files to configure new capabilities.
 
 `README.md` is for users: what ORC is, install, quick start and links. Everything
 else lives in `docs/`, published to https://niradler.github.io/orc/ from the

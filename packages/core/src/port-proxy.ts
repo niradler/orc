@@ -24,6 +24,23 @@ const publicOrigin = z
   }, "Use an HTTPS origin (HTTP is allowed only on loopback)")
   .transform((value) => new URL(value).origin);
 
+function normalizeHostnameTemplate(value: string): string | null {
+  const parts = /^(https?):\/\/([a-z0-9.-]*)\{id\}([a-z0-9.-]*)(?::([0-9]+))?\/?$/i.exec(value);
+  if (!parts) return null;
+  const hostname = `${parts[2]}{id}${parts[3]}`.toLowerCase();
+  const probe = hostname.replace("{id}", "x".repeat(ID_LEN));
+  const labels = probe.replace(/\.$/, "").split(".");
+  if (
+    probe.length > 253 ||
+    labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  )
+    return null;
+  const parsed = publicOrigin.safeParse(`${parts[1]}://${probe}${parts[4] ? `:${parts[4]}` : ""}`);
+  if (!parsed.success) return null;
+  const url = new URL(parsed.data);
+  return `${url.protocol}//${hostname}${url.port ? `:${url.port}` : ""}`;
+}
+
 export const PortProxySettingsSchema = z
   .object({
     enabled: z.boolean().default(false),
@@ -31,14 +48,15 @@ export const PortProxySettingsSchema = z
     hostname_template: z
       .string()
       .max(2048)
-      .refine((value) => {
-        if (value.split("{id}").length !== 2) return false;
-        const parsed = publicOrigin.safeParse(value.replace("{id}", "test"));
-        return parsed.success && new URL(value.replace("{id}", "test")).hostname.includes("test");
-      }, "Use an origin with one {id} in the hostname")
-      .transform((value) =>
-        new URL(value.replace("{id}", "orcmarker")).origin.replace("orcmarker", "{id}"),
-      )
+      .transform((value, context) => {
+        const normalized = normalizeHostnameTemplate(value);
+        if (normalized !== null) return normalized;
+        context.addIssue({
+          code: "custom",
+          message: "Use an origin with one {id} in an ASCII hostname",
+        });
+        return z.NEVER;
+      })
       .optional(),
     allowed_ports: z.array(z.number().int().min(1024).max(65535)).max(256).default([]),
     max_ttl_minutes: z.number().int().min(1).max(1440).default(60),

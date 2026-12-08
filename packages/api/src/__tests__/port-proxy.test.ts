@@ -177,6 +177,16 @@ test("should proxy prefixed routes, strip ORC credentials and rewrite cookies an
   expect(response.headers.get("set-cookie")).toBe(
     `app=value; HttpOnly; Path=/proxy/${forward.id}/`,
   );
+  const appBearer = await fetch(url, {
+    headers: { Cookie: cookie, Authorization: "Bearer app-token" },
+  });
+  expect(appBearer.status).toBe(200);
+  expect(await appBearer.json()).toMatchObject({ authorization: "Bearer app-token" });
+  expect((await fetch(url, { headers: { Authorization: "Bearer app-token" } })).status).toBe(401);
+  expect(
+    (await req(app, "GET", path, undefined, { Cookie: cookie, Authorization: "Bearer app-token" }))
+      .status,
+  ).toBe(200);
   const redirect = await fetch(`${base}/proxy/${forward.id}/redirect`, {
     headers: { Cookie: cookie },
     redirect: "manual",
@@ -367,6 +377,36 @@ test("should expose MCP create, list and stop through the same API and enforce p
   await expect(
     executeTool("proxy_create", { port: upstream.port, mode: "path", host: "remote" }, options),
   ).rejects.toThrow();
+});
+
+test("should retain a literal marker in hostname routing and reject unknown matching hosts", async () => {
+  const config = portProxy.config();
+  try {
+    const template = `http://orcmarker-preview-{id}.localhost:${server.port}`;
+    expect(
+      (await req(app, "PUT", "/settings/port-proxy", { ...config, hostname_template: template }))
+        .status,
+    ).toBe(200);
+    const forward = await create("hostname");
+    expect(forward.preview_url).toBe(`${template.replace("{id}", forward.id)}/`);
+    const launch = await app.request(forward.launch_url, { headers: { Cookie: cookie } });
+    const grant = /name="grant" value="([^"]+)"/.exec(await launch.text())?.[1];
+    const preview = await app.request(`${forward.preview_url}_orc_proxy/launch`, {
+      method: "POST",
+      headers: { Origin: base, "Content-Type": "application/x-www-form-urlencoded" },
+      body: `grant=${grant}`,
+    });
+    expect(preview.status).toBe(303);
+    const previewCookie = preview.headers.get("set-cookie")?.split(";")[0] ?? "";
+    expect(
+      (await app.request(forward.preview_url, { headers: { Cookie: previewCookie } })).status,
+    ).toBe(200);
+    expect((await app.request(`${template.replace("{id}", "zzzzzz")}/api/health`)).status).toBe(
+      404,
+    );
+  } finally {
+    expect((await req(app, "PUT", "/settings/port-proxy", config)).status).toBe(200);
+  }
 });
 
 test("should fail closed when disabled and discard all leases on daemon restart", async () => {

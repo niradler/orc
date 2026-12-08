@@ -29,16 +29,24 @@ export function requestCookie(req: Request, name: string): string {
   );
 }
 
-export async function dashboardIdentity(req: Request): Promise<ProxyIdentity> {
+export async function dashboardIdentity(
+  req: Request,
+  allowAppBearer = false,
+): Promise<ProxyIdentity> {
   const secret = configuredApiSecret(loadConfig().api.secret);
   if (!secret) throw new UnauthorizedError();
   const bearer = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
-  const token = bearer || requestCookie(req, SESSION_COOKIE);
   if (bearer && secretMatches(bearer, secret))
-    return { key: credentialKey(token), expiresAt: Date.now() + 86_400_000 };
-  const expiry = token ? await accessTokenExpiry(token, secret) : null;
+    return { key: credentialKey(bearer), expiresAt: Date.now() + 86_400_000 };
+  if (bearer) {
+    const expiry = await accessTokenExpiry(bearer, secret);
+    if (expiry !== null) return { key: credentialKey(bearer), expiresAt: expiry * 1000 };
+    if (!allowAppBearer) throw new UnauthorizedError();
+  }
+  const cookie = requestCookie(req, SESSION_COOKIE);
+  const expiry = cookie ? await accessTokenExpiry(cookie, secret) : null;
   if (expiry === null) throw new UnauthorizedError();
-  return { key: credentialKey(token), expiresAt: expiry * 1000 };
+  return { key: credentialKey(cookie), expiresAt: expiry * 1000 };
 }
 
 export function proxyTarget(
@@ -48,8 +56,7 @@ export function proxyTarget(
   const url = new URL(req.url);
   const template = config.hostname_template;
   if (template && url.host !== new URL(config.dashboard_origin ?? "http://localhost").host) {
-    const marker = new URL(template.replace("{id}", "orcmarker")).host;
-    const [prefix, suffix] = marker.split("orcmarker");
+    const [prefix, suffix] = template.slice(template.indexOf("://") + 3).split("{id}");
     if (url.host.startsWith(prefix ?? "") && url.host.endsWith(suffix ?? "")) {
       const id = url.host.slice(prefix?.length ?? 0, url.host.length - (suffix?.length ?? 0));
       // Unknown preview hosts must never fall through to ORC API or static routes.
@@ -101,7 +108,7 @@ export async function authorizeProxy(
           new URL(target.origin).protocol === "https:" ? PREVIEW_COOKIE : LOCAL_COOKIE,
         ),
       )
-    : dashboardIdentity(req);
+    : dashboardIdentity(req, true);
 }
 
 export async function upstreamHeaders(req: Request, port: number): Promise<Headers> {
@@ -279,7 +286,7 @@ export async function handleProxyHttp(req: Request): Promise<Response | null> {
       !new URL(req.url).pathname.endsWith("/") &&
       new URL(req.url).pathname === `/proxy/${target.id}`
     ) {
-      await dashboardIdentity(req);
+      await dashboardIdentity(req, true);
       return new Response(null, {
         status: 308,
         headers: {
