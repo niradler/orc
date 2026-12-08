@@ -66,3 +66,6 @@ docs/.vitepress/cache
 # VitePress intermediate build output
 docs/.vitepress/.temp/
 *.bun-build
+
+# Private release installation inventory and credential references
+/.agents/skills/orc-release/LOCAL.md
