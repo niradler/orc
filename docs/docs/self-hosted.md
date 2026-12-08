@@ -1,5 +1,46 @@
 # Self-hosted ORC
 
+## Private dev previews
+
+Enable the [dev-port proxy](./configuration.md#temporary-dev-port-proxy) only
+for trusted local development services. Each session's inspector shows the
+forwarded ports, launch links, routing modes and expiry, with Open, Copy and Stop.
+Copied launch links require the recipient to sign into ORC.
+
+Path mode uses the existing dashboard hostname and `/proxy/{id}/` prefix. Ingress
+must forward the entire path, preserve the original Host, support HTTP streaming
+without response buffering, and relay WebSocket upgrades. Apps must be configured
+for that prefix; server-side rerouting cannot change React Router's browser path.
+
+Hostname mode additionally requires wildcard DNS and TLS covering the configured
+template, for example `orc-p-{id}.example.com`. Route those hosts to the **same
+ORC API listener**, preserving Host, request Origin, cookies and WebSocket upgrades.
+Ensure any outer access gateway protects the dashboard and permits the preview
+handoff; ORC authenticates previews itself. Never configure shared caching for
+authenticated preview responses. ORC uses configured public origins and does not
+select targets from client `X-Forwarded-*` headers.
+
+Keep dev servers on `127.0.0.1`. A server in another container's network namespace
+or on an SSH host is outside this feature's scope. A Docker deployment can forward
+servers running inside the same ORC container; it cannot reach the Docker host's
+loopback port by treating it as container loopback.
+
+Preview launches exchange a short-lived, single-use POST grant for a host-only,
+Secure, HttpOnly cookie. Dashboard login credentials never go to the app. Signing
+out revokes that browser login's preview grants, access and active connections;
+other logins remain independent. App cookies are scoped to the preview host or
+path; the proxy removes ORC and gateway credentials from upstream requests.
+
+An unavailable server returns a sanitized preview error. Requests recover when
+the server restarts on the same port while the forward remains valid. A forward
+identifies a port, not a process: restarting a different app on it changes what
+the preview serves. Stop removes access without stopping the underlying server.
+
+Validate your actual ingress from another device: open the preview, refresh a
+nested route, check assets, edit a component and confirm WSS hot reload. Local E2E
+does not establish that a particular deployment's wildcard DNS, TLS or gateway is
+configured correctly.
+
 This page covers running ORC on a server next to the ORC on your laptop: deploying it, connecting clients and agents to both, moving sessions and work to the server, and copying artifacts between the two.
 
 ## Two installations, not one cluster

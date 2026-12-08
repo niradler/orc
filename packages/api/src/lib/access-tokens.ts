@@ -1,10 +1,11 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { deriveSecretKey } from "@orc/core/secrets";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
+import { portProxy } from "../port-proxy/manager.js";
 
 /**
  * Signing in with the API secret yields a JWT with an expiry the consumer picks: the web UI holds
@@ -37,7 +38,12 @@ export function tokenExpiry(expiresAt?: number): number {
 
 export function issueAccessToken(secret: string, exp: number): Promise<string> {
   return sign(
-    { aud: AUDIENCE, iat: Math.floor(Date.now() / 1000), exp },
+    {
+      aud: AUDIENCE,
+      iat: Math.floor(Date.now() / 1000),
+      exp,
+      jti: randomBytes(16).toString("base64url"),
+    },
     signingKey(secret),
     "HS256",
   );
@@ -75,6 +81,8 @@ export async function startBrowserSession(c: Context, secret: string, exp: numbe
 }
 
 export function endBrowserSession(c: Context): void {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (token) portProxy.revokeCredential(token);
   deleteCookie(c, SESSION_COOKIE, cookieOptions(c));
 }
 

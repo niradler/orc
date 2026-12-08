@@ -35,6 +35,7 @@ import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
 import { useTerminals } from "@/lib/terminals";
+import { InspectorPorts } from "./InspectorPorts";
 import { InspectorPullRequests } from "./InspectorPullRequests";
 
 /** Git status + the branch's GitHub PR, shared by every inspector surface so
@@ -519,6 +520,7 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
                 : "No folder is available for this session."}
           </p>
         )}
+        {sessionId && <InspectorPorts key={sessionId} sessionId={sessionId} />}
         <dl className="mt-4 w-full space-y-3 text-left text-sm">
           <OverviewRow label="Host" testId="session-inspector-host">
             {context.host ?? "local"}
@@ -696,6 +698,7 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
           )}
         </div>
       </section>
+      {sessionId && <InspectorPorts key={sessionId} sessionId={sessionId} />}
       <dl className="space-y-2 border-t border-border px-2 pt-2 text-sm">
         <OverviewRow label="Host" testId="session-inspector-host">
           {context.host ?? "local"}

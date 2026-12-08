@@ -60,6 +60,7 @@ import type {
   NotificationUpdate,
   OrcNotification,
 } from "@orc/core/notifications";
+import type { PortForward, PortForwardInput, PortForwardPage } from "@orc/core/port-proxy";
 import type { PackageDiscovery } from "@orc/core/primitive-types";
 import type {
   ProjectSecretCheck,
@@ -758,6 +759,17 @@ function remoteTarget(host: string | null | undefined): { id: string; host: stri
 }
 
 export const api = {
+  proxies: {
+    list: (sessionId: string) =>
+      req<PortForwardPage>("GET", `/sessions/${encodeURIComponent(sessionId)}/port-forwards`),
+    create: (sessionId: string, input: PortForwardInput) =>
+      req<PortForward>("POST", `/sessions/${encodeURIComponent(sessionId)}/port-forwards`, input),
+    stop: (sessionId: string, id: string) =>
+      req<void>(
+        "DELETE",
+        `/sessions/${encodeURIComponent(sessionId)}/port-forwards/${encodeURIComponent(id)}`,
+      ),
+  },
   preview: {
     session: (session_id: string) =>
       req<{ id: string; cwd: string; host: string | null; projectId: string | null }>(
@@ -1097,6 +1109,16 @@ export const api = {
       req<ChatThread>("POST", `/chat/runs/${encodeURIComponent(runId)}/permission-mode`, { mode }),
   },
   settings: {
+    portProxy: {
+      get: () =>
+        req<import("@orc/core/port-proxy").PortProxySettings>("GET", "/settings/port-proxy"),
+      save: (settings: import("@orc/core/port-proxy").PortProxySettings) =>
+        req<import("@orc/core/port-proxy").PortProxySettings>(
+          "PUT",
+          "/settings/port-proxy",
+          settings,
+        ),
+    },
     providers: {
       get: () => req<import("@orc/core/providers").ProviderSettings>("GET", "/settings/providers"),
       accounts: () =>

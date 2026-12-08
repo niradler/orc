@@ -1,5 +1,70 @@
 # Configuration
 
+Use **Settings** for editable product behavior and environment variables for how
+ORC starts, such as `ORC_API_PORT`, `ORC_API_HOST`, `ORC_DB_PATH` and
+`ORC_API_SECRET`.
+
+::: warning Deprecated: manual config-file editing
+Editing `config.json` is a legacy configuration interface. Existing files remain
+readable for compatibility and ORC may use them as internal settings storage;
+do not edit them to manage new capabilities. Use Settings or the authenticated,
+schema-validated settings API. Runtime environment variables still take precedence.
+:::
+
+## Temporary dev-port proxy
+
+Open **Settings → Port proxy**. Enable forwarding, confirm the dashboard URL,
+choose allowed local ports (for example `3000, 5173`), and save. Set maximum
+lifetime and active-forward limits in the same form. ORC authentication is required.
+Changes apply immediately without restarting ORC. Saving changed settings stops
+all existing forwards and revokes their preview access; saving unchanged values
+leaves them running.
+
+**Hostname routing** starts collapsed. Set an optional preview hostname such as
+`https://orc-p-{id}.example.com` after configuring wildcard ingress. Leave it
+blank for URL path routing only.
+
+Automation uses authenticated `GET` and `PUT /api/settings/port-proxy`. The shared
+`PortProxySettingsSchema` validates the full replacement body: `enabled`,
+`dashboard_origin`, optional `hostname_template`, `allowed_ports`,
+`max_ttl_minutes` and `max_forwards`. Omit the optional hostname to clear it.
+Unknown fields, runtime options and credentials are rejected. The API's OpenAPI
+schema and SDK expose the same contract.
+
+`hostname_template` is optional; without wildcard ingress, only URL path mode is
+available. Public origins must use HTTPS; HTTP is accepted only for local
+loopback development. Origins contain no path, query, credentials or fragment.
+The hostname template contains exactly one `{id}` placeholder in an ASCII DNS
+hostname. Use punycode for internationalized domain names; paths and credentials
+are not accepted in a template.
+
+The session inspector's **Ports** disclosure lets you choose a port, routing mode
+and TTL. TTL defaults to 60 minutes (or the smaller operator maximum in the UI).
+There are at most eight forwards per session and `max_forwards` per daemon;
+ports must be explicitly allowlisted, between 1024 and 65535, and cannot target
+ORC's own API, MCP or known dashboard listeners. `max_ttl_minutes` is bounded to
+1–1440. Creating the same session/port/mode again returns the existing lease
+without extending its expiry. To change mode or TTL, stop it and create a new lease.
+
+Forwarding supports HTTP, streamed responses and WebSocket hot reload in the
+daemon's network namespace. It does not discover ports, start/stop dev servers,
+reach SSH hosts, or forward arbitrary TCP. Stop or expiry closes active proxy
+connections; restarting ORC discards all in-memory forwards.
+
+- **Hostname:** the authenticated `/proxy/{id}/` launch link opens a generated
+  hostname, preserving the app's normal root routes and asset paths. See
+  [ingress requirements](./self-hosted.md#private-dev-previews).
+- **URL path:** the browser stays under `/proxy/{id}/`, and that prefix is
+  preserved upstream. Configure the app for that base path. For Vite, set `base`
+  to the returned path; for React Router, set `basename` to the same path.
+  Vite's React app can use `basename={import.meta.env.BASE_URL}`. Hardcoded
+  localhost URLs or a separate HMR port require the app's public-origin/HMR setup.
+
+URL path previews run on ORC's origin: use them only for trusted apps. They are
+not a sandbox and their JavaScript has the browser's same-origin authority.
+Hostname previews isolate browser origins, but sibling subdomains remain
+same-site. Neither a forward ID nor a preview hostname grants anonymous access.
+
 ## Coding providers
 
 Open **Settings → Agents → Providers**. Choose **New provider**, name it (for example,
@@ -555,7 +620,7 @@ Later wins:
 
 An invalid config file stops ORC with `Invalid orc config` and the failing key.
 
-## Example config
+## Legacy config example (deprecated)
 
 ```json
 {

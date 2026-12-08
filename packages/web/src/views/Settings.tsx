@@ -15,6 +15,7 @@ import { IntegrationsSettings } from "@/components/IntegrationsSettings";
 import { KnowledgeSettings } from "@/components/kb/KnowledgeSettings";
 import { McpSettingsForm } from "@/components/McpSettingsForm";
 import { NotificationSettings } from "@/components/NotificationSettings";
+import { PortProxySettings } from "@/components/PortProxySettings";
 import { ProjectSecretsSettings } from "@/components/ProjectSecretsSettings";
 import { RetentionSettings } from "@/components/RetentionSettings";
 import { SecuritySettings } from "@/components/SecuritySettings";
@@ -345,6 +346,12 @@ export default function Settings() {
               </div>
             )}
 
+            {mounted("port-proxy") && (
+              <div hidden={activeGroup !== "port-proxy"}>
+                <PortProxySettings active={activeGroup === "port-proxy"} />
+              </div>
+            )}
+
             {mounted("hosts") && (
               <div hidden={activeGroup !== "hosts"}>
                 <HostsSettings expandExecution={rawSection === "execution"} />
@@ -467,9 +474,8 @@ export default function Settings() {
                   <div className="flex items-center gap-1">
                     <h2 className="text-base font-medium">Data locations</h2>
                     <HelpPopover label="data locations" testId="settings-data-locations-help">
-                      Workspace preferences and SSH selection live in the server's{" "}
-                      <code>~/.orc/config.json</code>. Saved servers and tokens stay in this browser
-                      or the desktop app's data folder.
+                      Manage workspace preferences and SSH selection in Settings. Saved servers and
+                      tokens stay in this browser or the desktop app's data folder.
                     </HelpPopover>
                   </div>
                 </section>

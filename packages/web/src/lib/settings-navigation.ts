@@ -9,6 +9,7 @@ export const SETTINGS_GROUP_IDS = [
   "notifications",
   "usage",
   "security",
+  "port-proxy",
   "about",
 ] as const;
 
@@ -88,6 +89,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "security",
     label: "Security",
     description: "Sign-in, session lifetime and API tokens",
+    domain: "system",
+  },
+  {
+    id: "port-proxy",
+    label: "Port proxy",
+    description: "Dev previews, allowed ports and expiry limits",
     domain: "system",
   },
   {

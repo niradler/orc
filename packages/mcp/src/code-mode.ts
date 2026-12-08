@@ -36,6 +36,7 @@ const readable: ReadonlySet<ToolName> = new Set<ToolName>([
   "shell_list",
   "shell_status",
   "session_list",
+  "proxy_list",
   "session_options",
   "session_status",
   "session_search",
@@ -57,6 +58,8 @@ const readable: ReadonlySet<ToolName> = new Set<ToolName>([
 ]);
 const writable: ReadonlySet<ToolName> = new Set<ToolName>([
   "task_create",
+  "proxy_create",
+  "proxy_stop",
   "task_update",
   "task_batch_create",
   "task_link",

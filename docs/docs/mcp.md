@@ -1,5 +1,25 @@
 # MCP
 
+## Dev-port proxy tools
+
+| Tool | Inputs | Result |
+| --- | --- | --- |
+| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
+| `proxy_list` | Optional `session_id` | Session forwards and available operator capabilities |
+| `proxy_stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
+
+`session_id` defaults to the bound calling session. Unbound/coordinator
+connections must supply the target session. Project-scoped connections cannot
+manage forwards for sessions outside their selected projects. `proxy_list` is a
+scriptable read; create and stop are serialized scriptable writes.
+
+First start an HTTP dev server on loopback in the ORC daemon's network namespace.
+Use `proxy_list` to inspect allowed ports, modes and TTL limits, then create a
+forward. For path mode, create the forward first and configure the app's base
+path from the returned URL before opening it. Tools do not rewrite app code or
+start dev servers. The recipient of a shared launch link must sign into ORC.
+See [port-proxy configuration](./configuration.md#temporary-dev-port-proxy).
+
 The `github_sync` tool synchronizes a project's GitHub issues into ordinary ORC
 tasks. Pass `project` (name), optional `config: { enabled, status_labels }`, and
 `run` (default `true`). Set `run: false` to inspect or save configuration only.

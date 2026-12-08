@@ -8,12 +8,14 @@ import { ProviderSettingsSchema } from "@orc/core/providers";
 import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
 import { Hono } from "hono";
 import { bearerAuth } from "../middleware/auth";
+import { portProxy } from "../port-proxy/manager";
 import { mcpRouter } from "../routes/mcp";
 import { settingsRouter } from "../routes/settings";
 
 const originalHome = process.env.HOME;
 const originalProfile = process.env.USERPROFILE;
 const originalOrcHome = process.env.ORC_HOME;
+const originalApiSecret = process.env.ORC_API_SECRET;
 const privateHome = mkdtempSync(join(tmpdir(), "orc-settings-test-"));
 const app = new Hono();
 app.onError((error, c) =>
@@ -27,7 +29,79 @@ app.route("/api", settingsRouter);
 app.route("/", mcpRouter);
 const headers = { Authorization: "Bearer test-secret", "Content-Type": "application/json" };
 
+test("should authenticate, validate and persist proxy settings without changing runtime or secrets", async () => {
+  const previous = readFileSync(globalConfigPath(), "utf8");
+  const url = "/api/settings/port-proxy";
+  const settings = {
+    enabled: true,
+    dashboard_origin: "https://orc.example.com",
+    hostname_template: "https://p-{id}.example.com",
+    allowed_ports: [5173, 3000],
+    max_ttl_minutes: 90,
+    max_forwards: 16,
+  };
+  try {
+    for (const method of ["GET", "PUT"])
+      expect(
+        (
+          await app.request(url, {
+            method,
+            body: method === "PUT" ? JSON.stringify(settings) : undefined,
+          })
+        ).status,
+      ).toBe(401);
+    expect(
+      (await app.request(url, { method: "PUT", headers, body: JSON.stringify(settings) })).status,
+    ).toBe(200);
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(settings);
+    const persisted = readFileSync(globalConfigPath(), "utf8");
+    for (const invalid of [
+      { ...settings, allowed_ports: [22] },
+      { ...settings, max_ttl_minutes: 0 },
+      { ...settings, max_forwards: 257 },
+      { ...settings, dashboard_origin: "http://example.com" },
+      { ...settings, dashboard_origin: "not a URL" },
+      { ...settings, hostname_template: "{id} is not a URL" },
+      { ...settings, hostname_template: "https://example.com/{id}" },
+      { ...settings, hostname_template: "https://test.example/{id}/.." },
+      { ...settings, api: { port: 7777 } },
+      { ...settings, secret: "unexpected" },
+    ])
+      expect(
+        (await app.request(url, { method: "PUT", headers, body: JSON.stringify(invalid) })).status,
+      ).toBe(400);
+    expect(readFileSync(globalConfigPath(), "utf8")).toBe(persisted);
+    expect(JSON.parse(persisted).api).toEqual(JSON.parse(previous).api);
+    expect(JSON.parse(persisted).custom).toEqual({ keep: true });
+    const markerTemplate = {
+      ...settings,
+      hostname_template: "https://orcmarker-preview-{id}.example",
+    };
+    expect(
+      (await app.request(url, { method: "PUT", headers, body: JSON.stringify(markerTemplate) }))
+        .status,
+    ).toBe(200);
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(markerTemplate);
+    const { hostname_template: _hostname, ...pathOnly } = settings;
+    await app.request(url, { method: "PUT", headers, body: JSON.stringify(pathOnly) });
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(pathOnly);
+    expect(
+      getSqlite()
+        .query("SELECT COUNT(*) AS count FROM audit_log WHERE action='settings.port_proxy_changed'")
+        .get(),
+    ).toEqual({ count: 3 });
+  } finally {
+    portProxy.close();
+    writeFileSync(globalConfigPath(), previous);
+    resetConfig();
+  }
+});
+
 beforeAll(() => {
+  delete process.env.ORC_API_SECRET;
   process.env.ORC_DB_PATH = ":memory:";
   createTestDb();
   process.env.HOME = privateHome;
@@ -42,6 +116,8 @@ beforeAll(() => {
   resetConfig();
 });
 afterAll(() => {
+  if (originalApiSecret === undefined) delete process.env.ORC_API_SECRET;
+  else process.env.ORC_API_SECRET = originalApiSecret;
   closeDb();
   delete process.env.ORC_DB_PATH;
   if (originalHome === undefined) delete process.env.HOME;

@@ -4,6 +4,7 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
+    "./port-proxy": "./src/port-proxy.ts",
     "./fs-cleanup": "./src/fs-cleanup.ts",
     "./project-path": "./src/project-path.ts",
     "./desktop-preview": "./src/desktop-preview.ts",

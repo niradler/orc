@@ -96,6 +96,12 @@ extra agents, production changes, publication, or imply hook enforcement.
 
 ## Documentation
 
+Product settings belong in the Settings page and an authenticated, shared-schema
+API. Use environment variables for process startup options such as API host/port,
+database path and bootstrap credentials. Manual `config.json` editing is deprecated;
+retain legacy reads and internal persistence compatibility without making users
+edit files to configure new capabilities.
+
 `README.md` is for users: what ORC is, install, quick start and links. Everything
 else lives in `docs/`, published to https://niradler.github.io/orc/ from the
 `gh-pages` branch by `bun run docs:deploy` (run it from master after a docs merge). `docs/docs/` is usage, `docs/development/` is

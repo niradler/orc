@@ -7,6 +7,8 @@ import { resolveAcpxCli } from "../acpx.js";
 import { listRegisteredBackends, probeBackend, probeBackends } from "../index.js";
 
 const ORIGINAL_ACPX_PATH = process.env.ORC_ACPX_PATH;
+// describe and preflight can each spend 30 seconds checking a real installed CLI.
+const PROBE_TIMEOUT_MS = 75_000;
 
 afterEach(() => {
   if (ORIGINAL_ACPX_PATH === undefined) delete process.env.ORC_ACPX_PATH;
@@ -64,40 +66,56 @@ describe("resolveAcpxCli", () => {
 });
 
 describe("probeBackends", () => {
-  it("reports one entry per registered backend", async () => {
-    const probes = await probeBackends();
-    expect(probes.map((p) => p.name).sort()).toEqual([...listRegisteredBackends()].sort());
-  });
+  it(
+    "reports one entry per registered backend",
+    async () => {
+      const probes = await probeBackends();
+      expect(probes.map((p) => p.name).sort()).toEqual([...listRegisteredBackends()].sort());
+    },
+    PROBE_TIMEOUT_MS,
+  );
 
-  it("classifies how each backend reaches its agent", async () => {
-    const probes = await probeBackends();
-    const byName = new Map(probes.map((p) => [p.name, p]));
-    // The point of the split: `claude` needs no external binary spawned by us,
-    // acpx does, and agentapi is a service.
-    expect(byName.get("claude")?.kind).toBe("in-process");
-    expect(byName.get("acpx")?.kind).toBe("cli");
-    expect(byName.get("agentapi")?.kind).toBe("http");
-  });
+  it(
+    "classifies how each backend reaches its agent",
+    async () => {
+      const probes = await probeBackends();
+      const byName = new Map(probes.map((p) => [p.name, p]));
+      // The point of the split: `claude` needs no external binary spawned by us,
+      // acpx does, and agentapi is a service.
+      expect(byName.get("claude")?.kind).toBe("in-process");
+      expect(byName.get("acpx")?.kind).toBe("cli");
+      expect(byName.get("agentapi")?.kind).toBe("http");
+    },
+    PROBE_TIMEOUT_MS,
+  );
 
   // The digest backend picker uses this to mark backends that run without a tool whitelist.
-  it("reports whether a session here can enforce a tool whitelist", async () => {
-    const probes = await probeBackends();
-    expect(probes.find((p) => p.name === "claude")?.toolAllowlist).toBe(true);
-    expect(probes.find((p) => p.name === "claude-cli")?.toolAllowlist).toBe(true);
-    expect(probes.find((p) => p.name === "pi")?.toolAllowlist).toBe(true);
-    for (const name of ["acpx", "codex-cli", "opencode", "a2a"])
-      expect(probes.find((p) => p.name === name)?.toolAllowlist, name).toBe(false);
-    // An unregistered backend still reports, with no capabilities claimed.
-    // biome-ignore lint/suspicious/noExplicitAny: testing invalid input
-    expect((await probeBackend("nope" as any)).toolAllowlist).toBe(false);
-  });
+  it(
+    "reports whether a session here can enforce a tool whitelist",
+    async () => {
+      const probes = await probeBackends();
+      expect(probes.find((p) => p.name === "claude")?.toolAllowlist).toBe(true);
+      expect(probes.find((p) => p.name === "claude-cli")?.toolAllowlist).toBe(true);
+      expect(probes.find((p) => p.name === "pi")?.toolAllowlist).toBe(true);
+      for (const name of ["acpx", "codex-cli", "opencode", "a2a"])
+        expect(probes.find((p) => p.name === name)?.toolAllowlist, name).toBe(false);
+      // An unregistered backend still reports, with no capabilities claimed.
+      // biome-ignore lint/suspicious/noExplicitAny: testing invalid input
+      expect((await probeBackend("nope" as any)).toolAllowlist).toBe(false);
+    },
+    PROBE_TIMEOUT_MS,
+  );
 
-  it("says what a backend requires even when it is unavailable", async () => {
-    const probe = await probeBackend("acpx");
-    expect(probe.requires).toContain("acpx");
-    // Unavailable must come with a reason, or the UI has nothing to show.
-    if (!probe.available) expect(probe.error).toBeTruthy();
-  });
+  it(
+    "says what a backend requires even when it is unavailable",
+    async () => {
+      const probe = await probeBackend("acpx");
+      expect(probe.requires).toContain("acpx");
+      // Unavailable must come with a reason, or the UI has nothing to show.
+      if (!probe.available) expect(probe.error).toBeTruthy();
+    },
+    PROBE_TIMEOUT_MS,
+  );
 
   it("does not throw for an unregistered backend, it reports it", async () => {
     // biome-ignore lint/suspicious/noExplicitAny: testing invalid input
