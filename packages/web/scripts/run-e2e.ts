@@ -291,7 +291,7 @@ try {
           const budgetMinutes = shards.length === 1 ? 50 : 25;
           return runExit(
             ["bun", "x", "playwright", "test", ...shardArgs],
-            shard.env,
+            { ...shard.env, PW_SUITE_TIMEOUT_MS: String((budgetMinutes - 2) * 60_000) },
             budgetMinutes * 60_000,
           );
         }),

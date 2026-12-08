@@ -177,7 +177,9 @@ for (const width of [320, 390])
       await gotoView(page, "notifications");
       const card = page.getByTestId(`attention-request-${entry.id}`);
       await card.getByTestId("attention-review").tap();
-      await expect(page.locator(`[data-source-id="${entry.id}"]`)).toHaveCount(0);
+      const selectedRow = page.locator(`[data-source-id="${entry.id}"]`);
+      await expect(selectedRow.getByRole("img", { name: "Unread", exact: true })).toHaveCount(0);
+      await expect(selectedRow).toHaveCount(1);
       await card.getByTestId("attention-argument-ACCOUNT").fill("private-touch-account");
       await expect(card.getByTestId("attention-argument-ACCOUNT")).toHaveValue(
         "private-touch-account",
