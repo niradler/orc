@@ -169,6 +169,8 @@ Speed rules:
 ## Self-improvement (required)
 
 Release traps confirmed in December 2026:
+- A serial full browser run can exceed the parallel shard's 25-minute budget; keep its process budget at 50 minutes, retaining per-test timeouts. Goal fixture cleanup must use asynchronous removal so Windows can release check-process handles. Web chat file preview must keep Streamdown's safety confirmation for external links.
+- Before a stopped desktop data snapshot, wait for its recorded daemon process to exit, not just for its HTTP port to close; then use SQLite's backup API to materialize committed WAL pages and verify archive hashes.
 - The release validator must invoke the canonical `ci:full` gate. Running the workspace `test` scripts in parallel shares one test home across packages: MCP skill-pagination fixtures leak into API skill lists and Windows process tests time out under contention. Keep the sequential package and browser scheduling owned by `ci-local.ts`.
 - Notification E2E unread counts appeared but bell pulses stayed at zero because a fixed November fixture date had expired. Keep fixture creation/expiry relative to the run; do not change product expiry checks.
 - If the saved lab SSH IP times out while its public health and runner remain online, inspect the registered remote ORC connection. Its existing internal SSH configuration can read the host's current IP without disabling host-key verification. On December 8 the lab reported `192.168.31.55`; verify again before reuse.

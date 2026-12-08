@@ -5,14 +5,16 @@ import { ImageIcon } from "lucide-react";
 import {
   type ComponentProps,
   cloneElement,
+  createContext,
   isValidElement,
   memo,
   type ReactElement,
   type ReactNode,
   useContext,
+  useMemo,
   useState,
 } from "react";
-import { defaultRemarkPlugins, Streamdown } from "streamdown";
+import { defaultComponents, defaultRemarkPlugins, Streamdown } from "streamdown";
 import { MarkdownLinkDialog } from "@/components/MarkdownLinkDialog";
 import { desktopBridge } from "@/lib/desktop-bridge";
 import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
@@ -23,6 +25,11 @@ import { cn } from "@/lib/utils";
 import { remarkWikiLinks, type WikiLinks, wikiLinkKey } from "@/lib/wiki-links";
 
 const plugins = { code, mermaid };
+const DefaultMarkdownLink = defaultComponents.a;
+const MarkdownLinkOptions = createContext<{
+  wikiLinks: WikiLinks | undefined;
+  previewLinks: boolean;
+}>({ wikiLinks: undefined, previewLinks: false });
 
 type ElementProps = ComponentProps<"img"> | Record<string, unknown>;
 
@@ -90,6 +97,7 @@ function PreviewMarkdownLink({
       </>
     );
   }
+  if (!preview) return <DefaultMarkdownLink href={href}>{children}</DefaultMarkdownLink>;
   const destination = href ? (previewFileDestination(href) ?? href) : undefined;
   return (
     <a
@@ -117,6 +125,33 @@ function PreviewMarkdownLink({
     >
       {children}
     </a>
+  );
+}
+
+// A stable component type keeps Streamdown's open dialog mounted through chat/context updates.
+function MarkdownAnchor(props: ComponentProps<"a"> | Record<string, unknown>) {
+  const { wikiLinks, previewLinks } = useContext(MarkdownLinkOptions);
+  const href = typeof props.href === "string" ? props.href : undefined;
+  const children = props.children as ReactNode;
+  if (href?.startsWith("#wiki-")) {
+    const slug = wikiLinkKey(decodeURIComponent(href.slice(6)));
+    return wikiLinks?.slugs.includes(slug) ? (
+      <button
+        type="button"
+        data-testid={`wiki-link-${slug}`}
+        className={LINK}
+        onClick={() => wikiLinks?.select(slug)}
+      >
+        {children}
+      </button>
+    ) : (
+      <span>{children}</span>
+    );
+  }
+  return (
+    <PreviewMarkdownLink href={href} files={previewLinks}>
+      {children}
+    </PreviewMarkdownLink>
   );
 }
 
@@ -186,81 +221,57 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   const preview = useDesktopPreview();
   const filePreview = useContext(ChatFilePreviewContext);
   const linkPreview = preview || filePreview;
+  const linkOptions = useMemo(() => ({ wikiLinks, previewLinks }), [wikiLinks, previewLinks]);
   return (
-    <Streamdown
-      mode="static"
-      plugins={plugins}
-      linkSafety={{
-        enabled: true,
-        renderModal: (props) => (props.isOpen ? <MarkdownLinkDialog {...props} /> : null),
-      }}
-      components={{
-        img: MarkdownImage,
-        li: MarkdownListItem,
-        ...(wikiLinks || linkPreview
+    <MarkdownLinkOptions.Provider value={linkOptions}>
+      <Streamdown
+        mode="static"
+        plugins={plugins}
+        linkSafety={{
+          enabled: true,
+          renderModal: (props) => (props.isOpen ? <MarkdownLinkDialog {...props} /> : null),
+        }}
+        components={{
+          img: MarkdownImage,
+          li: MarkdownListItem,
+          ...(wikiLinks || linkPreview ? { a: MarkdownAnchor } : {}),
+        }}
+        {...(wikiLinks || linkPreview
           ? {
-              a: (props: ComponentProps<"a"> | Record<string, unknown>) => {
-                const href = typeof props.href === "string" ? props.href : undefined;
-                const children = props.children as ReactNode;
-                if (href?.startsWith("#wiki-")) {
-                  const slug = wikiLinkKey(decodeURIComponent(href.slice(6)));
-                  return wikiLinks?.slugs.includes(slug) ? (
-                    <button
-                      type="button"
-                      data-testid={`wiki-link-${slug}`}
-                      className={LINK}
-                      onClick={() => wikiLinks?.select(slug)}
-                    >
-                      {children}
-                    </button>
-                  ) : (
-                    <span>{children}</span>
-                  );
-                }
-                return (
-                  <PreviewMarkdownLink href={href} files={previewLinks}>
-                    {children}
-                  </PreviewMarkdownLink>
-                );
-              },
+              remarkPlugins: [
+                ...(linkPreview && previewLinks ? [remarkPreviewFiles] : []),
+                ...Object.values(defaultRemarkPlugins),
+                ...(wikiLinks ? [remarkWikiLinks] : []),
+              ],
             }
-          : {}),
-      }}
-      {...(wikiLinks || linkPreview
-        ? {
-            remarkPlugins: [
-              ...(linkPreview && previewLinks ? [remarkPreviewFiles] : []),
-              ...Object.values(defaultRemarkPlugins),
-              ...(wikiLinks ? [remarkWikiLinks] : []),
-            ],
-          }
-        : {})}
-      shikiTheme={["github-light", "github-dark"]}
-      mermaid={{ config: { theme: theme === "dark" ? "dark" : "default" } }}
-      controls={{
-        table: false,
-        code: { copy: true, download: false },
-        mermaid: {
-          copy: true,
-          download: false,
-          fullscreen: true,
-          panZoom: true,
-        },
-      }}
-      className={cn(
-        PROSE,
-        readable
-          ? // A document page's own title is larger than any content heading. Headings sit
-            // closer to the section they open than to the one before; lists stay compact.
-            // Streamdown spaces its blocks with space-y, whose sibling selector outranks plain
-            // descendant rules, so block spacing here is marked important.
-            "text-base leading-[1.65] text-on-surface *:my-4! [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:text-sm [&_:is(h1,h2,h3,h4,h5,h6)]:mb-2! [&_:is(h1,h2,h3,h4,h5,h6)]:font-medium [&_:is(h1,h2,h3,h4,h5,h6)]:leading-snug [&_h1]:mt-10! [&_h1]:text-2xl [&_h2]:mt-8! [&_h2]:text-xl [&_h3]:mt-6! [&_h3]:text-lg [&_:is(h4,h5,h6)]:mt-5! [&_:is(h4,h5,h6)]:text-base [&>:is(ul,ol)]:my-3! [&_:is(ul,ol)]:list-outside [&_:is(ul,ol)]:pl-6 [&_li]:py-0.5 [&_li>:is(ul,ol)]:my-1 [&_img]:max-w-full [&_table]:text-sm [&>*:first-child]:mt-0! [&>*:last-child]:mb-0!"
-          : chat
-            ? "text-on-surface [&_p]:my-3 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:text-[0.8125em] [&_:is(h1,h2,h3,h4)]:mt-6 [&_:is(h1,h2,h3,h4)]:mb-2 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4)]:leading-snug [&_h1]:text-[1.375em] [&_h2]:text-[1.25em] [&_h3]:text-[1.125em] [&_h4]:text-[1em] [&_:is(ul,ol)]:my-3 [&_li]:py-0.5 [&_table]:text-[0.875em] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-            : "text-sm leading-relaxed text-on-surface [&_p]:my-2 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:text-xs [&_h1]:text-xl [&_h2]:text-lg [&_h3]:text-base [&_ul]:my-2 [&_ol]:my-2",
-      )}
-    >
-      {children}
-    </Streamdown>
+          : {})}
+        shikiTheme={["github-light", "github-dark"]}
+        mermaid={{ config: { theme: theme === "dark" ? "dark" : "default" } }}
+        controls={{
+          table: false,
+          code: { copy: true, download: false },
+          mermaid: {
+            copy: true,
+            download: false,
+            fullscreen: true,
+            panZoom: true,
+          },
+        }}
+        className={cn(
+          PROSE,
+          readable
+            ? // A document page's own title is larger than any content heading. Headings sit
+              // closer to the section they open than to the one before; lists stay compact.
+              // Streamdown spaces its blocks with space-y, whose sibling selector outranks plain
+              // descendant rules, so block spacing here is marked important.
+              "text-base leading-[1.65] text-on-surface *:my-4! [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:text-sm [&_:is(h1,h2,h3,h4,h5,h6)]:mb-2! [&_:is(h1,h2,h3,h4,h5,h6)]:font-medium [&_:is(h1,h2,h3,h4,h5,h6)]:leading-snug [&_h1]:mt-10! [&_h1]:text-2xl [&_h2]:mt-8! [&_h2]:text-xl [&_h3]:mt-6! [&_h3]:text-lg [&_:is(h4,h5,h6)]:mt-5! [&_:is(h4,h5,h6)]:text-base [&>:is(ul,ol)]:my-3! [&_:is(ul,ol)]:list-outside [&_:is(ul,ol)]:pl-6 [&_li]:py-0.5 [&_li>:is(ul,ol)]:my-1 [&_img]:max-w-full [&_table]:text-sm [&>*:first-child]:mt-0! [&>*:last-child]:mb-0!"
+            : chat
+              ? "text-on-surface [&_p]:my-3 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:text-[0.8125em] [&_:is(h1,h2,h3,h4)]:mt-6 [&_:is(h1,h2,h3,h4)]:mb-2 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4)]:leading-snug [&_h1]:text-[1.375em] [&_h2]:text-[1.25em] [&_h3]:text-[1.125em] [&_h4]:text-[1em] [&_:is(ul,ol)]:my-3 [&_li]:py-0.5 [&_table]:text-[0.875em] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+              : "text-sm leading-relaxed text-on-surface [&_p]:my-2 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:text-xs [&_h1]:text-xl [&_h2]:text-lg [&_h3]:text-base [&_ul]:my-2 [&_ol]:my-2",
+        )}
+      >
+        {children}
+      </Streamdown>
+    </MarkdownLinkOptions.Provider>
   );
 });
