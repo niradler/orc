@@ -367,6 +367,7 @@ for (const width of [1440, 390]) {
       await keywords.getByLabel("Condition comparison").selectOption("contains_any");
       await keywords.getByLabel("Condition value").fill("deploy, rollback");
       await editor.getByTestId("channel-route-session").selectOption("thread");
+      await editor.getByTestId("channel-route-agent-settings").press("Enter");
       await editor.getByTestId("channel-route-run-permissions").selectOption("read_only");
       await expect(editor.getByTestId("channel-route-run-model")).toBeDisabled();
       await editor.getByTestId("channel-route-editor").scrollIntoViewIfNeeded();
@@ -432,11 +433,19 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await editor.getByTestId("channel-id").fill(id);
     await editor.getByTestId("channel-github-repository").fill("demo/workspace");
     await editor.getByTestId("channel-credential-token").fill("synthetic-token");
+    await expect(editor.getByTestId("channel-github-transport")).toHaveValue("webhook");
+    await expect(editor.getByTestId("channel-github-webhook-url")).toHaveValue(
+      new RegExp(`/webhooks/github-channels/${id}$`),
+    );
+    await editor
+      .getByTestId("channel-credential-webhook_secret")
+      .fill("synthetic-local-webhook-secret-0000000");
     await editor.getByTestId("channel-recipients").click();
     await editor.getByTestId("channel-target-add").click();
     await expect(editor.getByTestId("channel-target-chat")).toHaveValue("demo/workspace");
     await editor.getByTestId("channel-target-name").fill("Demo maintainer");
     await editor.getByTestId("channel-target-users").fill("42");
+    await editor.getByTestId("channel-target-thread").fill("17");
     await editor.getByLabel("Allow inbound", { exact: true }).check();
     await editor.getByTestId("channel-target-apply").click();
     await editor.getByTestId("channel-routing").press("Enter");
@@ -447,6 +456,13 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await condition.getByLabel("Condition comparison").selectOption("starts_with");
     await condition.getByLabel("Condition value").fill("/orc summarize");
     await editor.getByTestId("channel-route-project").selectOption(project.id);
+    const screenshotDir = process.env.ORC_SCREENSHOT_DIR;
+    if (screenshotDir) {
+      await editor
+        .getByTestId("channel-route-editor")
+        .evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: `${screenshotDir}/rules-editor-desktop.png` });
+    }
     await editor.getByTestId("channel-route-apply").click();
     await editor.getByTestId("channel-save").click();
     await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
@@ -504,14 +520,26 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await expect(editor.getByTestId("channel-route-row").first()).toContainText(
       "Summarize review requests",
     );
+    await editor.getByTestId("channel-preview-toggle").press("Enter");
+    await editor.getByTestId("channel-preview-sender").fill("42");
+    await editor.getByTestId("channel-preview-thread").fill("18");
+    await editor.getByTestId("channel-preview-text").fill("/orc summarize this issue");
+    await editor.getByTestId("channel-preview-run").click();
+    await expect(editor.getByTestId("channel-preview-result")).toContainText(
+      "No inbound recipient",
+    );
+    await editor.getByTestId("channel-preview-thread").fill("17");
+    await editor.getByTestId("channel-preview-run").click();
+    await expect(editor.getByTestId("channel-preview-result")).toContainText(
+      "Matched Summarize review requests",
+    );
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth).toBeLessThanOrEqual(390);
     if (screenshots) {
       await editor
-        .getByTestId("channel-route-row")
-        .first()
-        .evaluate((element) => element.scrollIntoView({ block: "center" }));
-      await page.screenshot({ path: `${screenshots}/github-channel-phone.png` });
+        .getByTestId("channel-preview-toggle")
+        .evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: `${screenshots}/rules-preview-phone.png` });
     }
   } finally {
     await apiDelete(request, `/channels/${id}`).catch(() => {});

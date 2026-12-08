@@ -314,27 +314,39 @@ socket transport when `rtm.connect` is blocked on your workspace, and
 ## GitHub comments
 
 Add a **GitHub** connection in **Settings → Channels** and enter a GitHub.com
-repository as `owner/repository`. Use a GitHub user token with access to that
-repository, permission to manage its webhooks, and permission to post comments.
-Store it in the credential field or reference `ORC_GITHUB_CHANNEL_TOKEN`.
-Enable the connection and use **Verify identity** to see your numeric user ID.
+repository as `owner/repository`. Enter a token for your GitHub user with
+permission to comment or reference `ORC_GITHUB_CHANNEL_TOKEN`. Use **Verify
+identity** to find your numeric user ID.
 
-Add a recipient with that user ID and enable inbound and outbound messages.
-Set an issue or PR number to restrict the recipient to that conversation or
-leave it blank to allow any issue or PR in the connected repository.
-Add an inbound routing rule for the project and agent or job you want.
-For example, match **Text starts with** `/orc summarize` to route summary requests,
-or match **Mentions bot** to route any `/orc` request. You can also use a custom
-text prefix. Comments without a matching rule stay silent.
+Choose a delivery mode:
 
-Comment with `/orc summarize this` in a GitHub issue or PR. ORC accepts newly
-posted comments from the connected account and replies as that account.
-Commands in inline review comments also work. Replies appear in the main PR
-conversation. Set a fixed issue or PR number for outbound test messages or
-notifications. GitHub conversations do not support channel approvals or questions.
-Replies are visible to everyone who can read the GitHub conversation.
+- **Signed webhook** uses GitHub's regular repository webhooks. Set a random
+  secret of at least 32 characters in ORC and GitHub. You can reference
+  `ORC_GITHUB_CHANNEL_WEBHOOK_SECRET` in ORC. In GitHub, add a repository webhook
+  with content type `application/json`, the ORC webhook URL, and the **Issue
+  comments** and **Pull request review comments** events. GitHub must be able to
+  reach the URL over HTTPS. Enable the connection before testing delivery.
+- **Development relay** uses GitHub's outbound WebSocket and needs permission
+  to manage repository webhooks. It works on localhost without a public port
+  while ORC is online. GitHub allows one development relay per repository and
+  supports it for development and testing.
 
-ORC uses the [GitHub CLI development webhook relay](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing)
-over an outbound WebSocket. There is no polling or inbound port. Keep ORC
-running to receive comments. GitHub supports one development relay per
-repository and intends it for development and testing.
+Add a recipient with your user ID and enable inbound and outbound messages.
+Set an issue or PR number to restrict the recipient or leave it blank to allow
+any conversation in the connected repository. Add an inbound rule to invoke
+an agent, run a job, or ignore the comment. For example, match **Message text
+starts with** `/orc summarize`. **Preview saved routing** shows which saved
+rule a sender, issue or PR number, and comment would match.
+
+ORC routes new `issue_comment` and `pull_request_review_comment` events from the
+connected account. Comment edits, deletions, review submissions, and other
+GitHub activity are ignored. ORC posts as the connected account. Inline review
+comment replies appear in the main PR conversation. Use a fixed issue or PR
+number for outbound tests or notifications. Approvals, questions, buttons, and
+file transfer are unavailable through GitHub comments. Replies are visible to
+everyone who can read the conversation.
+
+The signed receiver verifies GitHub's HMAC and saves accepted comments before
+acknowledging them. Queued comments resume on startup. An already started turn
+is not automatically repeated after a crash. If ORC was unreachable or returned
+503, redeliver the event from the repository's webhook delivery history.

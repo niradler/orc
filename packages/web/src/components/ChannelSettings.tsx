@@ -342,7 +342,7 @@ function RouteEditor({
         />
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Action">
+        <Field label="Then">
           <select
             aria-label="Route action"
             data-testid="channel-route-action"
@@ -437,11 +437,20 @@ function RouteEditor({
         )}
       </div>
       {route.action.type === "agent" && (
-        <AgentRunEditor
-          testId="channel-route-run"
-          value={route.action}
-          onChange={(action) => setRoute({ ...route, action })}
-        />
+        <details>
+          <summary
+            data-testid="channel-route-agent-settings"
+            className="min-h-11 cursor-pointer py-3 text-sm"
+          >
+            Agent and permissions ·{" "}
+            {route.action.agent === "default" ? "Default agent" : route.action.agent}
+          </summary>
+          <AgentRunEditor
+            testId="channel-route-run"
+            value={route.action}
+            onChange={(action) => setRoute({ ...route, action })}
+          />
+        </details>
       )}
       {error && (
         <p role="alert" className="text-sm text-error">
@@ -539,13 +548,68 @@ function ConnectionEditor({
     queryFn: () => api.channels.pairing(pair?.id ?? ""),
     enabled: !!pair,
   });
+  const github = draft.provider === "github";
+  const signedWebhook = github && draft.config.transport === "webhook";
+  const webhookUrl = `${window.location.origin}/webhooks/github-channels/${encodeURIComponent(draft.id)}`;
   const [probe, setProbe] = useState({
     sender: "",
-    chat: String(draft.config.repository ?? ""),
+    chat: "",
+    thread: "",
     text: "",
-    is_direct: draft.provider !== "github",
-    is_mention: draft.provider === "github",
+    is_direct: !github,
+    is_mention: false,
   });
+  const [preview, setPreview] = useState<{ message: string; error?: boolean }>();
+  const [previewing, setPreviewing] = useState(false);
+  const updateProbe = (changes: Partial<typeof probe>) => {
+    setProbe({ ...probe, ...changes });
+    setPreview(undefined);
+  };
+  const previewRule = async () => {
+    setPreviewing(true);
+    setPreview(undefined);
+    try {
+      const [saved, result] = await Promise.all([
+        api.channels.list(),
+        api.channels.routeTest(draft.id, {
+          ...probe,
+          ...(github
+            ? {
+                chat: String(draft.config.repository ?? "")
+                  .trim()
+                  .toLowerCase(),
+                is_mention: /^\/orc(?:\s|$)/i.test(probe.text.trim()),
+              }
+            : {}),
+          thread: probe.thread.trim() || undefined,
+        }),
+      ]);
+      const action = ChannelRouteSchema.shape.action.safeParse(result.action);
+      const matched = saved
+        .find((channel) => channel.id === draft.id)
+        ?.routes.find((route) => route.id === result.route_id);
+      const blocked = {
+        destination: "No inbound recipient covers this conversation.",
+        sender: "This sender is outside the recipient’s approved list.",
+        project: "The matched rule’s project is outside the recipient’s allowed projects.",
+      };
+      const message = result.blocked_by
+        ? blocked[result.blocked_by]
+        : matched && action.success
+          ? `${isChannelCatchAll(matched.condition) ? "Otherwise" : `Matched ${matched.name}`} · ${routeActionLabel({ action: action.data }, projects)}`
+          : github
+            ? "No matching rule. ORC stays silent."
+            : "No matching rule. ORC shows setup guidance.";
+      setPreview({ message });
+    } catch (error) {
+      setPreview({
+        message: error instanceof Error ? error.message : "Could not preview the saved rules.",
+        error: true,
+      });
+    } finally {
+      setPreviewing(false);
+    }
+  };
 
   const ruleEditor = rule && (
     <RouteEditor
@@ -635,39 +699,70 @@ function ConnectionEditor({
           />
         </Field>
       )}
-      {provider.credentials.map((field) => (
-        <div key={field.key} className="flex flex-wrap items-end gap-2">
-          <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-            <Field label={field.label}>
+      {github && (
+        <>
+          <Field label="Delivery">
+            <select
+              className={control}
+              data-testid="channel-github-transport"
+              value={signedWebhook ? "webhook" : "relay"}
+              onChange={(event) => {
+                const config = { ...draft.config, transport: event.target.value };
+                update({ ...draft, config });
+                setConfigText(JSON.stringify(config, null, 2));
+              }}
+            >
+              <option value="webhook">Signed webhook</option>
+              <option value="relay">Development relay</option>
+            </select>
+          </Field>
+          {signedWebhook && (
+            <Field label="Webhook URL">
               <Input
-                autoComplete="off"
-                type="password"
-                data-testid={`channel-credential-${field.key}`}
-                value={draft.credentials[field.key] ?? ""}
-                placeholder="Leave blank to keep the configured credential"
-                onChange={(e) =>
-                  update({
-                    ...draft,
-                    credentials: { ...draft.credentials, [field.key]: e.target.value },
-                  })
-                }
+                data-testid="channel-github-webhook-url"
+                readOnly
+                value={webhookUrl}
+                onFocus={(event) => event.currentTarget.select()}
               />
             </Field>
+          )}
+        </>
+      )}
+      {provider.credentials
+        .filter((field) => field.key !== "webhook_secret" || signedWebhook)
+        .map((field) => (
+          <div key={field.key} className="flex flex-wrap items-end gap-2">
+            <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+              <Field label={field.label}>
+                <Input
+                  autoComplete="off"
+                  type="password"
+                  data-testid={`channel-credential-${field.key}`}
+                  value={draft.credentials[field.key] ?? ""}
+                  placeholder="Leave blank to keep the configured credential"
+                  onChange={(e) =>
+                    update({
+                      ...draft,
+                      credentials: { ...draft.credentials, [field.key]: e.target.value },
+                    })
+                  }
+                />
+              </Field>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                update({
+                  ...draft,
+                  credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
+                })
+              }
+            >
+              Use {field.env}
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              update({
-                ...draft,
-                credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
-              })
-            }
-          >
-            Use {field.env}
-          </Button>
-        </div>
-      ))}
+        ))}
       {draft.provider === "slack-user" && (
         <Button
           type="button"
@@ -1334,65 +1429,76 @@ function ConnectionEditor({
           saved rules.
         </p>
         <details className="mt-3">
-          <summary className="min-h-11 cursor-pointer py-3 text-sm">
-            Test saved routing without invoking an agent
+          <summary
+            data-testid="channel-preview-toggle"
+            className="min-h-11 cursor-pointer py-3 text-sm"
+          >
+            Preview saved routing
           </summary>
           <div className="grid gap-2 sm:grid-cols-2">
             <Field label="Sender ID">
               <Input
+                data-testid="channel-preview-sender"
                 value={probe.sender}
-                onChange={(e) => setProbe({ ...probe, sender: e.target.value })}
+                onChange={(e) => updateProbe({ sender: e.target.value })}
               />
             </Field>
-            <Field label="Chat ID">
+            <Field label={github ? "Repository" : "Chat ID"}>
               <Input
-                value={probe.chat}
-                onChange={(e) => setProbe({ ...probe, chat: e.target.value })}
+                data-testid="channel-preview-chat"
+                readOnly={github}
+                value={github ? String(draft.config.repository ?? "") : probe.chat}
+                onChange={(e) => updateProbe({ chat: e.target.value })}
               />
             </Field>
-            <Field label="Incoming text">
+            <Field label={github ? "Issue or PR number" : "Thread ID"}>
               <Input
+                data-testid="channel-preview-thread"
+                value={probe.thread}
+                onChange={(e) => updateProbe({ thread: e.target.value })}
+              />
+            </Field>
+            <Field label={github ? "Comment text" : "Incoming text"}>
+              <Input
+                data-testid="channel-preview-text"
                 value={probe.text}
-                onChange={(e) => setProbe({ ...probe, text: e.target.value })}
+                onChange={(e) => updateProbe({ text: e.target.value })}
               />
             </Field>
-            <div>
-              <Check
-                label="Direct message"
-                checked={probe.is_direct}
-                onChange={(v) => setProbe({ ...probe, is_direct: v })}
-              />
-              <Check
-                label="Mentions bot"
-                checked={probe.is_mention}
-                onChange={(v) => setProbe({ ...probe, is_mention: v })}
-              />
-            </div>
+            {!github && (
+              <div className="flex flex-wrap gap-x-4 sm:col-span-2">
+                <Check
+                  label="Direct message"
+                  checked={probe.is_direct}
+                  onChange={(v) => updateProbe({ is_direct: v })}
+                />
+                <Check
+                  label="Mentions bot"
+                  checked={probe.is_mention}
+                  onChange={(v) => updateProbe({ is_mention: v })}
+                />
+              </div>
+            )}
           </div>
-          <Button
-            variant="outline"
-            onClick={() =>
-              void run(async () => {
-                const saved = (await api.channels.list()).find(
-                  (connection) => connection.id === draft.id,
-                );
-                const result = await api.channels.routeTest(draft.id, probe);
-                const action = ChannelRouteSchema.shape.action.safeParse(result.action);
-                return !result.authorized
-                  ? "Sender/destination not authorized."
-                  : result.route_id
-                    ? (() => {
-                        const matched = saved?.routes.find((route) => route.id === result.route_id);
-                        return `${matched && isChannelCatchAll(matched.condition) ? "Otherwise" : `Matched ${matched?.name ?? result.route_id}`}: ${action.success ? routeActionLabel({ action: action.data }, projects) : "No action"}`;
-                      })()
-                    : draft.provider === "github"
-                      ? "No rule matched. Ignore silently."
-                      : "No rule matched. Show setup guidance; no agent starts.";
-              })
-            }
-          >
-            Preview route
-          </Button>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button
+              data-testid="channel-preview-run"
+              variant="outline"
+              disabled={!draft.revision || previewing}
+              onClick={() => void previewRule()}
+            >
+              {previewing ? "Checking…" : "Preview rule"}
+            </Button>
+            {preview && (
+              <p
+                data-testid="channel-preview-result"
+                className={preview.error ? "text-sm text-error" : "text-sm"}
+                role="status"
+              >
+                {preview.message}
+              </p>
+            )}
+          </div>
         </details>
       </details>
     </div>
@@ -1488,6 +1594,7 @@ export function ChannelSettings({ active }: { active: boolean }) {
                           ? "GitHub comments"
                           : "Work Slack",
                   provider,
+                  ...(provider === "github" ? { config: { transport: "webhook" } } : {}),
                 }),
               }));
               setSelected(id);

@@ -37,7 +37,7 @@ curl -s -X POST http://127.0.0.1:7700/api/auth/token \
 
 `expires_at` is Unix seconds; it defaults to `api.session_days` from now and is capped at 365 days.
 
-Unauthenticated exceptions: `GET /api/health`, the sign-in routes, `POST /webhooks/{token}` (signed deliveries), and signed short-lived capability URLs (skill downloads, scratchpad content, session uploads).
+Unauthenticated exceptions: `GET /api/health`, the sign-in routes, `POST /webhooks/{token}` (signed deliveries), `POST /webhooks/github-channels/{id}` (GitHub HMAC), and signed short-lived capability URLs (skill downloads, scratchpad content, session uploads).
 
 ## Usage
 
@@ -272,7 +272,8 @@ setup.
 | `GET` | `/jobs/{id}/runs/{runId}/session` | Resolve this run's native conversation; returns `{ session_id }` for the session viewer, or `null` if unavailable |
 | `GET` `POST` | `/webhooks` | List / create webhooks |
 | `PATCH` `DELETE` | `/webhooks/{id}` | Update / delete |
-| `POST` | `/webhooks/{token}` (no `/api`) | Receive a signed delivery |
+| `POST` | `/webhooks/{token}` (no `/api`) | Receive a signed job webhook |
+| `POST` | `/webhooks/github-channels/{id}` (no `/api`) | Verify and queue a GitHub channel comment |
 | `GET` | `/channels`, `/channels/providers` | Channels and providers |
 | `POST` | `/channels/{id}/route-test` | Preview the first matching inbound rule, without invoking an agent |
 | `POST` | `/channels/messages` | Send a message to a fixed destination; `*` (any chat) destinations only carry replies and refuse API sends |

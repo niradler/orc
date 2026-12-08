@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
+import { getChannelService } from "@orc/channels";
 import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
 import { createLogger } from "@orc/core/logger";
@@ -344,9 +345,39 @@ export function createWebhooksRouter() {
   return app;
 }
 
-export function createWebhookPublicRouter() {
+export function createWebhookPublicRouter(channelService = getChannelService) {
   const app = createRouter();
   app.use("/webhooks/*", bodyLimit({ maxSize: MAX_BYTES }));
+  app.openAPIRegistry.registerPath({
+    method: "post",
+    path: "/webhooks/github-channels/{id}",
+    tags: ["Channels"],
+    summary: "Receive a signed GitHub comment delivery",
+    security: [],
+    request: { params: z.object({ id: z.string() }) },
+    responses: {
+      202: { description: "Delivery received" },
+      400: { description: "Invalid delivery" },
+      401: { description: "Invalid signature" },
+      404: { description: "Unknown or disabled GitHub channel webhook" },
+      413: { description: "Payload too large" },
+      503: { description: "Channel unavailable or inbox full" },
+    },
+  });
+  app.post("/webhooks/github-channels/:id", async (c) => {
+    const id = c.req.param("id");
+    const event = c.req.header("x-github-event");
+    const delivery = c.req.header("x-github-delivery");
+    if (!event || event.length > 128 || !delivery || delivery.length > 128)
+      return c.json({ accepted: false }, 400);
+    const result = channelService().receiveGitHubWebhook(
+      id,
+      event,
+      c.req.header("x-hub-signature-256"),
+      new Uint8Array(await c.req.arrayBuffer()),
+    );
+    return c.json({ accepted: result.accepted }, result.status);
+  });
   // Documented only: a validated body would be re-serialized and break HMAC verification.
   app.openAPIRegistry.registerPath({
     method: "post",

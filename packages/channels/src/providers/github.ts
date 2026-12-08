@@ -5,6 +5,7 @@ import { type ChannelProvider, ProviderFailure, type TransportFactory } from "./
 
 const replyMarker = "<!-- orc-channel -->";
 const events = ["issue_comment", "pull_request_review_comment"];
+export const githubWebhookEvents = events;
 const numberId = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? String(value) : null;
 const threadNumber = /^[1-9][0-9]{0,15}$/;
@@ -21,7 +22,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function inbound(
+export function githubChannelComment(
   event: string,
   payload: unknown,
   connection: string,
@@ -37,6 +38,7 @@ function inbound(
   const root = numberId(comment.id);
   const text = typeof comment.body === "string" ? comment.body.trim() : "";
   if (
+    !events.includes(event) ||
     delivery.action !== "created" ||
     typeof repo.full_name !== "string" ||
     repo.full_name.toLowerCase() !== repository ||
@@ -77,14 +79,22 @@ function relayEvent(frame: string, secret: Buffer) {
   const encoded = envelope.Body ?? envelope.body;
   if (typeof encoded !== "string" || encoded.length > 2_000_000) return { status: 400 };
   const body = Buffer.from(encoded, "base64");
-  const signature = headers["x-hub-signature-256"];
-  if (typeof signature !== "string" || !/^sha256=[a-f0-9]{64}$/.test(signature))
+  if (!githubWebhookSignature(body, headers["x-hub-signature-256"], secret.toString("hex")))
     return { status: 401 };
-  const expected = createHmac("sha256", secret.toString("hex")).update(body).digest();
-  if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) return { status: 401 };
   const event = headers["x-github-event"];
   if (typeof event !== "string" || !events.includes(event)) return { status: 200 };
   return { status: 200, event, payload: parseJson(body.toString("utf8")) };
+}
+
+export function githubWebhookSignature(
+  body: Uint8Array,
+  signature: unknown,
+  secret: string,
+): boolean {
+  if (!secret || typeof signature !== "string" || !/^sha256=[a-f0-9]{64}$/.test(signature))
+    return false;
+  const expected = createHmac("sha256", secret).update(body).digest();
+  return timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"));
 }
 
 export function githubTransport(
@@ -179,6 +189,11 @@ export function githubTransport(
         await request("PATCH", `/repos/${repository}/issues/comments/${id}`, { body });
       },
       async start(receive, failed) {
+        if (connection.config.transport === "webhook") {
+          if ((credentials.webhook_secret?.length ?? 0) < 32)
+            throw new ValidationError("Set a webhook secret of at least 32 characters");
+          return;
+        }
         const account = await this.identity();
         const previous = state?.loadCursor();
         if (previous && threadNumber.test(previous)) await removeHook(`${hooks}/${previous}`);
@@ -227,7 +242,13 @@ export function githubTransport(
             if (stopped || socket !== current || typeof data !== "string") return;
             const delivery = data.length <= 2_100_000 ? relayEvent(data, secret) : { status: 413 };
             const message = delivery.event
-              ? inbound(delivery.event, delivery.payload, connection.id, repository, account)
+              ? githubChannelComment(
+                  delivery.event,
+                  delivery.payload,
+                  connection.id,
+                  repository,
+                  account,
+                )
               : null;
             if (message) receive(message);
             current.send(JSON.stringify({ Status: delivery.status, Header: {}, Body: "" }));
@@ -274,9 +295,11 @@ export const github: ChannelProvider = {
   info: {
     id: "github",
     name: "GitHub",
-    credentials: [{ key: "token", label: "GitHub token", env: "ORC_GITHUB_CHANNEL_TOKEN" }],
-    documentation:
-      "https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing",
+    credentials: [
+      { key: "token", label: "GitHub token", env: "ORC_GITHUB_CHANNEL_TOKEN" },
+      { key: "webhook_secret", label: "Webhook secret", env: "ORC_GITHUB_CHANNEL_WEBHOOK_SECRET" },
+    ],
+    documentation: "https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks",
     capabilities: {
       markdown: true,
       links: true,
@@ -287,7 +310,7 @@ export const github: ChannelProvider = {
       native_overrides: false,
     },
     setup: [
-      "Use a GitHub token with permission to manage webhooks and comment on this repository.",
+      "Use a GitHub token with permission to comment on this repository.",
       "Save and verify the connection. Add your numeric GitHub user ID as an approved sender.",
       "Add a routing rule, then comment with /orc on an issue or pull request.",
     ],

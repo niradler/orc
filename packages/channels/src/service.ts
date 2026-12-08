@@ -28,6 +28,11 @@ import {
   safeProviderCode,
   type TransportFactory,
 } from "./providers/base.js";
+import {
+  githubChannelComment,
+  githubWebhookEvents,
+  githubWebhookSignature,
+} from "./providers/github.js";
 import { channelProvider, createChannelTransport } from "./providers/registry.js";
 import { routeMessage } from "./routing.js";
 
@@ -110,6 +115,7 @@ export class ChannelService {
     { code: string; since: number; count: number }
   >();
   private readonly connectionFailures = new Map<string, string>();
+  private readonly webhookDrains = new Set<string>();
   private readonly turns = new Map<string, Promise<void>>();
   private readonly turnEpoch = new Map<string, number>();
   private readonly pending = new Map<string, number>();
@@ -296,6 +302,7 @@ export class ChannelService {
       this.reconciling = undefined;
     }
     this.publishStatus();
+    for (const connection of this.live.keys()) this.drainGitHubWebhook(connection);
   }
   private publishStatus() {
     const status = JSON.stringify(this.list().map((c) => [c.id, c.status, c.error, c.identity]));
@@ -685,6 +692,86 @@ export class ChannelService {
     await this.reconcile();
     return target;
   }
+  receiveGitHubWebhook(
+    id: string,
+    event: string,
+    signature: string | undefined,
+    body: Uint8Array,
+  ): { status: 202 | 400 | 401 | 404 | 503; accepted: boolean } {
+    const connection = this.connections().find((channel) => channel.id === id);
+    if (
+      !connection?.enabled ||
+      connection.provider !== "github" ||
+      connection.config.transport !== "webhook"
+    )
+      return { status: 404, accepted: false };
+    const secret = this.credentials(connection).webhook_secret;
+    if (!secret || !githubWebhookSignature(body, signature, secret))
+      return { status: 401, accepted: false };
+    if (!githubWebhookEvents.includes(event)) return { status: 202, accepted: false };
+    let payload: unknown;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      return { status: 400, accepted: false };
+    }
+    const live = this.live.get(id);
+    if (this.stopped || !this.handler || !live || live.error)
+      return { status: 503, accepted: false };
+    const message = githubChannelComment(
+      event,
+      payload,
+      id,
+      String(connection.config.repository),
+      live.identity,
+    );
+    if (
+      !message ||
+      !connection.targets.some(
+        (target) =>
+          target.inbound && targetAccepts(target, message.chat, message.thread, message.sender),
+      )
+    )
+      return { status: 202, accepted: false };
+    const queued = this.store.queueWebhookComment(message);
+    if (queued === "full") return { status: 503, accepted: false };
+    this.drainGitHubWebhook(id);
+    return { status: 202, accepted: queued === "queued" };
+  }
+
+  private drainGitHubWebhook(id: string): void {
+    if (this.stopped || !this.handler || this.webhookDrains.has(id)) return;
+    const connection = this.connections().find((channel) => channel.id === id);
+    const live = this.live.get(id);
+    if (!connection?.enabled || connection.config.transport !== "webhook" || !live || live.error)
+      return;
+    const message = this.store.nextWebhookComment(id);
+    if (!message) return;
+    this.webhookDrains.add(id);
+    const dispatch = async () => {
+      if (message.chat === connection.config.repository && message.sender === live.identity.id)
+        await this.receive(message);
+    };
+    setTimeout(() => {
+      if (this.stopped || this.live.get(id) !== live) {
+        this.webhookDrains.delete(id);
+        return;
+      }
+      void dispatch()
+        .catch(() =>
+          logger.error("GitHub webhook comment failed", {
+            connection: id,
+            event: message.message_id,
+          }),
+        )
+        .finally(() => {
+          this.store.finishWebhookComment(id, message.message_id);
+          this.webhookDrains.delete(id);
+          this.drainGitHubWebhook(id);
+        });
+    }, 0).unref();
+  }
+
   async receive(message: ChannelInbound): Promise<void> {
     const c = this.connection(message.connection);
     if (!c.enabled) return;

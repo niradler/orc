@@ -4,6 +4,7 @@ import { agentEffortValues } from "./chat-options.js";
 import { NotificationFilterSchema } from "./notifications.js";
 
 export const ChannelProviderSchema = z.enum(["telegram", "slack", "slack-user", "github"]);
+export const GitHubChannelTransportSchema = z.enum(["webhook", "relay"]);
 export const GitHubChannelRepositorySchema = z
   .string()
   .trim()
@@ -312,6 +313,15 @@ export const ChannelConnectionSchema = z
   .strict()
   .superRefine((v, ctx) => {
     if (v.provider === "github") {
+      if (
+        v.config.transport !== undefined &&
+        !GitHubChannelTransportSchema.safeParse(v.config.transport).success
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["config", "transport"],
+          message: "Choose signed webhook or development relay",
+        });
       const repository = GitHubChannelRepositorySchema.safeParse(v.config.repository);
       if ((v.enabled || v.config.repository || v.targets.length) && !repository.success)
         ctx.addIssue({

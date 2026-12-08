@@ -323,6 +323,7 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
             authorized: z.boolean(),
             route_id: z.string().nullable(),
             action: z.unknown().nullable(),
+            blocked_by: z.enum(["destination", "sender", "project"]).nullable(),
           }),
         ),
       },
@@ -330,8 +331,14 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
     (c) => {
       const connection = service().connection(c.req.valid("param").id);
       const input = c.req.valid("json");
-      const target = connection.targets.find(
-        (t) => t.inbound && targetAccepts(t, input.chat, input.thread, input.sender),
+      const destinations = connection.targets.filter(
+        (target) =>
+          target.inbound &&
+          (target.chat_id === "*" || target.chat_id === input.chat) &&
+          (!target.thread_id || target.thread_id === input.thread),
+      );
+      const target = destinations.find((t) =>
+        targetAccepts(t, input.chat, input.thread, input.sender),
       );
       const route = target
         ? routeMessage(connection.routes, {
@@ -344,10 +351,18 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
         route?.action.type !== "agent" ||
         !target?.project_ids.length ||
         target.project_ids.includes(route.action.project_id);
+      const blockedBy: "destination" | "sender" | "project" | null = !destinations.length
+        ? "destination"
+        : !target
+          ? "sender"
+          : !allowed
+            ? "project"
+            : null;
       return c.json({
         authorized: !!target,
         route_id: allowed ? (route?.id ?? null) : null,
         action: allowed ? (route?.action ?? null) : null,
+        blocked_by: blockedBy,
       });
     },
   );

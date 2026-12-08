@@ -848,11 +848,12 @@ export const api = {
     slackUserSession: () =>
       req<{ token: string; cookie: string }>("POST", "/channels/slack-user/session"),
     routeTest: (id: string, input: Record<string, unknown>) =>
-      req<{ authorized: boolean; route_id: string | null; action: unknown }>(
-        "POST",
-        `/channels/${enc(id)}/route-test`,
-        input,
-      ),
+      req<{
+        authorized: boolean;
+        route_id: string | null;
+        action: unknown;
+        blocked_by: "destination" | "sender" | "project" | null;
+      }>("POST", `/channels/${enc(id)}/route-test`, input),
   },
   push: {
     config: () => req<PushConfig>("GET", "/push/config"),
