@@ -11,6 +11,7 @@ from harbor.models.agent.context import AgentContext
 
 DOCKER_TOOLS = Path(__file__).resolve().parent / "docker-tools.ts"
 USAGE_GUARD = Path(__file__).resolve().parents[1] / "dev" / "extra-usage-guard.ts"
+PI = "pi.cmd" if os.name == "nt" else "pi"
 
 
 class HostPi(Pi):
@@ -35,7 +36,7 @@ class HostPi(Pi):
         session_dir.mkdir(parents=True, exist_ok=True)
         cwd = os.path.realpath(tempfile.mkdtemp(prefix="harbor-pi-"))
         proc = await asyncio.create_subprocess_exec(
-            "fnm", "exec", "--using=24", "pi", "--print", "--mode", "json",
+            "fnm", "exec", "--using=24", PI, "--print", "--mode", "json",
             "--session-dir", str(session_dir), "-e", str(DOCKER_TOOLS), "-e", str(USAGE_GUARD),
             cwd=cwd, env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

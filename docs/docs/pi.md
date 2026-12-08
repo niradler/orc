@@ -97,5 +97,16 @@ reference is in the
 Session flags: `--porc-api-base`, `--porc-project`, `--porc-no-context`,
 `--porc-no-recall`, `--porc-no-rules`.
 
+## Evaluate and fine-tune
+
+The package docs cover measuring porc with harbor and the open-model LoRA trained for it:
+
+- Capability suite: `packages/pi/harbor` — 13 tasks that check the right ORC call at the right time (`run_orc_eval.py`).
+- Round-by-round scores: [optimization-log.md](https://github.com/niradler/orc/blob/master/packages/pi/docs/optimization-log.md).
+- Fine-tune weights and recipe: [niradler/Qwen3.8-27B-pi-porc](https://huggingface.co/niradler/Qwen3.8-27B-pi-porc) (pass rate 67.1% → 80.7% vs the pi adapter on porc-bench).
+
+Details and install steps for the eval live in
+[packages/pi/docs/README.md](https://github.com/niradler/orc/blob/master/packages/pi/docs/README.md).
+
 For the MCP and skills setup shared with other agents, see
 [Connect agents](./connect-agents.md).

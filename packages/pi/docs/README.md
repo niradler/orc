@@ -44,18 +44,18 @@ python3 score_orc.py --calls jobs/mine-HostPorcPi
 cause, a transcript), runs the tasks in fresh harbor sessions, scores them, and removes everything the round created.
 `HostPi` is Pi with porc off; `HostPorcPi` is Pi with porc.
 
-Pi + Sonnet 5.5, 12 tasks × 2 attempts per round:
+The recorded Pi + Sonnet 5.5 rounds below used 12 tasks × 2 attempts. The current suite has 13 tasks.
 
 | Round                                    | Pi, porc off | Pi + porc |
 | ---------------------------------------- | ------------ | --------- |
 | v1b (first round with a working harness) | 2/24         | 18/24     |
-| v3 (current prompt; porc only)           |              | **24/24** |
+| v3 (12 tasks; current prompt; porc only) |              | **24/24** |
 
 Round-by-round results, the prompt versions and the fixes are in [optimization-log.md](optimization-log.md).
 
 ## 3. Fine-tuned open model
 
-An open model needs training to use porc well. Starting from
+Weights: [niradler/Qwen3.8-27B-pi-porc](https://huggingface.co/niradler/Qwen3.8-27B-pi-porc). Starting from
 [harness-hub/Qwen3.8-27B-pi-adapted](https://huggingface.co/harness-hub/Qwen3.8-27B-pi-adapted) (a Qwen3.8-27B LoRA
 RL-trained for plain Pi, +25 points on SWE-bench Pro hard and +16 on Terminal-Bench 2.1), a further LoRA was RL-trained
 with porc in the loop.
