@@ -572,6 +572,11 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
   const center = useNotificationCenter();
   const projects = useProjects();
   const selectedDetails = useRef<HTMLDivElement>(null);
+  const selectedGroup = useRef<{
+    id: string;
+    items: OrcNotification[];
+    index: number;
+  } | null>(null);
   const [mode, setMode] = useState<"latest" | "project">(() => {
     try {
       return localStorage.getItem(GROUP_MODE_KEY) === "project" ? "project" : "latest";
@@ -599,8 +604,29 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
       if (list) list.push(item);
       else map.set(item.source_id, [item]);
     }
-    return [...map.values()];
-  }, [shown]);
+    const next = [...map.values()];
+    const index = next.findIndex((group) =>
+      group.some((item) => item.type === "human.request" && item.source_id === center.selected),
+    );
+    if (center.selected && index >= 0) {
+      selectedGroup.current = { id: center.selected, items: next[index], index };
+    } else if (
+      center.selected &&
+      selectedGroup.current?.id === center.selected &&
+      !snoozedItems.some((item) => item.source_id === center.selected)
+    ) {
+      // Marking the open request read must not remount its card and discard menus or drafts.
+      const retained = selectedGroup.current;
+      next.splice(
+        Math.min(retained.index, next.length),
+        0,
+        retained.items.map((item) => ({ ...item, read_at: item.read_at ?? Date.now() })),
+      );
+    } else {
+      selectedGroup.current = null;
+    }
+    return next;
+  }, [shown, center.selected, snoozedItems]);
   const sections = useMemo(() => {
     if (mode === "latest") return [{ id: "all", name: null as string | null, groups }];
     const map = new Map<string, { id: string; name: string; groups: OrcNotification[][] }>();
@@ -757,8 +783,10 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
           </section>
         )}
         {center.selected &&
-          !shown.some(
-            (item) => item.type === "human.request" && item.source_id === center.selected,
+          !groups.some((group) =>
+            group.some(
+              (item) => item.type === "human.request" && item.source_id === center.selected,
+            ),
           ) &&
           !snoozedItems.some(
             (item) => item.type === "human.request" && item.source_id === center.selected,

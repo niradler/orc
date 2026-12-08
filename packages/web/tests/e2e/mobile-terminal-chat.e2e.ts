@@ -446,6 +446,8 @@ test("one tap on the terminal opens the keyboard and Android enter submits the l
   await expect(input).toBeFocused();
   await page.waitForTimeout(500);
   await expect(input).toBeFocused();
+  // Shell focus reporting can emit CSI O/I during the blur/tap setup above.
+  sent.length = 0;
   const typed = () => sent.join("");
   const cdp = await page.context().newCDPSession(page);
   // Soft keyboards report Enter and Backspace with an empty code, which ghostty cannot map.

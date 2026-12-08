@@ -19,7 +19,9 @@ the menu. Read and dismissed state is stored on the server and shared by clients
 Dismissal does not approve, answer, cancel or delete a source request.
 
 The inbox shows **unread notifications** by default. Opening an item or choosing
-**Mark read** clears it from the inbox. Clicking a native desktop notification
+**Mark read** clears it from the inbox. An expanded request stays mounted until you
+close it, preserving its draft and open snooze menu while the unread list updates.
+Clicking a native desktop notification
 opens its destination and marks that item read. **Show read** includes read history; use
 **Mark unread** to return an item to the inbox, or **Mark all read** to clear it.
 An opened human request stays available while you answer it.

@@ -26,9 +26,10 @@ Read `.claude/docs/releases.md` (last handoff) for the previous release's state.
 3. **Gate locally before tagging.** Run `bunx biome check ./packages ./scripts` and
    `bun run ci:full` with the gate overrides below. Fix failures in a PR, merge it,
    then reset the worktree to the new origin/master.
-   Only when Nir explicitly says the gate is already run and green may it be skipped —
-   he always validates before a release himself, so never assume or decide that on your
-   own. There is no `--skip-checks` flag: reproduce the bump by hand in the release
+   Skip the prepublication gate only with Nir's explicit direction: either he confirms
+   green evidence, or he directs publication first with testing in parallel. Record a
+   release-first waiver separately from passing results; never claim waived checks passed.
+   There is no `--skip-checks` flag: reproduce the bump by hand in the release
    worktree (bump every manifest, write `scripts/release-plan.json`,
    `bun install --lockfile-only`, `git commit -m "chore: release v<v>"`), write
    `.orc/release-state.json` with `completed: ["checks","bump"]`, `commit`, `target`,
@@ -37,7 +38,9 @@ Read `.claude/docs/releases.md` (last handoff) for the previous release's state.
    pre-push `ci:pr` treat every package as changed and run everything: skip only that
    process's hooks with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath
    GIT_CONFIG_VALUE_0=<empty dir>` exported in the release shell. Never edit
-   `core.hooksPath` in git config, and never skip the hook when the suite was not run.
+   `core.hooksPath` in git config. If the child strips those overrides, push only the
+   authorized release tag with `--no-verify`, verify its remote object/commit, then record
+   the completed tag stage. Never bypass a hook without the explicit gate waiver.
 4. **Release** from PowerShell, in the background, with output going to a scratchpad log.
    Export the gate overrides for the release process too — `bun run release` inherits
    the environment and otherwise runs the default four shards, which is where the
@@ -168,7 +171,14 @@ Speed rules:
 
 ## Self-improvement (required)
 
+- A full serial run also needs Playwright's suite deadline aligned with the outer process budget; leave two minutes for cleanup. Raising the outer budget alone leaves the old 30-minute suite cutoff active.
+- Compose may reorder identical `HostConfig.Binds` and serialize empty `DnsOptions`/`DnsSearch` as `[]` instead of `null`. Normalize only these neutral differences; still compare actual mounts, environment, command, network and security settings, and verify config/key bytes.
+- A stopped Docker Desktop engine can still allow remote manifest inspection. Check `docker info` before building; start Docker Desktop hidden with `docker desktop start --detach --timeout 60` when needed.
+- Updating the desktop can close the current MCP transport. Verify the new API/auth, then use a fresh secure stdio connection through the installed CLI and inherited credential references; refresh `context` and effective guidance without changing MCP configuration.
+
 Release traps confirmed in December 2026:
+- A serial full browser run can exceed the parallel shard's 25-minute budget; keep its process budget at 50 minutes, retaining per-test timeouts. Goal fixture cleanup must use asynchronous removal so Windows can release check-process handles. Web chat file preview must keep Streamdown's safety confirmation for external links.
+- Before a stopped desktop data snapshot, wait for its recorded daemon process to exit, not just for its HTTP port to close; then use SQLite's backup API to materialize committed WAL pages and verify backup hashes.
 - The release validator must invoke the canonical `ci:full` gate. Running the workspace `test` scripts in parallel shares one test home across packages: MCP skill-pagination fixtures leak into API skill lists and Windows process tests time out under contention. Keep the sequential package and browser scheduling owned by `ci-local.ts`.
 - Notification E2E unread counts appeared but bell pulses stayed at zero because a fixed November fixture date had expired. Keep fixture creation/expiry relative to the run; do not change product expiry checks.
 - If the saved lab SSH IP times out while its public health and runner remain online, inspect the registered remote ORC connection. Its existing internal SSH configuration can read the host's current IP without disabling host-key verification. On December 8 the lab reported `192.168.31.55`; verify again before reuse.
