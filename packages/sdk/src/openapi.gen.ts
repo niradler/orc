@@ -11264,6 +11264,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/port-proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read dev-port proxy settings */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dev-port proxy settings; changes take effect immediately */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @default false */
+                            enabled: boolean;
+                            /** Format: uri */
+                            dashboard_origin?: string;
+                            hostname_template?: string;
+                            /** @default [] */
+                            allowed_ports: number[];
+                            /** @default 60 */
+                            max_ttl_minutes: number;
+                            /** @default 64 */
+                            max_forwards: number;
+                        };
+                    };
+                };
+            };
+        };
+        /**
+         * Replace dev-port proxy settings
+         * @description Changed settings stop existing forwards and revoke preview access immediately.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @default false */
+                        enabled?: boolean;
+                        /** Format: uri */
+                        dashboard_origin?: string;
+                        hostname_template?: string;
+                        /** @default [] */
+                        allowed_ports?: number[];
+                        /** @default 60 */
+                        max_ttl_minutes?: number;
+                        /** @default 64 */
+                        max_forwards?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Dev-port proxy settings; changes take effect immediately */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @default false */
+                            enabled: boolean;
+                            /** Format: uri */
+                            dashboard_origin?: string;
+                            hostname_template?: string;
+                            /** @default [] */
+                            allowed_ports: number[];
+                            /** @default 60 */
+                            max_ttl_minutes: number;
+                            /** @default 64 */
+                            max_forwards: number;
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/providers": {
         parameters: {
             query?: never;

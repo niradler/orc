@@ -83,6 +83,24 @@ test.afterAll(async () => {
 
 async function inspector(page: Page): Promise<void> {
   await page.request.post(`${fixture.origin}/api/auth/session`, { data: { secret: API_SECRET } });
+  await page.goto(`${fixture.origin}/settings?settingsSection=port-proxy`);
+  await expect(page.getByTestId("proxy-enabled")).toBeVisible();
+  await page.getByTestId("proxy-enabled").uncheck();
+  await page.getByTestId("proxy-enabled").check();
+  await page.getByTestId("proxy-dashboard_origin").fill(fixture.origin);
+  await page.getByTestId("proxy-allowed_ports").fill(`${fixture.rootPort}, ${fixture.pathPort}`);
+  await page.getByTestId("proxy-max_ttl_minutes").fill("60");
+  await page.getByTestId("proxy-hostname-options").locator("summary").click();
+  await page
+    .getByTestId("proxy-hostname_template")
+    .fill(`https://p-{id}.localhost:${new URL(fixture.origin).port}`);
+  await page.getByTestId("proxy-save").click();
+  await expect(page.getByTestId("proxy-saved")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("proxy-enabled")).toBeChecked();
+  await expect(page.getByTestId("proxy-allowed_ports")).toHaveValue(
+    `${fixture.rootPort}, ${fixture.pathPort}`,
+  );
   await page.goto(`${fixture.origin}/chat?chatThread=${fixture.sessionId}&inspector=overview`);
   await page.getByTestId("inspector-ports-toggle").click();
   await expect(page.getByTestId("inspector-ports-add")).toBeEnabled();
@@ -107,6 +125,93 @@ async function forward(page: Page, mode: "hostname" | "path", ttl = 5): Promise<
   ).toBeVisible();
   return result;
 }
+
+test("@sanity proxy Settings: desktop and phone save, reload, retain drafts and revoke previews", async ({
+  page,
+  browser,
+}) => {
+  await inspector(page);
+  for (const device of ["desktop", "phone"] as const) {
+    const phone =
+      device === "phone"
+        ? await browser.newContext({
+            viewport: { width: 390, height: 844 },
+            isMobile: true,
+            hasTouch: true,
+            ignoreHTTPSErrors: true,
+          })
+        : null;
+    const settingsPage = phone ? await phone.newPage() : page;
+    try {
+      await settingsPage.request.post(`${fixture.origin}/api/auth/session`, {
+        data: { secret: API_SECRET },
+      });
+      await settingsPage.goto(`${fixture.origin}/settings?settingsSection=port-proxy`);
+      await expect(settingsPage.getByTestId("proxy-enabled")).toBeChecked();
+      const lifetime = phone ? "120" : "90";
+      await settingsPage.getByTestId("proxy-max_ttl_minutes").fill(lifetime);
+      if (phone) {
+        await settingsPage.getByTestId("settings-back").click();
+        await settingsPage.getByTestId("settings-list-port-proxy").click();
+      } else {
+        await settingsPage.getByTestId("settings-section-general").click();
+        await settingsPage.getByTestId("settings-section-port-proxy").click();
+      }
+      await expect(settingsPage.getByTestId("proxy-max_ttl_minutes")).toHaveValue(lifetime);
+      await settingsPage.getByTestId("proxy-save").click();
+      await expect(settingsPage.getByTestId("proxy-saved")).toBeVisible();
+      await settingsPage.reload();
+      await expect(settingsPage.getByTestId("proxy-max_ttl_minutes")).toHaveValue(lifetime);
+      const help = settingsPage.getByTestId("port-proxy-settings-help");
+      if (phone) await help.tap();
+      else await help.focus();
+      await expect(settingsPage.getByTestId("port-proxy-settings-help-content")).toBeVisible();
+      await settingsPage.keyboard.press("Escape");
+      await help.blur();
+      expect(
+        await settingsPage.evaluate(
+          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        ),
+      ).toBe(true);
+      if (captures) {
+        await mkdir(captures, { recursive: true });
+        await settingsPage.mouse.move(0, 0);
+        await settingsPage.screenshot({
+          path: join(captures, `proxy-settings-${device}-dark.png`),
+          animations: "disabled",
+          fullPage: true,
+        });
+        if (!phone) {
+          await toggleThemeInPlace(settingsPage);
+          await settingsPage.screenshot({
+            path: join(captures, "proxy-settings-desktop-light.png"),
+            animations: "disabled",
+            fullPage: true,
+          });
+          await toggleThemeInPlace(settingsPage);
+        }
+      }
+      const created = await settingsPage.request.post(
+        `${fixture.origin}/api/sessions/${fixture.sessionId}/port-forwards`,
+        { headers, data: { port: fixture.rootPort, mode: "path", ttl_minutes: 1 } },
+      );
+      expect(created.status()).toBe(201);
+      const forward = await created.json<PortForward>();
+      await settingsPage.getByTestId("proxy-enabled").uncheck();
+      await expect(settingsPage.getByTestId("proxy-save-warning")).toBeVisible();
+      await settingsPage.getByTestId("proxy-save").click();
+      await expect(settingsPage.getByTestId("proxy-saved")).toBeVisible();
+      expect((await settingsPage.request.get(forward.launch_url)).status()).toBe(404);
+      await settingsPage.reload();
+      await expect(settingsPage.getByTestId("proxy-enabled")).not.toBeChecked();
+      await settingsPage.getByTestId("proxy-enabled").check();
+      await settingsPage.getByTestId("proxy-save").click();
+      await expect(settingsPage.getByTestId("proxy-saved")).toBeVisible();
+    } finally {
+      await phone?.close();
+    }
+  }
+});
 
 for (const mode of ["hostname", "path"] as const) {
   test(`@sanity real React/Vite ${mode} preview: inspector, routes, assets, WSS hot reload and Stop`, async ({

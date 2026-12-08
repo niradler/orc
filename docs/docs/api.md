@@ -1,5 +1,14 @@
 # REST API
 
+## Proxy settings
+
+Authenticated `GET /api/settings/port-proxy` reads proxy settings;
+`PUT /api/settings/port-proxy` replaces them using the shared
+`PortProxySettingsSchema`. This is the API behind **Settings → Port proxy**.
+Unknown fields and runtime/credential writes are rejected. Changed saves stop
+all active forwards immediately, with no daemon restart. See
+[proxy settings](./configuration.md#temporary-dev-port-proxy) for fields and limits.
+
 ## Dev-port forwards
 
 These authenticated routes share the inspector and MCP lease manager:
@@ -22,7 +31,7 @@ Proxy traffic goes through `/proxy/{id}/` or a configured generated hostname.
 Preview hosts are dispatched before ORC's own API/static/terminal routes, so an
 app's `/api/*` belongs to that app. Hostname bootstrap uses the reserved
 `/_orc_proxy/launch` POST path. See [configuration](./configuration.md#temporary-dev-port-proxy)
-for opt-in and compatibility requirements.
+for enablement and compatibility requirements.
 
 The ORC HTTP API: base URL, auth, the OpenAPI spec, the TypeScript SDK and the route groups.
 

@@ -372,11 +372,17 @@ test("should expose MCP create, list and stop through the same API and enforce p
 test("should fail closed when disabled and discard all leases on daemon restart", async () => {
   const forward = await create();
   const config = portProxy.config();
-  loadConfig().port_proxy = { ...config, enabled: false };
+  expect((await req(app, "PUT", "/settings/port-proxy", config)).status).toBe(200);
+  expect(portProxy.get(forward.id).forward.id).toBe(forward.id);
+  expect(
+    (await req(app, "PUT", "/settings/port-proxy", { ...config, enabled: false })).status,
+  ).toBe(200);
   expect((await fetch(forward.launch_url, { headers: { Cookie: cookie } })).status).toBe(404);
   expect((await req(app, "POST", path, { port: upstream.port, mode: "path" })).status).toBe(403);
   expect((await req(app, "GET", path)).status).toBe(200);
-  loadConfig().port_proxy = { ...config, enabled: true };
+  expect((await req(app, "PUT", "/settings/port-proxy", { ...config, enabled: true })).status).toBe(
+    200,
+  );
   const restarted = await create();
   portProxy.close();
   expect((await fetch(restarted.launch_url, { headers: { Cookie: cookie } })).status).toBe(404);

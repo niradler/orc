@@ -201,14 +201,6 @@ if (
 )
   throw new Error("Missing fixture listeners");
 loadConfig().api.port = server.port ?? 0;
-loadConfig().port_proxy = {
-  enabled: true,
-  dashboard_origin: origin,
-  hostname_template: `https://p-{id}.localhost:${server.port}`,
-  allowed_ports: [rootAddress.port, pathAddress.port],
-  max_ttl_minutes: 60,
-  max_forwards: 64,
-};
 console.log(
   `PORT_PROXY_READY ${JSON.stringify({ origin, sessionId, rootPort: rootAddress.port, pathPort: pathAddress.port })}`,
 );

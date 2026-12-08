@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Copy, ExternalLink, Plus, Square } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { HelpPopover } from "@/components/HelpPopover";
@@ -110,7 +111,14 @@ export function InspectorPorts({ sessionId }: { sessionId: string }) {
           )}
           {capabilities?.reason && (
             <p className="text-xs text-muted-foreground" data-testid="inspector-ports-disabled">
-              {capabilities.reason}
+              {capabilities.reason}{" "}
+              <Link
+                to="/settings?settingsSection=port-proxy"
+                className="underline"
+                data-testid="inspector-ports-settings"
+              >
+                Open settings
+              </Link>
             </p>
           )}
           {capabilities?.enabled && query.data?.forwards.length === 0 && !editing && (

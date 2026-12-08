@@ -52,13 +52,13 @@ export class PortProxyManager {
   list(sessionId: string): PortForwardPage {
     const config = this.config();
     const reason = !config.enabled
-      ? "Port forwarding is disabled by the operator."
+      ? "Enable port forwarding in Settings → Port proxy."
       : !this.secret
         ? "Configure ORC authentication before enabling port forwarding."
         : !config.dashboard_origin
-          ? "Configure port_proxy.dashboard_origin."
+          ? "Set the dashboard URL in Settings → Port proxy."
           : config.allowed_ports.length === 0
-            ? "Configure port_proxy.allowed_ports."
+            ? "Choose allowed ports in Settings → Port proxy."
             : null;
     return {
       forwards: [...this.leases.values()]
@@ -82,7 +82,7 @@ export class PortProxyManager {
       throw new ForbiddenError(capabilities.reason ?? "Forwarding unavailable");
     if (parsed.mode === "hostname" && !capabilities.hostname_available)
       throw new ValidationError(
-        "Hostname mode requires port_proxy.hostname_template and wildcard ingress",
+        "Set a preview hostname in Settings → Port proxy and configure wildcard ingress",
       );
     const forbidden = [
       loadConfig().api.port,

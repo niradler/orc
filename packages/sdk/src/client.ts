@@ -58,7 +58,12 @@ import type {
   NotificationUpdate,
   OrcNotification,
 } from "@orc/core/notifications";
-import type { PortForward, PortForwardInput, PortForwardPage } from "@orc/core/port-proxy";
+import type {
+  PortForward,
+  PortForwardInput,
+  PortForwardPage,
+  PortProxySettings,
+} from "@orc/core/port-proxy";
 import type { PackageDiscovery } from "@orc/core/primitive-types";
 import type {
   ProjectSecretCheck,
@@ -282,6 +287,13 @@ export function createOrcClient(options?: OrcClientOptions) {
   const e = encodeURIComponent;
 
   return {
+    settings: {
+      portProxy: {
+        get: () => c<PortProxySettings>("GET", "/settings/port-proxy"),
+        save: (settings: PortProxySettings) =>
+          c<PortProxySettings>("PUT", "/settings/port-proxy", settings),
+      },
+    },
     proxies: {
       list: (sessionId: string) =>
         c<PortForwardPage>("GET", `/sessions/${e(sessionId)}/port-forwards`),

@@ -1,22 +1,35 @@
 # Configuration
 
+Use **Settings** for editable product behavior and environment variables for how
+ORC starts, such as `ORC_API_PORT`, `ORC_API_HOST`, `ORC_DB_PATH` and
+`ORC_API_SECRET`.
+
+::: warning Deprecated: manual config-file editing
+Editing `config.json` is a legacy configuration interface. Existing files remain
+readable for compatibility and ORC may use them as internal settings storage;
+do not edit them to manage new features. Use Settings or the authenticated,
+schema-validated settings API. Runtime environment variables still take precedence.
+:::
+
 ## Temporary dev-port proxy
 
-Port forwarding is opt-in in `config.json`; restart the daemon after changing
-this operator configuration. It requires ORC authentication. For example:
+Open **Settings → Port proxy**. Enable forwarding, confirm the dashboard URL,
+choose allowed local ports (for example `3000, 5173`), and save. Set maximum
+lifetime and active-forward limits in the same form. ORC authentication is required.
+Changes apply immediately without restarting ORC. Saving changed settings stops
+all existing forwards and revokes their preview access; saving unchanged values
+leaves them running.
 
-```json
-{
-  "port_proxy": {
-    "enabled": true,
-    "dashboard_origin": "https://orc.example.com",
-    "hostname_template": "https://orc-p-{id}.example.com",
-    "allowed_ports": [5173, 5174, 3000],
-    "max_ttl_minutes": 60,
-    "max_forwards": 64
-  }
-}
-```
+**Hostname routing** starts collapsed. Set an optional preview hostname such as
+`https://orc-p-{id}.example.com` after configuring wildcard ingress. Leave it
+blank for URL path routing only.
+
+Automation uses authenticated `GET` and `PUT /api/settings/port-proxy`. The shared
+`PortProxySettingsSchema` validates the full replacement body: `enabled`,
+`dashboard_origin`, optional `hostname_template`, `allowed_ports`,
+`max_ttl_minutes` and `max_forwards`. Omit the optional hostname to clear it.
+Unknown fields, runtime options and credentials are rejected. The API's OpenAPI
+schema and SDK expose the same contract.
 
 `hostname_template` is optional; without wildcard ingress, only URL path mode is
 available. Public origins must use HTTPS; HTTP is accepted only for local
@@ -605,7 +618,7 @@ Later wins:
 
 An invalid config file stops ORC with `Invalid orc config` and the failing key.
 
-## Example config
+## Legacy config example (deprecated)
 
 ```json
 {

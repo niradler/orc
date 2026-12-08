@@ -10,6 +10,7 @@ import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orc/core/coding-agents";
 import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orc/core/config";
 import { ConflictError } from "@orc/core/errors";
 import { McpServerSettingsSchema } from "@orc/core/mcp-prompts";
+import { PortProxySettingsSchema } from "@orc/core/port-proxy";
 import {
   applyProviderPreferencePatch,
   providerChatDefaults,
@@ -22,9 +23,49 @@ import { getSqlite } from "@orc/db/client";
 import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
+import { portProxy } from "../port-proxy/manager.js";
 import { readProviderAccounts } from "../provider-accounts.js";
 
 const app = createRouter();
+const portProxyResponse = {
+  200: {
+    description: "Dev-port proxy settings; changes take effect immediately",
+    content: { "application/json": { schema: PortProxySettingsSchema } },
+  },
+};
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/settings/port-proxy",
+    tags: ["System"],
+    summary: "Read dev-port proxy settings",
+    responses: portProxyResponse,
+  }),
+  (c) => c.json(portProxy.config()),
+);
+app.openapi(
+  createRoute({
+    method: "put",
+    path: "/settings/port-proxy",
+    tags: ["System"],
+    summary: "Replace dev-port proxy settings",
+    description: "Changed settings stop existing forwards and revoke preview access immediately.",
+    request: { body: { content: { "application/json": { schema: PortProxySettingsSchema } } } },
+    responses: portProxyResponse,
+  }),
+  (c) => {
+    const before = portProxy.config();
+    const settings = c.req.valid("json");
+    updateGlobalConfig((raw) => {
+      raw.port_proxy = settings;
+    });
+    const after = portProxy.config();
+    const diff = diffSummary(before, { ...before, ...settings }, after);
+    if (diff.changed.length)
+      recordAudit(c, { action: "settings.port_proxy_changed", subject_ids: [], snapshot: diff });
+    return c.json(after);
+  },
+);
 const providerResponse = {
   200: {
     description: "Named coding providers; secret environment values are never returned",

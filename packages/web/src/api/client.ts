@@ -1109,6 +1109,16 @@ export const api = {
       req<ChatThread>("POST", `/chat/runs/${encodeURIComponent(runId)}/permission-mode`, { mode }),
   },
   settings: {
+    portProxy: {
+      get: () =>
+        req<import("@orc/core/port-proxy").PortProxySettings>("GET", "/settings/port-proxy"),
+      save: (settings: import("@orc/core/port-proxy").PortProxySettings) =>
+        req<import("@orc/core/port-proxy").PortProxySettings>(
+          "PUT",
+          "/settings/port-proxy",
+          settings,
+        ),
+    },
     providers: {
       get: () => req<import("@orc/core/providers").ProviderSettings>("GET", "/settings/providers"),
       accounts: () =>
