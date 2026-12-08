@@ -507,6 +507,11 @@ See [Reusable agent packages](./agent-packages.md).
 
 See [Session handoff](./session-handoff.md) and [Live sessions](./live-sessions.md).
 
+`session_options` lists all configured providers, including disabled ones. Each provider row
+contains `id`, `name`, `agent`, `enabled`, and `model`. Select a row with `enabled: true`
+for `session_start`; disabled providers must first be enabled in Settings → Agents → Providers.
+The `enabled` flag reflects configuration, not CLI installation or login health.
+
 | Tool              | Description                                                                                                                                                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_handoff` | Move a Claude Code or Codex session to ORC                                                                                                                                                                                                    |
