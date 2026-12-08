@@ -1019,13 +1019,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1500,13 +1494,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1915,13 +1903,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2333,13 +2315,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2810,13 +2786,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3234,13 +3204,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3940,13 +3904,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -4428,13 +4386,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5017,13 +4969,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5490,13 +5436,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -11753,13 +11693,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -11921,13 +11855,7 @@ export interface paths {
                                 agent: string;
                                 id: string;
                             }[];
-                            /**
-                             * @default You are the ORC platform chat assistant.
-                             *
-                             *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                             *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                             *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                             */
+                            /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                             system?: string;
                             /** @default false */
                             autoApprove?: boolean;
@@ -12079,13 +12007,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /**
-                                 * @default You are the ORC platform chat assistant.
-                                 *
-                                 *     Share relevant ORC links: session pages for reading, supported chat or terminal actions for resuming. Follow the session guidance.
-                                 *     Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share their links and preserve human edits.
-                                 *     Manage longer work through ORC tasks, progress updates, and handoffs.
-                                 */
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
