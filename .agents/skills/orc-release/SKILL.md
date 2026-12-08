@@ -16,7 +16,7 @@ beside this file. For a dedicated worktree, read the primary checkout's profile 
 one exists. A missing profile is not authorization to guess a deployment target.
 
 Never commit the private profile, host inventories, network addresses, credential
-lookup labels, credentials, private keys, workspace data or recovery archives. Use
+lookup labels, credentials, private keys, workspace data or recovery copies. Use
 existing secure configuration and environment references; never literal secrets in
 arguments, logs, screenshots, commits or PR text. An ignore rule does not erase history.
 
@@ -27,7 +27,7 @@ arguments, logs, screenshots, commits or PR text. An ignore rule does not erase 
 - A release authorizes its release tag and normal PR bookkeeping. A direct master
   push still requires fresh explicit consent. Never force-push or rewrite remote history.
 - Use one dedicated release worktree and a clean committed source. Keep workspace
-  versions aligned. Preserve active checkpoints and the prepared npm archive.
+  versions aligned. Preserve active checkpoints and the prepared npm tarball.
 - Run the normal prepublication gate unless the user explicitly supplies green
   evidence or directs release-first publication with testing in parallel. Record a
   waiver separately from passing results; never describe waived checks as green.
@@ -41,7 +41,7 @@ checks, installation and the managed release verification summary.
 
 Never clear a checkpoint, invent stage completion, bump again over an unfinished
 release, or resubmit an accepted/uncertain npm publication. Poll public metadata and
-archive checksums, then resume verification. Preserve authored release notes and the
+tarball checksums, then resume verification. Preserve authored release notes and the
 managed verification block.
 
 ## Authorized installation upgrades

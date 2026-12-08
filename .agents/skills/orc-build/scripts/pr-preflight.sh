@@ -52,6 +52,7 @@ EXAMPLES_NAMES=()
 for dir in "$ROOT/.examples" "$ROOT/../.examples" "$(dirname "$(cd "$COMMON_DIR/.." && pwd)")/.examples" "$(cd "$COMMON_DIR/.." && pwd)/.examples"; do
   if [[ -d "$dir" ]]; then
     while IFS= read -r entry; do
+      case "$entry" in .git|.claude|.codex|.agents) continue ;; esac
       [[ -n "$entry" ]] && EXAMPLES_NAMES+=("$entry")
     done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null || true)
   fi
@@ -59,17 +60,19 @@ done
 
 if [[ ${#EXAMPLES_NAMES[@]} -gt 0 ]]; then
   UNIQUE_NAMES="$(printf '%s\n' "${EXAMPLES_NAMES[@]}" | sort -u)"
+  ADDED_CONTENT="$(git diff --no-ext-diff --unified=0 "$BASE...HEAD" | awk '/^\+/ && !/^\+\+\+/ { print substr($0, 2) }')"
+  ADDED_PATHS="$(git diff --name-only --diff-filter=ACMR "$BASE...HEAD")"
   LEAK_FOUND=0
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
-    if git diff "$BASE...HEAD" | rg -i --fixed-strings "$name" >/dev/null 2>&1 || \
+    if printf '%s\n' "$ADDED_CONTENT" "$ADDED_PATHS" | rg -i --fixed-strings "$name" >/dev/null 2>&1 || \
        git log "$BASE..HEAD" --format=%B | rg -i --fixed-strings "$name" >/dev/null 2>&1; then
-      fail "Branch diff or commit messages reference a local .examples folder name."
+      fail "Added content, paths or commit messages reference a local .examples folder name."
       LEAK_FOUND=1
     fi
   done <<< "$UNIQUE_NAMES"
   if [[ "$LEAK_FOUND" -eq 0 ]]; then
-    pass "Zero local .examples reference names found in diff or commit messages."
+    pass "Zero local .examples reference names found in added content, paths or commit messages."
   fi
 fi
 
