@@ -41,7 +41,7 @@ test("preflight allows redaction and tooling metadata but rejects introduced ref
     writeFileSync(join(directory, ".gitignore"), "/.examples/\n");
     writeFileSync(
       join(directory, "package.json"),
-      JSON.stringify({ scripts: { "ci:pr": "node plan.cjs" } }),
+      JSON.stringify({ scripts: { "ci:pr": "bun plan.cjs" } }),
     );
     writeFileSync(join(directory, "plan.cjs"), "process.exit(0);\n");
     writeFileSync(join(directory, "source.txt"), `${reference}\n`);
@@ -90,7 +90,9 @@ test("preflight allows redaction and tooling metadata but rejects introduced ref
         windowsHide: true,
       });
       expect(result.error).toBeUndefined();
-      expect(result.status).toBe(scenario.code);
+      expect(result.status, `${scenario.branch}:\n${result.stdout}\n${result.stderr}`).toBe(
+        scenario.code,
+      );
       expect(result.stdout.toString().includes("[fail]")).toBe(scenario.code !== 0);
     }
   } finally {

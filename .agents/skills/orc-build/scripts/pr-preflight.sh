@@ -65,8 +65,8 @@ if [[ ${#EXAMPLES_NAMES[@]} -gt 0 ]]; then
   LEAK_FOUND=0
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
-    if printf '%s\n' "$ADDED_CONTENT" "$ADDED_PATHS" | rg -i --fixed-strings "$name" >/dev/null 2>&1 || \
-       git log "$BASE..HEAD" --format=%B | rg -i --fixed-strings "$name" >/dev/null 2>&1; then
+    if printf '%s\n' "$ADDED_CONTENT" "$ADDED_PATHS" | grep -iF -- "$name" >/dev/null 2>&1 || \
+       git log "$BASE..HEAD" --format=%B | grep -iF -- "$name" >/dev/null 2>&1; then
       fail "Added content, paths or commit messages reference a local .examples folder name."
       LEAK_FOUND=1
     fi
@@ -76,28 +76,28 @@ if [[ ${#EXAMPLES_NAMES[@]} -gt 0 ]]; then
   fi
 fi
 
-if printf '%s\n' "$CHANGED_FILES" | rg '^packages/api/src/routes/' >/dev/null 2>&1; then
-  if printf '%s\n' "$CHANGED_FILES" | rg '^packages/sdk/src/openapi\.gen\.ts$' >/dev/null 2>&1; then
+if printf '%s\n' "$CHANGED_FILES" | grep -E '^packages/api/src/routes/' >/dev/null 2>&1; then
+  if printf '%s\n' "$CHANGED_FILES" | grep -E '^packages/sdk/src/openapi\.gen\.ts$' >/dev/null 2>&1; then
     pass "API routes changed and SDK OpenAPI types were updated."
   else
     warn "packages/api/src/routes/ changed without updating packages/sdk/src/openapi.gen.ts (run: bun run sdk:generate)."
   fi
 fi
 
-if printf '%s\n' "$CHANGED_FILES" | rg '^packages/web/src/' >/dev/null 2>&1; then
+if printf '%s\n' "$CHANGED_FILES" | grep -E '^packages/web/src/' >/dev/null 2>&1; then
   warn "packages/web/src/ changed: complete orc-ui screenshot gate (desktop + phone via gh pr comment --attach)."
 fi
 
-COMMITTED_APPROVAL_SCREENS="$(printf '%s\n' "$CHANGED_FILES" | rg -i '(^|/)qa-screenshot|screenshot.*\.(png|jpg|jpeg|webp)$' | rg -v '^docs/public/screens/' || true)"
+COMMITTED_APPROVAL_SCREENS="$(printf '%s\n' "$CHANGED_FILES" | grep -Ei '(^|/)qa-screenshot|screenshot.*\.(png|jpg|jpeg|webp)$' | grep -Ev '^docs/public/screens/' || true)"
 if [[ -n "$COMMITTED_APPROVAL_SCREENS" ]]; then
   fail "Approval screenshots appear committed in branch diff (attach via gh pr comment --attach instead): $COMMITTED_APPROVAL_SCREENS"
 fi
 
-NEW_DOC_SCREENS="$(printf '%s\n' "$CHANGED_FILES" | rg '^docs/public/screens/' || true)"
+NEW_DOC_SCREENS="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^docs/public/screens/' || true)"
 if [[ -n "$NEW_DOC_SCREENS" ]]; then
   while IFS= read -r img; do
     base_img="$(basename "$img")"
-    if ! rg --fixed-strings "$base_img" "$ROOT/docs" --glob '!docs/public/screens/**' >/dev/null 2>&1; then
+    if ! git -C "$ROOT" grep -F -- "$base_img" -- docs ':!docs/public/screens' >/dev/null 2>&1; then
       fail "Unreferenced docs screenshot '$img' (no docs page links to $base_img)."
     fi
   done <<< "$NEW_DOC_SCREENS"
