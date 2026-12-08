@@ -17,7 +17,11 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    "x-github-event": string;
+                    "x-github-delivery": string;
+                    "x-hub-signature-256": string;
+                };
                 path: {
                     id: string;
                 };
@@ -25,12 +29,16 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Delivery received */
+                /** @description Delivery authenticated. Accepted is true when a new comment is queued. */
                 202: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            accepted: boolean;
+                        };
+                    };
                 };
                 /** @description Invalid delivery */
                 400: {

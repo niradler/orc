@@ -354,9 +354,19 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
     tags: ["Channels"],
     summary: "Receive a signed GitHub comment delivery",
     security: [],
-    request: { params: z.object({ id: z.string() }) },
+    request: {
+      params: z.object({ id: z.string() }),
+      headers: z.object({
+        "x-github-event": z.string(),
+        "x-github-delivery": z.string(),
+        "x-hub-signature-256": z.string(),
+      }),
+    },
     responses: {
-      202: { description: "Delivery received" },
+      202: {
+        description: "Delivery authenticated. Accepted is true when a new comment is queued.",
+        content: { "application/json": { schema: z.object({ accepted: z.boolean() }) } },
+      },
       400: { description: "Invalid delivery" },
       401: { description: "Invalid signature" },
       404: { description: "Unknown or disabled GitHub channel webhook" },
