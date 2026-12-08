@@ -101,22 +101,19 @@ export const metaToolDefinitions = [
   {
     name: "tool_search",
     description:
-      "Search the available ORC tools by name or description. Returns tool names with a one-line summary; " +
-      "external tools from registered Spec connections are included and labeled [external: <connection>]. " +
-      "Use queries for batch discovery, or connection to search one external Spec connection directly. Call tool_describe for schemas, tool_invoke for a direct call, or tool_execute for scriptable tools. " +
-      "Omit the query to get an overview of every tool grouped by toolset plus the external connections.",
+      "Find ORC tools by intent or name. Use queries to search several intents at once or leave query empty for the catalog. Spec results are labeled with their external connection. Use tool_describe for exact schemas.",
     inputSchema: searchInput,
   },
   {
     name: "tool_describe",
     description:
-      "Return descriptions and JSON input schemas. Use name for one tool or names for up to eight.",
+      "Get the exact input schema and usage for one named tool (name) or up to eight (names). Pass connection for an external Spec tool.",
     inputSchema: describeInput,
   },
   {
     name: "tool_invoke",
     description:
-      "Run an ORC tool by name with the given arguments. Pass connection to invoke a tool on a registered Spec connection. Arguments are validated against the tool's schema.",
+      "Call one named tool with its arguments. Pass connection for an external Spec tool. Confirm the write target before calling. Check the result before reporting success or retrying.",
     inputSchema: invokeInput,
   },
 ] as const;

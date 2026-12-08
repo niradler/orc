@@ -169,6 +169,7 @@ Speed rules:
 ## Self-improvement (required)
 
 Release traps confirmed in December 2026:
+- The release validator must invoke the canonical `ci:full` gate. Running the workspace `test` scripts in parallel shares one test home across packages: MCP skill-pagination fixtures leak into API skill lists and Windows process tests time out under contention. Keep the sequential package and browser scheduling owned by `ci-local.ts`.
 - Notification E2E unread counts appeared but bell pulses stayed at zero because a fixed November fixture date had expired. Keep fixture creation/expiry relative to the run; do not change product expiry checks.
 - If the saved lab SSH IP times out while its public health and runner remain online, inspect the registered remote ORC connection. Its existing internal SSH configuration can read the host's current IP without disabling host-key verification. On December 8 the lab reported `192.168.31.55`; verify again before reuse.
 
