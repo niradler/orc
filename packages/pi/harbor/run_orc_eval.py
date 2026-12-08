@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+PI = "pi.cmd" if os.name == "nt" else "pi"
 PROJECT = "harbor-eval"
 KB = "harbor-eval-runbooks"
 RUNBOOK = """# Rotating API keys
@@ -98,7 +99,7 @@ def teach(agent: str, out_dir: Path) -> None:
         try:
             with open(out_dir / f"{agent}-{name}.jsonl", "w") as out:
                 subprocess.run(
-                    ["fnm", "exec", "--using=24", "pi", "-p", "--mode", "json", prompt],
+                    ["fnm", "exec", "--using=24", PI, "-p", "--mode", "json", prompt],
                     cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
                     stderr=subprocess.STDOUT, timeout=600, check=False,
                 )

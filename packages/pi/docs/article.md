@@ -91,8 +91,7 @@ Details are in `optimization-log.md`.
 2. **More cross-session tasks.** Grow `harbor/orc-tasks` past three tasks, cover decisions,
    gotchas, jobs and rules, run 5 attempts each, and turn the teach step into a harbor multi-step
    task.
-3. **Harness adapter.** Train a LoRA so an open model drives pi + porc well, following
-   `harness-hub/Qwen3.8-27B-pi-adapted` (see `README.md`): PorcPi trajectories in ATIF from
-   harbor, GRPO with a verifier reward plus an efficiency bonus.
+3. **Harness adapter.** Done: [niradler/Qwen3.8-27B-pi-porc](https://huggingface.co/niradler/Qwen3.8-27B-pi-porc)
+   continues from `harness-hub/Qwen3.8-27B-pi-adapted` (GSPO LoRA; 67.1% → 80.7% on porc-bench). See `README.md`.
 4. **Leftover porc issues.** The recall cap ignores names and headers; the context index is uncapped
    and re-injected after compaction.
