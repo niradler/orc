@@ -23,6 +23,8 @@ import {
   runShutdownHooks,
 } from "./lifecycle.js";
 import { startNotificationMaintenance } from "./notifications.js";
+import { portProxy } from "./port-proxy/manager.js";
+import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
 import { drainChatTurns } from "./routes/chat.js";
 import { createApp } from "./server.js";
@@ -70,15 +72,21 @@ try {
   logger.error("Chat turn lease reconcile failed; the send path will settle them", error);
 }
 
-type SocketData = TerminalSocketData | VoiceSocketData;
+type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData;
 const socketHandler = (ws: ServerWebSocket<SocketData>) =>
-  ("threadId" in ws.data ? voiceWebsocket : terminalWebsocket) as WebSocketHandler<SocketData>;
+  ("kind" in ws.data
+    ? proxyWebsocket
+    : "threadId" in ws.data
+      ? voiceWebsocket
+      : terminalWebsocket) as WebSocketHandler<SocketData>;
 
 const server = Bun.serve<SocketData>({
   port: config.api.port,
   hostname: config.api.host,
-  fetch(req, srv) {
+  async fetch(req, srv) {
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const proxy = await handleProxyUpgrade(req, srv as Server<ProxySocketData>);
+      if (proxy !== null) return proxy;
       const terminal = handleTerminalUpgrade(req, srv as Server<TerminalSocketData>);
       if (terminal !== null) return terminal;
       const voice = handleVoiceUpgrade(req, srv as Server<VoiceSocketData>);
@@ -111,6 +119,8 @@ process.env.ORC_API_PORT = String(server.port);
 initializeAgentPreferences();
 
 const stopSessionWatcher = startSessionWatcher();
+const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
+proxyMaintenance.unref();
 void reconcileSessionProjects().catch((error) =>
   logger.error("Initial session project mapping failed", error),
 );
@@ -149,6 +159,8 @@ async function shutdown(signal: string, exitCode = 0) {
   forceExit.unref();
   await drainChatTurns().catch((error) => logger.error("Chat turn drain failed", error));
   stopSessionWatcher();
+  clearInterval(proxyMaintenance);
+  portProxy.close();
   stopAttentionPush();
   stopJobPush();
   stopHumanRequestDelivery();

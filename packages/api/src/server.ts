@@ -10,6 +10,7 @@ import { ZodError, z } from "zod";
 import { createRouter } from "./lib/router.js";
 import { constraintFailure } from "./lib/sqlite-errors.js";
 import { bearerAuth } from "./middleware/auth.js";
+import { handleProxyHttp } from "./port-proxy/http.js";
 import { auditRouter } from "./routes/audit.js";
 import { authRouter } from "./routes/auth.js";
 import { backendsRouter } from "./routes/backends.js";
@@ -32,6 +33,7 @@ import { mcpRouter } from "./routes/mcp.js";
 import { mcpToolRouter } from "./routes/mcp-tool.js";
 import { memoriesRouter } from "./routes/memories.js";
 import { notificationsRouter } from "./routes/notifications.js";
+import { portForwardsRouter } from "./routes/port-forwards.js";
 import { primitivesRouter } from "./routes/primitives.js";
 import { projectSecretsRouter } from "./routes/project-secrets.js";
 import { projectsRouter } from "./routes/projects.js";
@@ -67,6 +69,11 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 export function createApp() {
   const config = loadConfig();
   const app = createRouter();
+  app.use("*", async (c, next) => {
+    const response = await handleProxyHttp(c.req.raw);
+    if (response) return response;
+    await next();
+  });
 
   if (!configuredApiSecret(config.api.secret) && !LOOPBACK_HOSTS.has(config.api.host)) {
     logger.warn(
@@ -144,6 +151,7 @@ export function createApp() {
   app.route("/api", pushRouter);
   app.route("/api", healthRouter);
   app.route("/api", authRouter);
+  app.route("/api", portForwardsRouter);
   app.route("/api", humanRequestsRouter);
   app.route("/api", notificationsRouter);
   app.route("/api", settingsRouter);

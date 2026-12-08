@@ -58,6 +58,7 @@ import type {
   NotificationUpdate,
   OrcNotification,
 } from "@orc/core/notifications";
+import type { PortForward, PortForwardInput, PortForwardPage } from "@orc/core/port-proxy";
 import type { PackageDiscovery } from "@orc/core/primitive-types";
 import type {
   ProjectSecretCheck,
@@ -281,6 +282,14 @@ export function createOrcClient(options?: OrcClientOptions) {
   const e = encodeURIComponent;
 
   return {
+    proxies: {
+      list: (sessionId: string) =>
+        c<PortForwardPage>("GET", `/sessions/${e(sessionId)}/port-forwards`),
+      create: (sessionId: string, input: PortForwardInput) =>
+        c<PortForward>("POST", `/sessions/${e(sessionId)}/port-forwards`, input),
+      stop: (sessionId: string, id: string) =>
+        c<void>("DELETE", `/sessions/${e(sessionId)}/port-forwards/${e(id)}`),
+    },
     handoffs: {
       create: (input: SessionHandoffInput) =>
         c<SessionHandoffUpload>("POST", "/session-handoffs", input),

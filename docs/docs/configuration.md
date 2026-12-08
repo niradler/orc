@@ -1,5 +1,55 @@
 # Configuration
 
+## Temporary dev-port proxy
+
+Port forwarding is opt-in in `config.json`; restart the daemon after changing
+this operator configuration. It requires ORC authentication. For example:
+
+```json
+{
+  "port_proxy": {
+    "enabled": true,
+    "dashboard_origin": "https://orc.example.com",
+    "hostname_template": "https://orc-p-{id}.example.com",
+    "allowed_ports": [5173, 5174, 3000],
+    "max_ttl_minutes": 60,
+    "max_forwards": 64
+  }
+}
+```
+
+`hostname_template` is optional; without wildcard ingress, only URL path mode is
+available. Public origins must use HTTPS; HTTP is accepted only for local
+loopback development. Origins contain no path, query, credentials or fragment.
+The hostname template contains exactly one `{id}` placeholder in its hostname.
+
+The session inspector's **Ports** disclosure lets you choose a port, routing mode
+and TTL. TTL defaults to 60 minutes (or the smaller operator maximum in the UI).
+There are at most eight forwards per session and `max_forwards` per daemon;
+ports must be explicitly allowlisted, between 1024 and 65535, and cannot target
+ORC's own API, MCP or known dashboard listeners. `max_ttl_minutes` is bounded to
+1–1440. Creating the same session/port/mode again returns the existing lease
+without extending its expiry. To change mode or TTL, stop it and create a new lease.
+
+Forwarding supports HTTP, streamed responses and WebSocket hot reload in the
+daemon's network namespace. It does not discover ports, start/stop dev servers,
+reach SSH hosts, or forward arbitrary TCP. Stop or expiry closes active proxy
+connections; restarting ORC discards all in-memory forwards.
+
+- **Hostname:** the authenticated `/proxy/{id}/` launch link opens a generated
+  hostname, preserving the app's normal root routes and asset paths. See
+  [ingress requirements](./self-hosted.md#private-dev-previews).
+- **URL path:** the browser stays under `/proxy/{id}/`, and that prefix is
+  preserved upstream. Configure the app for that base path. For Vite, set `base`
+  to the returned path; for React Router, set `basename` to the same path.
+  Vite's React app can use `basename={import.meta.env.BASE_URL}`. Hardcoded
+  localhost URLs or a separate HMR port require the app's public-origin/HMR setup.
+
+URL path previews run on ORC's origin: use them only for trusted apps. They are
+not a sandbox and their JavaScript has the browser's same-origin authority.
+Hostname previews isolate browser origins, but sibling subdomains remain
+same-site. Neither a forward ID nor a preview hostname grants anonymous access.
+
 ## Coding providers
 
 Open **Settings → Agents → Providers**. Choose **New provider**, name it (for example,

@@ -48,6 +48,7 @@ import {
   readPackageFile,
   updatePackage,
 } from "@orc/core/package-service";
+import { PortForwardIdSchema, PortForwardInputSchema } from "@orc/core/port-proxy";
 import { providerChatDefaults } from "@orc/core/provider-service";
 import {
   MAX_EXPIRES_AT,
@@ -390,6 +391,33 @@ const digestCompleteParams = z
   })
   .strict();
 export const toolDefinitions = [
+  {
+    name: "proxy_create",
+    description:
+      "Expose an allowed loopback HTTP dev server through ORC. Specify port, hostname/path routing and TTL in minutes. Hostname mode preserves root routes; path mode requires the app's base path. Only servers on the ORC API host are supported. Returns a private authenticated launch URL; does not start the app.",
+    inputSchema: PortForwardInputSchema.extend({
+      session_id: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Defaults to the calling session; specify for an unbound connection."),
+    }),
+  },
+  {
+    name: "proxy_list",
+    description:
+      "List a session's active dev-port proxies, launch links, expiry and available modes. Defaults to the calling session.",
+    inputSchema: z.object({ session_id: z.string().min(1).max(200).optional() }).strict(),
+  },
+  {
+    name: "proxy_stop",
+    description:
+      "Stop forwarding a dev port and close its active proxy connections. The dev server keeps running. Defaults to the calling session.",
+    inputSchema: z
+      .object({ id: PortForwardIdSchema, session_id: z.string().min(1).max(200).optional() })
+      .strict(),
+  },
   ...previewToolDefinitions,
   {
     name: "command_request",
@@ -1799,6 +1827,36 @@ async function runTool(
   options: ToolOptions = {},
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
+  if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
+    if (options.projectScopes && options.projectScopes.length === 0)
+      throw new ForbiddenError("No projects are selected in this MCP connection");
+    const definition = toolDefinitions.find((tool) => tool.name === name);
+    const input = definition?.inputSchema.parse(args) as {
+      session_id?: string;
+      id?: string;
+      port?: number;
+      mode?: "hostname" | "path";
+      ttl_minutes?: number;
+    };
+    const session =
+      input.session_id ?? (options.coordinatorSessionId ? undefined : options.agentSessionId);
+    if (!session) throw new ValidationError("Specify session_id for this proxy operation");
+    const query = options.projectScopes
+      ? `?project_ids=${encodeURIComponent(options.projectScopes.map((item) => item.id).join(","))}`
+      : "";
+    const path = `/sessions/${encodeURIComponent(session)}/port-forwards`;
+    const data =
+      name === "proxy_create"
+        ? await orcApi("POST", `${path}${query}`, {
+            body: { port: input.port, mode: input.mode, ttl_minutes: input.ttl_minutes },
+          })
+        : name === "proxy_stop"
+          ? await orcApi("DELETE", `${path}/${encodeURIComponent(input.id ?? "")}${query}`)
+          : await orcApi("GET", `${path}${query}`);
+    const output = data ?? { stopped: true };
+    if (typeof output === "object" && output !== null) setData?.(output as Record<string, unknown>);
+    return JSON.stringify(output);
+  }
   if (previewToolDefinitions.some((tool) => tool.name === name))
     return executePreviewTool(name, args, options.previewScope);
   if (name.startsWith("channel_")) {

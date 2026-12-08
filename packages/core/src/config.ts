@@ -10,6 +10,7 @@ import {
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
 import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { PortProxyConfigSchema } from "./port-proxy.js";
 import { StoredProvidersSchema } from "./providers.js";
 import { decryptSecret } from "./secrets.js";
 import { ModelPricingMapSchema } from "./usage.js";
@@ -103,6 +104,7 @@ export const RemoteHostSchema = z.object({
 export type RemoteHost = z.infer<typeof RemoteHostSchema>;
 
 export const OrcConfigSchema = z.object({
+  port_proxy: PortProxyConfigSchema.optional(),
   idle_compaction: IdleCompactionPolicySchema.extend({
     providers: z.record(z.string(), IdleCompactionPolicySchema).optional(),
     projects: z.record(z.string(), IdleCompactionPolicySchema).optional(),

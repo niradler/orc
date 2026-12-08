@@ -1,5 +1,29 @@
 # REST API
 
+## Dev-port forwards
+
+These authenticated routes share the inspector and MCP lease manager:
+
+| Method | Route | Behavior |
+| --- | --- | --- |
+| GET | `/api/sessions/{sessionId}/port-forwards` | List forwards and operator capabilities |
+| POST | `/api/sessions/{sessionId}/port-forwards` | Create with `port`, `mode` (`hostname` or `path`), and optional `ttl_minutes` (default 60) |
+| DELETE | `/api/sessions/{sessionId}/port-forwards/{id}` | Revoke access and active connections; keep dev server running |
+
+A forward returns `id`, canonical `session_id`, `port`, `mode`, authenticated
+`launch_url`, `preview_url`, and `expires_at` in Unix seconds. Open or share the
+launch URL, not a preview hostname as an access credential. Listing includes
+`capabilities.enabled`, a setup `reason`, `hostname_available`, `allowed_ports`
+and `max_ttl_minutes`. The optional `project_ids` query limits session access to
+those projects; a scoped MCP connection always supplies its project restriction.
+Only sessions on the API execution host are supported.
+
+Proxy traffic goes through `/proxy/{id}/` or a configured generated hostname.
+Preview hosts are dispatched before ORC's own API/static/terminal routes, so an
+app's `/api/*` belongs to that app. Hostname bootstrap uses the reserved
+`/_orc_proxy/launch` POST path. See [configuration](./configuration.md#temporary-dev-port-proxy)
+for opt-in and compatibility requirements.
+
 The ORC HTTP API: base URL, auth, the OpenAPI spec, the TypeScript SDK and the route groups.
 
 ## Base URL
