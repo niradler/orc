@@ -53,22 +53,32 @@ test.beforeAll(async () => {
   });
 });
 test.afterAll(async () => {
-  if (child && child.exitCode === null) {
-    const exited = new Promise<void>((done) => child.once("exit", () => done()));
-    const cleanup = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
-    try {
-      await cleanup.post(`${fixture.origin}/_fixture/shutdown`, { headers, timeout: 5000 });
-    } finally {
-      await cleanup.dispose();
+  try {
+    if (child && child.exitCode === null) {
+      const exited = new Promise<void>((done) => child.once("exit", () => done()));
+      let forced = false;
+      const timeout = setTimeout(() => {
+        forced = true;
+        child.kill("SIGKILL");
+      }, 10_000);
+      const cleanup = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
+      try {
+        if (fixture)
+          await cleanup.post(`${fixture.origin}/_fixture/shutdown`, { headers, timeout: 5000 });
+        else child.kill("SIGTERM");
+      } finally {
+        await cleanup.dispose();
+        try {
+          await exited;
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      if (forced) throw new Error("Proxy fixture did not shut down gracefully");
     }
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000);
-    try {
-      await exited;
-    } finally {
-      clearTimeout(timeout);
-    }
+  } finally {
+    if (home) await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
-  if (home) await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 async function inspector(page: Page): Promise<void> {
@@ -228,7 +238,10 @@ for (const mode of ["hostname", "path"] as const) {
     }
     await row.getByTestId("inspector-port-stop").click();
     await expect(row).toHaveCount(0);
-    const stopped = await preview.request.get(created.preview_url);
+    const stopped = await preview.request.get(
+      `${fixture.origin}${new URL(created.preview_url).pathname}`,
+      { headers: { Host: new URL(created.preview_url).host } },
+    );
     expect(stopped.status()).toBe(404);
     expect(
       (

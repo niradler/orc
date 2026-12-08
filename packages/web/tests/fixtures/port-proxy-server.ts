@@ -101,7 +101,7 @@ const server = Bun.serve<ProxySocketData>({
   },
   websocket: proxyWebsocket,
 });
-const origin = `https://dashboard.localhost:${server.port}`;
+const origin = `https://127.0.0.1:${server.port}`;
 
 export function appSource(mode: string, message: string): string {
   return `import { useState, lazy, Suspense } from 'react';
