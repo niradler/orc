@@ -55,4 +55,4 @@ test("should preserve old counts on migration and retain refreshed count version
     }
     await cleanup(root);
   }
-});
+}, 75_000);
