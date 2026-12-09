@@ -254,6 +254,7 @@ setup.
 | `GET` `POST` | `/kb/bases` | List / create knowledge bases |
 | `GET` `PATCH` `DELETE` | `/kb/bases/{id}` | Read / update / delete |
 | `GET` `POST` | `/kb/bases/{id}/documents` | List / create Markdown documents |
+| `POST` | `/kb/bases/{id}/task-lessons?project_id={projectId}` | Save a cited lesson with `task_id`, `title`, and `lesson` after a task moves from Review to Done |
 | `POST` | `/kb/bases/{id}/upload` | Upload a file |
 | `POST` | `/kb/bases/{id}/bulk` | Label, move or delete the selected documents |
 | `POST` | `/kb/bases/{id}/labels/manage` | Rename, merge or delete a label |

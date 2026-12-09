@@ -200,6 +200,16 @@ export class Catalog {
       .get(docId, revision) as RevisionRow | null;
   }
 
+  originalRevisionByPath(kbId: string, path: string, note: string): RevisionRow | null {
+    return this.db
+      .query<RevisionRow, [string, string, string]>(
+        `SELECT r.* FROM kb_document_revisions r
+         JOIN kb_documents d ON d.id = r.document_id
+         WHERE d.kb_id = ? AND r.revision = 1 AND r.path = ? AND r.note = ? LIMIT 1`,
+      )
+      .get(kbId, path, note);
+  }
+
   projectExists(id: string): boolean {
     return !!this.db.query("SELECT 1 FROM projects WHERE id = ?").get(id);
   }

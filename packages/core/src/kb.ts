@@ -70,6 +70,22 @@ export const KbCreateSchema = z
   .strict();
 export type KbCreate = z.input<typeof KbCreateSchema>;
 
+export const KbTaskLessonSchema = z
+  .object({
+    task_id: z.string().min(1).max(100),
+    title: nameSchema.regex(/^[^\r\n]+$/, "Use one line for the lesson title"),
+    lesson: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+export type KbTaskLesson = z.infer<typeof KbTaskLessonSchema>;
+
+export const KbTaskLessonResultSchema = z.object({
+  document_id: z.string(),
+  revision: z.number().int().positive(),
+  created: z.boolean(),
+});
+export type KbTaskLessonResult = z.infer<typeof KbTaskLessonResultSchema>;
+
 export const KbUpdateSchema = z
   .object({
     name: nameSchema.optional(),

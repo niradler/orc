@@ -47,6 +47,8 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTaskLesson,
+  KbTaskLessonResult,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
@@ -1895,6 +1897,10 @@ export const api = {
     documents: (kbId: string) => req<KbDocumentListing>("GET", `/kb/bases/${enc(kbId)}/documents`),
     createDocument: (kbId: string, input: KbDocumentCreate) =>
       req<KbDocument>("POST", `/kb/bases/${enc(kbId)}/documents`, input),
+    captureTaskLesson: (kbId: string, projectId: string, input: KbTaskLesson) =>
+      req<KbTaskLessonResult>("POST", `/kb/bases/${enc(kbId)}/task-lessons`, input, {
+        project_id: projectId,
+      }),
     bulk: (kbId: string, input: KbBulkAction) =>
       req<KbBulkResult>("POST", `/kb/bases/${enc(kbId)}/bulk`, input),
     manageLabel: (kbId: string, input: KbLabelManage) =>
