@@ -249,10 +249,10 @@ and [API reference](./api.md) for notification and audit routes.
 The first turn identifies the channel provider, sender, reply destination and
 who can read the reply when visibility is known. Each follow-up identifies its
 sender. Authorized replies can continue a mention-based route in the same
-thread without another mention. The rest of the rule still applies, including
-text, sender, and time conditions. If ORC cannot open the existing native agent
-session, it starts a replacement with a bounded excerpt of the saved channel
-conversation. When the first sender in a shared thread has a session from the
+thread without another mention when no explicit rule matches. The original
+route's text, sender, and time conditions still apply. If a backend confirms
+the native session is missing before executing a turn, ORC starts a replacement
+with a bounded excerpt of the saved channel conversation. When the first sender in a shared thread has a session from the
 previous per-sender policy for that route and project, ORC carries its recent
 conversation forward into the new session.
 
@@ -264,7 +264,8 @@ conversation forward into the new session.
 
 Slack reads use the connected identity and stay within the originating thread.
 If Slack rejects a thread-history request, ORC tries to fetch the exact parent
-message. Existing Slack apps may need the manifest's conversation read scopes
+message. If a history read fails, the next turn can retry from the last
+successfully read message. Existing Slack apps may need the manifest's conversation read scopes
 for the channel name and visibility.
 
 An agent with ORC MCP access can discover configured channels with

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import type { ChannelInbound } from "@orc/core/channels";
+import { ChannelConnectionSchema, type ChannelInbound } from "@orc/core/channels";
 import type { NativePayload } from "./base.js";
+import { createChannelTransport } from "./registry.js";
 import { readSlackContext } from "./slack-context.js";
 
 const invocation: ChannelInbound = {
@@ -46,12 +47,12 @@ test("Slack thread context includes the parent and earlier replies through the t
   });
   expect(context.destination).toContain("#ops (C1). Audience: private channel members");
   expect(context.destination).toContain("https://app.slack.com/client/T1/C1/thread/C1-1.000001");
+  expect(context.parent).toBe("Parent (U2, 1.000001): Original question");
+  expect(context.through).toBe("C1:3.000001");
   expect(context.history).toBe(
-    [
-      "Parent (U2, 1.000001): Original question",
-      "Reply (U1, 2.000001): Earlier answer",
-      "More Slack replies exist outside this excerpt.",
-    ].join("\n"),
+    ["Reply (U1, 2.000001): Earlier answer", "More Slack replies exist outside this excerpt."].join(
+      "\n",
+    ),
   );
 });
 
@@ -60,16 +61,16 @@ test("Slack falls back to the exact parent and reports missing replies", async (
     if (method !== "conversations.history") throw new Error("missing_scope");
     expect(payload).toEqual({
       channel: "C1",
-      oldest: "1.000001",
       latest: "1.000001",
       inclusive: true,
       limit: 1,
     });
     return { messages: [{ ts: "1.000001", user: "U2", text: "Root only" }] };
   };
-  expect((await readSlackContext(read, invocation, "T1", () => false)).history).toBe(
-    "Parent (U2, 1.000001): Root only\nEarlier Slack replies could not be read.",
-  );
+  const result = await readSlackContext(read, invocation, "T1", () => false);
+  expect(result.parent).toBe("Parent (U2, 1.000001): Root only");
+  expect(result.history).toBe("Earlier Slack replies could not be read.");
+  expect(result.through).toBeUndefined();
 });
 
 test("Slack follow-ups fetch only replies between the previous turn and the current message", async () => {
@@ -88,7 +89,93 @@ test("Slack follow-ups fetch only replies between the previous turn and the curr
     invocation,
     "T1",
     () => false,
-    "C1:2.000001",
+    { after: "C1:2.000001" },
   );
   expect(context.history).toBe("Reply (U3, 4.000001): Missed reply");
+});
+
+test("Slack restores parent and audience during replay and retains the cursor on rate limiting", async () => {
+  const result = await readSlackContext(
+    async (method) => {
+      if (method === "conversations.info")
+        return { channel: { name: "shared", is_ext_shared: true } };
+      if (method === "conversations.history")
+        return {
+          messages: [{ ts: "1.000001", user: "U1", text: "Parent from a much older turn" }],
+        };
+      throw new Error("rate_limited");
+    },
+    invocation,
+    "T1",
+    () => false,
+    { after: "C1:2.000001", bootstrap: true },
+  );
+  expect(result.parent).toContain("Parent from a much older turn");
+  expect(result.destination).toContain("including external organizations");
+  expect(result.history).toBe("Earlier Slack replies could not be read.");
+  expect(result.through).toBe("C1:2.000001");
+});
+
+test("both Slack transports read thread context with GET and their own connection identity", async () => {
+  const fetchBefore = globalThis.fetch;
+  const requests: Array<{ url: URL; init?: RequestInit | undefined }> = [];
+  globalThis.fetch = (async (input: URL, init?: RequestInit) => {
+    requests.push({ url: new URL(input), init });
+    return Response.json({
+      ok: true,
+      messages: [{ ts: "1.000001", user: "U2", text: "Original" }],
+      channel: { name: "ops" },
+    });
+  }) as typeof fetch;
+  try {
+    for (const [provider, credentials, expectedHeaders] of [
+      ["slack", { bot_token: "bot-fixture" }, { Authorization: "Bearer bot-fixture" }],
+      [
+        "slack-user",
+        { token: "user-fixture", cookie: "cookie-fixture" },
+        { Authorization: "Bearer user-fixture", Cookie: "d=cookie-fixture" },
+      ],
+    ] as const) {
+      requests.length = 0;
+      const transport = createChannelTransport(
+        ChannelConnectionSchema.parse({ id: provider, name: provider, provider }),
+        credentials,
+      );
+      const result = await transport.readSlackContext?.(invocation, {});
+      expect(result?.parent).toContain("Original");
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request.url.origin).toBe("https://slack.com");
+        expect(request.url.searchParams.get("channel")).toBe("C1");
+        expect(request.init).toMatchObject({
+          method: "GET",
+          headers: expectedHeaders,
+          redirect: "error",
+        });
+        expect(request.init?.body).toBeUndefined();
+      }
+    }
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+});
+
+test("Slack classifies DM, group DM, public and private destinations without a member list", async () => {
+  for (const [channelType, expected] of [
+    ["im", "DM participants"],
+    ["mpim", "group DM participants"],
+    ["channel", "people with access to the public Slack channel"],
+    ["group", "private channel members"],
+    [undefined, "unknown Slack conversation visibility"],
+  ] as const) {
+    const result = await readSlackContext(
+      async () => {
+        throw new Error("Missing conversations.info scope");
+      },
+      { ...invocation, root: invocation.thread, slack: { channelType } },
+      "T1",
+      () => false,
+    );
+    expect(result.destination).toContain(`Audience: ${expected}.`);
+  }
 });

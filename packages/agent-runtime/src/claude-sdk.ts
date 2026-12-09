@@ -1088,7 +1088,10 @@ class ClaudeSDKSession implements AgentSession {
         }, steerContinuationGraceMs);
       };
 
+      let receivedMessage = false;
       for await (const msg of q) {
+        const firstMessage = !receivedMessage;
+        receivedMessage = true;
         const turn = stream.turn;
         if (turn?.closing && stream.intentionalClose) continue;
         if (
@@ -1395,6 +1398,29 @@ class ClaudeSDKSession implements AgentSession {
         }
 
         if (msg.type === "result") {
+          if (
+            firstMessage &&
+            turn &&
+            !turn.stopping &&
+            this.runtimeSessionId &&
+            msg.session_id === this.runtimeSessionId &&
+            msg.subtype === "error_during_execution" &&
+            msg.is_error &&
+            msg.num_turns === 0 &&
+            msg.duration_api_ms === 0 &&
+            msg.errors?.length === 1 &&
+            msg.errors[0] === `No conversation found with session ID: ${this.runtimeSessionId}`
+          ) {
+            turn.closing = true;
+            stream.intentionalClose = true;
+            stream.input.end();
+            push({
+              type: "error",
+              data: "Claude could not find the saved session.",
+              nativeSessionUnavailable: true,
+            });
+            break;
+          }
           this.runtimeSessionId = msg.session_id;
           if (!turn || turn.closing) continue;
           turn.lastResult = msg;

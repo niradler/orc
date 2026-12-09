@@ -10,7 +10,7 @@ import {
   postJson,
 } from "./base.js";
 import { type MarkdownMarks, renderText } from "./markdown.js";
-import { readSlackContext } from "./slack-context.js";
+import { readSlackApi, readSlackContext } from "./slack-context.js";
 
 const marks: MarkdownMarks = {
   strong: (t) => `*${t}*`,
@@ -90,14 +90,11 @@ async function call(
   token: string,
   method: string,
   payload: NativePayload = {},
-  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const { status, body } = await postJson(
     `https://slack.com/api/${method}`,
     { Authorization: `Bearer ${token}` },
     payload,
-    signal,
-    signal ? 2 : 0,
   );
   if (status >= 400 || !body.ok)
     throw new ProviderFailure(
@@ -291,13 +288,13 @@ export const slack: ChannelProvider = {
     let botId = "";
     let workspaceId = "";
     return {
-      readSlackContext: (message, after) =>
+      readSlackContext: (message, options) =>
         readSlackContext(
-          (method, payload) => call(token, method, payload, AbortSignal.timeout(3500)),
+          (method, payload) => readSlackApi({ Authorization: `Bearer ${token}` }, method, payload),
           message,
           workspaceId,
           (entry) => !!botId && entry.user === botId,
-          after,
+          options,
         ),
       async downloadFile(file) {
         if (!file.fileId.startsWith("https://files.slack.com/"))

@@ -4,7 +4,7 @@ import type { ChannelInbound } from "@orc/core/channels";
 import { ValidationError } from "@orc/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
 import { slack, slackSection } from "./slack.js";
-import { readSlackContext } from "./slack-context.js";
+import { readSlackApi, readSlackContext } from "./slack-context.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
 export const SLACK_USER_PREFIX = "ORC: ";
@@ -48,14 +48,11 @@ async function call(
   cookie: string,
   method: string,
   payload: NativePayload = {},
-  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const { status, body } = await postJson(
     `https://slack.com/api/${method}`,
     { Authorization: `Bearer ${token}`, Cookie: `d=${cookie}` },
     payload,
-    signal,
-    signal ? 2 : 0,
   );
   if (status >= 400 || !body.ok)
     throw new ProviderFailure(
@@ -177,13 +174,18 @@ export const slackUser: ChannelProvider = {
       if (posted.size > 1000) posted.delete(posted.values().next().value as string);
     };
     return {
-      readSlackContext: (message, after) =>
+      readSlackContext: (message, options) =>
         readSlackContext(
-          (method, payload) => call(token, cookie, method, payload, AbortSignal.timeout(3500)),
+          (method, payload) =>
+            readSlackApi(
+              { Authorization: `Bearer ${token}`, Cookie: `d=${cookie}` },
+              method,
+              payload,
+            ),
           message,
           workspaceId,
           (entry) => entry.user === selfId && !!entry.text?.startsWith(SLACK_USER_PREFIX),
-          after,
+          options,
         ),
       async identity() {
         const body = await call(token, cookie, "auth.test");

@@ -266,3 +266,47 @@ try {
     hookContext: true,
   });
 });
+
+test("only the explicit first Claude resume miss is safe to replay", () => {
+  const script = `
+import { mock } from "bun:test";
+mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+  HOOK_EVENTS: [],
+  query: ({options}) => {
+    const stream = (async function* () {
+      if (options.resume === "late") yield {type:"system",subtype:"init",session_id:"late"};
+      yield {
+        type:"result",subtype:"error_during_execution",session_id:options.resume,
+        is_error:true,num_turns:0,duration_api_ms:0,
+        errors:["No conversation found with session ID: " + options.resume],
+      };
+    })();
+    return { [Symbol.asyncIterator]: () => stream, close: () => {}, return: () => stream.return() };
+  },
+}));
+const {loadConfig} = await import(${JSON.stringify(new URL("../../../core/src/config.ts", import.meta.url).href)});
+const config = loadConfig();
+loadConfig({rules:{...config.rules,enabled:false}});
+await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+const {createBackend} = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
+for (const id of ["missing", "late"]) {
+  const session = await createBackend("claude").resumeSession(id,{cwd:process.cwd(),orcMcp:false,executionHost:null});
+  try {
+    await session.send("Fixture request");
+    const events = await Array.fromAsync(session.events());
+    if (!events.some(event => event.type === "error")) throw new Error("No normalized error");
+    const retryable = events.some(event => event.type === "error" && event.nativeSessionUnavailable);
+    if (retryable !== (id === "missing")) throw new Error("Wrong resume classification");
+  } finally { await session.close(); }
+}
+`;
+  const result = Bun.spawnSync([process.execPath, "-e", script], {
+    cwd: resolve(import.meta.dir, "../.."),
+    timeout: 15000,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect({ exitCode: result.exitCode, stderr: result.stderr.toString() }).toMatchObject({
+    exitCode: 0,
+  });
+});

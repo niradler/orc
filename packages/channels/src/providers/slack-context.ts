@@ -1,5 +1,10 @@
 import type { ChannelInbound } from "@orc/core/channels";
-import type { NativePayload } from "./base.js";
+import {
+  type NativePayload,
+  ProviderFailure,
+  type SlackContext,
+  type SlackContextOptions,
+} from "./base.js";
 
 type SlackRead = (method: string, payload: NativePayload) => Promise<NativePayload>;
 type SlackHistoryMessage = {
@@ -12,6 +17,30 @@ type SlackHistoryMessage = {
 const historyLimit = 15;
 const timestamp = /^\d{1,12}\.\d{1,6}$/;
 
+export async function readSlackApi(
+  headers: Record<string, string>,
+  method: string,
+  payload: NativePayload,
+): Promise<NativePayload> {
+  const url = new URL(`https://slack.com/api/${method}`);
+  for (const [key, value] of Object.entries(payload)) url.searchParams.set(key, String(value));
+  const response = await fetch(url, {
+    method: "GET",
+    headers,
+    signal: AbortSignal.timeout(3500),
+    redirect: "error",
+  });
+  const body = (await response.json()) as NativePayload;
+  if (!response.ok || !body.ok)
+    throw new ProviderFailure(response.status === 429 ? "rate_limited" : "slack_read_failed");
+  return body;
+}
+
+function formatMessage(entry: SlackHistoryMessage, parent: boolean): string {
+  const who = entry.user ?? entry.bot_id ?? "unknown author";
+  return `${parent ? "Parent" : "Reply"} (${who}, ${entry.ts}): ${truncateMessage(entry.text ?? "", parent ? 1600 : 400)}`;
+}
+
 function truncateMessage(text: string, limit: number): string {
   return text.length <= limit
     ? text
@@ -23,20 +52,29 @@ export async function readSlackContext(
   message: ChannelInbound,
   workspace: string,
   isOwnReply: (entry: SlackHistoryMessage) => boolean,
-  after?: string,
-) {
+  options: SlackContextOptions = {},
+): Promise<SlackContext> {
+  const { after, bootstrap = !after, seen } = options;
   const { chat, thread, root } = message;
   const scope = { channel: chat };
-  const history = async () => {
-    if (!thread || !root || thread === root || !timestamp.test(thread) || !timestamp.test(root))
-      return undefined;
+  const history = async (): Promise<SlackContext> => {
+    if (!thread || !root || !timestamp.test(thread) || !timestamp.test(root)) return {};
+    if (thread === root) return { through: message.message_id };
     const oldest = after?.startsWith(`${chat}:`) ? after.slice(chat.length + 1) : "";
-    if (oldest === root) return undefined;
-    const delta = !!oldest && timestamp.test(oldest);
-    const unavailable = delta
-      ? "Slack may have replies since the previous message that ORC could not read."
-      : "Slack thread history was unavailable. The original message or earlier replies may be missing.";
-    try {
+    const delta = timestamp.test(oldest) && Number(oldest) <= Number(root);
+    const readParent = async () => {
+      const result = await read("conversations.history", {
+        ...scope,
+        latest: thread,
+        inclusive: true,
+        limit: 1,
+      }).catch(() => undefined);
+      const entry = Array.isArray(result?.messages) ? result.messages[0] : undefined;
+      return entry?.ts === thread && typeof entry.text === "string"
+        ? formatMessage(entry, true)
+        : "Slack could not provide the original thread message.";
+    };
+    const readReplies = async () => {
       const result = await read("conversations.replies", {
         ...scope,
         ts: thread,
@@ -44,51 +82,54 @@ export async function readSlackContext(
         ...(delta ? { oldest } : {}),
         limit: historyLimit,
       });
-      const entries = Array.isArray(result.messages)
-        ? (result.messages as SlackHistoryMessage[])
-        : [];
-      const lines = entries
-        .filter((entry) => {
-          if (!entry || typeof entry.ts !== "string" || typeof entry.text !== "string")
-            return false;
-          const ts = Number(entry.ts);
-          return (
-            timestamp.test(entry.ts) &&
-            ts >= Number(thread) &&
-            ts < Number(root) &&
-            (!entry.thread_ts || entry.thread_ts === thread) &&
-            (!delta || ts > Number(oldest)) &&
-            !isOwnReply(entry)
-          );
-        })
+      if (!Array.isArray(result.messages)) throw new ProviderFailure("invalid_response");
+      const matched = (result.messages as SlackHistoryMessage[]).filter((entry) => {
+        if (!entry || typeof entry.ts !== "string" || typeof entry.text !== "string") return false;
+        const ts = Number(entry.ts);
+        return (
+          timestamp.test(entry.ts) &&
+          ts >= Number(thread) &&
+          ts < Number(root) &&
+          (!entry.thread_ts || entry.thread_ts === thread) &&
+          (!delta || ts > Number(oldest))
+        );
+      });
+      const parent = matched.find((entry) => entry.ts === thread);
+      const lines = matched
+        .filter(
+          (entry) => entry !== parent && !isOwnReply(entry) && !seen?.has(`${chat}:${entry.ts}`),
+        )
         .slice(0, historyLimit)
-        .map((entry) => {
-          const who = entry.user ?? entry.bot_id ?? "unknown author";
-          const parent = entry.ts === thread;
-          return `${parent ? "Parent" : "Reply"} (${who}, ${entry.ts}): ${truncateMessage(entry.text ?? "", parent ? 1600 : 400)}`;
-        });
-      if (!delta && !lines.some((line) => line.startsWith("Parent ("))) lines.unshift(unavailable);
-      if (result.has_more || (result.response_metadata as { next_cursor?: string })?.next_cursor)
-        lines.push("More Slack replies exist outside this excerpt.");
-      return lines.join("\n") || undefined;
-    } catch {
-      if (delta) return unavailable;
-      const result = await read("conversations.history", {
-        ...scope,
-        oldest: thread,
-        latest: thread,
-        inclusive: true,
-        limit: 1,
-      }).catch(() => undefined);
-      const parent = Array.isArray(result?.messages) ? result.messages[0] : undefined;
-      return parent?.ts === thread && typeof parent.text === "string"
-        ? `Parent (${parent.user ?? "unknown author"}, ${thread}): ${truncateMessage(parent.text, 1600)}\nEarlier Slack replies could not be read.`
-        : unavailable;
-    }
+        .map((entry) => formatMessage(entry, false));
+      const truncated =
+        result.has_more || (result.response_metadata as { next_cursor?: string })?.next_cursor;
+      if (truncated) lines.push("More Slack replies exist outside this excerpt.");
+      const last = matched.at(-1)?.ts;
+      return {
+        parent: parent && formatMessage(parent, true),
+        history: lines.join("\n") || undefined,
+        through: truncated ? (last ? `${chat}:${last}` : after) : message.message_id,
+      };
+    };
+    const [result, restoredParent] = await Promise.all([
+      oldest === root
+        ? Promise.resolve({ through: after })
+        : readReplies().catch(() => ({
+            through: after,
+            history: "Earlier Slack replies could not be read.",
+          })),
+      bootstrap && delta ? readParent() : undefined,
+    ]);
+    const parent =
+      "parent" in result && typeof result.parent === "string" ? result.parent : undefined;
+    return {
+      ...result,
+      parent: bootstrap ? (parent ?? restoredParent ?? (await readParent())) : undefined,
+    };
   };
 
   const details = async () => {
-    const result = !after
+    const result = bootstrap
       ? await read("conversations.info", scope).catch(() => undefined)
       : undefined;
     const info = result?.channel as
@@ -121,6 +162,6 @@ export async function readSlackContext(
       : "";
     return [destination, team && `Workspace: ${team}.`, link].filter(Boolean).join(" ");
   };
-  const [destination, excerpt] = await Promise.all([details(), history()]);
-  return { destination, ...(excerpt ? { history: excerpt } : {}) };
+  const [destination, messages] = await Promise.all([details(), history()]);
+  return { destination, ...messages };
 }

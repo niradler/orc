@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   type AgentEvent,
   type AgentSession,
+  NativeSessionUnavailableError,
   registerBackend,
   type SessionOpts,
 } from "@orc/agent-runtime";
@@ -49,7 +50,8 @@ let requireSecretQuestion = false;
 let fixtureOutput = "**Reply received**";
 let fixtureError = false;
 let fixtureStartError = false;
-let fixtureResumeError = false;
+let fixtureResumeError: false | "send" | "events" = false;
+let beforeSlackRead: (() => Promise<void>) | undefined;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
@@ -70,6 +72,8 @@ function fixture(opts: SessionOpts, resume: boolean): AgentSession {
     id: `fixture-${calls.length}`,
     alive: () => alive,
     send: async (prompt) => {
+      if (resume && fixtureResumeError === "send")
+        throw new NativeSessionUnavailableError("Fixture native session is gone");
       calls.push({
         resume,
         opts,
@@ -88,6 +92,10 @@ function fixture(opts: SessionOpts, resume: boolean): AgentSession {
     },
     async *events(): AsyncIterable<AgentEvent> {
       await started;
+      if (resume && fixtureResumeError === "events") {
+        yield { type: "error", data: "Fixture resume rejected", nativeSessionUnavailable: true };
+        return;
+      }
       if (fail) {
         yield { type: "error", data: "PRIVATE_PROVIDER_ERROR https://private.example/token" };
         return;
@@ -169,20 +177,26 @@ beforeAll(async () => {
       if (fixtureStartError) throw new Error("Fixture start failed");
       return fixture(opts, false);
     },
-    resumeSession: async (_id, opts) => {
-      if (fixtureResumeError) throw new Error("Fixture native session is gone");
-      return fixture(opts, true);
-    },
+    resumeSession: async (_id, opts) => fixture(opts, true),
     preflight: async () => ({ ok: true }),
     stop: async () => {},
   }));
   const transport: ChannelTransport = {
-    readSlackContext: async (message, after) => ({
-      destination: "Private Slack channel #operations. Audience: channel members.",
-      ...(message.thread && message.thread !== message.root
-        ? { history: after ? "Missed reply from Dana" : "Original thread question" }
-        : {}),
-    }),
+    readSlackContext: async (message, { after, bootstrap }) => {
+      await beforeSlackRead?.();
+      return {
+        through: message.message_id,
+        destination: bootstrap
+          ? "Private Slack channel #operations. Audience: channel members."
+          : "Slack conversation",
+        ...(bootstrap && message.thread && message.thread !== message.root
+          ? { parent: "Original thread question" }
+          : {}),
+        ...(message.thread && message.thread !== message.root
+          ? { history: after ? "Missed reply from Dana" : "Earlier reply" }
+          : {}),
+      };
+    },
     downloadFile: async (file) => {
       downloadedFiles++;
       if (file.fileId === "fail-download")
@@ -1135,30 +1149,42 @@ test("joining a Slack thread includes its parent, shares the session, and only a
     ],
   });
   const base = { ...message, connection: "slack-context", chat: "C1", is_direct: false };
-  await service.receive({
-    ...base,
-    thread: "1.0",
-    root: "2.0",
-    message_id: "C1:2.0",
-    is_mention: true,
-    text: "First request",
-  });
-  expect(calls.at(-1)).toMatchObject({ resume: false });
-  expect(calls.at(-1)?.sent).toContain("Original thread question");
-  expect(calls.at(-1)?.sent).toContain("Private Slack channel #operations");
-  await service.receive({
-    ...base,
-    sender: "dana",
-    thread: "1.0",
-    root: "4.0",
-    message_id: "C1:4.0",
-  });
+  const offset = calls.length;
+  await Promise.all([
+    service.receive({
+      ...base,
+      thread: "1.0",
+      root: "2.0",
+      message_id: "C1:2.0",
+      is_mention: true,
+      text: "First request",
+    }),
+    service.receive({
+      ...base,
+      sender: "dana",
+      thread: "1.0",
+      root: "4.0",
+      message_id: "C1:4.0",
+    }),
+  ]);
+  expect(calls.slice(offset).map(({ resume }) => resume)).toEqual([false, true]);
+  expect(calls[offset]?.sent).toContain("Original thread question");
+  expect(calls[offset]?.sent).toContain("Private Slack channel #operations");
   expect(calls.at(-1)).toMatchObject({ resume: true });
   expect(calls.at(-1)?.sent).toContain("Missed reply from Dana");
   expect(calls.at(-1)?.sent).not.toContain("Original thread question");
   expect(sent.at(-1)).toMatchObject({ channel: "C1", thread_ts: "1.0" });
 
-  fixtureResumeError = true;
+  for (let index = 10; index < 17; index++) {
+    await service.receive({
+      ...base,
+      thread: "1.0",
+      root: `4.${index}`,
+      message_id: `C1:4.${index}`,
+      text: "Recent follow-up",
+    });
+  }
+  fixtureResumeError = "send";
   try {
     await service.receive({
       ...base,
@@ -1169,9 +1195,20 @@ test("joining a Slack thread includes its parent, shares the session, and only a
     });
     expect(calls.at(-1)).toMatchObject({ resume: false });
     expect(calls.at(-1)?.sent).toContain("Original thread question");
-    expect(calls.at(-1)?.sent).toContain("nir: First request");
+    expect(calls.at(-1)?.sent).toContain("nir: Recent follow-up");
     expect(calls.at(-1)?.sent).toContain("ORC: **Reply received**");
     expect(calls.at(-1)?.sent).toContain("After resume failure");
+    expect(calls.at(-1)?.sent).toContain("Private Slack channel #operations");
+    fixtureResumeError = "events";
+    await service.receive({
+      ...base,
+      thread: "1.0",
+      root: "5.1",
+      message_id: "C1:5.1",
+      text: "After stream resume failure",
+    });
+    expect(calls.at(-1)).toMatchObject({ resume: false });
+    expect(calls.at(-1)?.sent).toContain("After stream resume failure");
   } finally {
     fixtureResumeError = false;
   }
@@ -1221,6 +1258,35 @@ test("joining a Slack thread includes its parent, shares the session, and only a
   expect(calls.at(-1)).toMatchObject({ resume: false });
   expect(calls.at(-1)?.sent).toContain("Saved before shared thread sessions");
   expect(calls.at(-1)?.sent).toContain("Continue the existing thread");
+
+  const entered = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  beforeSlackRead = () => {
+    entered.resolve();
+    return released.promise;
+  };
+  const lastCall = calls.length;
+  const pending = service.receive({
+    ...base,
+    thread: "6.0",
+    root: "9.0",
+    message_id: "C1:9.0",
+    is_mention: true,
+  });
+  try {
+    await entered.promise;
+    const current = service.connection(base.connection);
+    await service.save({
+      ...current,
+      credentials: {},
+      routes: current.routes.map((route) => ({ ...route, enabled: false })),
+    });
+  } finally {
+    beforeSlackRead = undefined;
+    released.resolve();
+    await pending;
+  }
+  expect(calls).toHaveLength(lastCall);
 });
 
 test("Slack user session routes @orc mentions per thread and persists its own platform", async () => {

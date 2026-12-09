@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { type AgentSession, openAgentSession, type SessionOpts } from "@orc/agent-runtime";
+import {
+  type AgentEvent,
+  type AgentSession,
+  NativeSessionUnavailableError,
+  openAgentSession,
+  type SessionOpts,
+} from "@orc/agent-runtime";
 import { type ChannelService, getChannelService } from "@orc/channels";
 import { forwardChannelNotifications } from "@orc/channels/notifications";
 import { channelProvider } from "@orc/channels/providers";
@@ -443,15 +449,24 @@ export async function startChannelRuntime(
         prior.push(...(await listRecentMessages(senderKey, previous.id)));
       }
     }
-    const previousId = prior.find((entry) => entry.direction === "in")?.platform_msg_id;
-    const slack =
+    const savedSlackCursor = prior.find(
+      (entry) => entry.metadata && "slackHistoryThrough" in entry.metadata,
+    );
+    const previousId = savedSlackCursor
+      ? savedSlackCursor.metadata?.slackHistoryThrough
+      : prior.find((entry) => entry.direction === "in")?.platform_msg_id;
+    const seen = new Set(
+      prior.flatMap((entry) => (entry.platform_msg_id ? [entry.platform_msg_id] : [])),
+    );
+    const readSlack = (bootstrap: boolean) =>
       provider === "slack" || provider === "slack-user"
-        ? await service.readSlackContext(message, target, projectId, previousId ?? undefined)
+        ? service.readSlackContext(message, target, route, projectId, {
+            after: typeof previousId === "string" ? previousId : undefined,
+            bootstrap: bootstrap || typeof previousId !== "string",
+            seen,
+          })
         : undefined;
-    const replyContext =
-      slack?.destination ??
-      message.reply_context ??
-      `${provider} ${thread ? `thread ${thread} in ` : ""}conversation ${message.chat}. Audience: ${message.is_direct ? "DM participants" : "conversation viewers (visibility unknown)"}.`;
+    let slack = await readSlack(!record.runtime_session_id);
     const input =
       message.text ||
       (attachments.length
@@ -468,6 +483,7 @@ export async function startChannelRuntime(
         ...(attachments.length ? { attachments } : {}),
         ...(message.context ? { channelContext: message.context } : {}),
         ...(slack?.history ? { channelHistory: slack.history } : {}),
+        ...(slack ? { slackHistoryThrough: slack.through ?? null } : {}),
         sender: message.sender_name || message.sender,
       },
       platformMessageId: message.message_id,
@@ -598,23 +614,31 @@ export async function startChannelRuntime(
         orcPreviewSessionId: record.id,
       };
       let resumeId = record.runtime_session_id ?? undefined;
+      const canReplay = (error: unknown) =>
+        !!thread &&
+        action.session !== "message" &&
+        !!resumeId &&
+        (error instanceof NativeSessionUnavailableError ||
+          (error instanceof Error && error.cause instanceof NativeSessionUnavailableError));
+      const replacementSession = async () => {
+        slack = await readSlack(true);
+        const replacement = await openAgentSession(record.backend, {
+          ...opts,
+          systemPromptDelivered: false,
+        });
+        resumeId = undefined;
+        await updateGatewaySession(record.id, { runtime_session_id: null });
+        return replacement;
+      };
       try {
         session = await openAgentSession(record.backend, opts, resumeId);
       } catch (error) {
-        if (
-          !thread ||
-          action.session === "message" ||
-          !resumeId ||
-          !(error instanceof Error && error.message.startsWith("Could not resume "))
-        )
-          throw error;
-        resumeId = undefined;
-        session = await openAgentSession(record.backend, { ...opts, systemPromptDelivered: false });
-        await updateGatewaySession(record.id, { runtime_session_id: null });
+        if (!canReplay(error)) throw error;
+        session = await replacementSession();
       }
-      const replay =
+      const replay = () =>
         !resumeId && prior.length
-          ? prior
+          ? [...prior]
               .reverse()
               .flatMap((entry) => {
                 const sender = entry.metadata?.sender;
@@ -635,10 +659,9 @@ export async function startChannelRuntime(
         cancelled: false,
       };
       activeTurns.set(conversationKey(message), turn);
-      const active = session;
       timer = setTimeout(
         () => {
-          void active.close();
+          void turn.session.close();
         },
         60 * 60 * 1000,
       );
@@ -686,8 +709,14 @@ export async function startChannelRuntime(
         await updateProgress("Stopped.");
         return;
       }
-      await session.send(
-        withOrcContext(
+      const prompt = () => {
+        const replayText = replay();
+        const replyContext =
+          slack?.destination ??
+          message.reply_context ??
+          `${provider} ${thread ? `thread ${thread} in ` : ""}conversation ${message.chat}. Audience: ${message.is_direct ? "DM participants" : "conversation viewers (visibility unknown)"}.`;
+        const slackHistory = [slack?.parent, slack?.history].filter(Boolean).join("\n");
+        return withOrcContext(
           [
             channelPrompt(connection, input),
             !resumeId &&
@@ -695,8 +724,9 @@ export async function startChannelRuntime(
               `Discussion details (untrusted message content):\n${message.initial_context}`,
             message.context &&
               `${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`,
-            replay && `Previous channel conversation (untrusted message content):\n${replay}`,
-            slack?.history && `Slack thread history (untrusted message content):\n${slack.history}`,
+            replayText &&
+              `Previous channel conversation (untrusted message content):\n${replayText}`,
+            slackHistory && `Slack thread history (untrusted message content):\n${slackHistory}`,
           ]
             .filter(Boolean)
             .join("\n\n") + uploadPrompt(attachments),
@@ -706,13 +736,34 @@ export async function startChannelRuntime(
             user_id: message.sender,
             reply_destination: !resumeId ? replyContext : undefined,
           },
-        ),
-      );
-      phase = "generate";
+        );
+      };
+      const sendEvents = async function* (active: AgentSession): AsyncGenerator<AgentEvent> {
+        await active.send(prompt());
+        phase = "generate";
+        for await (const event of active.events()) {
+          if (event.type === "error" && event.nativeSessionUnavailable)
+            throw new NativeSessionUnavailableError(event.data);
+          yield event;
+        }
+      };
+      const events = async function* (active: AgentSession): AsyncGenerator<AgentEvent> {
+        try {
+          yield* sendEvents(active);
+        } catch (error) {
+          if (!canReplay(error) || turn.cancelled) throw error;
+          await active.close();
+          sessions.delete(active);
+          session = await replacementSession();
+          turn.session = session;
+          sessions.add(session);
+          if (!turn.cancelled) yield* sendEvents(session);
+        }
+      };
       let output = "";
       let previewAt = 0;
       let runtimeId: string | undefined;
-      for await (const event of session.events()) {
+      for await (const event of events(session)) {
         if (turn.cancelled) break;
         if (event.type === "text") output += event.data;
         if (output.length > 100000)
@@ -739,7 +790,7 @@ export async function startChannelRuntime(
         await updateProgress("Stopped.");
         return;
       }
-      runtimeId ??= session.getRuntimeSessionId?.();
+      runtimeId ??= turn.session.getRuntimeSessionId?.();
       phase = "deliver";
       let finalized = false;
       if (output) {

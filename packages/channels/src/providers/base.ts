@@ -12,11 +12,19 @@ export type ProviderIdentity = { id: string; name: string };
 export type ChannelAttachment = NonNullable<ChannelInbound["attachments"]>[number];
 export type ChannelButton = { label: string; value: string };
 export type RenderedMessage = { payloads: NativePayload[]; warnings: string[] };
+export type SlackContextOptions = {
+  after?: string | undefined;
+  bootstrap?: boolean | undefined;
+  seen?: ReadonlySet<string> | undefined;
+};
+export type SlackContext = {
+  destination?: string | undefined;
+  parent?: string | undefined;
+  history?: string | undefined;
+  through?: string | undefined;
+};
 export type ChannelTransport = {
-  readSlackContext?(
-    message: ChannelInbound,
-    after?: string,
-  ): Promise<{ destination?: string; history?: string }>;
+  readSlackContext?(message: ChannelInbound, options: SlackContextOptions): Promise<SlackContext>;
   downloadFile?(file: ChannelAttachment): Promise<UploadFile>;
   identity(): Promise<ProviderIdentity>;
   send(payload: NativePayload): Promise<string>;

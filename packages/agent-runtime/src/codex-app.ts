@@ -19,6 +19,7 @@ import {
   type AgentSession,
   type ImageAttachment,
   type LivePermissionMode,
+  NativeSessionUnavailableError,
   type PermissionResult,
   permissionModeAllows,
   type SessionOpts,
@@ -721,7 +722,18 @@ export class CodexAppSession implements AgentSession {
             ? { developerInstructions: this.opts.systemPromptAppend }
             : {}),
         },
-      );
+      ).catch((error: unknown) => {
+        if (
+          this.runtimeId &&
+          error instanceof Error &&
+          /^(?:no rollout found for thread id\b|thread [^ ]+ not found\b)/i.test(error.message)
+        ) {
+          throw new NativeSessionUnavailableError("Codex could not find the saved thread.", {
+            cause: error,
+          });
+        }
+        throw error;
+      });
       const id = object(result.thread).id;
       if (
         typeof id !== "string" ||

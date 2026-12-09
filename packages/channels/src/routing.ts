@@ -68,13 +68,21 @@ export function routeMessage(
   now = new Date(),
   continues?: (route: ChannelRoute) => boolean,
 ): ChannelRoute | undefined {
-  return routes.find(
-    (r) =>
-      r.enabled &&
-      validChannelCondition(r.condition) &&
-      (matchesCondition(r.condition, message, now) ||
-        (!message.is_mention &&
-          !!continues?.(r) &&
-          matchesCondition(r.condition, { ...message, is_mention: true }, now))),
+  return (
+    routes.find(
+      (route) =>
+        route.enabled &&
+        validChannelCondition(route.condition) &&
+        matchesCondition(route.condition, message, now),
+    ) ??
+    (!message.is_mention && continues
+      ? routes.find(
+          (route) =>
+            route.enabled &&
+            validChannelCondition(route.condition) &&
+            matchesCondition(route.condition, { ...message, is_mention: true }, now) &&
+            continues(route),
+        )
+      : undefined)
   );
 }
