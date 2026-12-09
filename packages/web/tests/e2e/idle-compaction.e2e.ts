@@ -43,7 +43,19 @@ for (const width of [1440, 390]) {
         }
         const help = page.getByTestId("idle-compaction-help");
         if (width === 390) await help.tap();
-        else await help.focus();
+        else {
+          await help.scrollIntoViewIfNeeded();
+          // Radix closes the tooltip when the scroll event from bringing its trigger into view fires.
+          await help.evaluate(
+            (button) =>
+              new Promise<void>((resolve) => {
+                requestAnimationFrame(() => {
+                  (button as HTMLElement).focus({ preventScroll: true });
+                  resolve();
+                });
+              }),
+          );
+        }
         await expect(page.getByTestId("idle-compaction-help-content")).toBeVisible();
         await capture(page, `idle-compaction-help-${width}`);
       } finally {
