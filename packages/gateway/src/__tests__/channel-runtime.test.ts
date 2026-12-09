@@ -1315,7 +1315,17 @@ test("joining a Slack thread includes its parent, shares the session, and only a
     await service.save({
       ...current,
       credentials: {},
-      routes: current.routes.map((route) => ({ ...route, enabled: false })),
+      targets: [
+        {
+          id: "project-restricted",
+          name: "Restricted",
+          chat_id: base.chat,
+          user_ids: ["nir"],
+          project_ids: ["p2"],
+          inbound: true,
+        },
+        ...current.targets,
+      ],
     });
   } finally {
     beforeSlackRead = undefined;

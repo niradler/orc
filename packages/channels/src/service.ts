@@ -95,28 +95,28 @@ export class ChannelService {
     const originalEpoch = this.turnEpoch.get(originalSenderKey);
     const authorized = () => {
       const connection = this.connection(message.connection);
+      const recipient = connection.targets.find(
+        (candidate) =>
+          candidate.inbound &&
+          targetAccepts(candidate, routedMessage.chat, routedMessage.thread, routedMessage.sender),
+      );
+      if (
+        !connection.enabled ||
+        (connection.provider !== "slack" && connection.provider !== "slack-user") ||
+        this.live.get(message.connection) !== live ||
+        recipient?.id !== target.id ||
+        recipient.user_ids.includes(message.sender) !== target.user_ids.includes(message.sender) ||
+        (recipient.project_ids.length && !recipient.project_ids.includes(projectId)) ||
+        !targetAccepts(recipient, message.chat, message.thread, message.sender)
+      )
+        return false;
       const selected = routeMessage(
         connection.routes,
         routedMessage,
         new Date(),
-        (candidate) => this.continues?.(candidate, routedMessage, target) ?? false,
+        (candidate) => this.continues?.(candidate, routedMessage, recipient) ?? false,
       );
-      return (
-        connection.enabled &&
-        (connection.provider === "slack" || connection.provider === "slack-user") &&
-        this.live.get(message.connection) === live &&
-        !!selected &&
-        fingerprint(selected) === fingerprint(route) &&
-        connection.targets.some(
-          (recipient) =>
-            recipient.id === target.id &&
-            recipient.inbound &&
-            recipient.user_ids.includes(message.sender) ===
-              target.user_ids.includes(message.sender) &&
-            (!recipient.project_ids.length || recipient.project_ids.includes(projectId)) &&
-            targetAccepts(recipient, message.chat, message.thread, message.sender),
-        )
-      );
+      return !!selected && fingerprint(selected) === fingerprint(route);
     };
     if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
     const context = await live.transport.readSlackContext(message, options);

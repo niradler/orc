@@ -14,7 +14,7 @@ type SlackHistoryMessage = {
   user?: string;
   bot_id?: string;
 };
-const historyLimit = 15;
+const historyLimit = 12;
 const timestamp = /^\d{1,12}\.\d{1,6}$/;
 
 export async function readSlackApi(
@@ -37,7 +37,7 @@ export async function readSlackApi(
 }
 
 function formatMessage(entry: SlackHistoryMessage, parent: boolean): string {
-  const who = entry.user ?? entry.bot_id ?? "unknown author";
+  const who = String(entry.user ?? entry.bot_id ?? "unknown author").slice(0, 60);
   return `${parent ? "Parent" : "Reply"} (${who}, ${entry.ts}): ${truncateMessage(entry.text ?? "", parent ? 1600 : 400)}`;
 }
 
@@ -96,16 +96,18 @@ export async function readSlackContext(
         );
       });
       const parent = matched.find((entry) => entry.ts === thread);
-      const lines = matched
-        .filter(
-          (entry) => entry !== parent && !isOwnReply(entry) && !seen?.has(`${chat}:${entry.ts}`),
-        )
-        .slice(0, historyLimit)
-        .map((entry) => formatMessage(entry, false));
+      const replies = matched.filter(
+        (entry) => entry !== parent && !isOwnReply(entry) && !seen?.has(`${chat}:${entry.ts}`),
+      );
+      const excerpt = replies.slice(0, historyLimit);
+      const lines = excerpt.map((entry) => formatMessage(entry, false));
+      const clipped = replies.length > excerpt.length;
       const truncated =
-        result.has_more || (result.response_metadata as { next_cursor?: string })?.next_cursor;
+        clipped ||
+        result.has_more ||
+        (result.response_metadata as { next_cursor?: string })?.next_cursor;
       if (truncated) lines.push("More Slack replies exist outside this excerpt.");
-      const last = matched.at(-1)?.ts;
+      const last = (clipped ? excerpt : matched).at(-1)?.ts;
       return {
         parent: parent && formatMessage(parent, true),
         history: lines.join("\n") || undefined,

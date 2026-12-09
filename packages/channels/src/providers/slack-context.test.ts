@@ -43,7 +43,7 @@ test("Slack thread context includes the parent and earlier replies through the t
     channel: "C1",
     ts: "1.000001",
     latest: "5.000001",
-    limit: 15,
+    limit: 12,
   });
   expect(context.destination).toContain("#ops (C1). Audience: private channel members");
   expect(context.destination).toContain("https://app.slack.com/client/T1/C1/thread/C1-1.000001");
@@ -197,4 +197,28 @@ test("Slack replay enrichment reads only the parent and current audience", async
   expect(methods.sort()).toEqual(["conversations.history", "conversations.info"]);
   expect(result.parent).toContain("Original");
   expect(result.history).toBeUndefined();
+});
+
+test("Slack bounds a full history page and resumes from the last covered reply", async () => {
+  const result = await readSlackContext(
+    async (method) => {
+      if (method === "conversations.info") return {};
+      if (method === "conversations.history")
+        return { messages: [{ ts: "1.000001", user: "U".repeat(100), text: "p".repeat(1800) }] };
+      return {
+        messages: Array.from({ length: 15 }, (_, index) => ({
+          ts: `3.${String(index + 1).padStart(6, "0")}`,
+          user: "U".repeat(100),
+          text: "r".repeat(500),
+        })),
+      };
+    },
+    invocation,
+    "T1",
+    () => false,
+    { after: "C1:2.000001", bootstrap: true },
+  );
+  expect([result.parent, result.history].join("\n").length).toBeLessThanOrEqual(8000);
+  expect(result.history).toContain("More Slack replies exist outside this excerpt.");
+  expect(result.through).toBe("C1:3.000012");
 });
