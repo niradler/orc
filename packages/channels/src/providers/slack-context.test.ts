@@ -179,3 +179,22 @@ test("Slack classifies DM, group DM, public and private destinations without a m
     expect(result.destination).toContain(`Audience: ${expected}.`);
   }
 });
+
+test("Slack replay enrichment reads only the parent and current audience", async () => {
+  const methods: string[] = [];
+  const result = await readSlackContext(
+    async (method) => {
+      methods.push(method);
+      return method === "conversations.history"
+        ? { messages: [{ ts: "1.000001", user: "U2", text: "Original" }] }
+        : { channel: { name: "ops", is_private: true } };
+    },
+    invocation,
+    "T1",
+    () => false,
+    { bootstrap: true, parentOnly: true },
+  );
+  expect(methods.sort()).toEqual(["conversations.history", "conversations.info"]);
+  expect(result.parent).toContain("Original");
+  expect(result.history).toBeUndefined();
+});

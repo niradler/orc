@@ -13,7 +13,12 @@ import { join } from "node:path";
 import type { AgentCapabilities } from "@orc/core/types";
 import { AcpSession, SteerNotConsumedError } from "../acp.js";
 import { OPENCODE_CAPABILITIES } from "../capabilities.js";
-import type { AgentEvent, PermissionResult, SessionOpts } from "../types.js";
+import {
+  type AgentEvent,
+  NativeSessionUnavailableError,
+  type PermissionResult,
+  type SessionOpts,
+} from "../types.js";
 
 const owned: { cwd: string; session: AcpSession }[] = [];
 afterEach(async () => {
@@ -212,10 +217,13 @@ test("ACP follows a saved session the agent moved into another folder", async ()
 });
 
 test("ACP reports the agent's own session/load failure instead of a generic hint", async () => {
-  const { session } = fixture({ runtimeSessionId: "saved-session" }, "missing-session");
-  await expect(session.initialize()).rejects.toThrow(
+  const { session, cwd } = fixture({ runtimeSessionId: "saved-session" }, "missing-session");
+  const initialized = session.initialize();
+  await expect(initialized).rejects.toBeInstanceOf(NativeSessionUnavailableError);
+  await expect(initialized).rejects.toThrow(
     "ACP session/load failed: Invalid params: session not found: saved-session",
   );
+  expect(readFileSync(join(cwd, "wire.ndjson"), "utf8")).not.toContain("session/prompt");
   expect(session.alive()).toBe(false);
 });
 

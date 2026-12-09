@@ -54,7 +54,7 @@ export async function readSlackContext(
   isOwnReply: (entry: SlackHistoryMessage) => boolean,
   options: SlackContextOptions = {},
 ): Promise<SlackContext> {
-  const { after, bootstrap = !after, seen } = options;
+  const { after, bootstrap = !after, parentOnly, seen } = options;
   const { chat, thread, root } = message;
   const scope = { channel: chat };
   const history = async (): Promise<SlackContext> => {
@@ -74,6 +74,7 @@ export async function readSlackContext(
         ? formatMessage(entry, true)
         : "Slack could not provide the original thread message.";
     };
+    if (parentOnly) return { parent: await readParent() };
     const readReplies = async () => {
       const result = await read("conversations.replies", {
         ...scope,

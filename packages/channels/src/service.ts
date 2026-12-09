@@ -74,6 +74,10 @@ function destinationChat(target: ChannelTarget, chat: string | undefined): strin
   return target.chat_id;
 }
 
+function inboundSenderKey(message: ChannelInbound) {
+  return JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+}
+
 export class ChannelService {
   async readSlackContext(
     message: ChannelInbound,
@@ -81,18 +85,28 @@ export class ChannelService {
     route: ChannelRoute,
     projectId: string,
     options: SlackContextOptions,
+    routedMessage: ChannelInbound,
   ) {
     const live = this.live.get(message.connection);
     if (!live?.transport.readSlackContext) return undefined;
+    const senderKey = inboundSenderKey(message);
+    const originalSenderKey = inboundSenderKey(routedMessage);
+    const epoch = this.turnEpoch.get(senderKey);
+    const originalEpoch = this.turnEpoch.get(originalSenderKey);
     const authorized = () => {
       const connection = this.connection(message.connection);
+      const selected = routeMessage(
+        connection.routes,
+        routedMessage,
+        new Date(),
+        (candidate) => this.continues?.(candidate, routedMessage, target) ?? false,
+      );
       return (
         connection.enabled &&
         (connection.provider === "slack" || connection.provider === "slack-user") &&
         this.live.get(message.connection) === live &&
-        connection.routes.some(
-          (candidate) => candidate.enabled && fingerprint(candidate) === fingerprint(route),
-        ) &&
+        !!selected &&
+        fingerprint(selected) === fingerprint(route) &&
         connection.targets.some(
           (recipient) =>
             recipient.id === target.id &&
@@ -106,6 +120,11 @@ export class ChannelService {
     };
     if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
     const context = await live.transport.readSlackContext(message, options);
+    if (
+      this.turnEpoch.get(senderKey) !== epoch ||
+      this.turnEpoch.get(originalSenderKey) !== originalEpoch
+    )
+      throw new DOMException("Channel turn stopped", "AbortError");
     if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
     return context;
   }
@@ -941,7 +960,7 @@ export class ChannelService {
     const claim = () => this.store.claim(c.id, message.message_id);
     if (durable ? this.store.claimed(c.id, message.message_id) : !claim()) return;
     message.is_followup = this.followup?.(message) ?? false;
-    const conversation = JSON.stringify([c.id, message.chat, message.thread, message.sender]);
+    const conversation = inboundSenderKey(message);
     const epoch = this.turnEpoch.get(conversation) ?? 0;
     if (!message.retry && (await this.control?.(message, target, durable ? claim : undefined)))
       return;
@@ -1065,7 +1084,7 @@ export class ChannelService {
     if (deferred) return "busy";
   }
   cancelPending(message: ChannelInbound): void {
-    const key = JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+    const key = inboundSenderKey(message);
     this.turnEpoch.set(key, (this.turnEpoch.get(key) ?? 0) + 1);
   }
 }

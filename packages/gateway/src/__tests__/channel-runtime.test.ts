@@ -52,6 +52,7 @@ let fixtureError = false;
 let fixtureStartError = false;
 let fixtureResumeError: false | "send" | "events" = false;
 let beforeSlackRead: (() => Promise<void>) | undefined;
+let slackCursor: string | undefined;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
@@ -182,8 +183,9 @@ beforeAll(async () => {
     stop: async () => {},
   }));
   const transport: ChannelTransport = {
-    readSlackContext: async (message, { after, bootstrap }) => {
+    readSlackContext: async (message, { after, bootstrap, parentOnly }) => {
       await beforeSlackRead?.();
+      slackCursor = after;
       return {
         through: message.message_id,
         destination: bootstrap
@@ -192,8 +194,8 @@ beforeAll(async () => {
         ...(bootstrap && message.thread && message.thread !== message.root
           ? { parent: "Original thread question" }
           : {}),
-        ...(message.thread && message.thread !== message.root
-          ? { history: after ? "Missed reply from Dana" : "Earlier reply" }
+        ...(!parentOnly && message.thread && message.thread !== message.root
+          ? { history: after ? `Missed reply before ${message.root}` : "Earlier reply" }
           : {}),
       };
     },
@@ -1171,7 +1173,7 @@ test("joining a Slack thread includes its parent, shares the session, and only a
   expect(calls[offset]?.sent).toContain("Original thread question");
   expect(calls[offset]?.sent).toContain("Private Slack channel #operations");
   expect(calls.at(-1)).toMatchObject({ resume: true });
-  expect(calls.at(-1)?.sent).toContain("Missed reply from Dana");
+  expect(calls.at(-1)?.sent).toContain("Missed reply before 4.0");
   expect(calls.at(-1)?.sent).not.toContain("Original thread question");
   expect(sent.at(-1)).toMatchObject({ channel: "C1", thread_ts: "1.0" });
 
@@ -1198,6 +1200,7 @@ test("joining a Slack thread includes its parent, shares the session, and only a
     expect(calls.at(-1)?.sent).toContain("nir: Recent follow-up");
     expect(calls.at(-1)?.sent).toContain("ORC: **Reply received**");
     expect(calls.at(-1)?.sent).toContain("After resume failure");
+    expect(calls.at(-1)?.sent).toContain("Missed reply before 5.0");
     expect(calls.at(-1)?.sent).toContain("Private Slack channel #operations");
     fixtureResumeError = "events";
     await service.receive({
@@ -1212,6 +1215,15 @@ test("joining a Slack thread includes its parent, shares the session, and only a
   } finally {
     fixtureResumeError = false;
   }
+
+  fixtureError = true;
+  try {
+    await service.receive({ ...base, thread: "1.0", root: "5.2", message_id: "C1:5.2" });
+  } finally {
+    fixtureError = false;
+  }
+  await service.receive({ ...base, thread: "1.0", root: "5.3", message_id: "C1:5.3" });
+  expect(slackCursor).toBe("C1:5.1");
 
   // The old default keyed threaded messages by sender. Reconstruct that saved conversation.
   const action = service.connection(base.connection).routes[0]?.action;
@@ -1258,6 +1270,30 @@ test("joining a Slack thread includes its parent, shares the session, and only a
   expect(calls.at(-1)).toMatchObject({ resume: false });
   expect(calls.at(-1)?.sent).toContain("Saved before shared thread sessions");
   expect(calls.at(-1)?.sent).toContain("Continue the existing thread");
+
+  const stopEntered = Promise.withResolvers<void>();
+  const stopReleased = Promise.withResolvers<void>();
+  beforeSlackRead = () => {
+    stopEntered.resolve();
+    return stopReleased.promise;
+  };
+  const beforeStop = calls.length;
+  const blocked = service.receive({
+    ...base,
+    thread: "6.0",
+    root: "8.1",
+    message_id: "C1:8.1",
+    is_mention: true,
+  });
+  try {
+    await stopEntered.promise;
+    await service.receive({ ...base, thread: "6.0", text: "/stop", message_id: "C1:8.2" });
+  } finally {
+    beforeSlackRead = undefined;
+    stopReleased.resolve();
+    await blocked;
+  }
+  expect(calls).toHaveLength(beforeStop);
 
   const entered = Promise.withResolvers<void>();
   const released = Promise.withResolvers<void>();

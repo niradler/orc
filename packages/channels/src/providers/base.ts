@@ -15,6 +15,7 @@ export type RenderedMessage = { payloads: NativePayload[]; warnings: string[] };
 export type SlackContextOptions = {
   after?: string | undefined;
   bootstrap?: boolean | undefined;
+  parentOnly?: boolean | undefined;
   seen?: ReadonlySet<string> | undefined;
 };
 export type SlackContext = {
