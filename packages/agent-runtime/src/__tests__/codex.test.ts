@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
+import { resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { CodexSession, hasConfiguredOrcMcp, resolveCodexLaunch } from "../codex.js";
 import { createBackend } from "../registry.js";
 import type { AgentEvent } from "../types.js";
@@ -228,7 +228,7 @@ test("MCP discovery uses the selected Codex home and launch options", async () =
 });
 
 test("Codex diagnostics report the configured executable and its actual version", async () => {
-  const previous = loadConfig().providers;
+  const previousHome = process.env.ORC_HOME;
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-version-"));
   const executable = join(cwd, "codex.cmd");
   const bin = join(cwd, "node_modules", "@openai", "codex", "bin");
@@ -239,6 +239,8 @@ test("Codex diagnostics report the configured executable and its actual version"
     "if(process.argv[2] !== '--version') process.exit(1); console.log('codex-cli 9.9.9');",
   );
   try {
+    process.env.ORC_HOME = join(cwd, "orc-state");
+    resetConfig();
     updateGlobalConfig((raw) => {
       raw.providers = {
         default_id: "fixture-version",
@@ -263,9 +265,9 @@ test("Codex diagnostics report the configured executable and its actual version"
       version: "9.9.9",
     });
   } finally {
-    updateGlobalConfig((raw) => {
-      raw.providers = previous;
-    });
+    if (previousHome === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = previousHome;
+    resetConfig();
     rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 });

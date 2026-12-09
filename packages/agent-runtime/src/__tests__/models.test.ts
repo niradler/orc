@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
+import { resetConfig, updateGlobalConfig } from "@orc/core/config";
 import {
   discoverAgentCommands,
   discoverAgentModels,
@@ -336,7 +336,7 @@ describe("native model discovery", () => {
 });
 
 test("Codex model and command discovery use the same provider context", async () => {
-  const previous = loadConfig().providers;
+  const previousHome = process.env.ORC_HOME;
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-catalog-"));
   const home = join(cwd, "provider-home");
   writeFileSync(
@@ -353,6 +353,8 @@ for await (const line of createInterface({input:process.stdin})) {
 }`,
   );
   try {
+    process.env.ORC_HOME = join(cwd, "orc-state");
+    resetConfig();
     updateGlobalConfig((raw) => {
       raw.providers = {
         default_id: "fixture-codex",
@@ -378,9 +380,9 @@ for await (const line of createInterface({input:process.stdin})) {
       await discoverAgentCommands("codex", { kind: "local" }, cwd, "fixture-codex"),
     ).toContainEqual(expect.objectContaining({ name: "configured-command" }));
   } finally {
-    updateGlobalConfig((raw) => {
-      raw.providers = previous;
-    });
+    if (previousHome === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = previousHome;
+    resetConfig();
     rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }, 20_000);

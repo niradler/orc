@@ -1,11 +1,35 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as githubAuth from "@orc/core/github-auth";
-import { userHome } from "@orc/core/home";
-import { getUserSkillsDir, reloadCache } from "@orc/core/skill-service";
 import type { createApp } from "../server.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+
+const fixtureHome = mkdtempSync(join(tmpdir(), "orc-skill-import-test-"));
+const originalHome = process.env.HOME;
+const originalProfile = process.env.USERPROFILE;
+
+function restoreHome(): void {
+  if (originalHome === undefined) delete process.env.HOME;
+  else process.env.HOME = originalHome;
+  if (originalProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = originalProfile;
+}
+
+function useFixtureHome(): void {
+  process.env.HOME = fixtureHome;
+  process.env.USERPROFILE = fixtureHome;
+}
+
+// The skill service resolves its cache path on import. Give this worker its own
+// cache so other skill suites cannot overwrite it during an import or sync.
+useFixtureHome();
+const [githubAuth, { userHome }, { getUserSkillsDir, reloadCache }, helpers] = await Promise.all([
+  import("@orc/core/github-auth"),
+  import("@orc/core/home"),
+  import("@orc/core/skill-service"),
+  import("./helpers.js"),
+]).finally(restoreHome);
+const { req, setupTestApp, teardownTestApp, removeTempTree } = helpers;
 
 const name = `github-import-${process.pid}`;
 const unsafeName = `${name}-unsafe`;
@@ -27,6 +51,7 @@ let fetchMock: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let authMock: ReturnType<typeof spyOn<typeof githubAuth, "resolveGithubAuth">>;
 
 beforeAll(() => {
+  useFixtureHome();
   app = setupTestApp();
   authMock = spyOn(githubAuth, "resolveGithubAuth").mockResolvedValue({
     source: "gh",
@@ -65,16 +90,21 @@ beforeAll(() => {
     throw new Error(`Unexpected remote request: ${url}`);
   }) as typeof fetch);
 });
-afterAll(() => {
+afterAll(async () => {
   fetchMock.mockRestore();
   authMock.mockRestore();
   for (const value of [name, unsafeName]) {
     rmSync(join(getUserSkillsDir(), value), { recursive: true, force: true });
     rmSync(join(userHome(), ".orc", "skill-imports", `${value}.json`), { force: true });
   }
-  reloadCache();
-  teardownTestApp();
-});
+  try {
+    reloadCache();
+    teardownTestApp();
+  } finally {
+    restoreHome();
+    await removeTempTree(fixtureHome);
+  }
+}, 20_000);
 
 test("should authenticate every new operation and reject unsafe input", async () => {
   for (const [method, path, body] of [
