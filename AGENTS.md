@@ -44,8 +44,11 @@ extra agents, production changes, publication, or imply hook enforcement.
   [docs/development/build-and-test.md](docs/development/build-and-test.md).
 - PRs that change UI include screenshots of the changed states (desktop and phone) linked in
   the PR; use `bun run ci:changed` for a fast CI pass while iterating — `ci:pr` stays the gate.
-- Run gates and anything that spawns shells, daemons or browsers without opening a console
-  window: use a hidden console on Windows and pass `windowsHide: true` to spawns that need none.
+- On Windows, start unattended checks by launching the executable directly without a shell,
+  for example with Node's `execFile` and `windowsHide: true`. Capture output through pipes and
+  pass `windowsHide: true` to child spawns that need no console. A hidden command inside a
+  terminal runner can still show the runner's own window. If that happens, switch launchers
+  and verify a short command that opens no network listener before restarting the gate.
 - Never force-push, not even `--force-with-lease`, and do not rewrite a pushed branch
   (no rebase of commits already on the remote). Keep master up to date by merging
   `origin/master` into the branch and pushing normally.

@@ -62,46 +62,63 @@ if [[ ${#EXAMPLES_NAMES[@]} -gt 0 ]]; then
   UNIQUE_NAMES="$(printf '%s\n' "${EXAMPLES_NAMES[@]}" | sort -u)"
   ADDED_CONTENT="$(git diff --no-ext-diff --unified=0 "$BASE...HEAD" | awk '/^\+/ && !/^\+\+\+/ { print substr($0, 2) }')"
   ADDED_PATHS="$(git diff --name-only --diff-filter=ACMR "$BASE...HEAD")"
+  COMMIT_MESSAGES="$(git log "$BASE..HEAD" --format=%B)"
   LEAK_FOUND=0
+  shopt -s nocasematch
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
-    if printf '%s\n' "$ADDED_CONTENT" "$ADDED_PATHS" | grep -iF -- "$name" >/dev/null 2>&1 || \
-       git log "$BASE..HEAD" --format=%B | grep -iF -- "$name" >/dev/null 2>&1; then
+    if [[ "$ADDED_CONTENT" == *"$name"* || "$ADDED_PATHS" == *"$name"* || "$COMMIT_MESSAGES" == *"$name"* ]]; then
       fail "Added content, paths or commit messages reference a local .examples folder name."
       LEAK_FOUND=1
     fi
   done <<< "$UNIQUE_NAMES"
+  shopt -u nocasematch
   if [[ "$LEAK_FOUND" -eq 0 ]]; then
     pass "Zero local .examples reference names found in added content, paths or commit messages."
   fi
 fi
 
-if printf '%s\n' "$CHANGED_FILES" | grep -E '^packages/api/src/routes/' >/dev/null 2>&1; then
-  if printf '%s\n' "$CHANGED_FILES" | grep -E '^packages/sdk/src/openapi\.gen\.ts$' >/dev/null 2>&1; then
+API_ROUTES_CHANGED=0
+SDK_TYPES_CHANGED=0
+WEB_UI_CHANGED=0
+NEW_DOC_SCREENS=""
+APPROVAL_SCREEN_PATTERN='(^|/)qa-screenshot|screenshot.*\.(png|jpg|jpeg|webp)$'
+while IFS= read -r file; do
+  case "$file" in
+    packages/api/src/routes/*) API_ROUTES_CHANGED=1 ;;
+    packages/sdk/src/openapi.gen.ts) SDK_TYPES_CHANGED=1 ;;
+    packages/web/src/*) WEB_UI_CHANGED=1 ;;
+    docs/public/screens/*)
+      NEW_DOC_SCREENS+="$file"$'\n'
+      continue
+      ;;
+  esac
+  shopt -s nocasematch
+  if [[ "$file" =~ $APPROVAL_SCREEN_PATTERN ]]; then
+    fail "Approval screenshot appears committed in branch diff (attach via gh pr comment --attach instead): $file"
+  fi
+  shopt -u nocasematch
+done <<< "$CHANGED_FILES"
+
+if (( API_ROUTES_CHANGED )); then
+  if (( SDK_TYPES_CHANGED )); then
     pass "API routes changed and SDK OpenAPI types were updated."
   else
     warn "packages/api/src/routes/ changed without updating packages/sdk/src/openapi.gen.ts (run: bun run sdk:generate)."
   fi
 fi
 
-if printf '%s\n' "$CHANGED_FILES" | grep -E '^packages/web/src/' >/dev/null 2>&1; then
+if (( WEB_UI_CHANGED )); then
   warn "packages/web/src/ changed: complete orc-ui screenshot gate (desktop + phone via gh pr comment --attach)."
 fi
 
-COMMITTED_APPROVAL_SCREENS="$(printf '%s\n' "$CHANGED_FILES" | grep -Ei '(^|/)qa-screenshot|screenshot.*\.(png|jpg|jpeg|webp)$' | grep -Ev '^docs/public/screens/' || true)"
-if [[ -n "$COMMITTED_APPROVAL_SCREENS" ]]; then
-  fail "Approval screenshots appear committed in branch diff (attach via gh pr comment --attach instead): $COMMITTED_APPROVAL_SCREENS"
-fi
-
-NEW_DOC_SCREENS="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^docs/public/screens/' || true)"
-if [[ -n "$NEW_DOC_SCREENS" ]]; then
-  while IFS= read -r img; do
-    base_img="$(basename "$img")"
-    if ! git -C "$ROOT" grep -F -- "$base_img" -- docs ':!docs/public/screens' >/dev/null 2>&1; then
-      fail "Unreferenced docs screenshot '$img' (no docs page links to $base_img)."
-    fi
-  done <<< "$NEW_DOC_SCREENS"
-fi
+while IFS= read -r img; do
+  [[ -n "$img" ]] || continue
+  base_img="${img##*/}"
+  if ! git -C "$ROOT" grep -F -- "$base_img" -- docs ':!docs/public/screens' >/dev/null 2>&1; then
+    fail "Unreferenced docs screenshot '$img' (no docs page links to $base_img)."
+  fi
+done <<< "$NEW_DOC_SCREENS"
 
 if command -v node >/dev/null 2>&1; then
   NODE_VER="$(node --version | sed 's/^v//')"
