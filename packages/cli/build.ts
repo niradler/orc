@@ -18,6 +18,7 @@ console.log("Building web dashboard...");
   const proc = Bun.spawnSync(["bun", "run", "--filter", "@orc/web", "build"], {
     stderr: "inherit",
     stdout: "inherit",
+    windowsHide: true,
   });
   if (proc.exitCode !== 0) process.exit(1);
 }
@@ -29,6 +30,7 @@ console.log("Building OpenCode plugin...");
   const proc = Bun.spawnSync(["bun", "run", "build-opencode-plugin.ts"], {
     stderr: "inherit",
     stdout: "inherit",
+    windowsHide: true,
   });
   if (proc.exitCode !== 0) process.exit(1);
 }
@@ -39,6 +41,7 @@ console.log("Generating web asset manifest...");
   const proc = Bun.spawnSync(["bun", "run", "scripts/generate-web-manifest.ts"], {
     stderr: "inherit",
     stdout: "inherit",
+    windowsHide: true,
   });
   if (proc.exitCode !== 0) process.exit(1);
 }
@@ -102,19 +105,24 @@ import vec0 from ${JSON.stringify(importPath)} with { type: "file" };
 export const VEC0_ASSET: { path: string; name: string } | null = { path: vec0, name: ${JSON.stringify(basename(vec0))} };
 `,
   );
-  const proc = Bun.spawnSync([
-    "bun",
-    "build",
-    "./src/bin-entry.ts",
-    "--compile",
-    "--minify",
-    "--target",
-    target,
-    "--outfile",
-    out,
-    "--define",
-    `process.env.ORC_VERSION=${JSON.stringify(pkg.version)}`,
-  ]);
+  const proc = Bun.spawnSync(
+    [
+      "bun",
+      "build",
+      "./src/bin-entry.ts",
+      "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
+      "--minify",
+      "--target",
+      target,
+      "--outfile",
+      out,
+      "--define",
+      `process.env.ORC_VERSION=${JSON.stringify(pkg.version)}`,
+    ],
+    { windowsHide: true },
+  );
   if (proc.exitCode !== 0) {
     console.error(proc.stderr.toString());
     process.exit(1);

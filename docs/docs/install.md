@@ -61,6 +61,10 @@ See [Desktop app and web dashboard](./desktop-and-web.md) for the app tour.
 
 Single-file binaries with the web dashboard embedded. No runtime needed.
 
+The standalone binary ignores `.env` and `bunfig.toml` in the current directory.
+Set startup environment variables in your shell or service manager, or use the
+[ORC configuration file](./configuration.md#files-and-directories).
+
 ```bash
 # macOS (Apple Silicon)
 curl -L https://github.com/niradler/orc/releases/latest/download/orc-mac-arm64 -o /usr/local/bin/orc && chmod +x /usr/local/bin/orc
