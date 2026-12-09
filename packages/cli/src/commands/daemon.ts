@@ -1,4 +1,4 @@
-import { execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -138,6 +138,10 @@ function installWindows(): void {
  * `KeepAlive: true` would start it again immediately and make stop a no-op.
  */
 export function launchdPlist(bin: string): string {
+  const escapeXmlText = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const binPath = escapeXmlText(bin);
+  const logPath = escapeXmlText(ORC_LOG);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -146,7 +150,7 @@ export function launchdPlist(bin: string): string {
   <string>${LAUNCHD_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${bin}</string>
+    <string>${binPath}</string>
     <string>daemon</string>
     <string>start</string>
   </array>
@@ -158,9 +162,9 @@ export function launchdPlist(bin: string): string {
     <false/>
   </dict>
   <key>StandardOutPath</key>
-  <string>${ORC_LOG}</string>
+  <string>${logPath}</string>
   <key>StandardErrorPath</key>
-  <string>${ORC_LOG}</string>
+  <string>${logPath}</string>
 </dict>
 </plist>`;
 }
@@ -172,9 +176,15 @@ function installMacos(): void {
   mkdirSync(join(userHome(), "Library", "LaunchAgents"), { recursive: true });
   writeFileSync(LAUNCHD_PLIST, plist);
   try {
-    execSync(`launchctl unload "${LAUNCHD_PLIST}"`, { stdio: "ignore" });
+    execFileSync("/bin/launchctl", ["unload", LAUNCHD_PLIST], {
+      stdio: "ignore",
+      timeout: 30_000,
+    });
   } catch {}
-  execSync(`launchctl load "${LAUNCHD_PLIST}"`, { stdio: "inherit" });
+  execFileSync("/bin/launchctl", ["load", LAUNCHD_PLIST], {
+    stdio: "inherit",
+    timeout: 30_000,
+  });
   console.log(`\n  Installed launchd agent "${LAUNCHD_LABEL}" (runs at login, auto-restart).`);
   console.log(`  Plist:   ${LAUNCHD_PLIST}`);
   console.log(`  Manage:  launchctl list | grep orc`);
@@ -225,7 +235,10 @@ function uninstallWindows(): void {
 function uninstallMacos(): void {
   if (existsSync(LAUNCHD_PLIST)) {
     try {
-      execSync(`launchctl unload "${LAUNCHD_PLIST}"`, { stdio: "ignore" });
+      execFileSync("/bin/launchctl", ["unload", LAUNCHD_PLIST], {
+        stdio: "ignore",
+        timeout: 30_000,
+      });
     } catch {}
     unlinkSync(LAUNCHD_PLIST);
     console.log(`  Removed launchd agent "${LAUNCHD_LABEL}".`);
