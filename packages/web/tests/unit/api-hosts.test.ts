@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  API_HOSTS_KEY,
   activeApiHost,
   apiHostError,
   apiHostWarning,
@@ -18,20 +19,25 @@ import {
 } from "../../src/lib/api-hosts";
 
 const store = new Map<string, string>();
-const storage = {
-  getItem: (key: string) => store.get(key) ?? null,
-  setItem: (key: string, value: string) => void store.set(key, String(value)),
-  removeItem: (key: string) => void store.delete(key),
-  clear: () => store.clear(),
-  key: (index: number) => [...store.keys()][index] ?? null,
-  get length() {
-    return store.size;
-  },
-} as Storage;
+const tabStore = new Map<string, string>();
+
+function mockStorage(entries: Map<string, string>): Storage {
+  return {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => void entries.set(key, String(value)),
+    removeItem: (key) => void entries.delete(key),
+    clear: () => entries.clear(),
+    key: (index) => [...entries.keys()][index] ?? null,
+    get length() {
+      return entries.size;
+    },
+  };
+}
 
 Object.assign(globalThis, {
   window: { location: { href: "http://localhost/" } } as unknown as Window,
-  localStorage: storage,
+  localStorage: mockStorage(store),
+  sessionStorage: mockStorage(tabStore),
 });
 
 const host = (headers: { name: string; value: string }[], token = "") => ({
@@ -42,7 +48,10 @@ const host = (headers: { name: string; value: string }[], token = "") => ({
   headers,
 });
 
-beforeEach(() => store.clear());
+beforeEach(() => {
+  store.clear();
+  tabStore.clear();
+});
 
 describe("api hosts", () => {
   test("normalizes relative and absolute addresses for comparison", () => {
@@ -182,6 +191,52 @@ describe("api hosts", () => {
     expect(restorePreviousApiHost()).toBe(first.url);
     expect(readApiUrl()).toBe(first.url);
     expect(readActiveHostId()).toBe(first.id);
+  });
+
+  test("keeps the address across tabs and only remembers credentials after opt-in", () => {
+    const credentials = host([{ name: "X-Proxy-Secret", value: "proxy-value" }], "fixture-bearer");
+    const saved = saveApiHost(credentials);
+    expect(store.get(API_HOSTS_KEY)).not.toContain("fixture-bearer");
+    expect(store.get(API_HOSTS_KEY)).not.toContain("proxy-value");
+    expect(readApiHosts()[0]).toEqual(saved);
+    tabStore.clear();
+    expect(readApiHosts()[0]).toMatchObject({
+      id: saved.id,
+      url: saved.url,
+      token: "",
+      headers: [],
+    });
+
+    saveApiHost({ ...credentials, rememberCredentials: true });
+    tabStore.clear();
+    expect(readApiHosts()[0]).toMatchObject({ ...credentials, rememberCredentials: true });
+    expect(store.get(API_HOSTS_KEY)).toContain("fixture-bearer");
+
+    expect(saveApiHost({ ...credentials, rememberCredentials: false }).rememberCredentials).toBe(
+      false,
+    );
+    expect(store.get(API_HOSTS_KEY)).not.toContain("fixture-bearer");
+    expect(readApiHosts()[0]).toMatchObject(credentials);
+    expect(deleteApiHost(saved.id)).toBe(true);
+    expect(tabStore.size).toBe(0);
+  });
+
+  test("moves legacy credentials into the current tab on first read", () => {
+    const legacy = host([{ name: "X-Proxy-Secret", value: "legacy-proxy" }], "legacy-bearer");
+    store.set(API_HOSTS_KEY, JSON.stringify([legacy]));
+    expect(readApiHosts()[0]).toMatchObject({ ...legacy, rememberCredentials: false });
+    expect(store.get(API_HOSTS_KEY)).not.toContain("legacy-bearer");
+    expect(store.get(API_HOSTS_KEY)).not.toContain("legacy-proxy");
+    expect(readApiHosts()[0]?.token).toBe("legacy-bearer");
+    tabStore.clear();
+    expect(readApiHosts()[0]).toMatchObject({ id: legacy.id, token: "", headers: [] });
+  });
+
+  test("withholds tab credentials if another tab changes the saved address", () => {
+    const saved = saveApiHost(host([{ name: "X-Proxy-Secret", value: "proxy" }], "bearer"));
+    const url = "https://other.example.com/api";
+    store.set(API_HOSTS_KEY, JSON.stringify([{ id: saved.id, url }]));
+    expect(readApiHosts()[0]).toMatchObject({ id: saved.id, url, token: "", headers: [] });
   });
 
   test("ignores a host list it cannot read instead of throwing", () => {
