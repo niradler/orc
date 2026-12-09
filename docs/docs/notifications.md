@@ -252,7 +252,9 @@ sender. Authorized replies can continue a mention-based route in the same
 thread without another mention. The rest of the rule still applies, including
 text, sender, and time conditions. If ORC cannot open the existing native agent
 session, it starts a replacement with a bounded excerpt of the saved channel
-conversation.
+conversation. When the first sender in a shared thread has a session from the
+previous per-sender policy for that route and project, ORC carries its recent
+conversation forward into the new session.
 
 | Channel | What the agent sees |
 | --- | --- |
@@ -267,10 +269,9 @@ for the channel name and visibility.
 
 An agent with ORC MCP access can discover configured channels with
 `channel_list`, find approved destinations with `channel_targets`, and send
-or inspect delivery receipts through the channel tools. Those tools do not
-read provider history. For deeper investigation, an agent can use a separate
-Slack or GitHub integration when one is configured and its permissions allow
-the read.
+or inspect delivery receipts through the channel tools. For provider history,
+an agent can use a separate Slack or GitHub integration when one is configured
+and its permissions allow the read.
 
 ### Slack user session
 

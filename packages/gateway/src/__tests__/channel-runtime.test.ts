@@ -19,6 +19,12 @@ import { ChannelStore } from "@orc/db/channels";
 import { createTestDb, getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { startChannelRuntime } from "../channel-runtime.js";
+import {
+  appendMessage,
+  createGatewaySession,
+  getOrCreateChat,
+  updateGatewaySession,
+} from "../store.js";
 
 const original = {
   HOME: process.env.HOME,
@@ -1169,6 +1175,52 @@ test("joining a Slack thread includes its parent, shares the session, and only a
   } finally {
     fixtureResumeError = false;
   }
+
+  // The old default keyed threaded messages by sender. Reconstruct that saved conversation.
+  const action = service.connection(base.connection).routes[0]?.action;
+  const scopeKey = JSON.stringify([
+    "channel",
+    base.connection,
+    base.chat,
+    "6.0",
+    "nir",
+    "agent",
+    action,
+  ]);
+  await getOrCreateChat({
+    platform: "slack",
+    chatId: base.chat,
+    scopeKey,
+    authorized: false,
+    mode: "agent:channels-fixture",
+    threadId: "6.0",
+  });
+  const previous = await createGatewaySession({
+    chatKey: scopeKey,
+    backend: "channels-fixture",
+    mode: "agent:channels-fixture",
+    cwd: home,
+  });
+  await updateGatewaySession(previous.id, { project_id: "p1" });
+  await appendMessage({
+    chatKey: scopeKey,
+    direction: "in",
+    role: "user",
+    text: "Saved before shared thread sessions",
+    gatewaySessionId: previous.id,
+    platformMessageId: "C1:7.0",
+    threadId: "6.0",
+  });
+  await service.receive({
+    ...base,
+    thread: "6.0",
+    root: "8.0",
+    message_id: "C1:8.0",
+    text: "Continue the existing thread",
+  });
+  expect(calls.at(-1)).toMatchObject({ resume: false });
+  expect(calls.at(-1)?.sent).toContain("Saved before shared thread sessions");
+  expect(calls.at(-1)?.sent).toContain("Continue the existing thread");
 });
 
 test("Slack user session routes @orc mentions per thread and persists its own platform", async () => {

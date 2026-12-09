@@ -36,6 +36,7 @@ import {
 import { HumanRequestChannels } from "./human-requests.js";
 import {
   appendMessage,
+  getActiveGatewaySession,
   getOrCreateChat,
   listRecentMessages,
   updateGatewaySession,
@@ -44,12 +45,12 @@ import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons }
 
 const logger = createLogger("gateway:channel-runtime");
 
-function channelChatKey(route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) {
+function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boolean) {
   const shared =
     !!message.thread &&
     route.action.type === "agent" &&
     route.action.session !== "message" &&
-    target.user_ids.includes(message.sender);
+    named;
   return JSON.stringify([
     "channel",
     message.connection,
@@ -311,7 +312,7 @@ export async function startChannelRuntime(
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
       action.model ?? (action.agent === "default" ? defaults.model || undefined : undefined);
-    const chatKey = channelChatKey(route, message, target);
+    const chatKey = channelChatKey(route, message, named);
     const chat = await getOrCreateChat({
       platform: provider,
       chatId: message.chat,
@@ -431,6 +432,17 @@ export async function startChannelRuntime(
     }
     const prior =
       thread && action.session !== "message" ? await listRecentMessages(chat.id, record.id) : [];
+    if (thread && named && !chat.session_id && !message.retry && action.session === "continue") {
+      const senderKey = channelChatKey(route, message, false);
+      const previous = await getActiveGatewaySession(senderKey);
+      if (
+        previous?.project_id === projectId &&
+        previous.backend === record.backend &&
+        previous.status !== "stopped"
+      ) {
+        prior.push(...(await listRecentMessages(senderKey, previous.id)));
+      }
+    }
     const previousId = prior.find((entry) => entry.direction === "in")?.platform_msg_id;
     const slack =
       provider === "slack" || provider === "slack-user"
@@ -439,7 +451,7 @@ export async function startChannelRuntime(
     const replyContext =
       slack?.destination ??
       message.reply_context ??
-      `${provider} ${thread ? `thread ${thread} in ` : ""}conversation ${message.chat}. Audience: ${message.is_direct ? "DM participants" : "conversation viewers; visibility unknown"}.`;
+      `${provider} ${thread ? `thread ${thread} in ` : ""}conversation ${message.chat}. Audience: ${message.is_direct ? "DM participants" : "conversation viewers (visibility unknown)"}.`;
     const input =
       message.text ||
       (attachments.length
@@ -1063,15 +1075,27 @@ export async function startChannelRuntime(
       .query("SELECT 1 FROM bridge_chats WHERE substr(id,1,?)=? LIMIT 1")
       .get(prefix.length, prefix);
   };
-  service.continues = (route, message, target) =>
-    !!message.thread &&
-    message.kind === "message" &&
-    !!message.is_followup &&
-    route.action.type === "agent" &&
-    route.action.session !== "message" &&
-    !!getSqlite()
-      .query("SELECT 1 FROM bridge_chats WHERE id=? AND session_id IS NOT NULL")
-      .get(channelChatKey(route, message, target));
+  service.continues = (route, message, target) => {
+    if (
+      !message.thread ||
+      message.kind !== "message" ||
+      message.event ||
+      !message.is_followup ||
+      route.action.type !== "agent" ||
+      route.action.session === "message"
+    ) {
+      return false;
+    }
+    const named = target.user_ids.includes(message.sender);
+    const chatKey = channelChatKey(route, message, named);
+    const senderKey =
+      route.action.session === "continue" && named
+        ? channelChatKey(route, message, false)
+        : chatKey;
+    return !!getSqlite()
+      .query("SELECT 1 FROM bridge_chats WHERE id IN (?, ?) AND session_id IS NOT NULL")
+      .get(chatKey, senderKey);
+  };
   service.unmatched = async (message, target) => {
     if (service.connection(message.connection).provider === "github") return;
     await reply(
