@@ -122,6 +122,19 @@ Specs live in `packages/web/tests/e2e/` and select elements by `data-testid` onl
 
 The runner isolates `HOME`, so each shard also fills in a stub for any agent binary it cannot resolve on `PATH` (`codex`, `claude`, `cursor-agent`, `gemini`, `opencode`). Provider detection is presence-only, and specs such as `agent-dropdowns` and `terminal-hosts` assert the controls for installed agents, so a lean CI image would otherwise hide them and the suite would pass only on a developer machine. Stubs are skipped where the real binary exists.
 
+## Production CodeQL scan
+
+The CodeQL production workflow scans package runtime source, packaged Pi extensions,
+web assets, shipped skills, and GitHub workflows. The allowlist and test exclusions
+are in `.github/codeql-config.yml`. Tests, Harbor evaluations, and development and
+release scripts remain outside the analysis. The regular CI checks still run normally.
+
+During the switch from GitHub's default setup, the new workflow runs without uploading
+findings so the current scanner can continue reporting. After the replacement analyzes
+all three languages successfully, disable default setup, set the repository variable
+`ORC_CODEQL_UPLOAD` to `true`, and dispatch **CodeQL production** on `master`. Verify
+that GitHub reports a successful analysis for each language before closing the switch.
+
 ## Build
 
 ```bash

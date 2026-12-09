@@ -253,6 +253,7 @@ test("should restrict every workflow job and rerun to Nir", () => {
   const yaml = redoclyRequire("js-yaml") as { load: (source: string) => unknown };
   const allowedTriggers: Record<string, string[]> = {
     "ci.yml": ["pull_request", "workflow_dispatch"],
+    "codeql.yml": ["push", "pull_request", "schedule", "workflow_dispatch"],
     "release-desktop.yml": ["push"],
   };
   for (const name of readdirSync(join(root, ".github/workflows"))) {
@@ -303,10 +304,12 @@ test("should pin action commits, avoid persisted credentials and scope deploymen
         expect(permissions).toEqual({ pages: "write", "id-token": "write" });
       else if (name === "docs.yml" && jobName === "build")
         expect(permissions).toEqual({ contents: "read", pages: "read" });
+      else if (name === "codeql.yml" && jobName === "analyze")
+        expect(permissions).toEqual({ contents: "read", "security-events": "write" });
       else expect(permissions).toEqual({ contents: "read" });
       for (const step of job.steps) {
         if (!step.uses) continue;
-        expect(step.uses).toMatch(/^[\w.-]+\/[\w.-]+@[a-f0-9]{40}$/);
+        expect(step.uses).toMatch(/^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[a-f0-9]{40}$/);
         if (step.uses.startsWith("actions/checkout@"))
           expect(step.with?.["persist-credentials"]).toBe(false);
         if (step.uses.startsWith("oven-sh/setup-bun@"))
