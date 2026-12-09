@@ -50,6 +50,7 @@ import {
 } from "@orc/core/package-service";
 import { PortForwardIdSchema, PortForwardInputSchema } from "@orc/core/port-proxy";
 import { providerChatDefaults } from "@orc/core/provider-service";
+import type { ProviderSettings } from "@orc/core/providers";
 import {
   MAX_EXPIRES_AT,
   SCRATCHPAD_KINDS,
@@ -608,7 +609,7 @@ export const toolDefinitions = [
   {
     name: "session_options",
     description:
-      "Inspect effective session defaults, configured execution hosts, provider accounts, composer profiles, and (when agent or include_models is set) discovered models, supported effort levels, and permission modes.",
+      "Inspect effective session defaults, configured execution hosts, providers (including disabled entries, marked with enabled: false), composer profiles, and (when agent or include_models is set) discovered models, supported effort levels, and permission modes. Select an enabled provider for a new session.",
     inputSchema: sessionOptionsToolSchema,
   },
   {
@@ -2163,10 +2164,7 @@ async function runTool(
     const input = sessionOptionsToolSchema.parse(args);
     const [ssh, providerSettings, settings] = await Promise.all([
       orcApi<{ host: string | null; hosts: string[]; locked: boolean }>("GET", "/ssh"),
-      orcApi<{
-        defaultProviderId: string | null;
-        providers: Array<{ id: string; name: string; agent: string; model?: string }>;
-      }>("GET", "/settings/providers"),
+      orcApi<ProviderSettings>("GET", "/settings/providers"),
       orcApi<{
         chat?: {
           agent?: string;
@@ -2225,6 +2223,7 @@ async function runTool(
         id: provider.id,
         name: provider.name,
         agent: provider.agent,
+        enabled: provider.enabled,
         model: provider.model ?? null,
       })),
       profiles: settings.composer_profiles ?? [],

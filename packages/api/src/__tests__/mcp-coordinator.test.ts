@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
-import { resetConfig, updateGlobalConfig } from "@orc/core/config";
+import { loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { userHome } from "@orc/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import type { SessionStatus } from "@orc/core/session-messages";
 import { AuditLog } from "@orc/db/audit";
 import { ChatStore } from "@orc/db/chat";
@@ -105,6 +106,76 @@ async function statusUntil(
 }
 
 describe("MCP coordinator identity", () => {
+  test("should expose each provider's enabled state before session_start", async () => {
+    const originalConfig = loadConfig();
+    const original = readProviderSettings();
+    saveProviderSettings({
+      ...original,
+      default_provider_id: "claude",
+      providers: [
+        ...original.providers.map((provider) => ({
+          ...provider,
+          enabled: provider.id === "claude",
+        })),
+        {
+          id: "codex-secondary",
+          name: "Secondary Codex",
+          agent: "codex",
+          enabled: true,
+          executable: "",
+          model: "fixture-secondary",
+          environment: [],
+        },
+      ],
+    });
+    try {
+      const client = await connect({ client: "provider-discovery" });
+      for (const args of [{}, { agent: "codex" }]) {
+        const options = await call(client, "session_options", args);
+        expect(options.isError).toBe(false);
+        expect(options.data.providers).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: "claude", agent: "claude", enabled: true }),
+            expect.objectContaining({ id: "codex", agent: "codex", enabled: false }),
+            {
+              id: "codex-secondary",
+              name: "Secondary Codex",
+              agent: "codex",
+              enabled: true,
+              model: "fixture-secondary",
+            },
+          ]),
+        );
+      }
+      process.env.ORC_E2E_CHAT_MOCK = "0";
+      const rejected = await call(client, "session_start", {
+        prompt: "Reply with exactly: provider discovery",
+        agent: "codex",
+        provider_id: "codex",
+      });
+      process.env.ORC_E2E_CHAT_MOCK = "1";
+      expect(rejected.isError).toBe(true);
+      expect(rejected.text).toContain("Enable this provider before starting a new session.");
+
+      const settings = readProviderSettings();
+      saveProviderSettings({
+        ...settings,
+        providers: settings.providers.map((provider) => ({ ...provider, enabled: true })),
+      });
+      const refreshed = await call(client, "session_options", { agent: "codex" });
+      expect(refreshed.isError).toBe(false);
+      expect(refreshed.data.providers).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: "codex", enabled: true })]),
+      );
+    } finally {
+      process.env.ORC_E2E_CHAT_MOCK = "1";
+      updateGlobalConfig((raw) => {
+        raw.providers = originalConfig.providers;
+        raw.preferences = originalConfig.preferences;
+      });
+    }
+  });
+
   test("a bound chat can attach an existing task and a workspace image", async () => {
     const id = crypto.randomUUID();
     new ChatStore(getSqlite()).save({
