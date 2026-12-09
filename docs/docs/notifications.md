@@ -160,10 +160,12 @@ overnight ranges allowed; wrap it in `not` for "outside hours"). An optional
 A rule's action is `ignore`, `agent`, or `job`. An `agent` action names the
 agent and project, and an optional `model` and `profile` — an [agent
 profile](./agent-packages.md) whose instructions, tool allowlist and model
-become that rule's persona. `session` picks `continue` (one rolling
-conversation per chat/thread/sender, the default), `thread` (one session per
-thread; a top-level Slack message starts a new thread and the reply lands in
-it) or `message` (a fresh session every message). `permissions` picks `ask` (approvals come to you), `read_only` (only Read, Grep, Glob, LS, WebFetch and WebSearch; ORC MCP is off; backends that cannot enforce a tool allowlist refuse to run), `accept_edits` or `auto` (no prompts); senders matched only through `*` never get more than `read_only`, never get ORC MCP, and cannot trigger a job whose agent runs with `accept_edits` or `auto`. `options` carries the same per-agent launch options as the chat composer, such as effort; options that approve more than `permissions` (Claude `bypassPermissions` or `acceptEdits`, ACPX `--approve-all` or `--approve-reads`) are rejected. A `job` action runs that job
+become that rule's persona. `session` picks `continue` (the default), `thread`
+or `message` (a fresh session for every message). With `continue`, an existing
+thread uses one session per route for explicitly listed senders. Outside a
+thread, each sender has a rolling session. The `thread` policy also opens a new
+thread for a top-level Slack message and replies inside it. Senders matched
+only through `*` keep individual sessions. `permissions` picks `ask` (approvals come to you), `read_only` (only Read, Grep, Glob, LS, WebFetch and WebSearch; ORC MCP is off; backends that cannot enforce a tool allowlist refuse to run), `accept_edits` or `auto` (no prompts); senders matched only through `*` never get more than `read_only`, never get ORC MCP, and cannot trigger a job whose agent runs with `accept_edits` or `auto`. `options` carries the same per-agent launch options as the chat composer, such as effort; options that approve more than `permissions` (Claude `bypassPermissions` or `acceptEdits`, ACPX `--approve-all` or `--approve-reads`) are rejected. A `job` action runs that job
 with the message text on stdin and `ORC_CHANNEL_CONNECTION`,
 `ORC_CHANNEL_PROVIDER`, `ORC_CHANNEL_CHAT`, `ORC_CHANNEL_THREAD`,
 `ORC_CHANNEL_SENDER`, `ORC_CHANNEL_SENDER_NAME` and `ORC_CHANNEL_ROUTE` in its
@@ -241,6 +243,34 @@ notification menu on desktop and redirect to the phone page, which expands the
 linked request. `/notifications` is shareable at every viewport size.
 See [Human requests](./human-requests.md) for source request actions and timeouts,
 and [API reference](./api.md) for notification and audit routes.
+
+### Context for channel agents
+
+The first turn identifies the channel provider, sender, reply destination and
+who can read the reply when visibility is known. Each follow-up identifies its
+sender. Authorized replies can continue a mention-based route in the same
+thread without another mention. The rest of the rule still applies, including
+text, sender, and time conditions. If ORC cannot open the existing native agent
+session, it starts a replacement with a bounded excerpt of the saved channel
+conversation.
+
+| Channel | What the agent sees |
+| --- | --- |
+| Slack app and Slack user session | Workspace, channel or DM, thread link, and audience when Slack supplies those details. When invoked inside a thread, ORC includes its parent and a bounded set of earlier replies. Follow-ups add replies since the previous turn. Missing or truncated history is indicated. |
+| GitHub | Repository, issue or PR number, discussion and source comment links, repository visibility, and title and a short description when present. For inline reviews, the agent also sees the file and line when available, and knows its reply goes to the main PR conversation. |
+| Telegram | Chat or topic, sender, and available message context such as quoted or replied-to messages. |
+
+Slack reads use the connected identity and stay within the originating thread.
+If Slack rejects a thread-history request, ORC tries to fetch the exact parent
+message. Existing Slack apps may need the manifest's conversation read scopes
+for the channel name and visibility.
+
+An agent with ORC MCP access can discover configured channels with
+`channel_list`, find approved destinations with `channel_targets`, and send
+or inspect delivery receipts through the channel tools. Those tools do not
+read provider history. For deeper investigation, an agent can use a separate
+Slack or GitHub integration when one is configured and its permissions allow
+the read.
 
 ### Slack user session
 

@@ -9,7 +9,7 @@ import {
   gateway_sessions,
   job_runs,
 } from "@orc/db/schema";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 export async function getOrCreateChat(input: {
   platform: GatewayPlatform;
@@ -112,7 +112,7 @@ export async function listRecentMessages(chatKey: string, gatewaySessionId?: str
         )
       : eq(bridge_messages.chat_id, chatKey),
     limit,
-    orderBy: [desc(bridge_messages.created_at)],
+    orderBy: [desc(bridge_messages.created_at), sql`rowid DESC`],
   });
 }
 

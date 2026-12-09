@@ -10,6 +10,7 @@ import {
   postJson,
 } from "./base.js";
 import { type MarkdownMarks, renderText } from "./markdown.js";
+import { readSlackContext } from "./slack-context.js";
 
 const marks: MarkdownMarks = {
   strong: (t) => `*${t}*`,
@@ -28,6 +29,7 @@ const marks: MarkdownMarks = {
 const decodeEntities = (text: string) =>
   text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const label = (text: string) => Array.from(text).slice(0, 75).join("");
+
 export const slackSection = (text: string, plain: boolean) => ({
   type: "section",
   text: plain
@@ -55,6 +57,10 @@ export const slackManifest = {
         "commands",
         "chat:write",
         "im:write",
+        "im:read",
+        "mpim:read",
+        "channels:read",
+        "groups:read",
         "im:history",
         "mpim:history",
         "channels:history",
@@ -84,11 +90,14 @@ async function call(
   token: string,
   method: string,
   payload: NativePayload = {},
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const { status, body } = await postJson(
     `https://slack.com/api/${method}`,
     { Authorization: `Bearer ${token}` },
     payload,
+    signal,
+    signal ? 2 : 0,
   );
   if (status >= 400 || !body.ok)
     throw new ProviderFailure(
@@ -139,7 +148,8 @@ type SlackEnvelope = {
     user?: { id?: string; username?: string; name?: string };
     user_id?: string;
     user_name?: string;
-    channel?: { id?: string };
+    channel?: { id?: string; name?: string };
+    channel_name?: string;
     channel_id?: string;
     actions?: Array<{ value?: string; action_id?: string }>;
     message?: { thread_ts?: string };
@@ -171,6 +181,11 @@ export function slackInbound(
     connection,
     sender,
     sender_name: payload.user?.username ?? payload.user?.name ?? payload.user_name,
+    slack: {
+      workspace: payload.team_id,
+      channelType: e.channel_type,
+      name: payload.channel?.name ?? payload.channel_name,
+    },
     chat,
     ...(thread ? { thread: String(thread) } : {}),
     ...(!action && !slash && e.ts ? { root: String(e.ts) } : {}),
@@ -276,6 +291,14 @@ export const slack: ChannelProvider = {
     let botId = "";
     let workspaceId = "";
     return {
+      readSlackContext: (message, after) =>
+        readSlackContext(
+          (method, payload) => call(token, method, payload, AbortSignal.timeout(3500)),
+          message,
+          workspaceId,
+          (entry) => !!botId && entry.user === botId,
+          after,
+        ),
       async downloadFile(file) {
         if (!file.fileId.startsWith("https://files.slack.com/"))
           throw new ProviderFailure("invalid_file_path");

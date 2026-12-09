@@ -489,6 +489,13 @@ export type ChannelInbound = {
     customEmojiId?: string;
   }[];
   context?: string;
+  initial_context?: string;
+  reply_context?: string;
+  slack?: {
+    workspace?: string | undefined;
+    channelType?: string | undefined;
+    name?: string | undefined;
+  };
   event?: "reaction" | "edit";
   connection: string;
   sender: string;

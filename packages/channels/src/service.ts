@@ -74,6 +74,36 @@ function destinationChat(target: ChannelTarget, chat: string | undefined): strin
 }
 
 export class ChannelService {
+  async readSlackContext(
+    message: ChannelInbound,
+    target: ChannelTarget,
+    projectId: string,
+    after?: string,
+  ) {
+    const live = this.live.get(message.connection);
+    if (!live?.transport.readSlackContext) return undefined;
+    const authorized = () => {
+      const connection = this.connection(message.connection);
+      return (
+        connection.enabled &&
+        (connection.provider === "slack" || connection.provider === "slack-user") &&
+        this.live.get(message.connection) === live &&
+        connection.targets.some(
+          (recipient) =>
+            recipient.id === target.id &&
+            recipient.inbound &&
+            recipient.outbound &&
+            (!recipient.project_ids.length || recipient.project_ids.includes(projectId)) &&
+            targetAccepts(recipient, message.chat, message.thread, message.sender),
+        )
+      );
+    };
+    if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
+    const context = await live.transport.readSlackContext(message, after);
+    if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
+    return context;
+  }
+
   async downloadAttachments(message: ChannelInbound, target: ChannelTarget): Promise<UploadFile[]> {
     const attachments = message.attachments ?? [];
     if (attachments.length > UPLOAD_MAX_FILES) throw new ValidationError("Attach at most 10 files");
@@ -131,6 +161,9 @@ export class ChannelService {
     | undefined;
   unmatched: ((message: ChannelInbound, target: ChannelTarget) => Promise<void>) | undefined;
   followup: ((message: ChannelInbound) => boolean) | undefined;
+  continues:
+    | ((route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) => boolean)
+    | undefined;
 
   constructor(
     readonly store: ChannelStore,
@@ -907,7 +940,14 @@ export class ChannelService {
       return;
     if (epoch !== (this.turnEpoch.get(conversation) ?? 0)) return;
     const routedAt = new Date();
-    const route = routeMessage(c.routes, message, routedAt);
+    const selectRoute = (connection: ChannelConnection, recipient: ChannelTarget) =>
+      routeMessage(
+        connection.routes,
+        message,
+        routedAt,
+        (candidate) => this.continues?.(candidate, message, recipient) ?? false,
+      );
+    const route = selectRoute(c, target);
     if (message.retry && !this.validRetry(message, target, route)) return;
     if (!route) {
       if (message.kind === "message") await this.unmatched?.(message, target);
@@ -921,7 +961,10 @@ export class ChannelService {
       return;
     const shared = message.thread ?? message.root;
     const key =
-      route.action.type === "agent" && route.action.session === "thread" && shared
+      route.action.type === "agent" &&
+      route.action.session !== "message" &&
+      (message.thread || route.action.session === "thread") &&
+      shared
         ? JSON.stringify([c.id, message.chat, shared])
         : JSON.stringify([c.id, message.chat, message.thread, message.sender]);
     const quotaKey = JSON.stringify([c.id, message.chat, message.sender]);
@@ -960,7 +1003,7 @@ export class ChannelService {
         const recipient = current.targets.find(
           (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
         );
-        const selected = routeMessage(current.routes, message, routedAt);
+        const selected = recipient && selectRoute(current, recipient);
         const selectedProject = selected && this.routeProject(selected);
         if (
           this.stopped ||

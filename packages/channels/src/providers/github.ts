@@ -55,6 +55,21 @@ export function githubChannelComment(
   const discussionUrl = `https://github.com/${repository}/${kind}/${thread}`;
   const anchor = event === "pull_request_review_comment" ? "discussion_r" : "issuecomment-";
   const commentUrl = `${discussionUrl}#${anchor}${root}`;
+  const audience =
+    repo.visibility === "internal"
+      ? "readers with access to the internal repository"
+      : repo.private === true || repo.visibility === "private"
+        ? "readers with access to the private repository"
+        : repo.private === false || repo.visibility === "public"
+          ? "anyone who can view the public repository"
+          : "repository visibility unknown";
+  const itemType = kind === "pull" ? "PR" : "issue";
+  const title = typeof item.title === "string" ? item.title.slice(0, 240) : "";
+  const description = typeof item.body === "string" ? item.body.slice(0, 2000) : "";
+  const file =
+    event === "pull_request_review_comment" && typeof comment.path === "string"
+      ? comment.path.slice(0, 240)
+      : "";
   return {
     connection,
     origin: { url: commentUrl },
@@ -65,7 +80,17 @@ export function githubChannelComment(
     root,
     text,
     message_id: `${event}:${root}`,
-    context: `GitHub discussion: ${commentUrl}`,
+    reply_context: `Top-level comment on GitHub ${repository} ${itemType} #${thread} (${discussionUrl}). Audience: ${audience}.`,
+    initial_context: [title && `Title: ${title}`, description && `Description: ${description}`]
+      .filter(Boolean)
+      .join("\n"),
+    context: [
+      `Source comment: ${commentUrl}`,
+      file &&
+        `Inline review on ${file}${Number.isSafeInteger(comment.line) ? `:${comment.line}` : ""}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
     kind: "message",
     is_direct: false,
     is_mention: /^\/orc(?:\s|$)/i.test(text),

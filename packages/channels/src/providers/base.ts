@@ -13,6 +13,10 @@ export type ChannelAttachment = NonNullable<ChannelInbound["attachments"]>[numbe
 export type ChannelButton = { label: string; value: string };
 export type RenderedMessage = { payloads: NativePayload[]; warnings: string[] };
 export type ChannelTransport = {
+  readSlackContext?(
+    message: ChannelInbound,
+    after?: string,
+  ): Promise<{ destination?: string; history?: string }>;
   downloadFile?(file: ChannelAttachment): Promise<UploadFile>;
   identity(): Promise<ProviderIdentity>;
   send(payload: NativePayload): Promise<string>;

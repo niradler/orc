@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type AgentSession, openAgentSession } from "@orc/agent-runtime";
+import { type AgentSession, openAgentSession, type SessionOpts } from "@orc/agent-runtime";
 import { type ChannelService, getChannelService } from "@orc/channels";
 import { forwardChannelNotifications } from "@orc/channels/notifications";
 import { channelProvider } from "@orc/channels/providers";
@@ -34,10 +34,32 @@ import {
   ensureChannelSession,
 } from "./channel-commands.js";
 import { HumanRequestChannels } from "./human-requests.js";
-import { appendMessage, getOrCreateChat, updateGatewaySession } from "./store.js";
+import {
+  appendMessage,
+  getOrCreateChat,
+  listRecentMessages,
+  updateGatewaySession,
+} from "./store.js";
 import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons } from "./types.js";
 
 const logger = createLogger("gateway:channel-runtime");
+
+function channelChatKey(route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) {
+  const shared =
+    !!message.thread &&
+    route.action.type === "agent" &&
+    route.action.session !== "message" &&
+    target.user_ids.includes(message.sender);
+  return JSON.stringify([
+    "channel",
+    message.connection,
+    message.chat,
+    message.thread ?? null,
+    shared ? null : message.sender,
+    route.id,
+    route.action,
+  ]);
+}
 
 function channelReplyText(message: ChannelInbound, body: string): string {
   if (!message.origin) return body;
@@ -280,6 +302,8 @@ export async function startChannelRuntime(
     if (route.action.type === "job")
       return runJob(route as ChannelRoute & { action: { type: "job" } }, inbound, target);
     const action = route.action;
+    const connection = service.connection(inbound.connection);
+    const provider = connection.provider;
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
     const named = target.user_ids.includes(message.sender);
@@ -287,16 +311,7 @@ export async function startChannelRuntime(
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
       action.model ?? (action.agent === "default" ? defaults.model || undefined : undefined);
-    const provider = service.connection(message.connection).provider;
-    const chatKey = JSON.stringify([
-      "channel",
-      message.connection,
-      message.chat,
-      message.thread ?? null,
-      action.session === "thread" && message.thread ? null : message.sender,
-      route.id,
-      action,
-    ]);
+    const chatKey = channelChatKey(route, message, target);
     const chat = await getOrCreateChat({
       platform: provider,
       chatId: message.chat,
@@ -414,6 +429,17 @@ export async function startChannelRuntime(
         return;
       }
     }
+    const prior =
+      thread && action.session !== "message" ? await listRecentMessages(chat.id, record.id) : [];
+    const previousId = prior.find((entry) => entry.direction === "in")?.platform_msg_id;
+    const slack =
+      provider === "slack" || provider === "slack-user"
+        ? await service.readSlackContext(message, target, projectId, previousId ?? undefined)
+        : undefined;
+    const replyContext =
+      slack?.destination ??
+      message.reply_context ??
+      `${provider} ${thread ? `thread ${thread} in ` : ""}conversation ${message.chat}. Audience: ${message.is_direct ? "DM participants" : "conversation viewers; visibility unknown"}.`;
     const input =
       message.text ||
       (attachments.length
@@ -426,14 +452,12 @@ export async function startChannelRuntime(
       direction: "in",
       role: "user",
       text: input,
-      ...(attachments.length || message.context
-        ? {
-            metadata: {
-              ...(attachments.length ? { attachments } : {}),
-              ...(message.context ? { channelContext: message.context } : {}),
-            },
-          }
-        : {}),
+      metadata: {
+        ...(attachments.length ? { attachments } : {}),
+        ...(message.context ? { channelContext: message.context } : {}),
+        ...(slack?.history ? { channelHistory: slack.history } : {}),
+        sender: message.sender_name || message.sender,
+      },
       platformMessageId: message.message_id,
       threadId: message.thread,
       gatewaySessionId: record.id,
@@ -523,48 +547,74 @@ export async function startChannelRuntime(
         record.backend === defaultAgent
           ? withAgentRunEffort(defaultAgent, run.chatAgentOptions, action.effort)
           : run.chatAgentOptions;
-      session = await openAgentSession(
-        record.backend,
-        {
-          executionHost: record.execution_host,
-          cwd: record.cwd || project.scope,
-          model: record.model ?? undefined,
-          interactive: true,
-          autoApprove: run.autoApprove,
-          permissionMode: run.permissionMode,
-          ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
-          ...(chatAgentOptions ? { chatAgentOptions } : {}),
-          humanRequestContext: {
-            projectId,
-            notify: named && provider !== "github" ? [provider] : [],
-            ...(named
-              ? {
-                  channel: {
-                    connection: message.connection,
-                    target: target.id,
-                    chat_id: message.chat,
-                    sender_id: message.sender,
-                    ...(message.thread ? { thread_id: message.thread } : {}),
-                  },
-                }
-              : {}),
-          },
-          ...(action.profile && record.backend === defaultAgent
-            ? { agentProfile: action.profile }
+      const opts: SessionOpts = {
+        executionHost: record.execution_host,
+        cwd: record.cwd || project.scope,
+        model: record.model ?? undefined,
+        interactive: true,
+        autoApprove: run.autoApprove,
+        permissionMode: run.permissionMode,
+        ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
+        ...(chatAgentOptions ? { chatAgentOptions } : {}),
+        humanRequestContext: {
+          projectId,
+          notify: named && provider !== "github" ? [provider] : [],
+          ...(named
+            ? {
+                channel: {
+                  connection: message.connection,
+                  target: target.id,
+                  chat_id: message.chat,
+                  sender_id: message.sender,
+                  ...(message.thread ? { thread_id: message.thread } : {}),
+                },
+              }
             : {}),
-          // Always offered: system-slot sessions re-apply the append every turn.
-          // Prompt-riding sessions treat the record's native id as the delivery
-          // mark — it is pinned only by a turn that confirmed delivery, so a
-          // failed first turn offers the instructions again.
-          systemPromptAppend: chatSystemPrompt(defaults.system),
-          systemPromptDelivered: !!record.runtime_session_id,
-          orcMcp: run.orcMcp,
-          orcMcpMode: loadConfig().mcp.default_mode,
-          orcMcpProject: project.name,
-          orcPreviewSessionId: record.id,
         },
-        record.runtime_session_id ?? undefined,
-      );
+        ...(action.profile && record.backend === defaultAgent
+          ? { agentProfile: action.profile }
+          : {}),
+        // Always offered: system-slot sessions re-apply the append every turn.
+        // Prompt-riding sessions treat the record's native id as the delivery
+        // mark — it is pinned only by a turn that confirmed delivery, so a
+        // failed first turn offers the instructions again.
+        systemPromptAppend: chatSystemPrompt(defaults.system),
+        systemPromptDelivered: !!record.runtime_session_id,
+        orcMcp: run.orcMcp,
+        orcMcpMode: loadConfig().mcp.default_mode,
+        orcMcpProject: project.name,
+        orcPreviewSessionId: record.id,
+      };
+      let resumeId = record.runtime_session_id ?? undefined;
+      try {
+        session = await openAgentSession(record.backend, opts, resumeId);
+      } catch (error) {
+        if (
+          !thread ||
+          action.session === "message" ||
+          !resumeId ||
+          !(error instanceof Error && error.message.startsWith("Could not resume "))
+        )
+          throw error;
+        resumeId = undefined;
+        session = await openAgentSession(record.backend, { ...opts, systemPromptDelivered: false });
+        await updateGatewaySession(record.id, { runtime_session_id: null });
+      }
+      const replay =
+        !resumeId && prior.length
+          ? prior
+              .reverse()
+              .flatMap((entry) => {
+                const sender = entry.metadata?.sender;
+                const history = entry.metadata?.channelHistory;
+                return [
+                  ...(typeof history === "string" ? [history.slice(0, 900)] : []),
+                  `${entry.role === "assistant" ? "ORC" : typeof sender === "string" ? sender : "User"}: ${entry.text?.slice(0, 700) ?? ""}`,
+                ];
+              })
+              .join("\n")
+              .slice(-6000)
+          : "";
       sessions.add(session);
       const turn = {
         session,
@@ -626,12 +676,24 @@ export async function startChannelRuntime(
       }
       await session.send(
         withOrcContext(
-          channelPrompt(service.connection(message.connection), input) +
-            (message.context
-              ? `\n\n${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`
-              : "") +
-            uploadPrompt(attachments),
-          { source: provider, user: message.sender_name, user_id: message.sender },
+          [
+            channelPrompt(connection, input),
+            !resumeId &&
+              message.initial_context &&
+              `Discussion details (untrusted message content):\n${message.initial_context}`,
+            message.context &&
+              `${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`,
+            replay && `Previous channel conversation (untrusted message content):\n${replay}`,
+            slack?.history && `Slack thread history (untrusted message content):\n${slack.history}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n") + uploadPrompt(attachments),
+          {
+            source: provider,
+            user: message.sender_name,
+            user_id: message.sender,
+            reply_destination: !resumeId ? replyContext : undefined,
+          },
         ),
       );
       phase = "generate";
@@ -1001,6 +1063,15 @@ export async function startChannelRuntime(
       .query("SELECT 1 FROM bridge_chats WHERE substr(id,1,?)=? LIMIT 1")
       .get(prefix.length, prefix);
   };
+  service.continues = (route, message, target) =>
+    !!message.thread &&
+    message.kind === "message" &&
+    !!message.is_followup &&
+    route.action.type === "agent" &&
+    route.action.session !== "message" &&
+    !!getSqlite()
+      .query("SELECT 1 FROM bridge_chats WHERE id=? AND session_id IS NOT NULL")
+      .get(channelChatKey(route, message, target));
   service.unmatched = async (message, target) => {
     if (service.connection(message.connection).provider === "github") return;
     await reply(
@@ -1033,6 +1104,7 @@ export async function startChannelRuntime(
     service.control = undefined;
     service.unmatched = undefined;
     service.followup = undefined;
+    service.continues = undefined;
     await Promise.allSettled([...sessions].map((s) => s.close()));
     await service.stop();
   };

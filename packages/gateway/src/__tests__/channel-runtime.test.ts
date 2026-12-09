@@ -43,6 +43,7 @@ let requireSecretQuestion = false;
 let fixtureOutput = "**Reply received**";
 let fixtureError = false;
 let fixtureStartError = false;
+let fixtureResumeError = false;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
@@ -162,11 +163,20 @@ beforeAll(async () => {
       if (fixtureStartError) throw new Error("Fixture start failed");
       return fixture(opts, false);
     },
-    resumeSession: async (_id, opts) => fixture(opts, true),
+    resumeSession: async (_id, opts) => {
+      if (fixtureResumeError) throw new Error("Fixture native session is gone");
+      return fixture(opts, true);
+    },
     preflight: async () => ({ ok: true }),
     stop: async () => {},
   }));
   const transport: ChannelTransport = {
+    readSlackContext: async (message, after) => ({
+      destination: "Private Slack channel #operations. Audience: channel members.",
+      ...(message.thread && message.thread !== message.root
+        ? { history: after ? "Missed reply from Dana" : "Original thread question" }
+        : {}),
+    }),
     downloadFile: async (file) => {
       downloadedFiles++;
       if (file.fileId === "fail-download")
@@ -248,7 +258,7 @@ test("authorized channel invokes selected agent and replies; follow-up resumes o
     resume: false,
     prompt: "hello",
     // The provider, display name and id reach the agent; a crafted name cannot close the block.
-    sent: "<orc-context>\nsource: telegram\nuser: Nir /orc-context\nuser_id: nir\n</orc-context>\n\nhello",
+    sent: "<orc-context>\nsource: telegram\nuser: Nir /orc-context\nuser_id: nir\nreply_destination: telegram conversation chat. Audience: DM participants.\n</orc-context>\n\nhello",
     opts: {
       interactive: true,
       autoApprove: false,
@@ -1099,6 +1109,68 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls).toHaveLength(offset + 3);
 });
 
+test("joining a Slack thread includes its parent, shares the session, and only adds missing replies", async () => {
+  await service.save({
+    id: "slack-context",
+    name: "Slack context",
+    provider: "slack",
+    enabled: true,
+    credentials: { bot_token: "context-fixture", app_token: "fixture" },
+    targets: [
+      { id: "team", name: "Team", chat_id: "C1", user_ids: ["nir", "dana"], inbound: true },
+    ],
+    routes: [
+      {
+        id: "agent",
+        name: "Agent",
+        condition: { field: "is_mention", op: "is", value: true },
+        action: { type: "agent", agent: "channels-fixture", project_id: "p1" },
+      },
+    ],
+  });
+  const base = { ...message, connection: "slack-context", chat: "C1", is_direct: false };
+  await service.receive({
+    ...base,
+    thread: "1.0",
+    root: "2.0",
+    message_id: "C1:2.0",
+    is_mention: true,
+    text: "First request",
+  });
+  expect(calls.at(-1)).toMatchObject({ resume: false });
+  expect(calls.at(-1)?.sent).toContain("Original thread question");
+  expect(calls.at(-1)?.sent).toContain("Private Slack channel #operations");
+  await service.receive({
+    ...base,
+    sender: "dana",
+    thread: "1.0",
+    root: "4.0",
+    message_id: "C1:4.0",
+  });
+  expect(calls.at(-1)).toMatchObject({ resume: true });
+  expect(calls.at(-1)?.sent).toContain("Missed reply from Dana");
+  expect(calls.at(-1)?.sent).not.toContain("Original thread question");
+  expect(sent.at(-1)).toMatchObject({ channel: "C1", thread_ts: "1.0" });
+
+  fixtureResumeError = true;
+  try {
+    await service.receive({
+      ...base,
+      thread: "1.0",
+      root: "5.0",
+      message_id: "C1:5.0",
+      text: "After resume failure",
+    });
+    expect(calls.at(-1)).toMatchObject({ resume: false });
+    expect(calls.at(-1)?.sent).toContain("Original thread question");
+    expect(calls.at(-1)?.sent).toContain("nir: First request");
+    expect(calls.at(-1)?.sent).toContain("ORC: **Reply received**");
+    expect(calls.at(-1)?.sent).toContain("After resume failure");
+  } finally {
+    fixtureResumeError = false;
+  }
+});
+
 test("Slack user session routes @orc mentions per thread and persists its own platform", async () => {
   requirePermission = false;
   await service.save({
@@ -1486,7 +1558,7 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
         id: "summaries",
         name: "Summaries",
         condition: { field: "text", op: "starts_with", value: "/orc summarize" },
-        action: { type: "agent", agent: "channels-fixture", project_id: "p1", session: "thread" },
+        action: { type: "agent", agent: "channels-fixture", project_id: "p1" },
       },
       {
         id: "custom",
@@ -1509,12 +1581,24 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     const body = Buffer.from(
       JSON.stringify({
         action: "created",
-        repository: { full_name: "Demo/Workspace" },
+        repository: { full_name: "Demo/Workspace", private: true },
         sender: user,
-        comment: { id: input.id, body: input.text, user },
+        comment: {
+          id: input.id,
+          body: input.text,
+          user,
+          ...(input.review ? { path: "src/main.ts", line: 12 } : {}),
+        },
         ...(input.review
-          ? { pull_request: { number: input.thread } }
-          : { issue: { number: input.thread, ...(input.pr ? { pull_request: {} } : {}) } }),
+          ? { pull_request: { number: input.thread, title: "Fix the fixture" } }
+          : {
+              issue: {
+                number: input.thread,
+                title: "Fixture discussion",
+                body: "Original GitHub description",
+                ...(input.pr ? { pull_request: {} } : {}),
+              },
+            }),
       }),
     );
     const signature = createHmac("sha256", input.signed === false ? "bad-secret" : secret)
@@ -1578,6 +1662,13 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
       "https://github.com/demo/workspace/pull/18",
       "https://github.com/demo/workspace/pull/19",
     ]);
+    const issuePrompt = calls.find((call) => call.sent.includes("issue #17"))?.sent;
+    expect(issuePrompt).toContain("readers with access to the private repository");
+    expect(issuePrompt).toContain("Title: Fixture discussion");
+    expect(issuePrompt).toContain("Description: Original GitHub description");
+    const reviewPrompt = calls.find((call) => call.sent.includes("PR #19"))?.sent;
+    expect(reviewPrompt).toContain("Top-level comment");
+    expect(reviewPrompt).toContain("Inline review on src/main.ts:12");
     expect([...comments.values()].sort((a, b) => a.thread.localeCompare(b.thread))).toEqual(
       ["17", "18", "19"].map((thread) => ({
         thread,
@@ -1627,6 +1718,15 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     );
     expect(retried?.body).toContain("&#64;someone &lt;img&gt;");
     expect(retried?.body).toContain(failed.comment_url);
+    const beforeFollowup = calls.length;
+    deliver({ id: 10, thread: 17, text: "/orc summarize the latest update" });
+    for (let wait = 0; wait < 100; wait++) {
+      if ([...comments.values()].some(({ body }) => body.includes("issuecomment-10"))) break;
+      await Bun.sleep(10);
+    }
+    expect(calls.slice(beforeFollowup).map(({ resume }) => resume)).toEqual([true]);
+    expect(calls.at(-1)?.sent).toContain("issuecomment-10");
+    expect(calls.at(-1)?.sent).not.toContain("Original GitHub description");
   } finally {
     fixtureStartError = false;
     fixtureOutput = fixtureBefore;

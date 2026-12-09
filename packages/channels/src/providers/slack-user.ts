@@ -4,6 +4,7 @@ import type { ChannelInbound } from "@orc/core/channels";
 import { ValidationError } from "@orc/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
 import { slack, slackSection } from "./slack.js";
+import { readSlackContext } from "./slack-context.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
 export const SLACK_USER_PREFIX = "ORC: ";
@@ -47,11 +48,14 @@ async function call(
   cookie: string,
   method: string,
   payload: NativePayload = {},
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const { status, body } = await postJson(
     `https://slack.com/api/${method}`,
     { Authorization: `Bearer ${token}`, Cookie: `d=${cookie}` },
     payload,
+    signal,
+    signal ? 2 : 0,
   );
   if (status >= 400 || !body.ok)
     throw new ProviderFailure(
@@ -85,6 +89,7 @@ export function slackUserInbound(
   return {
     connection,
     sender: message.user,
+    slack: { channelType: message.channel_type },
     ...(message.user === selfId && selfName ? { sender_name: selfName } : {}),
     chat: message.channel,
     ...(message.thread_ts ? { thread: message.thread_ts } : {}),
@@ -160,6 +165,7 @@ export const slackUser: ChannelProvider = {
     const transport = configured as Transport;
     const triggers = slackUserTriggers(connection.config);
     let gateway: { stop: () => void } | undefined;
+    let workspaceId = "";
     let selfId = "";
     let selfName = "";
     let startedAt = 0;
@@ -171,11 +177,20 @@ export const slackUser: ChannelProvider = {
       if (posted.size > 1000) posted.delete(posted.values().next().value as string);
     };
     return {
+      readSlackContext: (message, after) =>
+        readSlackContext(
+          (method, payload) => call(token, cookie, method, payload, AbortSignal.timeout(3500)),
+          message,
+          workspaceId,
+          (entry) => entry.user === selfId && !!entry.text?.startsWith(SLACK_USER_PREFIX),
+          after,
+        ),
       async identity() {
         const body = await call(token, cookie, "auth.test");
         selfId = String(body.user_id ?? "");
         selfName = String(body.user ?? "");
-        return { id: String(body.team_id ?? ""), name: String(body.team ?? body.user ?? selfId) };
+        workspaceId = String(body.team_id ?? "");
+        return { id: workspaceId, name: String(body.team ?? body.user ?? selfId) };
       },
       async send(payload) {
         const request = call(token, cookie, "chat.postMessage", payload);
