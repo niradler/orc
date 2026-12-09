@@ -36,7 +36,7 @@ const MODES = [
   { value: "ask", name: "Ask" },
 ];
 
-function peerSource(wireFile: string, argvFile: string): string {
+function peerSource(): string {
   return `import {createInterface} from 'node:readline';
 import {writeFileSync,appendFileSync} from 'node:fs';
 const emit=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}));
@@ -47,9 +47,9 @@ const configOptions=(mode,model)=>[
   {id:'model',name:'Model',category:'model',type:'select',currentValue:model,options:models.map(m=>({value:m.modelId,name:m.name}))},
 ];
 let mode='agent';let model=models[1].modelId;let session='cursor-ses-1';let promptId;
-writeFileSync(${JSON.stringify(argvFile)},JSON.stringify(process.argv.slice(2)));
+writeFileSync('argv.json',JSON.stringify(process.argv.slice(2)));
 for await (const line of createInterface({input:process.stdin})) {
-  const m=JSON.parse(line);appendFileSync(${JSON.stringify(wireFile)},line+'\\n');
+  const m=JSON.parse(line);appendFileSync('wire.ndjson',line+'\\n');
   if(m.method==='initialize')emit({id:m.id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,promptCapabilities:{image:true,audio:false,embeddedContext:false},mcpCapabilities:{http:true,sse:true},sessionCapabilities:{list:{}}}}});
   else if(m.method==='session/new'){session='cursor-ses-'+Math.random().toString(36).slice(2,10);emit({id:m.id,result:{sessionId:session,modes:{currentModeId:mode,availableModes:modes.map(v=>({id:v.value,name:v.name}))},models:{currentModelId:model,availableModels:models},configOptions:configOptions(mode,model)}});}
   else if(m.method==='session/load'){session=m.params.sessionId;emit({id:m.id,result:{configOptions:configOptions(mode,model)}});}
@@ -92,9 +92,9 @@ afterAll(() => {
     rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
-function fakeCursor(cwd: string, wireFile: string, argvFile: string): string {
+function buildCursorFixture(cwd: string): string {
   const source = join(cwd, "cursor-agent.ts");
-  writeFileSync(source, `#!/usr/bin/env bun\n${peerSource(wireFile, argvFile)}`, { mode: 0o755 });
+  writeFileSync(source, `#!/usr/bin/env bun\n${peerSource()}`, { mode: 0o755 });
   if (process.platform !== "win32") return source;
   const script = join(cwd, "cursor-agent.exe");
   expect(
@@ -104,6 +104,11 @@ function fakeCursor(cwd: string, wireFile: string, argvFile: string): string {
   ).toBe(0);
   return script;
 }
+
+let cursorFixture: string;
+beforeAll(() => {
+  cursorFixture = buildCursorFixture(workspace("orc-cursor-fixture-"));
+}, 35_000);
 
 function wire(wireFile: string): { method?: string; params?: Record<string, unknown> }[] {
   return readFileSync(wireFile, "utf8")
@@ -126,7 +131,7 @@ async function startCursor(
   const session = await createBackend("cursor").startSession({
     cwd,
     orcMcp: false,
-    providerExecutable: fakeCursor(cwd, wireFile, argvFile),
+    providerExecutable: cursorFixture,
     acpAgent: "cursor",
     ...opts,
   });
@@ -160,8 +165,7 @@ test("cursor is a registered direct-ACP backend with the builtin command", async
   expect(createBackend("acpx").name).toBe("acpx");
 
   const cwd = workspace("orc-cursor-preflight-");
-  const script = fakeCursor(cwd, join(cwd, "wire.ndjson"), join(cwd, "argv.json"));
-  expect(await backend.preflight({ providerExecutable: script })).toEqual({ ok: true });
+  expect(await backend.preflight({ providerExecutable: cursorFixture })).toEqual({ ok: true });
   const missing = await backend.preflight({ providerExecutable: join(cwd, "absent") });
   expect(missing.ok).toBe(false);
   expect(missing.error).toContain("Cursor Agent CLI is not installed");
@@ -262,11 +266,10 @@ test("rejects a CLI-style model name that the peer did not advertise", async () 
 test("a saved Cursor conversation resumes through session/load, never session/new", async () => {
   const cwd = workspace("orc-cursor-resume-");
   const wireFile = join(cwd, "wire.ndjson");
-  const argvFile = join(cwd, "argv.json");
   const session = await createBackend("cursor").resumeSession("cursor-ses-saved", {
     cwd,
     orcMcp: false,
-    providerExecutable: fakeCursor(cwd, wireFile, argvFile),
+    providerExecutable: cursorFixture,
     acpAgent: "cursor",
   });
   try {

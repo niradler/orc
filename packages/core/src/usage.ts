@@ -1,3 +1,4 @@
+import { RE2JS } from "re2js";
 import { z } from "zod";
 
 export const CLAUDE_TOKENS_VERSION = 2;
@@ -344,8 +345,11 @@ function stripModelProvider(model: string): string {
   return slash >= 0 ? model.slice(slash + 1) : model;
 }
 
-const ALLOWED_MODEL_SUFFIX =
-  /^(?:-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest|preview)|@[^\s]+|:[^\s]+|\[[^\]]+\])+$/;
+// Keep overlapping suffix alternatives on the linear-time engine: malformed
+// provider tails otherwise cause excessive backtracking in analytics.
+const ALLOWED_MODEL_SUFFIX = RE2JS.compile(
+  String.raw`^(?:-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest|preview)|@[^\s]+|:[^\s]+|\[[^\]]+\])+$`,
+);
 
 function lookupPriceTable(
   normalized: string,
@@ -367,7 +371,8 @@ function lookupPriceTable(
     const candidate = stripModelProvider(key);
     if (
       stripped.startsWith(candidate) &&
-      ALLOWED_MODEL_SUFFIX.test(stripped.slice(candidate.length)) &&
+      // RE2's \s is ASCII; normalize JS whitespace to preserve the accepted grammar.
+      ALLOWED_MODEL_SUFFIX.matches(stripped.slice(candidate.length).replace(/\s/g, " ")) &&
       candidate.length > bestKey.length
     ) {
       bestKey = candidate;
