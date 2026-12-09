@@ -53,6 +53,42 @@ afterAll(() => {
   resetConfig();
 });
 
+test("schema uses the user API settings when run from a workspace", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "orc-cli-api-config-"));
+  try {
+    const home = join(directory, "user-config");
+    mkdirSync(home);
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ api: { host: "127.0.0.1", port, secret: SECRET } }),
+    );
+    mkdirSync(join(directory, ".orc"));
+    writeFileSync(
+      join(directory, ".orc", "config.json"),
+      JSON.stringify({ api: { secret: "workspace-test-secret" } }),
+    );
+    const child = Bun.spawn(["bun", "--no-env-file", CLI, "schema", "--list"], {
+      cwd: directory,
+      env: {
+        ...process.env,
+        ORC_HOME: home,
+        ORC_API_BASE: undefined,
+        ORC_API_HOST: undefined,
+        ORC_API_PORT: undefined,
+        ORC_API_SECRET: undefined,
+      },
+      timeout: 15000,
+      windowsHide: true,
+      stdout: "pipe",
+    });
+    const [exitCode, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("Available schemas:");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("skill create exits with an error when the server rejects the frontmatter", async () => {
   const result = await cli(
     "skill",
