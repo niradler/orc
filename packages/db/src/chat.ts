@@ -82,6 +82,35 @@ export class ChatStore {
       )
       .all();
   }
+  assistantOwner(threadId: string): { projectId: string | null } | null {
+    return this.db
+      .query<{ projectId: string | null }, [string]>(
+        `SELECT json_extract(data, '$.projectId') AS projectId FROM chat_threads WHERE id = ?
+        AND CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') = 'assistant' END`,
+      )
+      .get(threadId);
+  }
+  latestAssistant(projectId: string | null): ChatThread | null {
+    const row = this.db
+      .query<{ id: string }, [string | null]>(
+        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
+        json_extract(data, '$.assistant.id') = 'assistant'
+        AND json_extract(data, '$.projectId') IS ?
+      END ORDER BY updated_at DESC, id DESC LIMIT 1`,
+      )
+      .get(projectId);
+    return row ? this.get(row.id) : null;
+  }
+  saveAssistant(thread: ChatThread, fresh: boolean): ChatThread {
+    return this.db
+      .transaction(() => {
+        const existing = fresh ? null : this.latestAssistant(thread.projectId ?? null);
+        if (existing) return existing;
+        this.save(thread);
+        return thread;
+      })
+      .immediate();
+  }
   byRuntime(backend: string, host: string | null, runtimeId: string): ChatThread[] {
     return this.db
       .query<{ id: string }, [string, string, string]>(

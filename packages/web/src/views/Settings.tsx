@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { AboutSettings } from "@/components/AboutSettings";
 import { AgentSettings } from "@/components/AgentSettings";
+import { AssistantSettingsForm } from "@/components/AssistantSettingsForm";
 import { AttentionSettings } from "@/components/AttentionSettings";
 import { BrowserSettings } from "@/components/BrowserSettings";
 import { ChannelSettings } from "@/components/ChannelSettings";
@@ -382,6 +383,12 @@ export default function Settings() {
                     <McpSettingsForm />
                   </TabsContent>
                 </Tabs>
+              </div>
+            )}
+
+            {mounted("assistant") && (
+              <div hidden={activeGroup !== "assistant"}>
+                <AssistantSettingsForm />
               </div>
             )}
 

@@ -166,6 +166,7 @@ export class PiSession implements AgentSession {
     const config = {
       serverName: `orc_${this.id.toLowerCase()}`,
       plan: this.mode === "plan",
+      isolatedTools: this.opts.isolatedTools === true,
       ...(this.opts.toolAllowlist
         ? {
             tools: this.opts.toolAllowlist.map(
@@ -224,6 +225,9 @@ export class PiSession implements AgentSession {
           ...command,
           "--mode",
           "rpc",
+          ...(this.opts.isolatedTools
+            ? ["--no-extensions", "--no-skills", "--no-context-files", "--no-prompt-templates"]
+            : []),
           "--extension",
           extension,
           ...(this.opts.forkSourceRuntimeId

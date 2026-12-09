@@ -77,6 +77,7 @@ export type SessionOpts = {
   systemPromptDelivered?: boolean | undefined;
   agentProfile?: string | undefined;
   toolAllowlist?: string[] | undefined;
+  isolatedTools?: boolean | undefined;
   /**
    * The caller accepts a session without its tool whitelist when the backend cannot enforce
    * one: the whitelist is dropped instead of refusing the session. A KB digest sets this —

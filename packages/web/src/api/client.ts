@@ -941,6 +941,8 @@ export const api = {
       ),
   },
   chat: {
+    assistantThread: (projectId: string | null, fresh = false) =>
+      req<ChatThread>("POST", "/chat/assistant/thread", { projectId, fresh }),
     capabilities: (agent: string, threadId?: string) =>
       req<{ backend: string; capabilities: import("@orc/core/types").AgentCapabilities }>(
         "GET",
@@ -1109,6 +1111,19 @@ export const api = {
       req<ChatThread>("POST", `/chat/runs/${encodeURIComponent(runId)}/permission-mode`, { mode }),
   },
   settings: {
+    assistant: {
+      get: () =>
+        req<{ id: "assistant"; settings: import("@orc/core/chat").AssistantSettings }>(
+          "GET",
+          "/settings/assistant",
+        ),
+      save: (settings: import("@orc/core/chat").AssistantSettings) =>
+        req<{ id: "assistant"; settings: import("@orc/core/chat").AssistantSettings }>(
+          "PUT",
+          "/settings/assistant",
+          settings,
+        ),
+    },
     portProxy: {
       get: () =>
         req<import("@orc/core/port-proxy").PortProxySettings>("GET", "/settings/port-proxy"),
