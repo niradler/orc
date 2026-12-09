@@ -618,6 +618,10 @@ Later wins:
 3. Environment variables
 4. Global CLI flags (`--port`, `--host`, `--db`, `--secret`, `--log-level`, `--runner-timeout`, `--runner-max-jobs`, `--snapshot-max-bytes`)
 
+The `api` section belongs in `ORC_HOME/config.json`. ORC ignores workspace `api` settings.
+Move existing workspace settings to the user config file or supply their environment variables
+or CLI flags. For an explicit remote API origin, set `ORC_API_BASE` in the environment.
+
 An invalid config file stops ORC with `Invalid orc config` and the failing key.
 
 ## Legacy config example (deprecated)

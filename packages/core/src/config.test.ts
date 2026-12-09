@@ -35,31 +35,53 @@ test("should accept literal shell argv while preserving executable string overri
     expect(OrcConfigSchema.safeParse({ terminals: { shell: invalid } }).success).toBe(false);
 });
 
-test("an explicitly empty environment secret overrides a stored secret", () => {
+test("API connection settings come from user configuration and explicit overrides", () => {
   const previousDirectory = process.cwd();
-  const previousSecret = process.env.ORC_API_SECRET;
+  const apiEnv = ["ORC_API_HOST", "ORC_API_PORT", "ORC_API_SECRET"] as const;
+  const previous = Object.fromEntries(
+    ["ORC_HOME", ...apiEnv].map((key) => [key, process.env[key]]),
+  );
   const directory = mkdtempSync(join(tmpdir(), "orc-empty-secret-"));
   tempDirs.push(directory);
+  const home = join(directory, "user-config");
+  mkdirSync(home);
+  writeFileSync(
+    join(home, "config.json"),
+    JSON.stringify({ api: { host: "127.0.0.1", port: 7701, secret: "stored-test-secret" } }),
+  );
   mkdirSync(join(directory, ".orc"));
   writeFileSync(
     join(directory, ".orc", "config.json"),
-    JSON.stringify({ api: { secret: "stored-test-secret" } }),
+    JSON.stringify({
+      api: { host: "workspace.invalid", port: 9000, secret: "workspace-test-secret" },
+      preferences: { theme: "light" },
+    }),
   );
   try {
     process.chdir(directory);
-    delete process.env.ORC_API_SECRET;
+    process.env.ORC_HOME = home;
+    for (const key of apiEnv) delete process.env[key];
     resetConfig();
-    expect(loadConfig().api.secret).toBe("stored-test-secret");
+    expect(loadConfig().api).toMatchObject({
+      host: "127.0.0.1",
+      port: 7701,
+      secret: "stored-test-secret",
+    });
+    expect(loadConfig().preferences.theme).toBe("light");
+    process.env.ORC_API_HOST = "::1";
+    process.env.ORC_API_PORT = "7702";
     process.env.ORC_API_SECRET = "";
     resetConfig();
-    expect(loadConfig().api.secret).toBe("");
+    expect(loadConfig().api).toMatchObject({ host: "::1", port: 7702, secret: "" });
     process.env.ORC_API_SECRET = "environment-test-secret";
     resetConfig();
     expect(loadConfig().api.secret).toBe("environment-test-secret");
   } finally {
     process.chdir(previousDirectory);
-    if (previousSecret === undefined) delete process.env.ORC_API_SECRET;
-    else process.env.ORC_API_SECRET = previousSecret;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     resetConfig();
   }
 });

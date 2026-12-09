@@ -584,7 +584,11 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
 
   let raw: Record<string, unknown> = {};
   if (existsSync(globalPath)) raw = deepMerge(raw, loadJsonFile(globalPath));
-  if (existsSync(localConfigPath)) raw = deepMerge(raw, loadJsonFile(localConfigPath));
+  if (existsSync(localConfigPath)) {
+    // The workspace must not choose the endpoint that receives the user's API credential.
+    const { api: _workspaceApi, ...workspaceConfig } = loadJsonFile(localConfigPath) ?? {};
+    raw = deepMerge(raw, workspaceConfig);
+  }
   raw = deepMerge(raw, fromEnv());
   if (overrides) raw = deepMerge(raw, overrides as Record<string, unknown>);
 

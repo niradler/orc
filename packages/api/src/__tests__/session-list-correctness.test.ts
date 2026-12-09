@@ -11,7 +11,12 @@ import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { codexAdapter } from "../sessions/codex.js";
-import { droppedTranscripts, projectIdFor, promptText } from "../sessions/common.js";
+import {
+  droppedTranscripts,
+  invalidateProjectFolderCache,
+  projectIdFor,
+  promptText,
+} from "../sessions/common.js";
 import { cursorAdapter } from "../sessions/cursor.js";
 import { withLifecycle } from "../sessions/lifecycle.js";
 import { piAdapter } from "../sessions/pi.js";
@@ -34,11 +39,13 @@ async function listed(agent: string): Promise<Row[]> {
 }
 
 beforeAll(() => {
+  invalidateProjectFolderCache();
   app = setupTestApp();
 });
 
 afterAll(() => {
   teardownTestApp();
+  invalidateProjectFolderCache();
   rmSync(root, { recursive: true, force: true });
 });
 
