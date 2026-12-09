@@ -484,6 +484,7 @@ same project and enter a title and verified finding. The saved document opens wi
 a link to the task and the recorded review ID. Keep credentials and private material
 out of the lesson. Each destination base stores one lesson for that review. Correct
 it in the Knowledge editor, or look it up later with `kb_search` or `kb_evidence`.
+The original Review → Done record must still be within the audit retention window.
 
 Knowledge bases are portable through **OKF v0.3**. Folder and upload intake reads
 frontmatter: `title` and `description` become document fields, `tags` become labels,

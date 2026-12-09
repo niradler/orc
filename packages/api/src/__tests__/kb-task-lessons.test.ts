@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { resetConfig } from "@orc/core/config";
-import { closeDb } from "@orc/db/client";
+import { closeDb, getSqlite } from "@orc/db/client";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -125,4 +125,14 @@ test("a reviewed task publishes one cited lesson that is searchable after restar
 
   await changeStatus("review");
   expect((await capture()).status).toBe(400);
+
+  await changeStatus("done");
+  getSqlite().run(
+    `UPDATE audit_log SET created_at = 0 WHERE action = 'task.status_changed'
+     AND EXISTS (SELECT 1 FROM json_each(subject_ids) WHERE value = ?)`,
+    [taskId],
+  );
+  const expired = await capture();
+  expect(expired.status).toBe(400);
+  expect((await expired.json()).error).toContain("review record is missing or expired");
 });

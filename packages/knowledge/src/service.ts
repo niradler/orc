@@ -733,12 +733,15 @@ export class KnowledgeService {
           )
           .get(input.task_id, ctx.project_id);
         if (!task) throw new NotFoundError("Task", input.task_id);
+        if (task.status !== "done" || !task.required_review) {
+          throw new ValidationError("Complete the task from Review before saving a lesson");
+        }
         const review = new AuditLog(this.db).findLatest(input.task_id, ["task.status_changed"]);
-        const transition = review?.snapshot;
+        if (!review || review.project_id !== ctx.project_id) {
+          throw new ValidationError("The task's review record is missing or expired");
+        }
+        const transition = review.snapshot;
         if (
-          task.status !== "done" ||
-          !task.required_review ||
-          review?.project_id !== ctx.project_id ||
           !transition ||
           typeof transition !== "object" ||
           !("from" in transition) ||
