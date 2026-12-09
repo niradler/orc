@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, posix, sep } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
@@ -22,6 +23,9 @@ import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import { changes } from "@orc/core/changes";
 import {
   AGENT_COMMAND_PATTERN,
+  ASSISTANT_ID,
+  AssistantSettingsResponseSchema,
+  AssistantSettingsSchema,
   appendChatActivity,
   CHAT_HISTORY_PAGE_SIZE,
   CHAT_PROVIDER_REFS_MAX,
@@ -89,7 +93,7 @@ import {
   resolveProjectHost,
 } from "@orc/core/exec-host";
 import { GithubIssueUrlSchema, githubIssueReference } from "@orc/core/github-sync";
-import { userHome } from "@orc/core/home";
+import { orcHome, userHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { notificationTitle } from "@orc/core/notifications";
 import { AgentSetupSchema } from "@orc/core/package-launch";
@@ -152,6 +156,12 @@ import {
 import { notify, truncate } from "../push/service.js";
 import { parseRemoteTarget, startRemoteChat } from "../remote-hosts.js";
 import { LIVE_CHAT_ID, liveRunFields, settleStaleRun } from "../session-watcher.js";
+import {
+  activeAssistantProject,
+  assistantLaunch,
+  assistantSettings,
+  saveAssistantSettings,
+} from "../sessions/assistant.js";
 import { listSessionAssociations, updateSessionAssociation } from "../sessions/associations.js";
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
@@ -916,12 +926,92 @@ export function requireThread(id: string): ChatThread {
   return thread;
 }
 
+const assistantSettingsResponse = {
+  200: {
+    description: "Assistant settings",
+    content: { "application/json": { schema: AssistantSettingsResponseSchema } },
+  },
+};
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/settings/assistant",
+    tags: ["Settings"],
+    responses: assistantSettingsResponse,
+  }),
+  (c) => c.json(assistantSettings()),
+);
+
+app.openapi(
+  createRoute({
+    method: "put",
+    path: "/settings/assistant",
+    tags: ["Settings"],
+    request: { body: { content: { "application/json": { schema: AssistantSettingsSchema } } } },
+    responses: assistantSettingsResponse,
+  }),
+  (c) => c.json(saveAssistantSettings(c.req.valid("json"))),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/chat/assistant/thread",
+    tags: ["Chat"],
+    request: {
+      body: {
+        content: {
+          "application/json": {
+            schema: z
+              .object({
+                projectId: z.string().min(1).max(100).nullable(),
+                fresh: z.boolean().optional(),
+              })
+              .strict(),
+          },
+        },
+      },
+    },
+    responses: response,
+  }),
+  (c) => {
+    const { projectId, fresh = false } = c.req.valid("json");
+    if (projectId && !activeAssistantProject(projectId))
+      throw new NotFoundError("Active project", projectId);
+    const existing = fresh ? null : store().latestAssistant(projectId);
+    if (existing) return c.json(existing);
+    const cwd = join(orcHome(), "assistant");
+    mkdirSync(cwd, { recursive: true });
+    const thread: ChatThread = {
+      id: crypto.randomUUID(),
+      title: "Assistant",
+      assistant: { id: ASSISTANT_ID },
+      config: ChatSettingsSchema.parse({
+        agent: "claude",
+        mcp: "native",
+        sendWhileRunning: "queue",
+      }),
+      backend: "claude",
+      toolAllowlist: [],
+      runtimeId: null,
+      cwd,
+      host: null,
+      sourceId: null,
+      messages: [],
+      updatedAt: Date.now(),
+      ...(projectId ? { projectId } : {}),
+    };
+    return c.json(store().saveAssistant(thread, fresh));
+  },
+);
+
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {
   const project = notificationProjectLabel(getSqlite(), thread.projectId, thread.cwd);
   return {
     title: notificationTitle(`${status} · ${truncate(thread.title, 120)}`, project),
     body,
-    url: `/chat?chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
+    url: `/chat?${thread.assistant ? "assistant=1&" : ""}chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
     tag: `chat:${thread.id}`,
   };
 }
@@ -2345,6 +2435,8 @@ app.openapi(
   (c) => {
     const thread = requireThread(c.req.valid("param").id);
     const body = c.req.valid("json");
+    if (thread.assistant)
+      throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
     // Launch options rebuild the next turn, so they wait for the running one. The
     // send preference only steers the composer and applies immediately.
     if (body.agentOptions !== undefined) {
@@ -2661,6 +2753,7 @@ app.openapi(
       (thread.runtimeId && active.has(turnKey(thread.host, thread.backend, thread.runtimeId)))
     )
       throw new ConflictError("Wait for the agent to finish before forking the conversation.");
+    if (thread.assistant) throw new ForbiddenError("Create a new Assistant conversation instead.");
     const { messageId } = c.req.valid("json");
     const index = thread.messages.findIndex((message) => message.id === messageId);
     if (index < 0) throw new NotFoundError("Chat message", messageId);
@@ -2834,6 +2927,8 @@ app.openapi(
     if (!run) throw new ConflictError("This response already finished.");
     const { mode } = c.req.valid("json");
     const { thread } = run;
+    if (thread.assistant)
+      throw new ForbiddenError("Assistant permissions are managed in Settings → Assistant.");
     if (!run.session?.setPermissionMode)
       throw new ValidationError("This backend does not support changing live permissions.");
     if (!permissionModeSupported(thread.backend, mode))
@@ -3115,8 +3210,17 @@ async function streamChat(
       await s.writeSSE({ data: JSON.stringify({ type: "done" }) });
     });
   }
-  const messageId = !body.threadId ? body.clientMessageId : undefined;
-  if (messageId && (startingMessages.has(messageId) || store().byMessage(messageId)))
+  const assistantThread = body.threadId ? store().get(body.threadId) : null;
+  const messageId = !body.threadId || assistantThread?.assistant ? body.clientMessageId : undefined;
+  if (
+    messageId &&
+    (startingMessages.has(messageId) ||
+      (assistantThread
+        ? assistantThread.messages.some(
+            (message) => message.id === messageId && message.role === "user",
+          )
+        : store().byMessage(messageId)))
+  )
     throw new OrcError(
       "This message is already being prepared or was sent.",
       "CHAT_MESSAGE_EXISTS",
@@ -3161,6 +3265,8 @@ async function openChat(
     ? requireThread(body.threadId)
     : await newThread(body.agent, body.model, undefined, workspace, body.providerId);
   if (!body.threadId && body.projectId) thread.projectId = body.projectId;
+  if (thread.assistant && (body.secret_refs !== undefined || uploads.length))
+    throw new ForbiddenError("Assistant conversations cannot receive files or secret references.");
   if (body.secret_refs !== undefined) thread.secretRefs = body.secret_refs;
   // Settle a confirmed push into a live turn before anything below reads the
   // transcript: the stopped turn's own save lands first, and this request starts
@@ -3170,6 +3276,7 @@ async function openChat(
     // with the switch reason the client shows, not the generic busy answer.
     const currentRun = threadRun(thread.id)?.[1];
     if (
+      !thread.assistant &&
       body.providerId &&
       body.providerId !== thread.config.providerId &&
       currentRun &&
@@ -3194,7 +3301,12 @@ async function openChat(
   if (body.threadId && body.workspace)
     throw new ValidationError("An existing conversation keeps its working folder.");
   rememberTerminalFolder(thread.cwd, thread.host);
-  if (body.threadId && body.agent && canonicalAgentId(body.agent) !== thread.config.agent)
+  if (
+    !thread.assistant &&
+    body.threadId &&
+    body.agent &&
+    canonicalAgentId(body.agent) !== thread.config.agent
+  )
     throw new ValidationError("Start a new chat to change agents.");
   const input = [...body.messages]
     .reverse()
@@ -3203,7 +3315,7 @@ async function openChat(
   if (!input) throw new ValidationError("A user message is required.");
   if (input === "/compact" && uploads.length)
     throw new ValidationError("Send attachments separately from context compaction.");
-  if (body.permissionMode !== undefined) {
+  if (!thread.assistant && body.permissionMode !== undefined) {
     if (!createBackend(thread.backend).capabilities?.permissionModes)
       throw new ValidationError("This backend does not support ORC permission modes.");
     if (!permissionModeSupported(thread.backend, body.permissionMode))
@@ -3219,7 +3331,12 @@ async function openChat(
   // reservation there must be no await, or concurrent sends could move the
   // conversation under each other.
   let continuation: string | undefined;
-  if (body.threadId && body.providerId && body.providerId !== thread.config.providerId) {
+  if (
+    !thread.assistant &&
+    body.threadId &&
+    body.providerId &&
+    body.providerId !== thread.config.providerId
+  ) {
     const profile = providerForAgent(thread.config.agent, body.providerId);
     if (!profile)
       throw new ValidationError("This provider is no longer configured. Choose another provider.");
@@ -3295,8 +3412,9 @@ async function openChat(
       reason: "The previous turn ended without a provider session.",
     };
   }
-  if (body.model !== undefined) thread.config.model = body.model;
-  if (body.agentOptions !== undefined) thread.config.agentOptions = body.agentOptions;
+  if (!thread.assistant && body.model !== undefined) thread.config.model = body.model;
+  if (!thread.assistant && body.agentOptions !== undefined)
+    thread.config.agentOptions = body.agentOptions;
   const { run } = await beginTurn(thread, input, {
     context: body.context,
     messageId: body.clientMessageId,
@@ -3347,6 +3465,30 @@ async function beginTurn(
   // A draining daemon finishes the turns it has and refuses new ones; the
   // thread's resumable identity survives, so the retry after a restart lands.
   if (isDraining()) throw drainingError();
+  const mock = chatMockEnabled();
+  if (thread.assistant) {
+    if (input.trimStart().startsWith("/") && input.trim() !== "/compact")
+      throw new ValidationError("Assistant supports only the /compact command.");
+    if (thread.projectId && !activeAssistantProject(thread.projectId))
+      throw new NotFoundError("Active project", thread.projectId);
+    const { config, launch } = assistantLaunch(thread, mock);
+    if (thread.assistant.launch !== launch) {
+      if (setup.idleCompaction || input.trim() === "/compact")
+        throw new ConflictError("Send a message to apply the updated Assistant settings first.");
+      if (thread.runtimeId) {
+        setup.continuation = continuationPrompt(thread.messages);
+        thread.runtimeId = null;
+        thread.sourceId = null;
+        delete thread.transcriptMark;
+        delete thread.systemPromptDelivered;
+        thread.providerSwitch = { from: thread.config.providerId ?? thread.config.agent };
+      }
+      thread.assistant.launch = launch;
+    }
+    thread.config = config;
+    thread.backend = chatBackendFor(config.agent);
+    thread.toolAllowlist = [];
+  }
   if (input.trim() === "/compact") {
     if (!thread.runtimeId)
       throw new ValidationError("Start a conversation before compacting context.");
@@ -3366,7 +3508,6 @@ async function beginTurn(
     throw new ConflictError("This message was already sent.");
   if (JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length > 5000000)
     throw new ValidationError("This chat reached its history size limit. Start a new chat.");
-  const mock = chatMockEnabled();
   const backend = createBackend(thread.backend);
   let attachments: SessionFile[] = [];
   let synced = true;
@@ -3762,9 +3903,10 @@ async function beginTurn(
         thread.runtimeId ??= `mock-${thread.id}`;
         completed = !stopped;
       } else {
-        const projectWorkspace = thread.projectId
-          ? await workspaceLaunch(execHostFor(thread.host), thread.cwd, thread.projectId)
-          : null;
+        const projectWorkspace =
+          thread.projectId && !thread.assistant
+            ? await workspaceLaunch(execHostFor(thread.host), thread.cwd, thread.projectId)
+            : null;
         if (projectWorkspace?.warning)
           await emit({ type: "system_status", text: projectWorkspace.warning });
         const injectedSecrets = resolveExplicitSecretRefs(
@@ -3796,7 +3938,8 @@ async function beginTurn(
           systemPromptDelivered: thread.systemPromptDelivered,
           orcMcp: thread.config.mcp === "orc",
           orcPreviewSessionId: thread.id,
-          orcMcpMode: loadConfig().mcp.default_mode,
+          orcMcpMode: thread.assistant ? "full" : loadConfig().mcp.default_mode,
+          ...(thread.assistant ? { isolatedTools: true } : {}),
           mcpAlwaysLoad: true,
           acpxAgent: thread.config.agent,
           acpAgent: thread.config.agent,
@@ -3955,7 +4098,9 @@ async function beginTurn(
           run.session,
           providerRefSource(runtimeIdAtStart, handedOff),
         );
-        const turn = expandChatInput(input, thread.projectId ?? null) + uploadPrompt(attachments);
+        const turn = thread.assistant
+          ? input
+          : expandChatInput(input, thread.projectId ?? null) + uploadPrompt(attachments);
         const message =
           setup.context && !AGENT_COMMAND_PATTERN.test(turn)
             ? withOrcContext(turn, {
@@ -5292,6 +5437,17 @@ registerChatControl({
   updateThread: (threadId: string, patch: SessionUpdate) => {
     const thread = store().get(threadId);
     if (!thread) return null;
+    if (
+      thread.assistant &&
+      (patch.project_id !== undefined ||
+        patch.model !== undefined ||
+        patch.effort !== undefined ||
+        patch.permission_mode !== undefined ||
+        patch.send_while_running !== undefined)
+    )
+      throw new ForbiddenError(
+        "Assistant project and launch settings cannot be changed through Chat.",
+      );
     const updated: ChatThread = {
       ...thread,
       config: structuredClone(thread.config),

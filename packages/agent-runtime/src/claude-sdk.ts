@@ -748,7 +748,7 @@ class ClaudeSDKSession implements AgentSession {
               }
             : {}),
           permissionMode,
-          settingSources: ["user", "project", "local"],
+          settingSources: this.opts.isolatedTools ? [] : ["user", "project", "local"],
           ...(this.opts.toolAllowlist !== undefined
             ? {
                 strictMcpConfig: true,

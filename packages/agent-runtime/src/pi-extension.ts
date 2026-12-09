@@ -7,6 +7,7 @@ export function piExtension(
     server?: { type: "http"; url: string; headers?: Record<string, string> };
     tools?: string[];
     plan: boolean;
+    isolatedTools?: boolean;
   },
   readOnlyShell: (command: string) => boolean,
 ): void {
@@ -82,6 +83,8 @@ export function piExtension(
       event.toolName === "bash" ? (event.input.command ?? "") : undefined,
     );
     if (reason) return { block: true, reason };
+    if (config.isolatedTools && event.toolName.startsWith(`mcp__${config.serverName}__`))
+      return undefined;
     if (plan && ["read", "grep", "find", "ls", "bash"].includes(event.toolName)) return undefined;
     const approved = await ctx.ui.confirm(
       "ORC tool approval",

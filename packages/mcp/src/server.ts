@@ -93,6 +93,7 @@ function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
 }
 
 export interface McpServerOptions extends ToolOptions {
+  assistantScope?: { tools: readonly string[]; project: string | null } | undefined;
   mode?: McpMode;
   project?: string;
   projects?: string[];
@@ -114,22 +115,33 @@ export function createMcpServer({
   const selected = names ? resolveMcpProjects(names) : undefined;
   const settings = loadConfig().mcp;
   const selectedMode = mode ?? settings.default_mode;
-  const codeEnabled = selectedMode === "meta" && allowCodeExecution && settings.code_execution;
-  const specEnabled = allowCodeExecution && !selected && selectedMode === "meta";
-  const exposedTools = specEnabled ? [...toolDefinitions, ...specToolDefinitions] : toolDefinitions;
+  const codeEnabled =
+    !options.assistantScope &&
+    selectedMode === "meta" &&
+    allowCodeExecution &&
+    settings.code_execution;
+  const specEnabled =
+    !options.assistantScope && allowCodeExecution && !selected && selectedMode === "meta";
+  const exposedTools = options.assistantScope
+    ? toolDefinitions.filter((tool) => options.assistantScope?.tools.includes(tool.name))
+    : specEnabled
+      ? [...toolDefinitions, ...specToolDefinitions]
+      : toolDefinitions;
   const server = new Server(
     { name: "orc", version: "0.0.1" },
     {
-      capabilities: {
-        tools: {},
-        prompts: {},
-        resources: {},
-        tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
-        extensions: {
-          [SKILLS_EXTENSION_ID]: { directoryRead: true },
-          [TASKS_EXTENSION_ID]: {},
-        },
-      },
+      capabilities: options.assistantScope
+        ? { tools: {} }
+        : {
+            tools: {},
+            prompts: {},
+            resources: {},
+            tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
+            extensions: {
+              [SKILLS_EXTENSION_ID]: { directoryRead: true },
+              [TASKS_EXTENSION_ID]: {},
+            },
+          },
       ...(codeEnabled
         ? {
             instructions:
@@ -142,6 +154,7 @@ export function createMcpServer({
   // The set of tools this connection serves. Every lookup, listing and meta
   // search goes through it, so a future subset filter only changes this line.
   async function servedTools(args?: unknown): Promise<readonly ListedTool[]> {
+    if (options.assistantScope) return exposedTools;
     const input = z
       .object({
         session_id: z.string().min(1).max(200).optional(),
@@ -176,7 +189,8 @@ export function createMcpServer({
   ): Promise<CallToolOutcome> {
     logger.debug(
       `Tool call: ${name}`,
-      scripted ||
+      options.assistantScope ||
+        scripted ||
         isSpecTool(name) ||
         name === "session_handoff" ||
         name === "tool_invoke" ||
@@ -213,6 +227,26 @@ export function createMcpServer({
       }
 
       let scopedArgs = args ?? {};
+      if (options.assistantScope && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
+        const { project, project_id, session_id, ...input } = scopedArgs as Record<string, unknown>;
+        if (
+          project_id !== undefined ||
+          (project !== undefined && project !== options.assistantScope.project) ||
+          (session_id !== undefined && session_id !== options.agentSessionId)
+        )
+          return {
+            isError: true,
+            content: [
+              { type: "text", text: "Assistant tools are limited to this conversation's project." },
+            ],
+          };
+        scopedArgs = {
+          ...input,
+          project: options.assistantScope.project,
+          ...(name === "kb_search" || name === "kb_evidence" ? { scope: "project" } : {}),
+          ...(name.startsWith("kb_") ? { session_id: options.agentSessionId } : {}),
+        };
+      }
       if (selected && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
         const input = scopedArgs as Record<string, unknown>;
         const hasProject = "project" in toolDef.inputSchema.shape;
@@ -353,6 +387,7 @@ export function createMcpServer({
     });
 
   server.setRequestHandler(CallToolRequestSchema, async (request, { signal, requestId }) => {
+    if (options.assistantScope) return callTool(request.params.name, request.params.arguments);
     const specElicit =
       (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
       (params) => {
@@ -386,6 +421,7 @@ export function createMcpServer({
     return executeCallTool(request, liveSignal, elicitFor(liveSignal, requestId));
   });
 
+  if (options.assistantScope) return server;
   registerMcpTasks(server, tasksOptions);
   registerSkillResources(server, { projectScopes: selected });
 

@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
+import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
@@ -16,6 +17,7 @@ import { z } from "zod";
 import { clientOrigin } from "../lib/client-origin.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
+import { activeAssistantProject, assistantSettings } from "../sessions/assistant.js";
 import { ensureCoordinatorSession } from "../sessions/coordinator.js";
 import { skillDownloads } from "../skill-downloads.js";
 import { reassignSessions } from "./projects.js";
@@ -70,10 +72,23 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
+  const thread = agentSessionId ? new ChatStore(getSqlite()).assistantOwner(agentSessionId) : null;
+  const assistantScope = thread
+    ? {
+        project: thread.projectId ? (activeAssistantProject(thread.projectId)?.name ?? null) : null,
+        tools: [] as string[],
+      }
+    : undefined;
+  if (assistantScope?.project) {
+    const { settings } = assistantSettings();
+    if (settings.knowledge) assistantScope.tools.push("kb_search", "kb_evidence");
+    if (settings.memory) assistantScope.tools.push("memory_list", "memory_read");
+  }
   const server = createMcpServer({
     publicApiBaseUrl: origin,
     projectsChanged: reassignSessions,
-    mode,
+    mode: assistantScope ? "full" : mode,
+    assistantScope,
     requestSignal: c.req.raw.signal,
     allowCodeExecution: !!configuredApiSecret(loadConfig().api.secret),
     ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
@@ -81,7 +96,7 @@ app.all("/mcp", async (c) => {
     ...(preview.sessionId
       ? { previewScope: { sessionId: preview.sessionId, clientId: preview.clientId } }
       : {}),
-    ...(projects ? { projects } : {}),
+    ...(projects && !assistantScope ? { projects } : {}),
     skillDownload: (name, ref, projectId) => skillDownloads.mint(name, ref, projectId, origin),
     padContentUrl: (id, mode, author, ifRevision) =>
       scratchpadContentUrls.mint(

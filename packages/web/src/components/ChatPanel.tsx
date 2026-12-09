@@ -161,6 +161,7 @@ interface ChatPanelProps {
   onClose?: () => void;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  assistantFresh?: { run: () => void; pending: boolean; error?: string | undefined };
 }
 const iconButton =
   "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40";
@@ -283,6 +284,7 @@ export function ChatPanel({
   onClose,
   fullscreen = false,
   onToggleFullscreen,
+  assistantFresh,
 }: ChatPanelProps) {
   const {
     surface,
@@ -335,6 +337,7 @@ export function ChatPanel({
     projectId,
     openThread,
   } = useChat();
+  const assistant = !!thread?.assistant;
   const issueStart = thread?.issueStart;
   const scheduledIssue = issueStart?.sendAt != null;
   const restoredIssue = useRef<string | null>(null);
@@ -441,8 +444,9 @@ export function ChatPanel({
   useEffect(() => {
     if (thread?.id) setChildWork(childWorking, childWaiting);
   }, [thread?.id, childWorking, childWaiting, setChildWork]);
-  const forkDisabledReason =
-    streaming || refreshing || reconnecting || turnElsewhere
+  const forkDisabledReason = assistant
+    ? "Start a new Assistant conversation."
+    : streaming || refreshing || reconnecting || turnElsewhere
       ? "Wait for the current response to finish before forking."
       : undefined;
   const followedChange = useRef(0);
@@ -844,19 +848,26 @@ export function ChatPanel({
   };
   const actionMenuRows = (includeSessionActions: boolean) => (
     <>
-      <button
-        type="button"
-        data-testid="chat-config-button"
-        aria-label="Session settings"
-        className={actionButton}
-        onClick={() => {
-          setActionsOpen(false);
-          setSettingsOpen(true);
-        }}
-      >
-        <Settings2 size={17} />
-        Session settings
-      </button>
+      {assistant ? (
+        <Link to="/settings?settingsSection=assistant" className={actionButton}>
+          <Settings2 size={17} />
+          Assistant settings
+        </Link>
+      ) : (
+        <button
+          type="button"
+          data-testid="chat-config-button"
+          aria-label="Session settings"
+          className={actionButton}
+          onClick={() => {
+            setActionsOpen(false);
+            setSettingsOpen(true);
+          }}
+        >
+          <Settings2 size={17} />
+          Session settings
+        </button>
+      )}
       <button
         type="button"
         data-testid="chat-focus-menu"
@@ -870,7 +881,7 @@ export function ChatPanel({
         <Focus size={17} />
         {focusChat ? "Exit focus chat" : "Focus chat"}
       </button>
-      {!terminalCenter && (
+      {!assistant && !terminalCenter && (
         <ChatContinueInTerminal
           control={terminalControl}
           onOpen={() => setActionsOpen(false)}
@@ -1118,7 +1129,7 @@ export function ChatPanel({
           {...panel.handleProps}
         />
       )}
-      {!(fullscreen && phone) && (
+      {!assistant && !(fullscreen && phone) && (
         <ChatSessionPicker
           enabled={open}
           docked={docked}
@@ -1128,7 +1139,7 @@ export function ChatPanel({
           home={fullscreen ? home : undefined}
         />
       )}
-      <MobileChatShell enabled={fullscreen && phone} home={home} context={context}>
+      <MobileChatShell enabled={fullscreen && phone && !assistant} home={home} context={context}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
             ref={header}
@@ -1141,7 +1152,7 @@ export function ChatPanel({
               // Focus chat narrows the chrome: tighter padding, no strip detail
               // and a one-line phone title.
               focusChat && (phone ? "py-0.5" : "px-2"),
-              !docked && !rail && !phone && "pl-40",
+              !assistant && !docked && !rail && !phone && "pl-40",
             )}
           >
             {!phone && terminalBack}
@@ -1162,37 +1173,41 @@ export function ChatPanel({
             {phone ? (
               <>
                 {terminalBack}
-                <button
-                  type="button"
-                  data-testid="chat-sessions-button"
-                  aria-label="Sessions, session history"
-                  title="Session history"
-                  className={cn(iconButton, "min-h-11 min-w-11")}
-                  onClick={() => home.go({ listOpen: true })}
-                >
-                  <History size={17} />
-                </button>
-                <button
-                  type="button"
-                  data-testid="chat-clear-button"
-                  aria-label="New session"
-                  title="New session"
-                  disabled={tabs.some(
-                    (tab) =>
-                      tab.key !== activeKey &&
-                      (tab.permissions.length ||
-                        tab.questions.length ||
-                        tab.attention ||
-                        tab.error),
-                  )}
-                  className={cn(iconButton, "min-h-11 min-w-11")}
-                  onClick={() => {
-                    newTab();
-                    if (ownsSessionHome) home.go({ terminalId: null });
-                  }}
-                >
-                  <SquarePen size={17} />
-                </button>
+                {!assistant && (
+                  <button
+                    type="button"
+                    data-testid="chat-sessions-button"
+                    aria-label="Sessions, session history"
+                    title="Session history"
+                    className={cn(iconButton, "min-h-11 min-w-11")}
+                    onClick={() => home.go({ listOpen: true })}
+                  >
+                    <History size={17} />
+                  </button>
+                )}
+                {!assistant && (
+                  <button
+                    type="button"
+                    data-testid="chat-clear-button"
+                    aria-label="New session"
+                    title="New session"
+                    disabled={tabs.some(
+                      (tab) =>
+                        tab.key !== activeKey &&
+                        (tab.permissions.length ||
+                          tab.questions.length ||
+                          tab.attention ||
+                          tab.error),
+                    )}
+                    className={cn(iconButton, "min-h-11 min-w-11")}
+                    onClick={() => {
+                      newTab();
+                      if (ownsSessionHome) home.go({ terminalId: null });
+                    }}
+                  >
+                    <SquarePen size={17} />
+                  </button>
+                )}
                 <div className="min-w-0 flex-1">
                   <h2
                     className="truncate text-sm font-medium"
@@ -1225,7 +1240,7 @@ export function ChatPanel({
                     className="chat-compact-activity shrink-0 text-progress motion-safe:animate-spin"
                   />
                 )}
-                <SessionHomeToggles home={home} gestures />
+                {!assistant && <SessionHomeToggles home={home} gestures />}
                 {!viewId && (
                   <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
                     <PopoverTrigger asChild>
@@ -1262,7 +1277,10 @@ export function ChatPanel({
                   <>
                     <span
                       data-testid="session-project-breadcrumb"
-                      className="max-w-[40%] truncate text-muted-foreground"
+                      className={cn(
+                        assistant ? "max-w-[12rem]" : "max-w-[40%]",
+                        "truncate text-muted-foreground",
+                      )}
                     >
                       {projectName}
                     </span>
@@ -1300,23 +1318,35 @@ export function ChatPanel({
                     onRefresh={() => void reload()}
                   />
                   <ChatAnalyticsAction disabled={!thread} onOpen={() => setAnalyticsOpen(true)} />
-                  <ChatContinueInTerminal control={terminalControl} />
+                  {!assistant && <ChatContinueInTerminal control={terminalControl} />}
                   <ChatCompactAction
                     agent={config.agent}
                     disabled={compactDisabled}
                     onCompact={() => void send("/compact")}
                   />
-                  <ActionHelp label="Session settings">
-                    <button
-                      type="button"
-                      data-testid="chat-config-button"
-                      aria-label="Session settings"
-                      className={iconButton}
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      <Settings2 size={17} />
-                    </button>
-                  </ActionHelp>
+                  {assistant ? (
+                    <ActionHelp label="Assistant settings">
+                      <Link
+                        to="/settings?settingsSection=assistant"
+                        className={iconButton}
+                        aria-label="Assistant settings"
+                      >
+                        <Settings2 size={17} />
+                      </Link>
+                    </ActionHelp>
+                  ) : (
+                    <ActionHelp label="Session settings">
+                      <button
+                        type="button"
+                        data-testid="chat-config-button"
+                        aria-label="Session settings"
+                        className={iconButton}
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        <Settings2 size={17} />
+                      </button>
+                    </ActionHelp>
+                  )}
                 </div>
               ) : (
                 <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
@@ -1340,7 +1370,21 @@ export function ChatPanel({
                   </PopoverContent>
                 </Popover>
               ))}
-            {fullscreen && !phone && <SessionHomeToggles home={home} />}
+            {fullscreen && !phone && !assistant && <SessionHomeToggles home={home} />}
+            {assistantFresh && (
+              <ActionHelp label="New Assistant conversation">
+                <button
+                  type="button"
+                  className={cn(iconButton, phone && "min-h-11 min-w-11")}
+                  data-testid="assistant-new-thread"
+                  aria-label="New Assistant conversation"
+                  disabled={assistantFresh.pending}
+                  onClick={assistantFresh.run}
+                >
+                  <SquarePen size={17} />
+                </button>
+              </ActionHelp>
+            )}
             {onToggleFullscreen && (
               <ActionHelp label="Full screen chat">
                 <button
@@ -1370,9 +1414,9 @@ export function ChatPanel({
               </ActionHelp>
             )}
           </header>
-          {(linkError || parentError) && (
+          {(linkError || parentError || assistantFresh?.error) && (
             <p role="alert" className="px-4 py-1 text-xs text-error">
-              {linkError ?? parentError}
+              {linkError ?? parentError ?? assistantFresh?.error}
             </p>
           )}
           {terminalCenter && <SessionTerminalCenter context={context} />}
@@ -1980,7 +2024,7 @@ export function ChatPanel({
                 onDrop={(event) => {
                   if (event.dataTransfer.files.length) {
                     event.preventDefault();
-                    addFiles(Array.from(event.dataTransfer.files));
+                    if (!assistant) addFiles(Array.from(event.dataTransfer.files));
                   }
                 }}
                 className="chat-composer-box mx-auto w-full max-w-(--chat-width) rounded-2xl border border-border bg-surface p-2 focus-within:ring-2 focus-within:ring-focus"
@@ -2006,7 +2050,7 @@ export function ChatPanel({
                     ))}
                   </ul>
                 )}
-                <ChatPromptMenu {...promptMenu} />
+                {!assistant && <ChatPromptMenu {...promptMenu} />}
                 <div className="relative">
                   {highlighted && (
                     <div
@@ -2036,12 +2080,16 @@ export function ChatPanel({
                   <textarea
                     ref={input}
                     data-testid="chat-input"
-                    aria-label="Message your agent"
-                    aria-controls={promptMenu.open ? "chat-prompt-menu" : undefined}
+                    aria-label={assistant ? "Message Assistant" : "Message your agent"}
+                    aria-controls={!assistant && promptMenu.open ? "chat-prompt-menu" : undefined}
                     aria-activedescendant={
-                      activeCommandOption ? chatCommandOptionId(activeCommandOption) : undefined
+                      !assistant && activeCommandOption
+                        ? chatCommandOptionId(activeCommandOption)
+                        : undefined
                     }
-                    placeholder="Ask anything. / for commands, @ for files"
+                    placeholder={
+                      assistant ? "Message Assistant" : "Ask anything. / for commands, @ for files"
+                    }
                     disabled={!ready || scheduledIssue}
                     value={scheduledIssue ? issueStart?.prompt.split("\n\n", 1)[0] : draft}
                     onChange={(event) => {
@@ -2058,11 +2106,11 @@ export function ChatPanel({
                       plainPaste.current = false;
                       if (event.clipboardData.files.length) {
                         event.preventDefault();
-                        addFiles(Array.from(event.clipboardData.files));
+                        if (!assistant) addFiles(Array.from(event.clipboardData.files));
                         return;
                       }
                       const text = event.clipboardData.getData("text/plain");
-                      if (plain || !shouldAttachPaste(text)) return;
+                      if (assistant || plain || !shouldAttachPaste(text)) return;
                       event.preventDefault();
                       const name = pastedTextName(files.map((file) => file.name));
                       addFiles([new File([text], name, { type: "text/plain" })]);
@@ -2072,7 +2120,7 @@ export function ChatPanel({
                         (event.ctrlKey || event.metaKey) &&
                         event.shiftKey &&
                         event.key.toLowerCase() === "v";
-                      if (promptMenu.onKeyDown(event)) return;
+                      if (!assistant && promptMenu.onKeyDown(event)) return;
                       if (dictation.available && isDictationShortcut(event)) {
                         event.preventDefault();
                         dictation.toggle();
@@ -2107,31 +2155,37 @@ export function ChatPanel({
                       (dictation.phase !== "idle" || voice.active) && "hidden",
                     )}
                   >
-                    <label
-                      className={`${iconButton} max-sm:min-h-11 max-sm:min-w-11 focus-within:ring-2 focus-within:ring-focus`}
-                      aria-label="Attach files"
-                      data-testid="chat-attach-button"
-                      title="Attach files (up to 20 MB total)"
-                    >
-                      <Paperclip size={16} />
-                      <input
-                        type="file"
-                        multiple
-                        data-testid="chat-file-input"
+                    {!assistant && (
+                      <label
+                        className={`${iconButton} max-sm:min-h-11 max-sm:min-w-11 focus-within:ring-2 focus-within:ring-focus`}
                         aria-label="Attach files"
-                        disabled={!ready}
-                        className="sr-only"
-                        onChange={(event) => {
-                          addFiles(Array.from(event.target.files ?? []));
-                          event.target.value = "";
-                        }}
-                      />
-                    </label>
+                        data-testid="chat-attach-button"
+                        title="Attach files (up to 20 MB total)"
+                      >
+                        <Paperclip size={16} />
+                        <input
+                          type="file"
+                          multiple
+                          data-testid="chat-file-input"
+                          aria-label="Attach files"
+                          disabled={!ready}
+                          className="sr-only"
+                          onChange={(event) => {
+                            addFiles(Array.from(event.target.files ?? []));
+                            event.target.value = "";
+                          }}
+                        />
+                      </label>
+                    )}
                     <ChatDictationButton dictation={dictation} disabled={!ready} />
                     <ChatVoiceButton voice={voice} disabled={!ready || dictation.busy} />
-                    <ChatAgentModelPicker key={thread?.id ?? "new"} />
-                    <ChatWorkspaceControls />
-                    <ChatPermissionChip />
+                    {!assistant && (
+                      <>
+                        <ChatAgentModelPicker key={thread?.id ?? "new"} />
+                        <ChatWorkspaceControls />
+                        <ChatPermissionChip />
+                      </>
+                    )}
                   </div>
                   <div className={cn("flex items-center gap-1", voice.active && "hidden")}>
                     <ChatContextMeter
