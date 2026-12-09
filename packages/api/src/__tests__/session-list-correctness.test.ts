@@ -11,7 +11,7 @@ import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { codexAdapter } from "../sessions/codex.js";
-import { droppedTranscripts, promptText } from "../sessions/common.js";
+import { droppedTranscripts, projectIdFor, promptText } from "../sessions/common.js";
 import { cursorAdapter } from "../sessions/cursor.js";
 import { withLifecycle } from "../sessions/lifecycle.js";
 import { piAdapter } from "../sessions/pi.js";
@@ -58,6 +58,19 @@ test("shared prompt text drops terminal escapes and agent wrapper messages", () 
     promptText("<ide_opened_file>The user opened a.ts</ide_opened_file>\n\nfix the build"),
   ).toBe("fix the build");
   expect(promptText("<local-command-caveat>Caveat: local</local-command-caveat>")).toBe("");
+});
+
+test("session assignment skips Git when there are no projects to match", async () => {
+  let execCalls = 0;
+  const runtime = {
+    ...hostRuntime(LOCAL_HOST),
+    async exec() {
+      execCalls++;
+      throw new Error("Unexpected Git subprocess");
+    },
+  };
+  expect(await projectIdFor(join(root, "unassigned"), runtime)).toBeNull();
+  expect(execCalls).toBe(0);
 });
 
 test("a rotated Codex rollout stays listed and opens; threads with no rollout or internal runs are not listed", async () => {

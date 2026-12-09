@@ -274,6 +274,7 @@ export async function projectIdFor(
   const cached = projectByCwd.get(key);
   if (cached !== undefined) return cached;
   const rows = await projectRows();
+  if (!rows.length) return null;
   const folders = await projectFolders(rows, runtime, defaultHost);
   let id = projectForFolder(cwd, folders)?.id ?? null;
   if (!id && folders.length > 0) {
