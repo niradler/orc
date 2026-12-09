@@ -99,7 +99,7 @@ const outputHints: Partial<Record<ToolName, string>> = {
   session_list:
     "Structured data: { sessions: [{ session_id, source, title, agent, model, status, waiting_for, project_id, cwd, host, parent_session_id, native_session_id, live_session_id, updated_at }], total, offset, limit, has_more, next_offset }.",
   session_options:
-    "Structured data: { defaults, agents, hosts, providers, profiles, models?, capabilities? }.",
+    "Structured data: { defaults, agents, hosts, providers: [{ id, name, agent, enabled, model }], profiles, models?, capabilities? }. Providers include disabled entries; select enabled providers for new sessions.",
 };
 
 const inputSchema = z.strictObject({

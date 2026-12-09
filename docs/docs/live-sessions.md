@@ -242,6 +242,11 @@ Live session routes (`GET /api/sessions/live/list`, `GET /api/sessions/live/{id}
 
 Scratchpads and tasks created through the session MCP connection or with the `X-Orc-Session-Id` API header appear in Inspector Overview. The CLI sends that header when `ORC_SESSION_ID` is set. Scratchpad API requests can supply `session_id` explicitly, including `null` for an unlinked pad.
 
+Before starting, call `session_options` to inspect provider choices. Its `providers` list includes
+all configured providers with `id`, `name`, `agent`, `enabled`, and `model`. Choose an enabled
+provider; `enabled: false` means it must first be enabled in Settings → Agents → Providers.
+An enabled provider can still require CLI installation or login.
+
 `session_start` takes `project`, `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running`:
 
 | Input            | Behavior                                                                                                                                                     |
