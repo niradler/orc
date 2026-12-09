@@ -9,7 +9,7 @@ import {
   gateway_sessions,
   job_runs,
 } from "@orc/db/schema";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 export async function getOrCreateChat(input: {
   platform: GatewayPlatform;
@@ -86,10 +86,11 @@ export async function appendMessage(input: {
   gatewaySessionId?: string | undefined;
   threadId?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
-}): Promise<void> {
+}): Promise<string> {
   const db = getDb();
+  const id = ulid();
   await db.insert(bridge_messages).values({
-    id: ulid(),
+    id,
     chat_id: input.chatKey,
     direction: input.direction,
     role: input.role,
@@ -100,6 +101,11 @@ export async function appendMessage(input: {
     metadata: input.metadata,
     created_at: new Date(),
   });
+  return id;
+}
+
+export async function updateMessageMetadata(id: string, metadata: Record<string, unknown>) {
+  await getDb().update(bridge_messages).set({ metadata }).where(eq(bridge_messages.id, id));
 }
 
 export async function listRecentMessages(chatKey: string, gatewaySessionId?: string, limit = 12) {
@@ -112,7 +118,7 @@ export async function listRecentMessages(chatKey: string, gatewaySessionId?: str
         )
       : eq(bridge_messages.chat_id, chatKey),
     limit,
-    orderBy: [desc(bridge_messages.created_at)],
+    orderBy: [desc(bridge_messages.created_at), sql`rowid DESC`],
   });
 }
 

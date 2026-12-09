@@ -26,6 +26,7 @@ import {
   type ChannelTransport,
   ProviderFailure,
   type ProviderIdentity,
+  type SlackContextOptions,
   safeProviderCode,
   type TransportFactory,
 } from "./providers/base.js";
@@ -73,7 +74,61 @@ function destinationChat(target: ChannelTarget, chat: string | undefined): strin
   return target.chat_id;
 }
 
+function inboundSenderKey(message: ChannelInbound) {
+  return JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+}
+
 export class ChannelService {
+  async readSlackContext(
+    message: ChannelInbound,
+    target: ChannelTarget,
+    route: ChannelRoute,
+    projectId: string,
+    options: SlackContextOptions,
+    routedMessage: ChannelInbound,
+  ) {
+    const live = this.live.get(message.connection);
+    if (!live?.transport.readSlackContext) return undefined;
+    const senderKey = inboundSenderKey(message);
+    const originalSenderKey = inboundSenderKey(routedMessage);
+    const epoch = this.turnEpoch.get(senderKey);
+    const originalEpoch = this.turnEpoch.get(originalSenderKey);
+    const authorized = () => {
+      const connection = this.connection(message.connection);
+      const recipient = connection.targets.find(
+        (candidate) =>
+          candidate.inbound &&
+          targetAccepts(candidate, routedMessage.chat, routedMessage.thread, routedMessage.sender),
+      );
+      if (
+        !connection.enabled ||
+        (connection.provider !== "slack" && connection.provider !== "slack-user") ||
+        this.live.get(message.connection) !== live ||
+        recipient?.id !== target.id ||
+        recipient.user_ids.includes(message.sender) !== target.user_ids.includes(message.sender) ||
+        (recipient.project_ids.length && !recipient.project_ids.includes(projectId)) ||
+        !targetAccepts(recipient, message.chat, message.thread, message.sender)
+      )
+        return false;
+      const selected = routeMessage(
+        connection.routes,
+        routedMessage,
+        new Date(),
+        (candidate) => this.continues?.(candidate, routedMessage, recipient) ?? false,
+      );
+      return !!selected && fingerprint(selected) === fingerprint(route);
+    };
+    if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
+    const context = await live.transport.readSlackContext(message, options);
+    if (
+      this.turnEpoch.get(senderKey) !== epoch ||
+      this.turnEpoch.get(originalSenderKey) !== originalEpoch
+    )
+      throw new DOMException("Channel turn stopped", "AbortError");
+    if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
+    return context;
+  }
+
   async downloadAttachments(message: ChannelInbound, target: ChannelTarget): Promise<UploadFile[]> {
     const attachments = message.attachments ?? [];
     if (attachments.length > UPLOAD_MAX_FILES) throw new ValidationError("Attach at most 10 files");
@@ -120,6 +175,7 @@ export class ChannelService {
   private readonly turns = new Map<string, Promise<void>>();
   private readonly turnEpoch = new Map<string, number>();
   private readonly pending = new Map<string, number>();
+  private readonly pendingThreadRoutes = new Map<string, number>();
   private readonly quotas = new Map<string, { until: number; count: number }>();
   private pendingTotal = 0;
   private stopped = false;
@@ -131,6 +187,9 @@ export class ChannelService {
     | undefined;
   unmatched: ((message: ChannelInbound, target: ChannelTarget) => Promise<void>) | undefined;
   followup: ((message: ChannelInbound) => boolean) | undefined;
+  continues:
+    | ((route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) => boolean)
+    | undefined;
 
   constructor(
     readonly store: ChannelStore,
@@ -901,13 +960,36 @@ export class ChannelService {
     const claim = () => this.store.claim(c.id, message.message_id);
     if (durable ? this.store.claimed(c.id, message.message_id) : !claim()) return;
     message.is_followup = this.followup?.(message) ?? false;
-    const conversation = JSON.stringify([c.id, message.chat, message.thread, message.sender]);
+    const conversation = inboundSenderKey(message);
     const epoch = this.turnEpoch.get(conversation) ?? 0;
     if (!message.retry && (await this.control?.(message, target, durable ? claim : undefined)))
       return;
     if (epoch !== (this.turnEpoch.get(conversation) ?? 0)) return;
     const routedAt = new Date();
-    const route = routeMessage(c.routes, message, routedAt);
+    const shared = message.thread ?? message.root;
+    const threadKey = shared && JSON.stringify([c.id, message.chat, shared]);
+    const pendingRouteKey = (candidate: ChannelRoute, recipient: ChannelTarget) =>
+      JSON.stringify([
+        threadKey,
+        fingerprint(candidate),
+        recipient.user_ids.includes(message.sender) ? null : message.sender,
+      ]);
+    const selectRoute = (connection: ChannelConnection, recipient: ChannelTarget, queued = false) =>
+      routeMessage(
+        connection.routes,
+        message,
+        routedAt,
+        (candidate) =>
+          this.continues?.(candidate, message, recipient) ||
+          (queued &&
+            !!message.thread &&
+            message.kind === "message" &&
+            !message.event &&
+            !message.retry &&
+            this.pendingThreadRoutes.has(pendingRouteKey(candidate, recipient))),
+      );
+    if (message.thread && threadKey && this.turns.has(threadKey)) message.is_followup = true;
+    const route = selectRoute(c, target, true);
     if (message.retry && !this.validRetry(message, target, route)) return;
     if (!route) {
       if (message.kind === "message") await this.unmatched?.(message, target);
@@ -919,11 +1001,12 @@ export class ChannelService {
       (project && target.project_ids.length && !target.project_ids.includes(project))
     )
       return;
-    const shared = message.thread ?? message.root;
-    const key =
-      route.action.type === "agent" && route.action.session === "thread" && shared
-        ? JSON.stringify([c.id, message.chat, shared])
-        : JSON.stringify([c.id, message.chat, message.thread, message.sender]);
+    const threadTurn =
+      route.action.type === "agent" &&
+      route.action.session !== "message" &&
+      (message.thread || route.action.session === "thread") &&
+      threadKey;
+    const key = threadTurn || conversation;
     const quotaKey = JSON.stringify([c.id, message.chat, message.sender]);
     let quota = this.quotas.get(quotaKey);
     const now = this.now();
@@ -946,6 +1029,9 @@ export class ChannelService {
     }
     quota.count++;
     this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
+    const affinity = threadTurn && pendingRouteKey(route, target);
+    if (affinity)
+      this.pendingThreadRoutes.set(affinity, (this.pendingThreadRoutes.get(affinity) ?? 0) + 1);
     this.pendingTotal++;
     const previous = this.turns.get(key) ?? Promise.resolve();
     let deferred = false;
@@ -960,7 +1046,8 @@ export class ChannelService {
         const recipient = current.targets.find(
           (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
         );
-        const selected = routeMessage(current.routes, message, routedAt);
+        message.is_followup = this.followup?.(message) ?? false;
+        const selected = recipient && selectRoute(current, recipient);
         const selectedProject = selected && this.routeProject(selected);
         if (
           this.stopped ||
@@ -987,12 +1074,17 @@ export class ChannelService {
       const count = (this.pending.get(key) ?? 1) - 1;
       if (count) this.pending.set(key, count);
       else this.pending.delete(key);
+      if (affinity) {
+        const remaining = (this.pendingThreadRoutes.get(affinity) ?? 1) - 1;
+        if (remaining) this.pendingThreadRoutes.set(affinity, remaining);
+        else this.pendingThreadRoutes.delete(affinity);
+      }
       if (this.turns.get(key) === next) this.turns.delete(key);
     }
     if (deferred) return "busy";
   }
   cancelPending(message: ChannelInbound): void {
-    const key = JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+    const key = inboundSenderKey(message);
     this.turnEpoch.set(key, (this.turnEpoch.get(key) ?? 0) + 1);
   }
 }

@@ -10,6 +10,8 @@ import type { AgentCapabilities } from "@orc/core/types";
 import type { OrcMcpMode } from "./orc-mcp.js";
 import type { RuleGap, SessionRuleGuard } from "./rules.js";
 
+export class NativeSessionUnavailableError extends Error {}
+
 export type AgentBackendName = "claude" | "acpx" | "a2a" | (string & {});
 
 export type SessionOpts = {
@@ -162,7 +164,7 @@ export type AgentEvent =
         outcome?: "completed" | "stopped" | "failed" | "interrupted" | undefined;
       };
     }
-  | { type: "error"; data: string }
+  | { type: "error"; data: string; nativeSessionUnavailable?: true }
   | { type: "system_status"; data: string };
 
 export type AgentUnexpectedExit = {

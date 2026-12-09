@@ -49,6 +49,7 @@ import {
   type AgentSession,
   type ImageAttachment,
   isSpeakTool,
+  NativeSessionUnavailableError,
   type PermissionResult,
   type SessionOpts,
 } from "./types.js";
@@ -931,8 +932,18 @@ export class AcpSession implements AgentSession {
             // OpenCode can move a session into a worktree it created, so the folder
             // recorded by ORC no longer owns the session. Ask the agent where it
             // lives and load it there instead of losing the conversation.
-            const saved = await this.savedDirectory(sessionId).catch(() => undefined);
-            if (!saved || saved === this.effectiveCwd) throw error;
+            const saved = await this.savedDirectory(sessionId).catch(() => null);
+            if (!saved || saved === this.effectiveCwd) {
+              if (
+                saved !== null &&
+                error instanceof Error &&
+                error.message ===
+                  `ACP session/load failed: Invalid params: session not found: ${sessionId}`
+              ) {
+                throw new NativeSessionUnavailableError(error.message, { cause: error });
+              }
+              throw error;
+            }
             if (!(await hostIsDirectory(sessionExecHost(this.opts), saved)))
               throw new Error(
                 `ACP session/load failed: the session moved to ${saved}, which is no longer available on the execution host.`,
@@ -1040,6 +1051,7 @@ export class AcpSession implements AgentSession {
     } catch (error) {
       await this.close();
       await this.stderr.settled();
+      if (error instanceof NativeSessionUnavailableError) throw error;
       throw error instanceof Error ? new Error(this.stderr.append(error.message)) : error;
     }
   }

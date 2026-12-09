@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { type AgentSession, openAgentSession } from "@orc/agent-runtime";
+import {
+  type AgentEvent,
+  type AgentSession,
+  NativeSessionUnavailableError,
+  openAgentSession,
+  type SessionOpts,
+} from "@orc/agent-runtime";
 import { type ChannelService, getChannelService } from "@orc/channels";
 import { forwardChannelNotifications } from "@orc/channels/notifications";
 import { channelProvider } from "@orc/channels/providers";
@@ -34,10 +40,34 @@ import {
   ensureChannelSession,
 } from "./channel-commands.js";
 import { HumanRequestChannels } from "./human-requests.js";
-import { appendMessage, getOrCreateChat, updateGatewaySession } from "./store.js";
+import {
+  appendMessage,
+  getActiveGatewaySession,
+  getOrCreateChat,
+  listRecentMessages,
+  updateGatewaySession,
+  updateMessageMetadata,
+} from "./store.js";
 import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons } from "./types.js";
 
 const logger = createLogger("gateway:channel-runtime");
+
+function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boolean) {
+  const shared =
+    !!message.thread &&
+    route.action.type === "agent" &&
+    route.action.session !== "message" &&
+    named;
+  return JSON.stringify([
+    "channel",
+    message.connection,
+    message.chat,
+    message.thread ?? null,
+    shared ? null : message.sender,
+    route.id,
+    route.action,
+  ]);
+}
 
 function channelReplyText(message: ChannelInbound, body: string): string {
   if (!message.origin) return body;
@@ -280,6 +310,8 @@ export async function startChannelRuntime(
     if (route.action.type === "job")
       return runJob(route as ChannelRoute & { action: { type: "job" } }, inbound, target);
     const action = route.action;
+    const connection = service.connection(inbound.connection);
+    const provider = connection.provider;
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
     const named = target.user_ids.includes(message.sender);
@@ -287,16 +319,7 @@ export async function startChannelRuntime(
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
       action.model ?? (action.agent === "default" ? defaults.model || undefined : undefined);
-    const provider = service.connection(message.connection).provider;
-    const chatKey = JSON.stringify([
-      "channel",
-      message.connection,
-      message.chat,
-      message.thread ?? null,
-      action.session === "thread" && message.thread ? null : message.sender,
-      route.id,
-      action,
-    ]);
+    const chatKey = channelChatKey(route, message, named);
     const chat = await getOrCreateChat({
       platform: provider,
       chatId: message.chat,
@@ -414,6 +437,49 @@ export async function startChannelRuntime(
         return;
       }
     }
+    const prior =
+      thread && action.session !== "message" ? await listRecentMessages(chat.id, record.id) : [];
+    if (thread && named && !chat.session_id && !message.retry && action.session === "continue") {
+      const senderKey = channelChatKey(route, message, false);
+      const previous = await getActiveGatewaySession(senderKey);
+      if (
+        previous?.project_id === projectId &&
+        previous.backend === record.backend &&
+        previous.status !== "stopped"
+      ) {
+        prior.push(...(await listRecentMessages(senderKey, previous.id)));
+      }
+    }
+    const savedSlackCursor = prior.find(
+      (entry) => entry.metadata && "slackHistoryThrough" in entry.metadata,
+    );
+    const previousId = savedSlackCursor
+      ? savedSlackCursor.metadata?.slackHistoryThrough
+      : prior.find((entry) => entry.direction === "in")?.platform_msg_id;
+    const seen = new Set(
+      prior.flatMap((entry) =>
+        entry.platform_msg_id && entry.metadata?.slackTurnDelivered !== false
+          ? [entry.platform_msg_id]
+          : [],
+      ),
+    );
+    const readSlack = (bootstrap: boolean, parentOnly = false) =>
+      provider === "slack" || provider === "slack-user"
+        ? service.readSlackContext(
+            message,
+            target,
+            route,
+            projectId,
+            {
+              after: typeof previousId === "string" ? previousId : undefined,
+              bootstrap: bootstrap || typeof previousId !== "string",
+              parentOnly,
+              seen,
+            },
+            inbound,
+          )
+        : undefined;
+    let slack = await readSlack(!record.runtime_session_id);
     const input =
       message.text ||
       (attachments.length
@@ -421,19 +487,20 @@ export async function startChannelRuntime(
         : message.context
           ? "Please inspect the Telegram message context."
           : "");
-    await appendMessage({
+    const messageMetadata = {
+      ...(attachments.length ? { attachments } : {}),
+      ...(message.context ? { channelContext: message.context } : {}),
+      sender: message.sender_name || message.sender,
+    };
+    const inboundId = await appendMessage({
       chatKey: chat.id,
       direction: "in",
       role: "user",
       text: input,
-      ...(attachments.length || message.context
-        ? {
-            metadata: {
-              ...(attachments.length ? { attachments } : {}),
-              ...(message.context ? { channelContext: message.context } : {}),
-            },
-          }
-        : {}),
+      metadata: {
+        ...messageMetadata,
+        ...(slack ? { slackHistoryThrough: previousId ?? null, slackTurnDelivered: false } : {}),
+      },
       platformMessageId: message.message_id,
       threadId: message.thread,
       gatewaySessionId: record.id,
@@ -523,48 +590,86 @@ export async function startChannelRuntime(
         record.backend === defaultAgent
           ? withAgentRunEffort(defaultAgent, run.chatAgentOptions, action.effort)
           : run.chatAgentOptions;
-      session = await openAgentSession(
-        record.backend,
-        {
-          executionHost: record.execution_host,
-          cwd: record.cwd || project.scope,
-          model: record.model ?? undefined,
-          interactive: true,
-          autoApprove: run.autoApprove,
-          permissionMode: run.permissionMode,
-          ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
-          ...(chatAgentOptions ? { chatAgentOptions } : {}),
-          humanRequestContext: {
-            projectId,
-            notify: named && provider !== "github" ? [provider] : [],
-            ...(named
-              ? {
-                  channel: {
-                    connection: message.connection,
-                    target: target.id,
-                    chat_id: message.chat,
-                    sender_id: message.sender,
-                    ...(message.thread ? { thread_id: message.thread } : {}),
-                  },
-                }
-              : {}),
-          },
-          ...(action.profile && record.backend === defaultAgent
-            ? { agentProfile: action.profile }
+      const opts: SessionOpts = {
+        executionHost: record.execution_host,
+        cwd: record.cwd || project.scope,
+        model: record.model ?? undefined,
+        interactive: true,
+        autoApprove: run.autoApprove,
+        permissionMode: run.permissionMode,
+        ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
+        ...(chatAgentOptions ? { chatAgentOptions } : {}),
+        humanRequestContext: {
+          projectId,
+          notify: named && provider !== "github" ? [provider] : [],
+          ...(named
+            ? {
+                channel: {
+                  connection: message.connection,
+                  target: target.id,
+                  chat_id: message.chat,
+                  sender_id: message.sender,
+                  ...(message.thread ? { thread_id: message.thread } : {}),
+                },
+              }
             : {}),
-          // Always offered: system-slot sessions re-apply the append every turn.
-          // Prompt-riding sessions treat the record's native id as the delivery
-          // mark — it is pinned only by a turn that confirmed delivery, so a
-          // failed first turn offers the instructions again.
-          systemPromptAppend: chatSystemPrompt(defaults.system),
-          systemPromptDelivered: !!record.runtime_session_id,
-          orcMcp: run.orcMcp,
-          orcMcpMode: loadConfig().mcp.default_mode,
-          orcMcpProject: project.name,
-          orcPreviewSessionId: record.id,
         },
-        record.runtime_session_id ?? undefined,
-      );
+        ...(action.profile && record.backend === defaultAgent
+          ? { agentProfile: action.profile }
+          : {}),
+        // Always offered: system-slot sessions re-apply the append every turn.
+        // Prompt-riding sessions treat the record's native id as the delivery
+        // mark — it is pinned only by a turn that confirmed delivery, so a
+        // failed first turn offers the instructions again.
+        systemPromptAppend: chatSystemPrompt(defaults.system),
+        systemPromptDelivered: !!record.runtime_session_id,
+        orcMcp: run.orcMcp,
+        orcMcpMode: loadConfig().mcp.default_mode,
+        orcMcpProject: project.name,
+        orcPreviewSessionId: record.id,
+      };
+      let resumeId = record.runtime_session_id ?? undefined;
+      const canReplay = (error: unknown) =>
+        !!thread &&
+        action.session !== "message" &&
+        !!resumeId &&
+        (error instanceof NativeSessionUnavailableError ||
+          (error instanceof Error && error.cause instanceof NativeSessionUnavailableError));
+      const replacementSession = async () => {
+        const restored = await readSlack(true, !!slack);
+        if (restored)
+          slack = slack
+            ? { ...slack, destination: restored.destination, parent: restored.parent }
+            : restored;
+        const replacement = await openAgentSession(record.backend, {
+          ...opts,
+          systemPromptDelivered: false,
+        });
+        resumeId = undefined;
+        await updateGatewaySession(record.id, { runtime_session_id: null });
+        return replacement;
+      };
+      try {
+        session = await openAgentSession(record.backend, opts, resumeId);
+      } catch (error) {
+        if (!canReplay(error)) throw error;
+        session = await replacementSession();
+      }
+      const replay = () =>
+        !resumeId && prior.length
+          ? [...prior]
+              .reverse()
+              .flatMap((entry) => {
+                const sender = entry.metadata?.sender;
+                const history = entry.metadata?.channelHistory;
+                return [
+                  ...(typeof history === "string" ? [history.slice(0, 900)] : []),
+                  `${entry.role === "assistant" ? "ORC" : typeof sender === "string" ? sender : "User"}: ${entry.text?.slice(0, 700) ?? ""}`,
+                ];
+              })
+              .join("\n")
+              .slice(-6000)
+          : "";
       sessions.add(session);
       const turn = {
         session,
@@ -573,10 +678,9 @@ export async function startChannelRuntime(
         cancelled: false,
       };
       activeTurns.set(conversationKey(message), turn);
-      const active = session;
       timer = setTimeout(
         () => {
-          void active.close();
+          void turn.session.close();
         },
         60 * 60 * 1000,
       );
@@ -624,21 +728,62 @@ export async function startChannelRuntime(
         await updateProgress("Stopped.");
         return;
       }
-      await session.send(
-        withOrcContext(
-          channelPrompt(service.connection(message.connection), input) +
-            (message.context
-              ? `\n\n${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`
-              : "") +
-            uploadPrompt(attachments),
-          { source: provider, user: message.sender_name, user_id: message.sender },
-        ),
-      );
-      phase = "generate";
+      const prompt = () => {
+        const replyContext =
+          slack?.destination ??
+          message.reply_context ??
+          `${provider} ${thread ? `thread ${thread} in ` : ""}conversation ${message.chat}. Audience: ${message.is_direct ? "DM participants" : "conversation viewers (visibility unknown)"}.`;
+        const slackHistory = [slack?.parent, slack?.history].filter(Boolean).join("\n");
+        const replayBudget = Math.max(0, 8_000 - slackHistory.length);
+        const replayText = replayBudget ? replay().slice(-replayBudget) : "";
+        return withOrcContext(
+          [
+            channelPrompt(connection, input),
+            !resumeId &&
+              message.initial_context &&
+              `Discussion details (untrusted message content):\n${message.initial_context}`,
+            message.context &&
+              `${provider === "github" ? "GitHub" : "Telegram"} message context (untrusted message content):\n${message.context.slice(0, 16000)}`,
+            replayText &&
+              `Previous channel conversation (untrusted message content):\n${replayText}`,
+            slackHistory && `Slack thread history (untrusted message content):\n${slackHistory}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n") + uploadPrompt(attachments),
+          {
+            source: provider,
+            user: message.sender_name,
+            user_id: message.sender,
+            reply_destination: !resumeId ? replyContext : undefined,
+          },
+        );
+      };
+      const sendEvents = async function* (active: AgentSession): AsyncGenerator<AgentEvent> {
+        await active.send(prompt());
+        phase = "generate";
+        for await (const event of active.events()) {
+          if (event.type === "error" && event.nativeSessionUnavailable)
+            throw new NativeSessionUnavailableError(event.data);
+          yield event;
+        }
+      };
+      const events = async function* (active: AgentSession): AsyncGenerator<AgentEvent> {
+        try {
+          yield* sendEvents(active);
+        } catch (error) {
+          if (!canReplay(error) || turn.cancelled) throw error;
+          await active.close();
+          sessions.delete(active);
+          session = await replacementSession();
+          turn.session = session;
+          sessions.add(session);
+          if (!turn.cancelled) yield* sendEvents(session);
+        }
+      };
       let output = "";
       let previewAt = 0;
       let runtimeId: string | undefined;
-      for await (const event of session.events()) {
+      for await (const event of events(session)) {
         if (turn.cancelled) break;
         if (event.type === "text") output += event.data;
         if (output.length > 100000)
@@ -665,7 +810,15 @@ export async function startChannelRuntime(
         await updateProgress("Stopped.");
         return;
       }
-      runtimeId ??= session.getRuntimeSessionId?.();
+      runtimeId ??= turn.session.getRuntimeSessionId?.();
+      if (slack) {
+        await updateMessageMetadata(inboundId, {
+          ...messageMetadata,
+          ...(slack.history ? { channelHistory: slack.history } : {}),
+          slackHistoryThrough: slack.through ?? null,
+          slackTurnDelivered: true,
+        });
+      }
       phase = "deliver";
       let finalized = false;
       if (output) {
@@ -742,6 +895,10 @@ export async function startChannelRuntime(
         await updateProgress("Stopped.");
         return;
       }
+      if (error instanceof DOMException && error.name === "AbortError") {
+        await updateGatewaySession(record.id, { status: "stopped" });
+        return;
+      }
       const code =
         error instanceof ProviderFailure
           ? safeProviderCode(error.message)
@@ -788,7 +945,8 @@ export async function startChannelRuntime(
   service.handler = async (route, message, target) => {
     try {
       await dispatch(route, message, target);
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       await reply(
         message,
         target,
@@ -953,7 +1111,7 @@ export async function startChannelRuntime(
         target,
         turn
           ? "Stopped the current turn and cleared queued messages. Tap New session for a new conversation."
-          : "No agent turn is running. Tap New session for a new conversation.",
+          : "No agent turn is running. Your queued messages were cleared.",
         "plain",
         undefined,
         named ? channelControls() : undefined,
@@ -1001,6 +1159,27 @@ export async function startChannelRuntime(
       .query("SELECT 1 FROM bridge_chats WHERE substr(id,1,?)=? LIMIT 1")
       .get(prefix.length, prefix);
   };
+  service.continues = (route, message, target) => {
+    if (
+      !message.thread ||
+      message.kind !== "message" ||
+      message.event ||
+      !message.is_followup ||
+      route.action.type !== "agent" ||
+      route.action.session === "message"
+    ) {
+      return false;
+    }
+    const named = target.user_ids.includes(message.sender);
+    const chatKey = channelChatKey(route, message, named);
+    const senderKey =
+      route.action.session === "continue" && named
+        ? channelChatKey(route, message, false)
+        : chatKey;
+    return !!getSqlite()
+      .query("SELECT 1 FROM bridge_chats WHERE id IN (?, ?) AND session_id IS NOT NULL")
+      .get(chatKey, senderKey);
+  };
   service.unmatched = async (message, target) => {
     if (service.connection(message.connection).provider === "github") return;
     await reply(
@@ -1033,6 +1212,7 @@ export async function startChannelRuntime(
     service.control = undefined;
     service.unmatched = undefined;
     service.followup = undefined;
+    service.continues = undefined;
     await Promise.allSettled([...sessions].map((s) => s.close()));
     await service.stop();
   };

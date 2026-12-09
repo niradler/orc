@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostSpawn } from "@orc/core/exec-host";
 import { CodexAppSession } from "../codex-app.js";
-import type { AgentEvent } from "../types.js";
+import { type AgentEvent, NativeSessionUnavailableError } from "../types.js";
 
 const owned: { cwd: string; session: CodexAppSession }[] = [];
 afterEach(async () => {
@@ -13,7 +13,12 @@ afterEach(async () => {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
-function fixture(body: string, launch?: () => Promise<void>, closeOutput = false) {
+function fixture(
+  body: string,
+  launch?: () => Promise<void>,
+  closeOutput = false,
+  resumeError?: string,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-lifecycle-"));
   const script = join(cwd, "peer.ts");
   writeFileSync(
@@ -25,12 +30,13 @@ const notify = (method, params) => emit({method,params:{threadId:'native',...par
 for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line); appendFileSync('wire.ndjson',line+'\\n');
  if(m.method==='initialize') emit({id:m.id,result:{}});
+ else if(m.method==='thread/resume' && ${!!resumeError}) emit({id:m.id,error:{code:-32600,message:${JSON.stringify(resumeError)}}});
  else if(m.method==='thread/start'||m.method==='thread/resume') emit({id:m.id,result:{thread:{id:'native'}}});
  else { ${body} }
 }`,
   );
   const session = new CodexAppSession(
-    { cwd, orcMcp: false },
+    { cwd, orcMcp: false, ...(resumeError ? { runtimeSessionId: "native" } : {}) },
     { kind: "local" },
     async () => {
       await launch?.();
@@ -337,4 +343,15 @@ test("queued question follow-ups remain interruptible on the new native turn", a
     if (event.type === "system_status" && event.data.includes("stopped")) stopped = true;
   }
   expect(stopped).toBe(true);
+});
+
+test("classifies a missing saved thread before submitting a turn", async () => {
+  const { session, cwd } = fixture("", undefined, false, "no rollout found for thread id native");
+  await expect(session.send("hello")).rejects.toBeInstanceOf(NativeSessionUnavailableError);
+  const wire = readFileSync(join(cwd, "wire.ndjson"), "utf8").trim().split("\n");
+  expect(wire.map((line) => JSON.parse(line).method)).toEqual([
+    "initialize",
+    "initialized",
+    "thread/resume",
+  ]);
 });

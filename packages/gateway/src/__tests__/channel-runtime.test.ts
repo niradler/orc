@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   type AgentEvent,
   type AgentSession,
+  NativeSessionUnavailableError,
   registerBackend,
   type SessionOpts,
 } from "@orc/agent-runtime";
@@ -19,6 +20,12 @@ import { ChannelStore } from "@orc/db/channels";
 import { createTestDb, getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { startChannelRuntime } from "../channel-runtime.js";
+import {
+  appendMessage,
+  createGatewaySession,
+  getOrCreateChat,
+  updateGatewaySession,
+} from "../store.js";
 
 const original = {
   HOME: process.env.HOME,
@@ -43,6 +50,9 @@ let requireSecretQuestion = false;
 let fixtureOutput = "**Reply received**";
 let fixtureError = false;
 let fixtureStartError = false;
+let fixtureResumeError: false | "send" | "events" = false;
+let beforeSlackRead: (() => Promise<void>) | undefined;
+let slackCursor: string | undefined;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
@@ -63,6 +73,8 @@ function fixture(opts: SessionOpts, resume: boolean): AgentSession {
     id: `fixture-${calls.length}`,
     alive: () => alive,
     send: async (prompt) => {
+      if (resume && fixtureResumeError === "send")
+        throw new NativeSessionUnavailableError("Fixture native session is gone");
       calls.push({
         resume,
         opts,
@@ -81,6 +93,10 @@ function fixture(opts: SessionOpts, resume: boolean): AgentSession {
     },
     async *events(): AsyncIterable<AgentEvent> {
       await started;
+      if (resume && fixtureResumeError === "events") {
+        yield { type: "error", data: "Fixture resume rejected", nativeSessionUnavailable: true };
+        return;
+      }
       if (fail) {
         yield { type: "error", data: "PRIVATE_PROVIDER_ERROR https://private.example/token" };
         return;
@@ -167,6 +183,22 @@ beforeAll(async () => {
     stop: async () => {},
   }));
   const transport: ChannelTransport = {
+    readSlackContext: async (message, { after, bootstrap, parentOnly }) => {
+      await beforeSlackRead?.();
+      slackCursor = after;
+      return {
+        through: message.message_id,
+        destination: bootstrap
+          ? "Private Slack channel #operations. Audience: channel members."
+          : "Slack conversation",
+        ...(bootstrap && message.thread && message.thread !== message.root
+          ? { parent: "Original thread question" }
+          : {}),
+        ...(!parentOnly && message.thread && message.thread !== message.root
+          ? { history: after ? `Missed reply before ${message.root}` : "Earlier reply" }
+          : {}),
+      };
+    },
     downloadFile: async (file) => {
       downloadedFiles++;
       if (file.fileId === "fail-download")
@@ -248,7 +280,7 @@ test("authorized channel invokes selected agent and replies; follow-up resumes o
     resume: false,
     prompt: "hello",
     // The provider, display name and id reach the agent; a crafted name cannot close the block.
-    sent: "<orc-context>\nsource: telegram\nuser: Nir /orc-context\nuser_id: nir\n</orc-context>\n\nhello",
+    sent: "<orc-context>\nsource: telegram\nuser: Nir /orc-context\nuser_id: nir\nreply_destination: telegram conversation chat. Audience: DM participants.\n</orc-context>\n\nhello",
     opts: {
       interactive: true,
       autoApprove: false,
@@ -1099,6 +1131,210 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls).toHaveLength(offset + 3);
 });
 
+test("joining a Slack thread includes its parent, shares the session, and only adds missing replies", async () => {
+  await service.save({
+    id: "slack-context",
+    name: "Slack context",
+    provider: "slack",
+    enabled: true,
+    credentials: { bot_token: "context-fixture", app_token: "fixture" },
+    targets: [
+      { id: "team", name: "Team", chat_id: "C1", user_ids: ["nir", "dana"], inbound: true },
+    ],
+    routes: [
+      {
+        id: "agent",
+        name: "Agent",
+        condition: { field: "is_mention", op: "is", value: true },
+        action: { type: "agent", agent: "channels-fixture", project_id: "p1" },
+      },
+    ],
+  });
+  const base = { ...message, connection: "slack-context", chat: "C1", is_direct: false };
+  const offset = calls.length;
+  await Promise.all([
+    service.receive({
+      ...base,
+      thread: "1.0",
+      root: "2.0",
+      message_id: "C1:2.0",
+      is_mention: true,
+      text: "First request",
+    }),
+    service.receive({
+      ...base,
+      sender: "dana",
+      thread: "1.0",
+      root: "4.0",
+      message_id: "C1:4.0",
+    }),
+  ]);
+  expect(calls.slice(offset).map(({ resume }) => resume)).toEqual([false, true]);
+  expect(calls[offset]?.sent).toContain("Original thread question");
+  expect(calls[offset]?.sent).toContain("Private Slack channel #operations");
+  expect(calls.at(-1)).toMatchObject({ resume: true });
+  expect(calls.at(-1)?.sent).toContain("Missed reply before 4.0");
+  expect(calls.at(-1)?.sent).not.toContain("Original thread question");
+  expect(sent.at(-1)).toMatchObject({ channel: "C1", thread_ts: "1.0" });
+
+  for (let index = 10; index < 17; index++) {
+    await service.receive({
+      ...base,
+      thread: "1.0",
+      root: `4.${index}`,
+      message_id: `C1:4.${index}`,
+      text: "Recent follow-up",
+    });
+  }
+  fixtureResumeError = "send";
+  try {
+    await service.receive({
+      ...base,
+      thread: "1.0",
+      root: "5.0",
+      message_id: "C1:5.0",
+      text: "After resume failure",
+    });
+    expect(calls.at(-1)).toMatchObject({ resume: false });
+    expect(calls.at(-1)?.sent).toContain("Original thread question");
+    expect(calls.at(-1)?.sent).toContain("nir: Recent follow-up");
+    expect(calls.at(-1)?.sent).toContain("ORC: **Reply received**");
+    expect(calls.at(-1)?.sent).toContain("After resume failure");
+    expect(calls.at(-1)?.sent).toContain("Missed reply before 5.0");
+    expect(calls.at(-1)?.sent).toContain("Private Slack channel #operations");
+    fixtureResumeError = "events";
+    await service.receive({
+      ...base,
+      thread: "1.0",
+      root: "5.1",
+      message_id: "C1:5.1",
+      text: "After stream resume failure",
+    });
+    expect(calls.at(-1)).toMatchObject({ resume: false });
+    expect(calls.at(-1)?.sent).toContain("After stream resume failure");
+  } finally {
+    fixtureResumeError = false;
+  }
+
+  fixtureError = true;
+  try {
+    await service.receive({ ...base, thread: "1.0", root: "5.2", message_id: "C1:5.2" });
+  } finally {
+    fixtureError = false;
+  }
+  await service.receive({ ...base, thread: "1.0", root: "5.3", message_id: "C1:5.3" });
+  expect(slackCursor).toBe("C1:5.1");
+
+  // The old default keyed threaded messages by sender. Reconstruct that saved conversation.
+  const action = service.connection(base.connection).routes[0]?.action;
+  const scopeKey = JSON.stringify([
+    "channel",
+    base.connection,
+    base.chat,
+    "6.0",
+    "nir",
+    "agent",
+    action,
+  ]);
+  await getOrCreateChat({
+    platform: "slack",
+    chatId: base.chat,
+    scopeKey,
+    authorized: false,
+    mode: "agent:channels-fixture",
+    threadId: "6.0",
+  });
+  const previous = await createGatewaySession({
+    chatKey: scopeKey,
+    backend: "channels-fixture",
+    mode: "agent:channels-fixture",
+    cwd: home,
+  });
+  await updateGatewaySession(previous.id, { project_id: "p1" });
+  await appendMessage({
+    chatKey: scopeKey,
+    direction: "in",
+    role: "user",
+    text: "Saved before shared thread sessions",
+    gatewaySessionId: previous.id,
+    platformMessageId: "C1:7.0",
+    threadId: "6.0",
+  });
+  await service.receive({
+    ...base,
+    thread: "6.0",
+    root: "8.0",
+    message_id: "C1:8.0",
+    text: "Continue the existing thread",
+  });
+  expect(calls.at(-1)).toMatchObject({ resume: false });
+  expect(calls.at(-1)?.sent).toContain("Saved before shared thread sessions");
+  expect(calls.at(-1)?.sent).toContain("Continue the existing thread");
+
+  const stopEntered = Promise.withResolvers<void>();
+  const stopReleased = Promise.withResolvers<void>();
+  beforeSlackRead = () => {
+    stopEntered.resolve();
+    return stopReleased.promise;
+  };
+  const beforeStop = calls.length;
+  const blocked = service.receive({
+    ...base,
+    thread: "6.0",
+    root: "8.1",
+    message_id: "C1:8.1",
+    is_mention: true,
+  });
+  try {
+    await stopEntered.promise;
+    await service.receive({ ...base, thread: "6.0", text: "/stop", message_id: "C1:8.2" });
+  } finally {
+    beforeSlackRead = undefined;
+    stopReleased.resolve();
+    await blocked;
+  }
+  expect(calls).toHaveLength(beforeStop);
+
+  const entered = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  beforeSlackRead = () => {
+    entered.resolve();
+    return released.promise;
+  };
+  const lastCall = calls.length;
+  const pending = service.receive({
+    ...base,
+    thread: "6.0",
+    root: "9.0",
+    message_id: "C1:9.0",
+    is_mention: true,
+  });
+  try {
+    await entered.promise;
+    const current = service.connection(base.connection);
+    await service.save({
+      ...current,
+      credentials: {},
+      targets: [
+        {
+          id: "project-restricted",
+          name: "Restricted",
+          chat_id: base.chat,
+          user_ids: ["nir"],
+          project_ids: ["p2"],
+          inbound: true,
+        },
+        ...current.targets,
+      ],
+    });
+  } finally {
+    beforeSlackRead = undefined;
+    released.resolve();
+    await pending;
+  }
+  expect(calls).toHaveLength(lastCall);
+});
+
 test("Slack user session routes @orc mentions per thread and persists its own platform", async () => {
   requirePermission = false;
   await service.save({
@@ -1486,7 +1722,7 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
         id: "summaries",
         name: "Summaries",
         condition: { field: "text", op: "starts_with", value: "/orc summarize" },
-        action: { type: "agent", agent: "channels-fixture", project_id: "p1", session: "thread" },
+        action: { type: "agent", agent: "channels-fixture", project_id: "p1" },
       },
       {
         id: "custom",
@@ -1509,12 +1745,24 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     const body = Buffer.from(
       JSON.stringify({
         action: "created",
-        repository: { full_name: "Demo/Workspace" },
+        repository: { full_name: "Demo/Workspace", private: true },
         sender: user,
-        comment: { id: input.id, body: input.text, user },
+        comment: {
+          id: input.id,
+          body: input.text,
+          user,
+          ...(input.review ? { path: "src/main.ts", line: 12 } : {}),
+        },
         ...(input.review
-          ? { pull_request: { number: input.thread } }
-          : { issue: { number: input.thread, ...(input.pr ? { pull_request: {} } : {}) } }),
+          ? { pull_request: { number: input.thread, title: "Fix the fixture" } }
+          : {
+              issue: {
+                number: input.thread,
+                title: "Fixture discussion",
+                body: "Original GitHub description",
+                ...(input.pr ? { pull_request: {} } : {}),
+              },
+            }),
       }),
     );
     const signature = createHmac("sha256", input.signed === false ? "bad-secret" : secret)
@@ -1578,6 +1826,13 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
       "https://github.com/demo/workspace/pull/18",
       "https://github.com/demo/workspace/pull/19",
     ]);
+    const issuePrompt = calls.find((call) => call.sent.includes("issue #17"))?.sent;
+    expect(issuePrompt).toContain("readers with access to the private repository");
+    expect(issuePrompt).toContain("Title: Fixture discussion");
+    expect(issuePrompt).toContain("Description: Original GitHub description");
+    const reviewPrompt = calls.find((call) => call.sent.includes("PR #19"))?.sent;
+    expect(reviewPrompt).toContain("Top-level comment");
+    expect(reviewPrompt).toContain("Inline review on src/main.ts:12");
     expect([...comments.values()].sort((a, b) => a.thread.localeCompare(b.thread))).toEqual(
       ["17", "18", "19"].map((thread) => ({
         thread,
@@ -1627,6 +1882,15 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     );
     expect(retried?.body).toContain("&#64;someone &lt;img&gt;");
     expect(retried?.body).toContain(failed.comment_url);
+    const beforeFollowup = calls.length;
+    deliver({ id: 10, thread: 17, text: "/orc summarize the latest update" });
+    for (let wait = 0; wait < 100; wait++) {
+      if ([...comments.values()].some(({ body }) => body.includes("issuecomment-10"))) break;
+      await Bun.sleep(10);
+    }
+    expect(calls.slice(beforeFollowup).map(({ resume }) => resume)).toEqual([true]);
+    expect(calls.at(-1)?.sent).toContain("issuecomment-10");
+    expect(calls.at(-1)?.sent).not.toContain("Original GitHub description");
   } finally {
     fixtureStartError = false;
     fixtureOutput = fixtureBefore;
