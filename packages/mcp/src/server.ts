@@ -11,9 +11,11 @@ import { loadConfig } from "@orc/core/config";
 import { OrcError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
 import { MCP_PROMPT_REQUEST_ARG, renderMcpPrompt } from "@orc/core/mcp-prompts";
+import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { z } from "zod";
+import { assistantHistoryTool, searchAssistantHistory } from "./assistant-history.js";
 import { codeToolListing, type ElicitFn, runCodeMode, scriptToolInfo } from "./code-mode.js";
 import { createHumanElicit } from "./elicit.js";
 import { maybeAugmentCallTool, registerMcpTasks, TASKS_EXTENSION_ID } from "./mcp-tasks.js";
@@ -46,7 +48,7 @@ const logger = createLogger("mcp");
 
 type ListedTool = ServedTool;
 
-function listing(tools: readonly ListedTool[]) {
+function listing(tools: readonly { name: string; description: string; inputSchema: z.ZodType }[]) {
   return tools.map((t) => ({
     name: t.name,
     description: t.description,
@@ -93,7 +95,9 @@ function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
 }
 
 export interface McpServerOptions extends ToolOptions {
-  assistantScope?: { tools: readonly string[]; project: string | null } | undefined;
+  assistantScope?:
+    | { threadId: string; tools: readonly string[]; project: string | null }
+    | undefined;
   mode?: McpMode;
   project?: string;
   projects?: string[];
@@ -204,6 +208,25 @@ export function createMcpServer({
     );
 
     try {
+      if (options.assistantScope && name === assistantHistoryTool.name) {
+        const parsed = assistantHistoryTool.inputSchema.safeParse(args);
+        if (!parsed.success)
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Pass a word or short search phrase." }],
+          };
+        const thread = new ChatStore(getSqlite()).get(options.assistantScope.threadId);
+        if (!thread?.assistant)
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Assistant conversation is unavailable." }],
+          };
+        const history = searchAssistantHistory(thread, parsed.data);
+        return {
+          content: [{ type: "text", text: JSON.stringify(history) }],
+          structuredContent: history,
+        };
+      }
       // Request status remains readable after a target disconnects; scope is still checked.
       const toolDef = (
         name.startsWith("preview_") && name !== "preview_request_get"
@@ -314,6 +337,7 @@ export function createMcpServer({
   }
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
+    if (options.assistantScope) return { tools: listing([assistantHistoryTool, ...exposedTools]) };
     if (selectedMode === "full") return { tools: listing(await servedTools()) };
     const surface = [...metaToolListing(), ...(codeEnabled ? [codeToolListing] : [])];
     const speak =

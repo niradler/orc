@@ -160,6 +160,7 @@ import {
   activeAssistantProject,
   assistantLaunch,
   assistantSettings,
+  assistantSystemPrompt,
   saveAssistantSettings,
 } from "../sessions/assistant.js";
 import { listSessionAssociations, updateSessionAssociation } from "../sessions/associations.js";
@@ -3471,7 +3472,7 @@ async function beginTurn(
       throw new ValidationError("Assistant supports only the /compact command.");
     if (thread.projectId && !activeAssistantProject(thread.projectId))
       throw new NotFoundError("Active project", thread.projectId);
-    const { config, launch } = assistantLaunch(thread, mock);
+    const { config, launch } = assistantLaunch(mock);
     if (thread.assistant.launch !== launch) {
       if (setup.idleCompaction || input.trim() === "/compact")
         throw new ConflictError("Send a message to apply the updated Assistant settings first.");
@@ -3934,7 +3935,9 @@ async function beginTurn(
           model: thread.config.model,
           // Always offered: system-slot sessions re-apply the append every turn;
           // prompt-riding sessions skip it once the delivery mark is set.
-          systemPromptAppend: chatSystemPrompt(thread.config.system, { webchat: true }),
+          systemPromptAppend: thread.assistant
+            ? assistantSystemPrompt(thread.config.system)
+            : chatSystemPrompt(thread.config.system, { webchat: true }),
           systemPromptDelivered: thread.systemPromptDelivered,
           orcMcp: thread.config.mcp === "orc",
           orcPreviewSessionId: thread.id,

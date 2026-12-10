@@ -1,6 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
+import { ForbiddenError, ValidationError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
@@ -59,6 +59,9 @@ app.all("/mcp", async (c) => {
   const querySession = sessionSchema.parse(c.req.query("session"));
   const headerSession = sessionSchema.parse(c.req.header("X-ORC-Session") || undefined);
   const agentSessionId = querySession ?? preview.sessionId ?? headerSession;
+  const thread = agentSessionId ? new ChatStore(getSqlite()).assistantOwner(agentSessionId) : null;
+  if (c.req.query("assistant") === "1" && !thread)
+    throw new ForbiddenError("Assistant conversation is unavailable.");
   // An authenticated connection without a session binding acts as a coordinator:
   // a lightweight root session it can start and manage children from. Anonymous
   // installs keep the explicit-identity requirement.
@@ -72,13 +75,16 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
-  const thread = agentSessionId ? new ChatStore(getSqlite()).assistantOwner(agentSessionId) : null;
-  const assistantScope = thread
-    ? {
-        project: thread.projectId ? (activeAssistantProject(thread.projectId)?.name ?? null) : null,
-        tools: [] as string[],
-      }
-    : undefined;
+  const assistantScope =
+    thread && agentSessionId
+      ? {
+          threadId: agentSessionId,
+          project: thread.projectId
+            ? (activeAssistantProject(thread.projectId)?.name ?? null)
+            : null,
+          tools: [] as string[],
+        }
+      : undefined;
   if (assistantScope?.project) {
     const { settings } = assistantSettings();
     if (settings.knowledge) assistantScope.tools.push("kb_search", "kb_evidence");

@@ -22,6 +22,7 @@ import { z } from "zod";
 import { UNKNOWN_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
+import { registerPiAssistantTools } from "./pi-assistant-tools.js";
 import { piExtension } from "./pi-extension.js";
 import { readOnlyShell } from "./pi-readonly-shell.js";
 import { PiRpc } from "./pi-rpc.js";
@@ -164,7 +165,7 @@ export class PiSession implements AgentSession {
     )
       throw new Error("Pi 1.5.2 or newer is required for the native RPC adapter.");
     const config = {
-      serverName: `orc_${this.id.toLowerCase()}`,
+      serverName: this.opts.isolatedTools ? "orc" : `orc_${this.id.toLowerCase()}`,
       plan: this.mode === "plan",
       isolatedTools: this.opts.isolatedTools === true,
       ...(this.opts.toolAllowlist
@@ -192,11 +193,12 @@ export class PiSession implements AgentSession {
               this.opts.orcMcpMode,
               this.opts.orcMcpProject,
               this.opts.orcPreviewSessionId ?? this.opts.attentionContext?.chatThreadId,
+              this.opts.isolatedTools ? "assistant" : undefined,
             ),
           }
         : {}),
     };
-    const source = `const config=${JSON.stringify(config)}; export default (pi) => (${piExtension.toString()})(pi,config,${readOnlyShell.toString()});\n`;
+    const source = `const config=${JSON.stringify(config)}; export default (pi) => (${piExtension.toString()})(pi,config,${readOnlyShell.toString()},${registerPiAssistantTools.toString()});\n`;
     let extension: string;
     let promptFile: string | undefined;
     try {
@@ -226,7 +228,13 @@ export class PiSession implements AgentSession {
           "--mode",
           "rpc",
           ...(this.opts.isolatedTools
-            ? ["--no-extensions", "--no-skills", "--no-context-files", "--no-prompt-templates"]
+            ? [
+                "--no-extensions",
+                "--no-mcp",
+                "--no-skills",
+                "--no-context-files",
+                "--no-prompt-templates",
+              ]
             : []),
           "--extension",
           extension,
@@ -236,7 +244,9 @@ export class PiSession implements AgentSession {
               ? ["--session", this.opts.runtimeSessionId]
               : []),
           ...(this.opts.model ? ["--model", this.opts.model] : []),
-          ...(promptFile ? ["--append-system-prompt", promptFile] : []),
+          ...(promptFile
+            ? [this.opts.isolatedTools ? "--system-prompt" : "--append-system-prompt", promptFile]
+            : []),
         ],
         this.opts.cwd,
         this.opts.env ?? {},

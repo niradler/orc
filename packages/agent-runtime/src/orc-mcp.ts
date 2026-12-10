@@ -36,6 +36,7 @@ export function buildOrcMcpServer(
   mode: OrcMcpMode = loadConfig().mcp.default_mode,
   project?: string,
   previewSession?: string,
+  requiredScope?: "assistant",
 ): OrcHttpMcpServer {
   let config: OrcConfig;
   try {
@@ -49,6 +50,7 @@ export function buildOrcMcpServer(
   const base = `${host.kind === "ssh" ? orcUrlOnHost(host) : resolveApiBase(config)}/mcp`;
   const query = new URLSearchParams();
   query.set("mode", mode);
+  if (requiredScope === "assistant") query.set("assistant", "1");
   if (project) query.set("project", project);
   if (previewSession) {
     query.set("preview_session", previewSession);
@@ -71,9 +73,17 @@ export function buildOrcMcpServers(
   mode: OrcMcpMode = loadConfig().mcp.default_mode,
   project?: string,
   previewSession?: string,
+  requiredScope?: "assistant",
 ): Record<string, OrcHttpMcpServer> {
   return {
-    [ORC_MCP_SERVER_NAME]: buildOrcMcpServer(host, alwaysLoad, mode, project, previewSession),
+    [ORC_MCP_SERVER_NAME]: buildOrcMcpServer(
+      host,
+      alwaysLoad,
+      mode,
+      project,
+      previewSession,
+      requiredScope,
+    ),
   };
 }
 

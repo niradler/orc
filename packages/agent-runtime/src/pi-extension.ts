@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { registerPiAssistantTools } from "./pi-assistant-tools.js";
 
 export function piExtension(
   pi: ExtensionAPI,
@@ -10,8 +11,9 @@ export function piExtension(
     isolatedTools?: boolean;
   },
   readOnlyShell: (command: string) => boolean,
+  registerAssistantTools: typeof registerPiAssistantTools,
 ): void {
-  if (config.server)
+  if (config.server && !config.isolatedTools)
     pi.registerMcpServer(config.serverName, { ...config.server, exposure: "direct" });
   let plan = config.plan;
   let base: string[] = [];
@@ -62,7 +64,8 @@ export function piExtension(
       restrict();
     },
   });
-  pi.on("session_start", (event, ctx) => {
+  pi.on("session_start", async (event, ctx) => {
+    if (config.server && config.isolatedTools) await registerAssistantTools(pi, config.server);
     base = pi.getActiveTools();
     restrict();
     if (event.reason === "reload") ctx.ui.notify("orc-adapter-reloaded", "info");

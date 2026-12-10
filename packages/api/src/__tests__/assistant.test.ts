@@ -239,6 +239,7 @@ test("fresh Assistant conversations can retrieve same-project knowledge and memo
   expect(first.id).not.toBe(next.id);
   const list = await mcp(next.id, "tools/list");
   expect(list.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+    "assistant_history_search",
     "kb_evidence",
     "kb_search",
     "memory_list",
@@ -272,7 +273,32 @@ test("fresh Assistant conversations can retrieve same-project knowledge and memo
   });
   expect(foreignDoc.result.isError).toBe(true);
   const unassigned = await thread(null);
-  expect((await mcp(unassigned.id, "tools/list")).result.tools).toEqual([]);
+  const historyOnly = [expect.objectContaining({ name: "assistant_history_search" })];
+  expect((await mcp(unassigned.id, "tools/list")).result.tools).toEqual(historyOnly);
   expect((await saveSettings({})).status).toBe(200);
-  expect((await mcp(next.id, "tools/list")).result.tools).toEqual([]);
+  expect((await mcp(next.id, "tools/list")).result.tools).toEqual(historyOnly);
+});
+
+test("Assistant history stays in its conversation and scoped connections fail closed", async () => {
+  const original = await thread(null, true);
+  const fresh = await thread(null, true);
+  await turn(original.id, "Riverstone is the chosen release procedure.");
+  const read = (threadId: string, extra = {}) =>
+    mcp(threadId, "tools/call", {
+      name: "assistant_history_search",
+      arguments: { query: "riverstone", ...extra },
+    });
+  expect((await read(original.id)).result.structuredContent.matches).toEqual([
+    expect.objectContaining({
+      role: "user",
+      excerpt: "Riverstone is the chosen release procedure.",
+    }),
+  ]);
+  expect((await read(fresh.id)).result.structuredContent.matches).toEqual([]);
+  expect((await read(fresh.id, { threadId: original.id })).result.isError).toBe(true);
+  const missing = await app.request(`/mcp?assistant=1&session=${crypto.randomUUID()}`, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-secret" },
+  });
+  expect(missing.status).toBe(403);
 });

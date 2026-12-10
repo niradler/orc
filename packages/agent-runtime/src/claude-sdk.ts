@@ -762,6 +762,7 @@ class ClaudeSDKSession implements AgentSession {
                         this.opts.orcMcpMode,
                         this.opts.orcMcpProject,
                         this.opts.orcPreviewSessionId ?? this.opts.attentionContext?.chatThreadId,
+                        this.opts.isolatedTools ? "assistant" : undefined,
                       ),
                       allowedTools: [...this.opts.toolAllowlist, ORC_TOOLS_RULE],
                     }),
