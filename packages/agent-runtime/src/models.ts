@@ -577,8 +577,18 @@ export async function readTextModelCatalog(
     clearTimeout(timer);
     endStdin(child.proc.stdin);
     child.kill();
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    const forceExit = setTimeout(() => {
+      try {
+        child.proc.kill("SIGKILL");
+      } catch {}
+    }, 1500);
+    try {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+      await child.proc.exited.catch(() => undefined);
+    } finally {
+      clearTimeout(forceExit);
+    }
   }
 }
 
