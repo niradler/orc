@@ -13,19 +13,17 @@ export function HelpPopover({
   children: ReactNode;
   testId?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const pinned = useRef(false);
-  const pinnedAtPress = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+
+  function dismiss(): void {
+    setPinned(false);
+    setPreviewOpen(false);
+  }
   return (
     <TooltipProvider>
-      <Tooltip
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) pinned.current = false;
-          setOpen(next);
-        }}
-        delayDuration={150}
-      >
+      <Tooltip open={pinned || previewOpen} onOpenChange={setPreviewOpen} delayDuration={150}>
         <TooltipTrigger asChild>
           <Button
             actionHelp={false}
@@ -35,17 +33,12 @@ export function HelpPopover({
             className="size-11 shrink-0 text-outline lg:size-8"
             aria-label={`About ${label}`}
             data-testid={testId}
-            onPointerDown={() => {
-              pinnedAtPress.current = pinned.current;
-            }}
+            ref={trigger}
+            onBlur={dismiss}
             onClick={(event) => {
               event.preventDefault();
-              if (event.detail === 0) {
-                pinned.current = !open;
-                return setOpen(!open);
-              }
-              pinned.current = !pinnedAtPress.current;
-              setOpen(pinned.current);
+              setPreviewOpen(false);
+              setPinned((previous) => !previous);
             }}
           >
             <Info aria-hidden />
@@ -56,6 +49,12 @@ export function HelpPopover({
             side="bottom"
             align="start"
             collisionPadding={16}
+            onEscapeKeyDown={dismiss}
+            onPointerDownOutside={(event) => {
+              const target = event.detail.originalEvent.target;
+              if (target instanceof Node && trigger.current?.contains(target)) return;
+              dismiss();
+            }}
             className="w-80 max-w-[calc(100vw-2rem)] border-control-border bg-surface-high px-3 py-2.5 text-sm leading-relaxed"
             data-testid={`${testId}-content`}
           >
