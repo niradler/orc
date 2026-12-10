@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -413,7 +414,13 @@ function loadCache(): SkillCache | null {
 function saveCache(cache: SkillCache): void {
   const dir = dirname(CACHE_PATH);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2), "utf-8");
+  const pending = `${CACHE_PATH}.${crypto.randomUUID()}.tmp`;
+  try {
+    writeFileSync(pending, JSON.stringify(cache, null, 2), { mode: 0o600 });
+    renameSync(pending, CACHE_PATH);
+  } finally {
+    rmSync(pending, { force: true });
+  }
 }
 
 export function reloadCache(): SkillCache {

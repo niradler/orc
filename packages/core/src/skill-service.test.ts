@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -441,14 +442,14 @@ describe("listSkills", () => {
           ? { ...skill, path: join(previous, skill.name, "SKILL.md") }
           : skill,
       );
-      writeFileSync(join(getUserSkillsDir(), "..", "skills-cache.json"), JSON.stringify(cache));
+      const cachePath = join(getUserSkillsDir(), "..", "skills-cache.json");
+      const oldCachePath = join(previous, "skills-cache.json");
+      writeFileSync(oldCachePath, JSON.stringify(cache));
+      renameSync(oldCachePath, cachePath);
       const current = readSkill("orc-platform", "references/web.md") as SkillRefContent;
       expect(current.path.startsWith(getBuiltinSkillsDir())).toBe(true);
       expect(current.content).not.toBe("STALE BUNDLE GUIDE");
-      expect(
-        JSON.parse(readFileSync(join(getUserSkillsDir(), "..", "skills-cache.json"), "utf8"))
-          .builtinRoot,
-      ).toBe(getBuiltinSkillsDir());
+      expect(JSON.parse(readFileSync(cachePath, "utf8")).builtinRoot).toBe(getBuiltinSkillsDir());
     } finally {
       reloadCache();
       rmSync(previous, { recursive: true, force: true });
