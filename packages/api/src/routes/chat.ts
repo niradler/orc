@@ -921,7 +921,11 @@ let modelRequests = 0;
 
 export function requireThread(id: string): ChatThread {
   const thread = store().get(id);
-  if (!thread) throw new NotFoundError("Chat", id);
+  if (
+    !thread ||
+    (thread.assistant && thread.projectId && !activeAssistantProject(thread.projectId))
+  )
+    throw new NotFoundError("Chat", id);
   // Older conversations used the built-in adapter, never a later named default.
   thread.config.providerId ??= thread.config.agent;
   return thread;
@@ -2032,7 +2036,11 @@ app.openapi(
   async (c) => {
     const messageId = c.req.valid("param").id;
     const thread = store().byMessage(messageId);
-    if (!thread) throw new NotFoundError("Chat message", messageId);
+    if (
+      !thread ||
+      (thread.assistant && thread.projectId && !activeAssistantProject(thread.projectId))
+    )
+      throw new NotFoundError("Chat message", messageId);
     return c.json(await linkNativeSource(thread));
   },
 );
@@ -2594,6 +2602,7 @@ app.openapi(
       const existing =
         candidates.find((item) => item.sourceId === body.sourceSessionId) ?? candidates[0];
       if (existing) {
+        if (existing.assistant) requireThread(existing.id);
         if (
           threadRun(existing.id) ||
           (existing.runtimeId &&
@@ -5432,7 +5441,7 @@ registerChatControl({
   startPending: startPendingChildren,
   adopt: async (sourceId: string) => {
     const existing = store().bySource(sourceId);
-    if (existing) return existing;
+    if (existing) return existing.assistant ? requireThread(existing.id) : existing;
     const thread = await newThread(undefined, undefined, sourceId);
     store().save(thread);
     return thread;

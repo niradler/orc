@@ -1557,6 +1557,7 @@ export type ToolOptions = {
   previewScope?: PreviewScope;
   /** Connection default projects: autofill and list defaults, never a permission boundary. */
   projectScopes?: readonly McpProject[];
+  assistantProjectId?: string;
   publicApiBaseUrl?: string;
   projectsChanged?: () => void;
   skillDownload?: (name: string, ref: string, projectId: string | null) => SkillDownload;
@@ -1756,6 +1757,7 @@ function selectedProjectIds(
   project: string | undefined,
   options: ToolOptions,
 ): string[] | undefined {
+  if (options.assistantProjectId) return [options.assistantProjectId];
   const resolved = resolveProjectId(project);
   if (resolved) return [resolved.id];
   return options.projectScopes?.map((item) => item.id);
@@ -2121,7 +2123,7 @@ async function runTool(
     return executeKbTool(
       name,
       input,
-      resolveProjectId(project)?.id ?? null,
+      options.assistantProjectId ?? resolveProjectId(project)?.id ?? null,
       options.projectScopes?.map((p) => p.id),
     );
   }
@@ -2546,8 +2548,9 @@ async function runTool(
       // project, instead of the dead-end "pass project" error.
       // A connection scoped to several projects keeps that scope (the server also
       // fills project with the first one); otherwise project is authoritative.
-      const projectIds =
-        project !== undefined
+      const projectIds = options.assistantProjectId
+        ? [options.assistantProjectId]
+        : project !== undefined
           ? [memoryProject(project, options)]
           : options.projectScopes
             ? options.projectScopes.map((item) => item.id)

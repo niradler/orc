@@ -24,7 +24,7 @@ let app: ReturnType<typeof createApp>;
 let original: AgentBackend;
 const provider = "assistant-fixture";
 const ownProject = "assistant-project";
-const otherProject = "unrelated-project";
+const otherProject = "ASSISTANT-PROJECT";
 const launches: { id: string; options: SessionOpts }[] = [];
 
 function fixtureSession(id: string, options: SessionOpts): AgentSession {
@@ -251,6 +251,17 @@ test("fresh Assistant conversations can retrieve same-project knowledge and memo
   });
   expect(JSON.stringify(recalled)).toContain("Run the migration check.");
   expect(JSON.stringify(recalled)).not.toContain("Foreign project marker.");
+  const otherThread = await thread(otherProject, true);
+  for (const [name, args] of [
+    ["memory_read", { name: "release-check" }],
+    ["memory_list", {}],
+  ] as const) {
+    const result = await mcp(otherThread.id, "tools/call", { name, arguments: args });
+    expect(JSON.stringify(result)).toContain(
+      name === "memory_read" ? "Foreign project marker." : "Other project log",
+    );
+    expect(JSON.stringify(result)).not.toContain("Verified release correction");
+  }
   const foreign = await mcp(next.id, "tools/call", {
     name: "memory_read",
     arguments: { name: "release-check", project: otherProject },
@@ -262,6 +273,12 @@ test("fresh Assistant conversations can retrieve same-project knowledge and memo
   });
   expect(JSON.stringify(search)).toContain("Own project handbook.");
   expect(JSON.stringify(search)).not.toContain("Foreign project handbook.");
+  const otherEvidence = await mcp(otherThread.id, "tools/call", {
+    name: "kb_evidence",
+    arguments: { query: "Migration checklist", scope: "all" },
+  });
+  expect(JSON.stringify(otherEvidence)).toContain("Foreign project handbook.");
+  expect(JSON.stringify(otherEvidence)).not.toContain("Own project handbook.");
   const forbiddenBase = await mcp(next.id, "tools/call", {
     name: "kb_search",
     arguments: { query: "Migration checklist", kb_ids: [kbIds[1]], scope: "all" },
@@ -301,4 +318,31 @@ test("Assistant history stays in its conversation and scoped connections fail cl
     headers: { Authorization: "Bearer test-secret" },
   });
   expect(missing.status).toBe(403);
+});
+
+test("archiving and purging a project never reopen its Assistant as unassigned", async () => {
+  const unassigned = await thread(null, true);
+  const response = await req(app, "POST", "/projects", { name: "retired-assistant" });
+  expect(response.status).toBe(201);
+  const { id: projectId } = await response.json<{ id: string }>();
+  const retired = await thread(projectId, true);
+  const messageId = crypto.randomUUID();
+  await turn(retired.id, "Archived project history stays scoped.", messageId);
+
+  for (const [ttl, expected] of [
+    [1, 202],
+    [0, 204],
+  ] as const) {
+    expect((await req(app, "DELETE", `/projects/${projectId}?ttl_days=${ttl}`)).status).toBe(
+      expected,
+    );
+    expect((await thread(null)).id).toBe(unassigned.id);
+    expect((await req(app, "GET", `/chat/threads/${retired.id}`)).status).toBe(404);
+    expect((await req(app, "GET", `/chat/threads/by-message/${messageId}`)).status).toBe(404);
+    const session = await app.request(`/mcp?assistant=1&session=${retired.id}`, {
+      method: "POST",
+      headers: { Authorization: "Bearer test-secret" },
+    });
+    expect(session.status).toBe(403);
+  }
 });

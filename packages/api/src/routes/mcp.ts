@@ -60,7 +60,8 @@ app.all("/mcp", async (c) => {
   const headerSession = sessionSchema.parse(c.req.header("X-ORC-Session") || undefined);
   const agentSessionId = querySession ?? preview.sessionId ?? headerSession;
   const thread = agentSessionId ? new ChatStore(getSqlite()).assistantOwner(agentSessionId) : null;
-  if (c.req.query("assistant") === "1" && !thread)
+  const project = thread?.projectId ? activeAssistantProject(thread.projectId) : null;
+  if ((c.req.query("assistant") === "1" && !thread) || (thread?.projectId && !project))
     throw new ForbiddenError("Assistant conversation is unavailable.");
   // An authenticated connection without a session binding acts as a coordinator:
   // a lightweight root session it can start and manage children from. Anonymous
@@ -79,9 +80,7 @@ app.all("/mcp", async (c) => {
     thread && agentSessionId
       ? {
           threadId: agentSessionId,
-          project: thread.projectId
-            ? (activeAssistantProject(thread.projectId)?.name ?? null)
-            : null,
+          project,
           tools: [] as string[],
         }
       : undefined;

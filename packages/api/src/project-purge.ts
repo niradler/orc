@@ -22,6 +22,7 @@ export function projectSkillCount(sqlite: Database, projectId: string): number {
 /**
  * Permanently removes a project and everything scoped to it. Tasks, jobs, sessions and
  * bridge chats survive unassigned; memories and scratchpads go with the project.
+ * Assistant conversations retain the original owner so they cannot become unassigned.
  * Knowledge bases and assigned skills are deliberately scoped and block the purge.
  *
  * Callers schedule this (project_delete / DELETE ?ttl_days) or run it directly with
@@ -47,7 +48,9 @@ export function purgeProject(id: string, sqlite: Database = getSqlite()): void {
     sqlite.query("UPDATE gateway_sessions SET project_id=NULL WHERE project_id=?").run(id);
     sqlite
       .query(
-        "UPDATE chat_threads SET data=json_remove(data, '$.projectId') WHERE json_valid(data) AND json_extract(data, '$.projectId')=?",
+        `UPDATE chat_threads SET data=json_remove(data, '$.projectId')
+        WHERE json_valid(data) AND json_extract(data, '$.projectId')=?
+          AND json_extract(data, '$.assistant.id') IS NOT 'assistant'`,
       )
       .run(id);
     sqlite.query("UPDATE notifications SET project_id=NULL WHERE project_id=?").run(id);

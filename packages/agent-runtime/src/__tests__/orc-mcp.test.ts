@@ -50,7 +50,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 const { buildOrcMcpServers } = await import("../orc-mcp.js");
 const { createBackend } = await import("../index.js");
 
-const ENV_KEYS = ["ORC_API_HOST", "ORC_API_PORT", "ORC_API_SECRET"] as const;
+const ENV_KEYS = ["ORC_API_HOST", "ORC_API_PORT", "ORC_API_SECRET", "ORC_RULES_ENABLED"] as const;
 const savedEnv = new Map<string, string | undefined>();
 
 beforeEach(() => {
@@ -288,6 +288,8 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
   });
 
   test("should skip the SDK rules hook for events whose ORC hook the loaded Claude settings already run against the same database", async () => {
+    process.env.ORC_RULES_ENABLED = "false";
+    resetConfig();
     const root = mkdtempSync(join(tmpdir(), "orc-claude-settings-"));
     const project = join(root, "project");
     const configDir = join(root, "claude");
@@ -314,19 +316,27 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
         },
       }),
     );
-    const session = await createBackend("claude").startSession({
+    const launch = {
       cwd: project,
       env: { CLAUDE_CONFIG_DIR: configDir },
       ruleGuard: {
         context: "",
         builtinActions: false,
         evaluate: () => ({
-          decision: "abstain",
+          decision: "abstain" as const,
           reasons: [],
           context: ["startup rule context"],
           jobs: [],
         }),
       },
+    };
+    const backend = createBackend("claude");
+    const session = await backend.startSession(launch);
+    const assistant = await backend.startSession({
+      ...launch,
+      isolatedTools: true,
+      orcPreviewSessionId: "assistant-thread",
+      toolAllowlist: [],
     });
     try {
       await session.send("go");
@@ -336,8 +346,19 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
       expect(hooks).toContain("PostToolUse");
       expect(hooks).toContain("UserPromptSubmit");
       expect(queries[0]?.options.systemPrompt?.append).not.toContain("startup rule context");
+
+      await assistant.send("go");
+      for await (const _event of assistant.events()) {
+        // The mocked query exits once the SDK has applied its launch settings.
+      }
+      const isolated = queries[1]?.options;
+      expect(isolated?.settingSources).toEqual([]);
+      expect(Object.keys(isolated?.hooks ?? {})).toContain("PreToolUse");
+      expect(isolated?.systemPrompt?.append).toContain("startup rule context");
+      expect(new URL(isolated?.mcpServers?.orc?.url ?? "").searchParams.get("assistant")).toBe("1");
     } finally {
       await session.close();
+      await assistant.close();
       rmSync(root, { recursive: true, force: true });
     }
   });

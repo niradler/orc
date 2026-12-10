@@ -663,7 +663,7 @@ class ClaudeSDKSession implements AgentSession {
         : createSessionMessagesHook(this.runtimeSessionId ?? this.id);
       const dbPath = resolve(loadConfig().db.path);
       const settingsRuleHooks = new Set(
-        (this.host.kind === "ssh"
+        (this.host.kind === "ssh" || this.opts.isolatedTools
           ? []
           : [
               join(this.opts.env?.CLAUDE_CONFIG_DIR ?? claudeConfigDirectory(), "settings.json"),

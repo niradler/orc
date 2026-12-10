@@ -96,7 +96,7 @@ function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
 
 export interface McpServerOptions extends ToolOptions {
   assistantScope?:
-    | { threadId: string; tools: readonly string[]; project: string | null }
+    | { threadId: string; tools: readonly string[]; project: { id: string; name: string } | null }
     | undefined;
   mode?: McpMode;
   project?: string;
@@ -254,7 +254,7 @@ export function createMcpServer({
         const { project, project_id, session_id, ...input } = scopedArgs as Record<string, unknown>;
         if (
           project_id !== undefined ||
-          (project !== undefined && project !== options.assistantScope.project) ||
+          (project !== undefined && project !== options.assistantScope.project?.name) ||
           (session_id !== undefined && session_id !== options.agentSessionId)
         )
           return {
@@ -265,7 +265,6 @@ export function createMcpServer({
           };
         scopedArgs = {
           ...input,
-          project: options.assistantScope.project,
           ...(name === "kb_search" || name === "kb_evidence" ? { scope: "project" } : {}),
           ...(name.startsWith("kb_") ? { session_id: options.agentSessionId } : {}),
         };
@@ -310,6 +309,9 @@ export function createMcpServer({
       const detailed = await executeToolDetailed(name as ToolName, parsed.data, {
         ...options,
         ...(selected ? { projectScopes: selected } : {}),
+        ...(options.assistantScope?.project
+          ? { assistantProjectId: options.assistantScope.project.id }
+          : {}),
       });
       const status = name.startsWith("preview_")
         ? z.object({ status: z.string() }).safeParse(JSON.parse(detailed.text))

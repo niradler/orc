@@ -414,6 +414,13 @@ elapsed time. Replay includes the original start; legacy messages may omit `turn
 Before a tool call, a `narration` event moves accumulated prose out of the current
 reply and into its folded activity. Its `text` preserves that prose for expansion.
 
+An explicitly configured job can use the same Assistant entry points as the UI.
+Keep the selected project and Assistant thread ID in the job configuration. Send
+the prompt to `POST /api/chat/stream` with that thread ID and an event-specific
+UUID in `clientMessageId`. Reuse the UUID when retrying the same event. A 409
+duplicate response means that send was accepted or is being prepared. Fetch the
+thread to inspect the outcome. Job records retain their normal run history.
+
 Assistant messages record the `model` that produced the turn when the session has
 one selected; it is additive, so older transcripts simply omit it. Agents that
 publish a checklist emit `plan` events with an `id`, an optional `title` and
