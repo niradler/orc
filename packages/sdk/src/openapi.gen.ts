@@ -965,6 +965,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -1629,6 +1630,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -2109,6 +2111,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -2523,6 +2526,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -2940,6 +2944,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -3416,6 +3421,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -3839,6 +3845,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -4544,6 +4551,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -5031,6 +5039,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -5619,6 +5628,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;
@@ -6091,6 +6101,7 @@ export interface paths {
                                 /** @enum {string} */
                                 id: "assistant";
                                 launch?: string;
+                                startedOrder?: number;
                             };
                             cwd: string;
                             host: string | null;

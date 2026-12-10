@@ -29,10 +29,15 @@ test("@sanity Assistant keeps a conversation through panel close, expansion and 
     path: test.info().outputPath("assistant-panel-desktop.png"),
     animations: "disabled",
   });
-  await side.getByTestId("chat-fullscreen-button").click();
-  await expect(page).toHaveURL(/\/chat\?.*assistant=1/);
+  await expect(page).toHaveURL((url) => url.searchParams.has("chatThread"));
   const threadId = new URL(page.url()).searchParams.get("chatThread");
-  expect(threadId).toBeTruthy();
+  await side.getByTestId("chat-fullscreen-button").click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/chat" &&
+      url.searchParams.get("assistant") === "1" &&
+      url.searchParams.get("chatThread") === threadId,
+  );
   await expect(answer).toContainText(marker);
   await page.reload();
   await expect(answer).toContainText(marker);
@@ -46,7 +51,15 @@ test("@sanity Assistant keeps a conversation through panel close, expansion and 
   await page.getByTestId("assistant-new-thread").click();
   await expect(page.getByRole("textbox", { name: "Message Assistant" })).toBeVisible();
   await expect(answer).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get("chatThread")).not.toBe(threadId);
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.has("chatThread") && url.searchParams.get("chatThread") !== threadId,
+  );
+  const freshId = new URL(page.url()).searchParams.get("chatThread");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await open.click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("chatThread") === freshId);
+  await expect(side.getByRole("textbox", { name: "Message Assistant" })).toBeVisible();
+  await expect(answer).toHaveCount(0);
   await page.goto(`/chat?project=all&assistant=1&chatThread=${threadId}`);
   await expect(answer).toContainText(marker);
 });

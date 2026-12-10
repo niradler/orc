@@ -395,7 +395,7 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
 | `GET` / `PUT` | `/settings/assistant` | Installation Assistant instructions, provider, model and project tools |
-| `POST` | `/chat/assistant/thread` | Open the latest Assistant conversation in `projectId`; pass `fresh: true` to open an empty conversation |
+| `POST` | `/chat/assistant/thread` | Open the most recently started Assistant conversation in `projectId`; pass `fresh: true` to open an empty conversation |
 | `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
 | `POST` | `/chat/stream` | Stream a chat turn |
 | `GET` `POST` | `/terminals` | List / start terminals |

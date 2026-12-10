@@ -96,7 +96,7 @@ export class ChatStore {
         `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
         json_extract(data, '$.assistant.id') = 'assistant'
         AND json_extract(data, '$.projectId') IS ?
-      END ORDER BY updated_at DESC, id DESC LIMIT 1`,
+      END ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC LIMIT 1`,
       )
       .get(projectId);
     return row ? this.get(row.id) : null;
@@ -104,10 +104,18 @@ export class ChatStore {
   saveAssistant(thread: ChatThread, fresh: boolean): ChatThread {
     return this.db
       .transaction(() => {
-        const existing = fresh ? null : this.latestAssistant(thread.projectId ?? null);
-        if (existing) return existing;
-        this.save(thread);
-        return thread;
+        const existing = this.latestAssistant(thread.projectId ?? null);
+        if (!fresh && existing) return existing;
+        if (!thread.assistant) throw new Error("Expected an Assistant conversation");
+        const created = {
+          ...thread,
+          assistant: {
+            ...thread.assistant,
+            startedOrder: (existing?.assistant?.startedOrder ?? 0) + 1,
+          },
+        };
+        this.save(created);
+        return created;
       })
       .immediate();
   }

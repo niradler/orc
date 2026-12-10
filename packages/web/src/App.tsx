@@ -212,17 +212,18 @@ function AppShell({
     if (project) next.set("project", project);
     navigate({ pathname: "/chat", search: next.toString(), hash: window.location.hash });
   }
-  function expandSideChat(): void {
-    handoff("side", "page");
+  function expandSideChat(threadId?: string): void {
     const current = new URLSearchParams(window.location.search);
     const next = new URLSearchParams();
     const project = current.get("project") ?? projectId;
     if (project) next.set("project", project);
     const sideThread =
+      threadId ??
       sideTabRef.current.thread?.id ??
       (chatFullscreen ? current.get(SIDE_CHAT_THREAD_PARAM) : current.get(CHAT_THREAD_PARAM));
     if (sideThread) next.set(CHAT_THREAD_PARAM, sideThread);
     if (assistantSide) next.set("assistant", "1");
+    handoff("side", "page");
     navigate({ pathname: "/chat", search: next.toString(), hash: window.location.hash });
   }
   function openChat(): void {

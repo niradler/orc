@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/api/client";
@@ -14,6 +14,7 @@ type Props = Parameters<typeof ChatPanel>[0] & {
 export function AssistantPanel({ projectId, ...panel }: Props) {
   const project = projectId === "all" || projectId === "unassigned" ? null : projectId;
   const { thread, openThread } = useChat();
+  const queryClient = useQueryClient();
   const selected = thread?.assistant && (thread.projectId ?? null) === project ? thread : null;
   const initial = useQuery({
     queryKey: ["assistant-thread", project],
@@ -23,13 +24,26 @@ export function AssistantPanel({ projectId, ...panel }: Props) {
     retry: false,
   });
   useEffect(() => {
-    if (!panel.open || selected || !initial.data) return;
+    if (!panel.open || selected || !initial.isSuccess || initial.isFetching) return;
     openThread(initial.data, { projectId: project });
-  }, [initial.data, openThread, panel.open, project, selected]);
+  }, [
+    initial.data,
+    initial.isSuccess,
+    initial.isFetching,
+    openThread,
+    panel.open,
+    project,
+    selected,
+  ]);
 
   const fresh = useMutation({
-    mutationFn: () => api.chat.assistantThread(project, true),
-    onSuccess: (next) => openThread(next, { projectId: next.projectId ?? null }),
+    mutationFn: (projectId: string | null) => api.chat.assistantThread(projectId, true),
+    onSuccess: async (next, projectId) => {
+      const queryKey = ["assistant-thread", projectId];
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData(queryKey, next);
+      if (projectId === project) openThread(next, { projectId });
+    },
   });
   if (!panel.open) return null;
   if (!selected)
@@ -62,7 +76,7 @@ export function AssistantPanel({ projectId, ...panel }: Props) {
     <ChatPanel
       {...panel}
       assistantFresh={{
-        run: () => fresh.mutate(),
+        run: () => fresh.mutate(project),
         pending: fresh.isPending,
         error: fresh.error?.message,
       }}
