@@ -526,7 +526,7 @@ export function parseAgentCommands(value: unknown, agent: string): ChatAgentComm
 /** Reads a model catalog printed as plain text, one model id per line. */
 async function closeCatalogProcess(
   child: Awaited<ReturnType<typeof hostSpawn>>,
-  reader: ReadableStreamDefaultReader<Uint8Array>,
+  reader: Pick<ReadableStreamDefaultReader<Uint8Array>, "cancel" | "releaseLock">,
 ) {
   endStdin(child.proc.stdin);
   child.kill();
