@@ -473,7 +473,8 @@ describe("native chat runtime", () => {
       const racing = await open();
       const creation = await request("/chat/assistant/thread", { projectId: null, fresh: true });
       expect(creation.status).toBe(200);
-      const eligible = await open((await creation.json()).id);
+      const { id: assistantThreadId } = ChatThreadSchema.parse(await creation.json());
+      const eligible = await open(assistantThreadId);
       const resumed = await open();
       const awaitingWork = await open();
       const awaitingAnswer = await open();
