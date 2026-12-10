@@ -160,7 +160,7 @@ interface ChatPanelProps {
   embedded?: boolean;
   onClose?: () => void;
   fullscreen?: boolean;
-  onToggleFullscreen?: () => void;
+  onToggleFullscreen?: (threadId?: string) => void;
   assistantFresh?: { run: () => void; pending: boolean; error?: string | undefined };
 }
 const iconButton =
@@ -1390,7 +1390,7 @@ export function ChatPanel({
                 <button
                   type="button"
                   data-testid="chat-fullscreen-button"
-                  onClick={onToggleFullscreen}
+                  onClick={() => onToggleFullscreen(thread?.id)}
                   className={cn(iconButton, "hidden xl:inline-flex")}
                   aria-label="Full screen chat"
                 >
