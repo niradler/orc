@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ASSISTANT_ID, ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
 import { resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
+import { AssistantRecallVectorStore } from "@orc/db/assistant-recall";
 import { ChatStore } from "@orc/db/chat";
 import { closeDb, getSqlite } from "@orc/db/client";
 import { semanticAssistantRecall } from "../sessions/assistant-recall.js";
@@ -245,4 +246,32 @@ test("local embedding transport rejects redirects and bypasses the environment p
     }
     await Promise.all([fixture.server.stop(true), proxy.stop(true), redirect.stop(true)]);
   }
+});
+
+test("each project keeps its own recall vectors and loses them with their source chat", () => {
+  const store = new AssistantRecallVectorStore(getSqlite());
+  const a = assistantThread("a", "first");
+  const b = assistantThread("b", "second");
+  const vectors = (threadId: string, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      threadId,
+      digest: `${threadId}-${i}`,
+      embedding: new Uint8Array([i % 256]),
+    }));
+  const count = (projectId: string) =>
+    getSqlite()
+      .query<{ n: number }, [string]>(
+        "SELECT count(*) AS n FROM assistant_recall_vectors WHERE project_id = ?",
+      )
+      .get(projectId)?.n;
+
+  store.save("a", "local", vectors(a.id, 512));
+  store.save("b", "local", vectors(b.id, 40));
+  expect([count("a"), count("b")]).toEqual([512, 40]);
+
+  store.save("a", "other-model", vectors(a.id, 3));
+  expect([count("a"), count("b")]).toEqual([3, 40]);
+
+  getSqlite().run("DELETE FROM chat_threads WHERE id = ?", [b.id]);
+  expect(count("b")).toBe(0);
 });

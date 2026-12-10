@@ -67,11 +67,16 @@ export class AssistantRecallVectorStore {
             $assistant: ASSISTANT_ID,
           });
         }
+        this.db.run("DELETE FROM assistant_recall_vectors WHERE project_id = ? AND profile != ?", [
+          projectId,
+          profile,
+        ]);
         this.db.run(
           `DELETE FROM assistant_recall_vectors WHERE id IN (
-          SELECT id FROM assistant_recall_vectors ORDER BY id DESC LIMIT -1 OFFSET ?
+          SELECT id FROM assistant_recall_vectors WHERE project_id = ? AND profile = ?
+          ORDER BY id DESC LIMIT -1 OFFSET ?
         )`,
-          [MAX_VECTORS],
+          [projectId, profile, MAX_VECTORS],
         );
       })
       .immediate();
