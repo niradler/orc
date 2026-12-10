@@ -24,6 +24,8 @@ Agents change documents with `kb_write` (create or full rewrite) and `kb_documen
 
 Comments on a KB or one of its documents ask for a change: a correction, a source to digest, a lesson to record. Anyone may add one (`kb_comment`, `orc kb comment add`, the dashboard). Each comment has an author and source, a status (open, resolved, dismissed) and one closing reply saying what was done or why not.
 
+**Send to Knowledge** saves an operator-authored lesson from a reviewed task. Capture checks the task's current status, latest retained Review → Done audit entry and project, and verifies that the destination base is writable and belongs to that project. The document's first revision records the task and review audit ID. A retry with the same input returns that document even if it moved inside the base. The existing index and revision history handle lookup and corrections.
+
 ## Knowledge dashboard and Markdown editing
 
 The **Knowledge** dashboard has Knowledge base and Memories. Memories lists a project's memories by reads, recent activity or priority, with search over name and description, creation, editing, history and revert.

@@ -51,6 +51,8 @@ import {
   type KbSource,
   type KbSourceScan,
   type KbStatus,
+  type KbTaskLesson,
+  type KbTaskLessonResult,
   type KbUpdate,
   KbUpdateSchema,
   type KbUsageStats,
@@ -111,6 +113,7 @@ const SOURCE_SELECT = `SELECT s.*,
 const SCANNER = "folder scan";
 const DIGEST_TIMEOUT_SECS = 1800;
 const MAX_COMMENTS = 500;
+const escapeLesson = (text: string) => text.replace(/[\\`*_{}[\]()<>#+\-.!|~]/g, "\\$&");
 export const DEFAULT_SOURCE_PATTERN = "**/*.{md,markdown,txt,pdf,docx,pptx,xlsx,csv,html,htm}";
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -711,6 +714,78 @@ export class KnowledgeService {
     raw: KbDocumentCreate,
     note?: string,
   ): KbDocument {
+    const doc = this.createAuthoredDocument(ctx, kbId, raw, note);
+    this.afterWrite(doc);
+    return toDoc(doc);
+  }
+
+  captureTaskLesson(ctx: KbCallContext, kbId: string, input: KbTaskLesson): KbTaskLessonResult {
+    const { doc, created } = this.db
+      .transaction(() => {
+        const kb = this.kbOrThrow(kbId);
+        if (!ctx.project_id || kb.project_id !== ctx.project_id) {
+          throw new ForbiddenError("Select a knowledge base in the task's project");
+        }
+        this.requireEditable(ctx, kb);
+        const task = this.db
+          .query<{ status: string; required_review: number }, [string, string]>(
+            "SELECT status, required_review FROM tasks WHERE id = ? AND project_id = ?",
+          )
+          .get(input.task_id, ctx.project_id);
+        if (!task) throw new NotFoundError("Task", input.task_id);
+        if (task.status !== "done" || !task.required_review) {
+          throw new ValidationError("Complete the task from Review before saving a lesson");
+        }
+        const review = new AuditLog(this.db).findLatest(input.task_id, ["task.status_changed"]);
+        if (!review || review.project_id !== ctx.project_id) {
+          throw new ValidationError("The task's review record is missing or expired");
+        }
+        const transition = review.snapshot;
+        if (
+          !transition ||
+          typeof transition !== "object" ||
+          !("from" in transition) ||
+          transition.from !== "review" ||
+          !("status" in transition) ||
+          transition.status !== "done"
+        ) {
+          throw new ValidationError("Complete the task from Review before saving a lesson");
+        }
+
+        const path = `task-lessons/${review.id}.md`;
+        const note = `Reviewed task ${input.task_id}, audit ${review.id}`;
+        const taskHref = `/tasks/${encodeURIComponent(input.task_id)}?project=${encodeURIComponent(ctx.project_id)}`;
+        const content = `# ${escapeLesson(input.title)}\n\n${escapeLesson(input.lesson)}\n\n[Source task](${taskHref}) · Review record \`${review.id}\`\n`;
+        const original = this.catalog.originalRevisionByPath(kbId, path, note);
+        if (original) {
+          if (original.title !== input.title || original.content !== content) {
+            throw new ConflictError(
+              "This review already has a lesson in this base. Edit it in Knowledge.",
+            );
+          }
+          return { doc: this.docOrThrow(original.document_id), created: false };
+        }
+
+        const doc = this.createAuthoredDocument(
+          ctx,
+          kbId,
+          { title: input.title, content, path, labels: ["task-lesson"] },
+          note,
+        );
+        return { doc, created: true };
+      })
+      .immediate();
+
+    if (created) this.afterWrite(doc);
+    return { document_id: doc.id, revision: 1, created };
+  }
+
+  private createAuthoredDocument(
+    ctx: KbCallContext,
+    kbId: string,
+    raw: KbDocumentCreate,
+    note?: string,
+  ): DocRow {
     const kb = this.kbOrThrow(kbId);
     this.requireEditable(ctx, kb);
     const input = KbDocumentCreateSchema.parse(raw);
@@ -757,8 +832,7 @@ export class KnowledgeService {
       this.insertRevision(doc, ctx, note ?? input.note ?? "Created", null);
       this.catalog.enqueue(kbId, doc.id, 1, "index", ulid());
     })();
-    this.afterWrite(doc);
-    return toDoc(doc);
+    return doc;
   }
 
   private validDerivedFrom(ids: string[]): string[] {

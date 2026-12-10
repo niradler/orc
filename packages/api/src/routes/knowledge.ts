@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
+import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import {
   KB_CALL_SOURCES,
@@ -18,8 +18,11 @@ import {
   KbEvidenceSchema,
   KbLabelManageSchema,
   KbSearchSchema,
+  KbTaskLessonResultSchema,
+  KbTaskLessonSchema,
   KbUpdateSchema,
 } from "@orc/core/kb";
+import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
 import { encryptSecret } from "@orc/core/secrets";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import type { Context } from "hono";
@@ -47,6 +50,9 @@ app.use("/kb/bases/:id/assets", (c, next) =>
     maxSize: 10 * 1024 * 1024 + 64 * 1024,
     onError: (c) => tooLarge(c, 10 * 1024 * 1024),
   })(c, next),
+);
+app.use("/kb/bases/:id/task-lessons", (c, next) =>
+  bodyLimit({ maxSize: 16 * 1024, onError: (c) => tooLarge(c, 16 * 1024) })(c, next),
 );
 
 /**
@@ -197,6 +203,41 @@ app.openapi(
       (await svc()).createDocument(kbContext(c), c.req.valid("param").id, c.req.valid("json")),
       201,
     ),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/bases/{id}/task-lessons",
+    tags,
+    summary: "Save one explicit lesson from a reviewed task outcome",
+    request: {
+      params: idParam,
+      query: z.object({ project_id: z.string().min(1).max(100) }),
+      ...json(KbTaskLessonSchema),
+    },
+    responses: {
+      200: {
+        description: "Published or previously saved task lesson",
+        content: { "application/json": { schema: KbTaskLessonResultSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const input = c.req.valid("json");
+    const projectId = c.req.valid("query").project_id;
+    const ctx = kbContext(c);
+    if (ctx.project_id !== projectId) throw new ForbiddenError("Project scope does not match");
+    const secret = configuredApiSecret(loadConfig().api.secret);
+    if (
+      [input.title, input.lesson].some(
+        (value) => redactRegisteredSecrets(value, secret ? [secret] : []) !== value,
+      )
+    ) {
+      throw new ValidationError("Remove secrets before saving a task lesson");
+    }
+    return c.json((await svc()).captureTaskLesson(ctx, c.req.valid("param").id, input));
+  },
 );
 
 const UploadFormSchema = z.object({

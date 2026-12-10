@@ -22219,6 +22219,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/bases/{id}/task-lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save one explicit lesson from a reviewed task outcome */
+        post: {
+            parameters: {
+                query: {
+                    project_id: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        task_id: string;
+                        title: string;
+                        lesson: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Published or previously saved task lesson */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            document_id: string;
+                            revision: number;
+                            created: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kb/bases/{id}/upload": {
         parameters: {
             query?: never;

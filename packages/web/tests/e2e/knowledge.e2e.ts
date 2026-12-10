@@ -3,7 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
-import { API_BASE, AUTH_HEADERS, apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
+import {
+  API_BASE,
+  AUTH_HEADERS,
+  apiDelete,
+  apiGet,
+  apiPatch,
+  apiPost,
+  gotoView,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
 import { openKbContext, selectKnowledgeBase } from "./_knowledge-ui";
 
 type Kb = { id: string; name: string };
@@ -21,6 +31,103 @@ async function openKb(page: Page, name: string): Promise<void> {
 /** A row in the knowledge base home table. */
 const docRow = (page: Page, title: string) =>
   page.locator(`[data-testid="kb-document-row"][data-document-title="${title}"]`);
+
+for (const phone of [false, true]) {
+  const device = phone ? "phone" : "desktop";
+  test.describe(`Reviewed task knowledge on ${device}`, () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      hasTouch: phone,
+      reducedMotion: "reduce",
+    });
+
+    test("@sanity save a reviewed release lesson and read the cited source", async ({
+      page,
+      request,
+    }) => {
+      const project = await apiPost<{ id: string }>(request, "/projects", {
+        name: tid("release-pilot"),
+      });
+      const kb = await apiPost<Kb>(request, "/kb/bases", {
+        name: "Release knowledge",
+        project_id: project.id,
+      });
+      const task = await apiPost<{ id: string }>(request, "/tasks", {
+        title: "Verify a database rollback",
+        body: "The release review found a missing check before the rollback window.",
+        project_id: project.id,
+        required_review: true,
+      });
+      const screenshotDir = process.env.ORC_SCREENSHOT_DIR;
+      try {
+        await apiPatch(request, `/tasks/${task.id}`, { status: "review" });
+        await apiPatch(request, `/tasks/${task.id}`, { status: "done" });
+        await gotoView(page, "tasks");
+        await page.goto(`/tasks/${task.id}?project=${project.id}`);
+        const open = page.getByTestId("task-send-to-knowledge");
+        if (phone) await open.tap();
+        else await open.click();
+        const dialog = page.getByTestId("task-lesson-dialog");
+        await expect(dialog).toBeVisible();
+        const base = page.getByTestId("task-lesson-base");
+        await expect(base).toBeEnabled();
+        await base.click();
+        await page.getByTestId(`task-lesson-base-option-${kb.id}`).click();
+        await page.getByTestId("task-lesson-title").fill("Verify rollback migrations");
+        await page
+          .getByTestId("task-lesson-text")
+          .fill(
+            "Run the migration rehearsal against the previous schema before opening the rollback window.",
+          );
+        const save = page.getByTestId("task-lesson-save");
+        const help = page.getByTestId("task-lesson-help");
+        if (phone) {
+          await help.tap();
+          expect((await save.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        } else {
+          await help.focus();
+        }
+        await expect(page.getByTestId("task-lesson-help-content")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeVisible();
+        expect((await dialog.boundingBox())?.width).toBeLessThanOrEqual(phone ? 390 : 512);
+        if (screenshotDir) {
+          await page.screenshot({ path: join(screenshotDir, `task-lesson-${device}.png`) });
+          if (!phone) {
+            await toggleThemeInPlace(page);
+            await expect(dialog).toHaveCSS("background-color", "rgb(243, 243, 245)");
+            await page.screenshot({ path: join(screenshotDir, `task-lesson-${device}-light.png`) });
+            await toggleThemeInPlace(page);
+          }
+        }
+        if (phone) await save.tap();
+        else await save.click();
+        await expect(page.getByTestId("kb-document-title")).toHaveText(
+          "Verify rollback migrations",
+        );
+        await expect(page.getByTestId("markdown-preview")).toContainText("Source task");
+        await page.reload();
+        await expect(page.getByTestId("markdown-preview")).toContainText("migration rehearsal");
+        if (screenshotDir)
+          await page.screenshot({ path: join(screenshotDir, `task-lesson-reader-${device}.png`) });
+
+        await expect
+          .poll(async () => {
+            const evidence = await apiPost<{ items: { citation: string }[] }>(
+              request,
+              `/kb/evidence?project_id=${project.id}`,
+              { query: "migration rehearsal", scope: "project", mode: "lexical", kb_ids: [kb.id] },
+            );
+            return evidence.items[0]?.citation;
+          })
+          .toMatch(/^kb:.+@1#\d+$/);
+      } finally {
+        await apiDelete(request, `/tasks/${task.id}`);
+        await apiDelete(request, `/kb/bases/${kb.id}`);
+      }
+    });
+  });
+}
 
 test.describe("Knowledge bases", () => {
   test("create a knowledge base, write a document, search it and delete the base", async ({
