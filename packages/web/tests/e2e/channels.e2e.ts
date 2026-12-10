@@ -507,7 +507,12 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await expect(editor.getByTestId("channel-github-repository")).toHaveValue("demo/workspace");
     await expect(editor.getByTestId("channel-credential-token")).toHaveValue("");
     await setup.click();
+    // The scroll that revealed the button can reach the tooltip after activation.
+    await setup.evaluate((button) => button.ownerDocument.dispatchEvent(new Event("scroll")));
     await expect(instructions).toBeVisible();
+    if (screenshots) {
+      await page.screenshot({ path: `${screenshots}/github-setup-info-phone.png` });
+    }
     await setup.press("Escape");
     await expect(instructions).toBeHidden();
     await editor.getByTestId("channel-connection-tab").focus();

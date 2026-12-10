@@ -418,8 +418,10 @@ An explicitly configured job can use the same Assistant entry points as the UI.
 Keep the selected project and Assistant thread ID in the job configuration. Send
 the prompt to `POST /api/chat/stream` with that thread ID and an event-specific
 UUID in `clientMessageId`. Reuse the UUID when retrying the same event. A 409
-duplicate response means that send was accepted or is being prepared. Fetch the
-thread to inspect the outcome. Job records retain their normal run history.
+`CHAT_MESSAGE_EXISTS` response means that send is stored or still being
+prepared: call `GET /api/chat/threads/by-message/{clientMessageId}` and, if it
+returns 404 once the first attempt has ended, send again with the same UUID.
+Job records retain their normal run history.
 
 Assistant messages record the `model` that produced the turn when the session has
 one selected; it is additive, so older transcripts simply omit it. Agents that

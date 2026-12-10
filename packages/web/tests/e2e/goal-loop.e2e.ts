@@ -100,12 +100,12 @@ function failingScope(): string {
 async function watchIterationsThenStop(page: Page): Promise<void> {
   const panel = page.getByTestId("task-detail-sheet").getByTestId("goal-panel");
   await expect(panel).toHaveAttribute("data-goal-status", "active", { timeout: 30_000 });
-  await expect(panel.getByTestId("goal-iteration")).toContainText(/^\s*1 \/ 200/, {
-    timeout: 30_000,
-  });
-  await expect(panel.getByTestId("goal-iteration")).toContainText(/^\s*[2-9] \/ 200/, {
-    timeout: 30_000,
-  });
+  const iteration = panel.getByTestId("goal-iteration");
+  await expect(iteration).toContainText(/^\s*[1-9]\d* \/ 200\b/, { timeout: 30_000 });
+  const readIteration = async (): Promise<number> =>
+    Number.parseInt((await iteration.innerText()).trim(), 10);
+  const initialIteration = await readIteration();
+  await expect.poll(readIteration, { timeout: 30_000 }).toBeGreaterThan(initialIteration);
   await panel.getByTestId("goal-stop-button").click();
   await page.getByTestId("confirm-dialog-confirm").click();
   await expect(panel).toHaveAttribute("data-goal-status", "stopped", { timeout: 15_000 });
