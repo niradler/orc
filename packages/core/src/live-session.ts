@@ -4,12 +4,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { renameReplacingFileSync } from "./atomic-rename.js";
 import { userHome } from "./home.js";
 
 export const LIVE_REGISTRY_DIR = join(userHome(), ".orc", "live-sessions");
@@ -403,22 +403,5 @@ export function writeRegistration(input: LiveRegistration, dir: string = LIVE_RE
   const name = `${record.backend}-${record.externalId}.json`;
   const temp = join(dir, `${name}.${process.pid}.${crypto.randomUUID()}.tmp`);
   writeFileSync(temp, JSON.stringify(record), { mode: 0o600 });
-  const deadline = Date.now() + 1000;
-  for (;;) {
-    try {
-      renameSync(temp, join(dir, name));
-      return;
-    } catch (error) {
-      // A Windows reader (or antivirus scanner) can briefly deny replacement.
-      // Keep the old complete record visible and retry the same atomic rename.
-      const code = (error as NodeJS.ErrnoException).code;
-      if (
-        process.platform !== "win32" ||
-        (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") ||
-        Date.now() >= deadline
-      )
-        throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    }
-  }
+  renameReplacingFileSync(temp, join(dir, name));
 }

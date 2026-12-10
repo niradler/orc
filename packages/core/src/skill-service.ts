@@ -4,11 +4,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { renameReplacingFileSync } from "./atomic-rename.js";
 import { skillVisibility, updateGlobalConfig } from "./config.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { userHome } from "./home.js";
@@ -417,7 +417,7 @@ function saveCache(cache: SkillCache): void {
   const pending = `${CACHE_PATH}.${crypto.randomUUID()}.tmp`;
   try {
     writeFileSync(pending, JSON.stringify(cache, null, 2), { mode: 0o600 });
-    renameSync(pending, CACHE_PATH);
+    renameReplacingFileSync(pending, CACHE_PATH);
   } finally {
     rmSync(pending, { force: true });
   }

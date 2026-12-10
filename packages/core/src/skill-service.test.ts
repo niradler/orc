@@ -4,13 +4,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renameReplacingFileSync } from "./atomic-rename.js";
 import { encodeSkillFile } from "./skill-files.js";
 import {
   createSkill,
@@ -428,6 +428,8 @@ describe("listSkills", () => {
 
   test("should replace persisted old-bundle paths automatically after an upgrade", () => {
     const previous = mkdtempSync(join(tmpdir(), "orc-old-bundle-"));
+    const cachePath = join(getUserSkillsDir(), "..", "skills-cache.json");
+    const oldCachePath = `${cachePath}.${crypto.randomUUID()}.tmp`;
     try {
       mkdirSync(join(previous, "orc-platform", "references"), { recursive: true });
       writeFileSync(
@@ -442,15 +444,14 @@ describe("listSkills", () => {
           ? { ...skill, path: join(previous, skill.name, "SKILL.md") }
           : skill,
       );
-      const cachePath = join(getUserSkillsDir(), "..", "skills-cache.json");
-      const oldCachePath = join(previous, "skills-cache.json");
       writeFileSync(oldCachePath, JSON.stringify(cache));
-      renameSync(oldCachePath, cachePath);
+      renameReplacingFileSync(oldCachePath, cachePath);
       const current = readSkill("orc-platform", "references/web.md") as SkillRefContent;
       expect(current.path.startsWith(getBuiltinSkillsDir())).toBe(true);
       expect(current.content).not.toBe("STALE BUNDLE GUIDE");
       expect(JSON.parse(readFileSync(cachePath, "utf8")).builtinRoot).toBe(getBuiltinSkillsDir());
     } finally {
+      rmSync(oldCachePath, { force: true });
       reloadCache();
       rmSync(previous, { recursive: true, force: true });
     }
