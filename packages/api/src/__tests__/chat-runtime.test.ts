@@ -380,11 +380,13 @@ afterAll(() => {
 });
 
 describe("native chat runtime", () => {
-  test("compacts an eligible Claude session once and yields to user input and background work", async () => {
+  test("compacts an eligible Claude Assistant once and yields to user input and background work", async () => {
     const originalClaude = createBackend("claude");
     const previous = loadConfig().idle_compaction;
     const prompts = new Map<string, string[]>();
     const blocked = new Set<string>();
+    const cacheDeadlines = new Map<string, number>();
+    const compactedAt = new Map<string, number>();
     const compactionChecking = Promise.withResolvers<void>();
     const resumeCompactionCheck = Promise.withResolvers<void>();
     let pauseNextPreflight = false;
@@ -399,6 +401,7 @@ describe("native chat runtime", () => {
         canStopRuntime: () => !blocked.has(nativeId),
         send: async (prompt) => {
           sent.push(prompt);
+          if (prompt === "/compact") compactedAt.set(nativeId, Date.now());
         },
         close: async () => {
           alive = false;
@@ -409,6 +412,8 @@ describe("native chat runtime", () => {
           const compacted = sent.at(-1) === "/compact";
           if (compacted) yield { type: "system_status", data: "Context compacted." };
           else yield { type: "text", data: "Fixture reply" };
+          const expiresNoEarlierThan = Date.now() + 40_000;
+          if (sent.length === 1) cacheDeadlines.set(nativeId, expiresNoEarlierThan);
           yield {
             type: "result",
             data: {
@@ -424,7 +429,7 @@ describe("native chat runtime", () => {
                       writtenTokens: 0,
                       cacheableTokens: 200_000,
                       inputTokens: 200_100,
-                      expiresNoEarlierThan: Date.now() + 40_000,
+                      expiresNoEarlierThan,
                     },
                   }
                 : {}),
@@ -452,9 +457,10 @@ describe("native chat runtime", () => {
       raw.idle_compaction = { mode: "auto", idle_seconds: 10, lead_seconds: 60 };
     });
     try {
-      const open = async () => {
+      const open = async (threadId?: string) => {
         const result = await turn({
           agent: "claude",
+          ...(threadId ? { threadId } : {}),
           messages: [{ role: "user", content: "A long investigation" }],
         });
         expect(result.response.status).toBe(200);
@@ -465,7 +471,9 @@ describe("native chat runtime", () => {
         return saved;
       };
       const racing = await open();
-      const eligible = await open();
+      const creation = await request("/chat/assistant/thread", { projectId: null, fresh: true });
+      expect(creation.status).toBe(200);
+      const eligible = await open((await creation.json()).id);
       const resumed = await open();
       const awaitingWork = await open();
       const awaitingAnswer = await open();
@@ -511,6 +519,9 @@ describe("native chat runtime", () => {
       expect(
         prompts.get(eligible.runtimeId ?? "")?.filter((prompt) => prompt === "/compact"),
       ).toEqual(["/compact"]);
+      expect(compactedAt.get(eligible.runtimeId ?? "") ?? Infinity).toBeLessThan(
+        cacheDeadlines.get(eligible.runtimeId ?? "") ?? 0,
+      );
       expect(prompts.get(resumed.runtimeId ?? "")?.some((prompt) => prompt === "/compact")).toBe(
         false,
       );

@@ -524,6 +524,26 @@ export function parseAgentCommands(value: unknown, agent: string): ChatAgentComm
 }
 
 /** Reads a model catalog printed as plain text, one model id per line. */
+async function closeCatalogProcess(
+  child: Awaited<ReturnType<typeof hostSpawn>>,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+) {
+  endStdin(child.proc.stdin);
+  child.kill();
+  const forceExit = setTimeout(() => {
+    try {
+      child.proc.kill("SIGKILL");
+    } catch {}
+  }, 1500);
+  try {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+    await child.proc.exited.catch(() => undefined);
+  } finally {
+    clearTimeout(forceExit);
+  }
+}
+
 export async function readTextModelCatalog(
   host: ExecHost,
   command: string[],
@@ -575,20 +595,7 @@ export async function readTextModelCatalog(
     ]);
   } finally {
     clearTimeout(timer);
-    endStdin(child.proc.stdin);
-    child.kill();
-    const forceExit = setTimeout(() => {
-      try {
-        child.proc.kill("SIGKILL");
-      } catch {}
-    }, 1500);
-    try {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
-      await child.proc.exited.catch(() => undefined);
-    } finally {
-      clearTimeout(forceExit);
-    }
+    await closeCatalogProcess(child, reader);
   }
 }
 
@@ -726,9 +733,6 @@ export async function readAgentCatalog(
     ]);
   } finally {
     clearTimeout(timer);
-    endStdin(child.proc.stdin);
-    child.kill();
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    await closeCatalogProcess(child, reader);
   }
 }

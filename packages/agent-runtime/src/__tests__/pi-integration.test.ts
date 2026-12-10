@@ -320,6 +320,68 @@ for (const reload of [false, true])
     }
   }, 30000);
 
+test("real Pi Assistant loads only the conversation-bound ORC tools", async () => {
+  const { resetConfig } = await import("@orc/core/config");
+  const calls: { path: string; scope: string | null; authorization: string | null }[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      calls.push({
+        path: url.pathname,
+        scope: url.searchParams.get("assistant"),
+        authorization: request.headers.get("authorization"),
+      });
+      const message = (await request.json()) as { id: number };
+      return Response.json({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: {
+          tools: [
+            {
+              name: "assistant_history_search",
+              description: "Read earlier messages",
+              inputSchema: { type: "object" },
+            },
+          ],
+        },
+      });
+    },
+  });
+  const savedBase = process.env.ORC_API_BASE;
+  const savedSecret = process.env.ORC_API_SECRET;
+  process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
+  process.env.ORC_API_SECRET = "pi-fixture-private-token";
+  resetConfig();
+  const { session, cwd } = fixture({
+    isolatedTools: true,
+    orcMcp: true,
+    toolAllowlist: [],
+    orcPreviewSessionId: "assistant-fixture-thread",
+  });
+  writeFileSync(
+    join(cwd, "agent", "mcp.json"),
+    JSON.stringify({
+      mcpServers: { ambient: { url: `http://127.0.0.1:${server.port}/ambient` } },
+    }),
+  );
+  try {
+    await session.initialize();
+    expect(calls).toEqual([
+      { path: "/mcp", scope: "1", authorization: "Bearer pi-fixture-private-token" },
+    ]);
+  } finally {
+    await session.close();
+    await server.stop(true);
+    if (savedBase === undefined) delete process.env.ORC_API_BASE;
+    else process.env.ORC_API_BASE = savedBase;
+    if (savedSecret === undefined) delete process.env.ORC_API_SECRET;
+    else process.env.ORC_API_SECRET = savedSecret;
+    resetConfig();
+  }
+}, 30000);
+
 test("real Pi sends images, steers before the next model request, and applies live edit permissions", async () => {
   const requests: { messages: { role: string; content: unknown }[] }[] = [];
   const server = Bun.serve({
