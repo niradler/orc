@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
+  ASSISTANT_ID,
   type ChatLostBackgroundWorkItem,
   type ChatMessage,
   type ChatProviderRef,
@@ -21,6 +22,15 @@ type ChatSummary = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   spawnedFrom: string | null;
   resumed: number;
 };
+
+export type AssistantRecallMessage = Pick<ChatMessage, "role" | "timestamp" | "content"> & {
+  threadId: string;
+  projectId: string | null;
+  messageId: string;
+};
+
+const ASSISTANT_RECALL_THREAD_LIMIT = 200;
+const ASSISTANT_RECALL_MAX_BYTES = 8 * 1024 * 1024;
 
 export function installChat(sqlite: Database): void {
   sqlite.exec(
@@ -89,6 +99,88 @@ export class ChatStore {
         AND CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') = 'assistant' END`,
       )
       .get(threadId);
+  }
+  assistantRecallMessages(
+    threadId: string,
+    options: { limit: number; terms?: readonly string[] },
+  ): AssistantRecallMessage[] {
+    // Legacy JSON may escape any character as Unicode or escape a slash; check those rows as messages.
+    return this.db
+      .query<
+        AssistantRecallMessage,
+        {
+          $threadId: string;
+          $assistant: string;
+          $threadLimit: number;
+          $maxBytes: number;
+          $limit: number;
+          $terms: string;
+        }
+      >(
+        `WITH caller AS MATERIALIZED (
+          SELECT json_extract(data, '$.projectId') AS projectId FROM chat_threads
+          WHERE id = $threadId AND CASE WHEN json_valid(data) THEN
+            json_extract(data, '$.assistant.id') = $assistant
+            AND coalesce(json_type(data, '$.projectId'), 'null') IN ('text', 'null') END
+        ), threads AS MATERIALIZED (
+          SELECT chat_threads.id AS threadId, caller.projectId, updated_at,
+            length(CAST(chat_threads.data AS BLOB)) AS bytes
+          FROM chat_threads CROSS JOIN caller
+          WHERE chat_threads.id <> $threadId AND CASE WHEN json_valid(chat_threads.data) THEN
+            json_extract(chat_threads.data, '$.assistant.id') = $assistant
+            AND json_extract(chat_threads.data, '$.projectId') IS caller.projectId
+            AND json_type(chat_threads.data, '$.messages') = 'array' END
+            AND length(CAST(chat_threads.data AS BLOB)) <= $maxBytes
+          ORDER BY updated_at DESC, chat_threads.id DESC LIMIT $threadLimit
+        ), budget AS (
+          SELECT *, sum(bytes) OVER (ORDER BY updated_at DESC, threadId DESC) AS scannedBytes
+          FROM threads
+        ), terms AS MATERIALIZED (
+          SELECT lower(value) AS literal, substr(json_quote(lower(value)), 2,
+            length(json_quote(lower(value))) - 2) AS serialized FROM json_each($terms)
+        ), candidates AS MATERIALIZED (
+          SELECT threadId, projectId, data,
+            CASE WHEN json_extract(data, '$.turn.status') = 'running'
+              THEN CASE WHEN json_type(data, '$.turn.startedAt') IN ('integer', 'real')
+                THEN json_extract(data, '$.turn.startedAt') ELSE 0 END END AS before
+          FROM budget JOIN chat_threads ON chat_threads.id = budget.threadId
+          WHERE scannedBytes <= $maxBytes AND ($terms = '[]' OR instr(data, '\\u') > 0
+            OR instr(data, '\\/') > 0 OR EXISTS (
+              SELECT 1 FROM terms WHERE instr(lower(chat_threads.data), terms.serialized) > 0
+            ))
+        ), messages AS (
+          SELECT candidates.threadId, candidates.projectId, candidates.before,
+            CASE WHEN item.type = 'object' THEN item.value END AS message
+          FROM candidates CROSS JOIN json_each(candidates.data, '$.messages') AS item
+        ), eligible AS MATERIALIZED (
+          SELECT threadId, projectId, json_extract(message, '$.id') AS messageId,
+            json_extract(message, '$.role') AS role, json_extract(message, '$.timestamp') AS timestamp,
+            json_extract(message, '$.content') AS content,
+            CASE WHEN $terms <> '[]' THEN lower(json_extract(message, '$.content')) END AS searchable
+          FROM messages
+          WHERE json_type(message, '$.id') = 'text'
+            AND json_extract(message, '$.role') IN ('user', 'assistant')
+            AND json_type(message, '$.timestamp') IN ('integer', 'real')
+            AND (before IS NULL OR json_extract(message, '$.timestamp') < before)
+            AND json_extract(message, '$.automation') IS NULL
+            AND json_type(message, '$.content') = 'text'
+        ), scored AS MATERIALIZED (
+          SELECT threadId, projectId, messageId, role, timestamp, content,
+            (SELECT count(*) FROM terms WHERE instr(eligible.searchable, terms.literal) > 0) AS score
+          FROM eligible WHERE trim(content) <> ''
+        )
+        SELECT threadId, projectId, messageId, role, timestamp, content FROM scored
+        WHERE $terms = '[]' OR score > 0
+        ORDER BY score DESC, timestamp DESC, threadId DESC, messageId DESC LIMIT $limit`,
+      )
+      .all({
+        $threadId: threadId,
+        $assistant: ASSISTANT_ID,
+        $threadLimit: ASSISTANT_RECALL_THREAD_LIMIT,
+        $maxBytes: ASSISTANT_RECALL_MAX_BYTES,
+        $limit: options.limit,
+        $terms: JSON.stringify(options.terms ?? []),
+      });
   }
   latestAssistant(projectId: string | null): ChatThread | null {
     const row = this.db

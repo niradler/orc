@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadConfig } from "@orc/core/config";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { installAssistantRecall } from "./assistant-recall.js";
 import { installAudit } from "./audit.js";
 import { installChangeTracking, stopChangeTracking } from "./changes.js";
 import { installChat } from "./chat.js";
@@ -781,6 +782,7 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   dropRetiredTables(sqlite);
   installAudit(sqlite);
   installChat(sqlite);
+  installAssistantRecall(sqlite);
   installKnowledgeBases(sqlite);
   installSessionArchive(sqlite);
   installSkillHistory(sqlite);

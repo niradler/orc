@@ -6,6 +6,7 @@ import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
+  type AssistantRecallHit,
   createMcpServer,
   type McpMode,
   parseMcpMode,
@@ -18,6 +19,7 @@ import { clientOrigin } from "../lib/client-origin.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
 import { activeAssistantProject, assistantSettings } from "../sessions/assistant.js";
+import { semanticAssistantRecall } from "../sessions/assistant-recall.js";
 import { ensureCoordinatorSession } from "../sessions/coordinator.js";
 import { skillDownloads } from "../skill-downloads.js";
 import { reassignSessions } from "./projects.js";
@@ -82,6 +84,26 @@ app.all("/mcp", async (c) => {
           threadId: agentSessionId,
           project,
           tools: [] as string[],
+          ...(project && assistantSettings().settings.memory
+            ? {
+                semanticRecall: async (query: string, limit: number) => {
+                  let matches: AssistantRecallHit[] = [];
+                  try {
+                    matches = await semanticAssistantRecall(
+                      agentSessionId,
+                      query,
+                      limit,
+                      project.id,
+                    );
+                  } catch {
+                    logger.warn("Semantic Assistant recall unavailable");
+                  }
+                  if (!activeAssistantProject(project.id))
+                    throw new ForbiddenError("Assistant conversation is unavailable.");
+                  return matches;
+                },
+              }
+            : {}),
         }
       : undefined;
   if (assistantScope?.project) {

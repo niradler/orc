@@ -35,6 +35,110 @@ test("Assistant resumes the conversation most recently started even when an olde
   expect(store.get(older.id)?.updatedAt).toBe(3);
 });
 
+test("Assistant recall reads only eligible messages from earlier conversations in the caller's exact scope", () => {
+  using db = new Database(":memory:");
+  installChat(db);
+  const store = new ChatStore(db);
+  const insert = db.query(
+    "INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, 1, ?)",
+  );
+  const message = (id: string, timestamp = 1) => ({
+    id,
+    role: "user",
+    timestamp,
+    content: `${id} uses needle and yarn`,
+  });
+  const assistant = { id: ASSISTANT_ID };
+  const scoped = { assistant, projectId: "Project" };
+  insert.run("caller", "Caller", JSON.stringify({ ...scoped, messages: [message("current")] }));
+  insert.run(
+    "older",
+    "Older",
+    JSON.stringify({
+      ...scoped,
+      turn: { startedAt: 5, status: "running" },
+      messages: [
+        { ...message("eligible"), automation: null },
+        message("still-active", 5),
+        { ...message("automation"), automation: "idle_compaction" },
+        { ...message("system"), role: "system" },
+        { ...message("tool"), content: { private: "needle" } },
+        "corrupt message",
+      ],
+    }),
+  );
+  insert.run(
+    "other-project",
+    "Other project",
+    JSON.stringify({ ...scoped, projectId: "project", messages: [message("foreign")] }),
+  );
+  insert.run(
+    "regular-chat",
+    "Regular chat",
+    JSON.stringify({ projectId: scoped.projectId, messages: [message("regular")] }),
+  );
+  insert.run("corrupt-thread", "Corrupt thread", "{invalid-json}");
+  insert.run("unassigned", "Unassigned", JSON.stringify({ assistant, projectId: null }));
+  insert.run(
+    "legacy",
+    "Legacy",
+    JSON.stringify({ assistant, messages: [message("unassigned-only")] }),
+  );
+
+  expect(store.assistantRecallMessages("caller", { limit: 5, terms: ["needle"] })).toEqual([
+    {
+      threadId: "older",
+      projectId: scoped.projectId,
+      messageId: "eligible",
+      role: "user",
+      timestamp: 1,
+      content: "eligible uses needle and yarn",
+    },
+  ]);
+  expect(
+    store.assistantRecallMessages("unassigned", { limit: 5 }).map((row) => row.messageId),
+  ).toEqual(["unassigned-only"]);
+  expect(store.assistantRecallMessages("regular-chat", { limit: 5 })).toEqual([]);
+  expect(store.assistantRecallMessages("missing", { limit: 5 })).toEqual([]);
+});
+
+test("Assistant recall checks escaped legacy text and bounds the combined history scan", () => {
+  using db = new Database(":memory:");
+  installChat(db);
+  const store = new ChatStore(db);
+  const insert = db.query(
+    "INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, ?, ?)",
+  );
+  const thread = (content: string) =>
+    JSON.stringify({
+      assistant: { id: ASSISTANT_ID },
+      projectId: "project",
+      messages: [{ id: "message", role: "assistant", timestamp: 1, content }],
+    });
+  insert.run("caller", "Caller", 4, thread("Current"));
+  insert.run(
+    "escaped",
+    "Escaped history",
+    3,
+    thread("snow ☃ and bread/butter")
+      .replace("☃", "\\u2603")
+      .replace("bread/butter", "bread\\/butter"),
+  );
+  for (const term of ["snow ☃", "bread/butter"]) {
+    expect(
+      store.assistantRecallMessages("caller", { limit: 5, terms: [term] }).map((m) => m.threadId),
+    ).toEqual(["escaped"]);
+  }
+  const large = "filler ".repeat(750_000);
+  insert.run("recent", "Recent", 2, thread(`${large} common needle`));
+  insert.run("older", "Older", 1, thread(`${large} common needle`));
+  expect(
+    store
+      .assistantRecallMessages("caller", { limit: 5, terms: ["common needle"] })
+      .map((m) => m.threadId),
+  ).toEqual(["recent"]);
+});
+
 test("chat summaries retain identity without exposing content and tolerate legacy or corrupt JSON", () => {
   const db = new Database(":memory:");
   installChat(db);

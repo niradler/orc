@@ -9,7 +9,7 @@ import {
   type SessionOpts,
 } from "@orc/agent-runtime";
 import { AssistantSettingsSchema, type ChatThread } from "@orc/core/chat";
-import { loadConfig, resetConfig } from "@orc/core/config";
+import { loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { closeDb, getSqlite } from "@orc/db/client";
@@ -195,6 +195,7 @@ test("Assistant ownership, turn retry, settings and provider context survive req
   expect(third.runtimeId).not.toBe(second.runtimeId);
   expect(third.messages.filter((message) => message.role === "user")).toHaveLength(3);
   expect(launches.at(-1)?.options.systemPromptAppend).toContain("Use the updated checklist.");
+  expect(launches.at(-1)?.options.systemPromptAppend).toContain("use assistant_recall");
   expect((await (await req(app, "GET", "/settings")).json()).chat).toEqual(regularBefore);
   expect(loadConfig().assistant?.system).toBe("Use the updated checklist.");
 });
@@ -240,6 +241,7 @@ test("fresh Assistant conversations can retrieve same-project knowledge and memo
   const list = await mcp(next.id, "tools/list");
   expect(list.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
     "assistant_history_search",
+    "assistant_recall",
     "kb_evidence",
     "kb_search",
     "memory_list",
@@ -290,7 +292,10 @@ test("fresh Assistant conversations can retrieve same-project knowledge and memo
   });
   expect(foreignDoc.result.isError).toBe(true);
   const unassigned = await thread(null);
-  const historyOnly = [expect.objectContaining({ name: "assistant_history_search" })];
+  const historyOnly = [
+    expect.objectContaining({ name: "assistant_history_search" }),
+    expect.objectContaining({ name: "assistant_recall" }),
+  ];
   expect((await mcp(unassigned.id, "tools/list")).result.tools).toEqual(historyOnly);
   expect((await saveSettings({})).status).toBe(200);
   expect((await mcp(next.id, "tools/list")).result.tools).toEqual(historyOnly);
@@ -318,6 +323,83 @@ test("Assistant history stays in its conversation and scoped connections fail cl
     headers: { Authorization: "Bearer test-secret" },
   });
   expect(missing.status).toBe(403);
+});
+
+test("Assistant recall links earlier chat evidence and scopes by immutable ownership", async () => {
+  const previous = await thread(ownProject, true);
+  await turn(previous.id, "Bluecopper is our release approval code.");
+  const foreign = await thread(otherProject, true);
+  await turn(foreign.id, "Bluecopper is unrelated in this workspace.");
+  const unassigned = await thread(null, true);
+  await turn(unassigned.id, "Bluecopper is unrelated in unassigned chat.");
+  const fresh = await thread(ownProject, true);
+  await turn(fresh.id, "Bluecopper in the current conversation must be ignored.");
+  const recall = (id: string, args = {}) =>
+    mcp(id, "tools/call", {
+      name: "assistant_recall",
+      arguments: { query: "bluecopper", ...args },
+    });
+  expect((await recall(fresh.id)).result.structuredContent).toEqual({
+    mode: "lexical",
+    matches: [
+      expect.objectContaining({
+        conversation: `/chat?assistant=1&chatThread=${previous.id}&project=${ownProject}`,
+        excerpt: "Bluecopper is our release approval code.",
+      }),
+    ],
+  });
+  expect((await recall(foreign.id)).result.structuredContent.matches).toEqual([]);
+  expect((await recall(unassigned.id)).result.structuredContent.matches).toEqual([]);
+  expect((await recall(fresh.id, { project: otherProject })).result.isError).toBe(true);
+});
+
+test("Assistant recall finds a paraphrase and falls back to keywords when embeddings fail", async () => {
+  const priorKnowledge = loadConfig().knowledge;
+  let unavailable = false;
+  const embedder = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (unavailable) return new Response(null, { status: 503 });
+      const { input } = (await request.json()) as { input: string[] };
+      return Response.json({
+        embeddings: input.map((text) => (/replica|redundancy/.test(text) ? [1, 0] : [0, 1])),
+      });
+    },
+  });
+  try {
+    updateGlobalConfig((config) => {
+      config.knowledge = {
+        ...priorKnowledge,
+        session_embeddings: true,
+        embedding: { provider: "ollama", base_url: embedder.url.href, model: "nomic-embed-text" },
+      };
+    });
+    expect((await saveSettings({ memory: true })).status).toBe(200);
+    const source = await thread(ownProject, true);
+    await turn(source.id, "Set up a replica in Dublin.");
+    const fresh = await thread(ownProject, true);
+    const recall = async (query: string) =>
+      (await mcp(fresh.id, "tools/call", { name: "assistant_recall", arguments: { query } })).result
+        .structuredContent;
+    const match = expect.objectContaining({
+      conversation: `/chat?assistant=1&chatThread=${source.id}&project=${ownProject}`,
+      excerpt: "Set up a replica in Dublin.",
+    });
+    expect(await recall("Where is our redundancy?")).toEqual({
+      mode: "hybrid",
+      matches: [match],
+    });
+    expect(await recall("replica")).toEqual({ mode: "hybrid", matches: [match] });
+    unavailable = true;
+    expect(await recall("replica")).toEqual({ mode: "lexical", matches: [match] });
+  } finally {
+    await saveSettings({});
+    updateGlobalConfig((config) => {
+      config.knowledge = priorKnowledge;
+    });
+    await embedder.stop(true);
+  }
 });
 
 test("archiving and purging a project never reopen its Assistant as unassigned", async () => {

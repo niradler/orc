@@ -37,17 +37,23 @@ function retrievalQuery(model: string, text: string): string {
   return text;
 }
 
-async function post(url: string, body: unknown, timeoutSecs: number, apiKey?: string) {
+async function post(
+  url: string,
+  body: unknown,
+  cfg: EmbeddingConfig,
+  localOnly: boolean | undefined,
+) {
   let res: Response;
   try {
     res = await fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        ...(cfg.api_key ? { authorization: `Bearer ${cfg.api_key}` } : {}),
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutSecs * 1000),
+      signal: AbortSignal.timeout(cfg.timeout_secs * 1000),
+      ...(localOnly ? { redirect: "error", proxy: false } : {}),
     });
   } catch {
     throw new EmbeddingError("Embedding endpoint unreachable", true);
@@ -94,9 +100,26 @@ export function validateEmbeddingVectors(
   return vectors as number[][];
 }
 
-export function createEmbeddingProvider(cfg: EmbeddingConfig): EmbeddingProvider | null {
+export function createEmbeddingProvider(
+  cfg: EmbeddingConfig,
+  options: { localOnly?: boolean } = {},
+): EmbeddingProvider | null {
   if (cfg.provider === "none") return null;
-  const base = (cfg.base_url || DEFAULTS[cfg.provider].base_url).replace(/\/+$/, "");
+  let base = (cfg.base_url || DEFAULTS[cfg.provider].base_url).replace(/\/+$/, "");
+  if (options.localOnly) {
+    const url = URL.parse(base);
+    if (
+      !url ||
+      !["http:", "https:"].includes(url.protocol) ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return null;
+    base = url.href.replace(/\/+$/, "");
+  }
   const model = cfg.model || DEFAULTS[cfg.provider].model;
   const profile = createHash("sha256")
     .update(JSON.stringify([cfg.provider, base, model, cfg.dimensions ?? null]))
@@ -127,9 +150,8 @@ export function createEmbeddingProvider(cfg: EmbeddingConfig): EmbeddingProvider
             truncate: false,
             ...(cfg.dimensions ? { dimensions: cfg.dimensions } : {}),
           },
-          cfg.timeout_secs,
-          // Local Ollama needs none; a hosted or proxied one takes a bearer token.
-          cfg.api_key,
+          cfg,
+          options.localOnly,
         );
         return validateEmbeddingVectors(json.embeddings, texts.length, cfg.dimensions);
       },
@@ -149,8 +171,8 @@ export function createEmbeddingProvider(cfg: EmbeddingConfig): EmbeddingProvider
           input: kind === "query" ? texts.map((text) => retrievalQuery(model, text)) : texts,
           ...(cfg.dimensions ? { dimensions: cfg.dimensions } : {}),
         },
-        cfg.timeout_secs,
-        cfg.api_key,
+        cfg,
+        options.localOnly,
       );
       const data = json.data;
       if (!Array.isArray(data) || data.length !== texts.length)

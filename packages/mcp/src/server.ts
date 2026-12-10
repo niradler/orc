@@ -15,7 +15,13 @@ import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { z } from "zod";
-import { assistantHistoryTool, searchAssistantHistory } from "./assistant-history.js";
+import {
+  type AssistantRecallHit,
+  assistantHistoryTool,
+  assistantRecallTool,
+  searchAssistantHistory,
+  searchAssistantRecall,
+} from "./assistant-history.js";
 import { codeToolListing, type ElicitFn, runCodeMode, scriptToolInfo } from "./code-mode.js";
 import { createHumanElicit } from "./elicit.js";
 import { maybeAugmentCallTool, registerMcpTasks, TASKS_EXTENSION_ID } from "./mcp-tasks.js";
@@ -94,9 +100,31 @@ function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
   return result;
 }
 
+function mergeRecallMatches(
+  lexical: AssistantRecallHit[],
+  semantic: AssistantRecallHit[],
+  limit: number,
+) {
+  const matches = new Map<string, AssistantRecallHit>();
+  for (let rank = 0; rank < Math.max(lexical.length, semantic.length); rank++) {
+    for (const hit of [lexical[rank], semantic[rank]]) {
+      if (!hit) continue;
+      const key = `${hit.conversation}#${hit.messageId}`;
+      if (!matches.has(key)) matches.set(key, hit);
+      if (matches.size === limit) return [...matches.values()];
+    }
+  }
+  return [...matches.values()];
+}
+
 export interface McpServerOptions extends ToolOptions {
   assistantScope?:
-    | { threadId: string; tools: readonly string[]; project: { id: string; name: string } | null }
+    | {
+        threadId: string;
+        tools: readonly string[];
+        project: { id: string; name: string } | null;
+        semanticRecall?: (query: string, limit: number) => Promise<AssistantRecallHit[]>;
+      }
     | undefined;
   mode?: McpMode;
   project?: string;
@@ -208,20 +236,37 @@ export function createMcpServer({
     );
 
     try {
-      if (options.assistantScope && name === assistantHistoryTool.name) {
-        const parsed = assistantHistoryTool.inputSchema.safeParse(args);
+      const assistant = options.assistantScope;
+      if (assistant && (name === assistantHistoryTool.name || name === assistantRecallTool.name)) {
+        const recall = name === assistantRecallTool.name;
+        const parsed = (recall ? assistantRecallTool : assistantHistoryTool).inputSchema.safeParse(
+          args,
+        );
         if (!parsed.success)
           return {
             isError: true,
             content: [{ type: "text", text: "Pass a word or short search phrase." }],
           };
-        const thread = new ChatStore(getSqlite()).get(options.assistantScope.threadId);
-        if (!thread?.assistant)
+        const chat = new ChatStore(getSqlite());
+        const semantic = recall
+          ? ((await assistant.semanticRecall?.(parsed.data.query, parsed.data.limit)) ?? [])
+          : [];
+        const thread = chat.get(assistant.threadId);
+        if (!thread?.assistant || (thread.projectId ?? null) !== (assistant.project?.id ?? null))
           return {
             isError: true,
             content: [{ type: "text", text: "Assistant conversation is unavailable." }],
           };
-        const history = searchAssistantHistory(thread, parsed.data);
+        const history = recall
+          ? {
+              mode: semantic.length ? "hybrid" : "lexical",
+              matches: mergeRecallMatches(
+                searchAssistantRecall(chat, thread, parsed.data).matches,
+                semantic,
+                parsed.data.limit,
+              ),
+            }
+          : searchAssistantHistory(thread, parsed.data);
         return {
           content: [{ type: "text", text: JSON.stringify(history) }],
           structuredContent: history,
@@ -339,7 +384,8 @@ export function createMcpServer({
   }
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    if (options.assistantScope) return { tools: listing([assistantHistoryTool, ...exposedTools]) };
+    if (options.assistantScope)
+      return { tools: listing([assistantHistoryTool, assistantRecallTool, ...exposedTools]) };
     if (selectedMode === "full") return { tools: listing(await servedTools()) };
     const surface = [...metaToolListing(), ...(codeEnabled ? [codeToolListing] : [])];
     const speak =
