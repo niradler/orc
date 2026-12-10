@@ -1,6 +1,39 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { ASSISTANT_ID, ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
 import { ChatStore, installChat } from "../chat.js";
+
+test("Assistant resumes the conversation most recently started even when an older reply arrives later", () => {
+  using db = new Database(":memory:");
+  installChat(db);
+  const store = new ChatStore(db);
+  const conversation = (): ChatThread => ({
+    id: crypto.randomUUID(),
+    title: "Assistant",
+    config: ChatSettingsSchema.parse({}),
+    assistant: { id: ASSISTANT_ID },
+    cwd: "/assistant",
+    host: null,
+    backend: "claude",
+    runtimeId: null,
+    sourceId: null,
+    projectId: "project",
+    messages: [],
+    updatedAt: 1,
+  });
+  const legacy = conversation();
+  store.save(legacy);
+  expect(store.latestAssistant("project")?.id).toBe(legacy.id);
+  const older = store.saveAssistant(conversation(), true);
+  const latest = store.saveAssistant(conversation(), true);
+
+  store.save({ ...legacy, updatedAt: 2 });
+  store.save({ ...older, updatedAt: 3 });
+
+  expect(store.latestAssistant("project")?.id).toBe(latest.id);
+  expect(store.saveAssistant(conversation(), false).id).toBe(latest.id);
+  expect(store.get(older.id)?.updatedAt).toBe(3);
+});
 
 test("chat summaries retain identity without exposing content and tolerate legacy or corrupt JSON", () => {
   const db = new Database(":memory:");

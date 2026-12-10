@@ -811,7 +811,13 @@ export const ChatThreadSchema = z.object({
   id: z.string().uuid(),
   title: z.string(),
   config: ChatSettingsSchema,
-  assistant: z.object({ id: z.literal(ASSISTANT_ID), launch: z.string().optional() }).optional(),
+  assistant: z
+    .object({
+      id: z.literal(ASSISTANT_ID),
+      launch: z.string().optional(),
+      startedOrder: z.number().int().positive().optional(),
+    })
+    .optional(),
   cwd: z.string(),
   host: z.string().nullable(),
   runtimeId: z.string().nullable(),
