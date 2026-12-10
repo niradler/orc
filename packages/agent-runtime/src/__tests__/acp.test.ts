@@ -535,15 +535,23 @@ for (const mode of ["idle-permission", "cancel-late"]) {
       await session.send("Wait");
       await session.interrupt();
       await run(session);
-    } else await Bun.sleep(60);
-    const wire = readFileSync(join(cwd, "wire.ndjson"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    const reply = wire.find(
-      (m) => m.id === (mode === "cancel-late" ? "late-cancel" : "late-idle") && !m.method,
-    );
-    expect(reply?.result).toEqual({ outcome: { outcome: "cancelled" } });
+    }
+    const id = mode === "cancel-late" ? "late-cancel" : "late-idle";
+    const deadline = Date.now() + 2000;
+    let result: unknown;
+    do {
+      const wire = readFileSync(join(cwd, "wire.ndjson"), "utf8")
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line));
+      const reply = wire.find((message) => message.id === id && !message.method);
+      if (reply) {
+        result = reply.result;
+        break;
+      }
+      await Bun.sleep(10);
+    } while (Date.now() < deadline);
+    expect(result).toEqual({ outcome: { outcome: "cancelled" } });
   });
 }
 
