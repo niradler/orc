@@ -20931,6 +20931,543 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/monitors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a session's watches */
+        get: {
+            parameters: {
+                query: {
+                    session_id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitors */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitors: {
+                                session_id: string;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "background_job";
+                                    job_id: string;
+                                };
+                                /**
+                                 * @default notify
+                                 * @enum {string}
+                                 */
+                                delivery: "notify" | "wake";
+                                /** @default 60 */
+                                interval_secs: number;
+                                /** @default 86400 */
+                                ttl_secs: number;
+                                /** @default 1000 */
+                                max_checks: number;
+                                id: string;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "paused" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Watch a linked pull request or existing job */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        session_id: string;
+                        source: {
+                            /** @enum {string} */
+                            kind: "github_pr";
+                            url: string;
+                            /**
+                             * @default [
+                             *       "checks_failed",
+                             *       "review",
+                             *       "conflict",
+                             *       "closed"
+                             *     ]
+                             */
+                            events?: ("checks_failed" | "review" | "conflict" | "closed")[];
+                        } | {
+                            /** @enum {string} */
+                            kind: "job_run";
+                            run_id: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "background_job";
+                            job_id: string;
+                        };
+                        /**
+                         * @default notify
+                         * @enum {string}
+                         */
+                        delivery?: "notify" | "wake";
+                        /** @default 60 */
+                        interval_secs?: number;
+                        /** @default 86400 */
+                        ttl_secs?: number;
+                        /** @default 1000 */
+                        max_checks?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Session monitor */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "background_job";
+                                    job_id: string;
+                                };
+                                /**
+                                 * @default notify
+                                 * @enum {string}
+                                 */
+                                delivery: "notify" | "wake";
+                                /** @default 60 */
+                                interval_secs: number;
+                                /** @default 86400 */
+                                ttl_secs: number;
+                                /** @default 1000 */
+                                max_checks: number;
+                                id: string;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "paused" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect a monitor */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "background_job";
+                                    job_id: string;
+                                };
+                                /**
+                                 * @default notify
+                                 * @enum {string}
+                                 */
+                                delivery: "notify" | "wake";
+                                /** @default 60 */
+                                interval_secs: number;
+                                /** @default 86400 */
+                                ttl_secs: number;
+                                /** @default 1000 */
+                                max_checks: number;
+                                id: string;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "paused" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Monitor control: pause */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "background_job";
+                                    job_id: string;
+                                };
+                                /**
+                                 * @default notify
+                                 * @enum {string}
+                                 */
+                                delivery: "notify" | "wake";
+                                /** @default 60 */
+                                interval_secs: number;
+                                /** @default 86400 */
+                                ttl_secs: number;
+                                /** @default 1000 */
+                                max_checks: number;
+                                id: string;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "paused" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Monitor control: resume */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "background_job";
+                                    job_id: string;
+                                };
+                                /**
+                                 * @default notify
+                                 * @enum {string}
+                                 */
+                                delivery: "notify" | "wake";
+                                /** @default 60 */
+                                interval_secs: number;
+                                /** @default 86400 */
+                                ttl_secs: number;
+                                /** @default 1000 */
+                                max_checks: number;
+                                id: string;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "paused" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Monitor control: stop */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "background_job";
+                                    job_id: string;
+                                };
+                                /**
+                                 * @default notify
+                                 * @enum {string}
+                                 */
+                                delivery: "notify" | "wake";
+                                /** @default 60 */
+                                interval_secs: number;
+                                /** @default 86400 */
+                                ttl_secs: number;
+                                /** @default 1000 */
+                                max_checks: number;
+                                id: string;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "paused" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks": {
         parameters: {
             query?: never;

@@ -293,6 +293,61 @@ setup.
 | `GET` `PUT` `DELETE` | `/agent-packages/{name}` | Read / update / delete |
 | `POST` | `/agent-packages/{name}/export` | Export a package |
 
+### Session monitors
+
+A monitor watches an existing resource while you continue working. It never runs a
+new build or modifies the pull request. Use the authenticated API under `/api`.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/monitors` | Create and return `{monitor}` (201) |
+| GET | `/monitors?session_id=ID` | Up to 100 watches, active and paused first, then newest |
+| GET | `/monitors/{id}` | Inspect state, check times, latest event and error |
+| POST | `/monitors/{id}/pause` | Suspend checks and invalidate any check in flight |
+| POST | `/monitors/{id}/resume` | Resume a paused watch using its previous baseline |
+| POST | `/monitors/{id}/stop` | End this watch permanently |
+
+```json
+{
+  "session_id": "owner-session",
+  "source": {
+    "kind": "github_pr",
+    "url": "https://github.com/example/repo/pull/42",
+    "events": ["checks_failed", "review", "conflict", "closed"]
+  },
+  "delivery": "notify",
+  "interval_secs": 60,
+  "ttl_secs": 86400,
+  "max_checks": 1000
+}
+```
+
+The PR must be linked to the session. The first successful check establishes
+a baseline. A pre-existing failure appears in the watch without sending an
+alert. Each later check combines changes into one update per watch, including
+the PR URL and head. GitHub polling reads up to 100 check contexts and the
+latest 100 review threads. Merging or closing ends the watch even if you omit
+`closed`. Detaching the PR stops it. The default subscribes to all four events.
+
+To watch completion instead, use `{"kind":"job_run","run_id":"..."}` for
+an existing job run in the session's project or
+`{"kind":"background_job","job_id":"..."}` for a detached command belonging
+to that session. A finished job fires once. The check reads status and exit
+code without forwarding logs or command text.
+
+The options above show the defaults. The minimum interval is 30 seconds.
+Expiry ranges from 30 seconds to 30 days, with a maximum of 10,000 checks.
+Each session can have 10 active or paused monitors, each project 50.
+Checks back off on errors and pause after three consecutive failures.
+Restart coalesces missed checks. A watch ends in `fired`, `stopped` or
+`expired`. Times are Unix seconds.
+
+`notify` uses the existing notification inbox. Opt in to `wake` to queue a
+message for the owner at a safe point. An unavailable wake falls back to
+the inbox. The main Assistant only accepts `notify`. A pause or stop does
+not retract a message already handed to the session queue. Session-bound
+callers can access only their own and descendant sessions.
+
 ### Jobs, webhooks and channels
 
 | Method | Path | Purpose |

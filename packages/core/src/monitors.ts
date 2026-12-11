@@ -16,6 +16,10 @@ export const MonitorSourceSchema = z.discriminatedUnion("kind", [
       .default([...events]),
   }),
   z.strictObject({ kind: z.literal("job_run"), run_id: id }),
+  z.strictObject({
+    kind: z.literal("background_job"),
+    job_id: z.string().regex(/^[0-9A-Za-z_-]{4,64}$/),
+  }),
 ]);
 
 export const MonitorCreateSchema = z.strictObject({

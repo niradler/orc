@@ -22,6 +22,7 @@ import {
   registerShutdownHandler,
   runShutdownHooks,
 } from "./lifecycle.js";
+import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
@@ -134,6 +135,7 @@ const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
+const stopMonitorScheduler = startMonitorScheduler();
 const stopNotificationMaintenance = startNotificationMaintenance();
 const channels = startChannelRuntime().catch(() => {
   logger.error("Channels failed to start; inspect Channels in Settings");
@@ -169,6 +171,7 @@ async function shutdown(signal: string, exitCode = 0) {
   stopAttentionPush();
   stopJobPush();
   stopHumanRequestDelivery();
+  await stopMonitorScheduler();
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
   await stopGithubIssueSync();

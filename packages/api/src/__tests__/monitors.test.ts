@@ -1,0 +1,397 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
+import { resetConfig } from "@orc/core/config";
+import type { Monitor } from "@orc/core/monitors";
+import { closeDb, getSqlite } from "@orc/db/client";
+import { MonitorStore } from "@orc/db/monitors";
+import { publishJobNotification } from "@orc/db/notification-producers";
+import { SessionMessageStore } from "@orc/db/session-messages";
+import type { GithubDeps } from "../git/github.js";
+import { checkMonitors } from "../monitors.js";
+import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+
+const url = "https://github.com/orc-demo/example/pull/42";
+const source = { kind: "github_pr", url };
+let app: ReturnType<typeof setupTestApp>;
+let now: number;
+let store: MonitorStore;
+let head: string;
+let failed: boolean;
+let decision: string | null;
+let mergeable: string;
+let review: string;
+let state: string;
+
+beforeEach(() => {
+  app = setupTestApp();
+  const db = getSqlite();
+  now = Math.floor(Date.now() / 1000);
+  store = new MonitorStore(db, () => now);
+  head = "a".repeat(40);
+  failed = false;
+  decision = null;
+  mergeable = "MERGEABLE";
+  state = "OPEN";
+  review = "r1";
+  db.exec(`
+    INSERT INTO projects(id,name) VALUES ('p1','first'),('p2','second');
+    INSERT INTO bridge_chats(id,platform,chat_id) VALUES ('b','test','test');
+    INSERT INTO gateway_sessions(id,chat_id,backend,mode,runtime_session_id,status,project_id) VALUES
+      ('owner','b','claude','direct','native-a','idle','p1'),
+      ('other','b','claude','direct','native-b','idle','p2'),
+      ('cursor','b','cursor','direct','native-c','running','p1');
+    INSERT INTO jobs(id,name,project_id,command,trigger_type,notify_on) VALUES ('job','job','p1','exit 0','manual','always');
+    INSERT INTO job_runs(id,job_id,status) VALUES ('build','job','running');
+  `);
+  db.query(
+    "INSERT INTO session_meta(session_id,kind,target_id) VALUES ('owner','github_pr',?)",
+  ).run(url);
+});
+afterEach(teardownTestApp);
+
+function github(): GithubDeps {
+  return {
+    token: "fixture-value",
+    run: async () => ({ code: 1, stdout: "", stderr: "" }),
+    fetch: (async (input, init) => {
+      expect(input).toBe("https://api.github.com/graphql");
+      expect(init?.redirect).toBe("error");
+      return Response.json({
+        data: {
+          repository: {
+            pullRequest: {
+              headRefOid: head,
+              state,
+              mergeable,
+              reviewDecision: decision,
+              reviews: { nodes: [{ id: review, state: "COMMENTED" }] },
+              comments: { nodes: [] },
+              reviewThreads: { nodes: [] },
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: head,
+                      statusCheckRollup: {
+                        state: failed ? "FAILURE" : "SUCCESS",
+                        contexts: {
+                          nodes: [
+                            {
+                              id: "check",
+                              name: "test fixture-value",
+                              conclusion: failed ? "FAILURE" : "SUCCESS",
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    }) as typeof fetch,
+  };
+}
+
+async function create(overrides: Record<string, unknown> = {}) {
+  const res = await req(app, "POST", "/monitors", { session_id: "owner", source, ...overrides });
+  if (res.status !== 201) throw new Error(`create: ${res.status} ${await res.text()}`);
+  const { monitor } = await res.json<{ monitor: Monitor }>();
+  now = Math.max(now, monitor.created_at);
+  return monitor;
+}
+
+const job = { kind: "job_run", run_id: "build" };
+const events = () =>
+  getSqlite()
+    .query<{ summary: string; receipt: string | null }, []>(
+      "SELECT summary,receipt FROM monitor_events ORDER BY rowid",
+    )
+    .all();
+const inbox = () =>
+  getSqlite()
+    .query<{ body: string; path: string }, []>("SELECT body,path FROM notifications")
+    .all();
+const tick = () => checkMonitors({ store, pullDeps: github });
+const renew = () => {
+  now += 60;
+  return tick();
+};
+
+test("authentication, session scope, PR link and job project boundaries", async () => {
+  expect((await app.request("/api/monitors?session_id=owner")).status).toBe(401);
+  const owner = { session_id: "owner", source };
+  for (const patch of [
+    { interval_secs: 29 },
+    { ttl_secs: 2592001 },
+    { max_checks: 0 },
+    { source: { kind: "command", command: "echo hidden" } },
+    { source: { ...source, url: "https://github.com@127.0.0.1/org/repo/pull/42" } },
+    { source: { ...source, url: "https://github.com.example.org/org/repo/pull/42" } },
+    { source: { ...source, events: ["review", "review"] } },
+  ]) {
+    expect((await req(app, "POST", "/monitors", { ...owner, ...patch })).status).toBe(400);
+  }
+  expect((await req(app, "POST", "/monitors", owner, { "X-ORC-Session": "native-b" })).status).toBe(
+    403,
+  );
+  expect((await req(app, "POST", "/monitors", { ...owner, session_id: "other" })).status).toBe(404);
+  expect((await req(app, "POST", "/monitors", { session_id: "other", source: job })).status).toBe(
+    404,
+  );
+  const monitor = await create({
+    session_id: "native-a",
+    source: { ...source, url: `${url}?ignored=never-save` },
+  });
+  expect(monitor).toMatchObject({
+    session_id: "owner",
+    project_id: "p1",
+    source: { url },
+    delivery: "notify",
+  });
+  expect((await req(app, "POST", "/monitors", owner)).status).toBe(409);
+  const lookup = await req(app, "GET", "/monitors?session_id=native-a", undefined, {
+    "X-ORC-Session": "owner",
+  });
+  expect((await lookup.json()).monitors).toHaveLength(1);
+  const path = `/monitors/${monitor.id}`;
+  for (const action of ["pause", "resume", "stop"]) {
+    expect(
+      (await req(app, "POST", `${path}/${action}`, {}, { "X-ORC-Session": "other" })).status,
+    ).toBe(403);
+  }
+  expect((await req(app, "GET", path, undefined, { "X-ORC-Session": "other" })).status).toBe(403);
+});
+
+test("initial failure is visible without waking the owner, distinct PR transitions coalesce, merge stops polling", async () => {
+  const m = await create({ delivery: "wake" });
+  failed = true;
+  await tick();
+  expect(store.get(m.id).last_event).toContain("failed checks: test [REDACTED]");
+  expect(events()).toHaveLength(0);
+  await renew();
+  expect(events()).toHaveLength(0);
+  head = "b".repeat(40);
+  decision = "CHANGES_REQUESTED";
+  mergeable = "CONFLICTING";
+  await renew();
+  expect(events()).toHaveLength(1);
+  expect(events()[0]?.summary).toContain("CHANGES_REQUESTED");
+  expect(events()[0]?.summary).toContain("merge conflict");
+  expect(events()[0]?.summary).toContain(head);
+  expect(events()[0]?.summary).not.toContain("fixture-value");
+  expect(events()[0]?.receipt).toStartWith("session:");
+  const messages = new SessionMessageStore(getSqlite());
+  expect(messages.list("owner").filter((msg) => msg.state === "queued")).toHaveLength(1);
+  expect(inbox()).toHaveLength(0);
+  store = new MonitorStore(getSqlite(), () => now);
+  await renew();
+  expect(events()).toHaveLength(1);
+  review = "r2";
+  await renew();
+  expect(events()).toHaveLength(2);
+  state = "MERGED";
+  await renew();
+  await renew();
+  expect(store.get(m.id).state).toBe("fired");
+  expect(events()).toHaveLength(3);
+  expect(events()[2]?.summary).toContain("merged");
+});
+
+test("stop and pause invalidate older in-flight claims, missed checks coalesce and expired leases recover", async () => {
+  const m = await create();
+  const [first] = store.claim(1);
+  expect(store.claim(1)).toHaveLength(0);
+  now += 300;
+  const [next] = store.claim(1);
+  if (!first || !next) throw new Error("Expected monitor claims");
+  const result = {
+    baseline: "old",
+    terminal: true,
+    event: { attention: false, summary: "old result" },
+  };
+  store.settle(m.id, first.lease, result);
+  expect(store.get(m.id).checks).toBe(0);
+  const path = `/monitors/${m.id}`;
+  const pause = await req(app, "POST", `${path}/pause`);
+  expect((await pause.json()).monitor.state).toBe("paused");
+  await req(app, "POST", `${path}/resume`);
+  store.settle(m.id, next.lease, result);
+  const [late] = store.claim(1);
+  if (!late) throw new Error("Expected claim after resume");
+  await req(app, "POST", `${path}/stop`);
+  store.settle(m.id, late.lease, result);
+  expect(events()).toHaveLength(0);
+  expect(store.get(m.id).state).toBe("stopped");
+  expect((await req(app, "POST", `${path}/resume`)).status).toBe(409);
+});
+
+test("job completion by run id shares one inbox notification with the normal job producer", async () => {
+  const m = await create({ source: job });
+  await tick();
+  expect(store.get(m.id).state).toBe("active");
+  getSqlite().run(
+    "UPDATE job_runs SET status='success', ended_at=unixepoch(),exit_code=0 WHERE id='build'",
+  );
+  publishJobNotification(getSqlite(), "build");
+  await renew();
+  await renew();
+  expect(store.get(m.id).state).toBe("fired");
+  expect(inbox()).toHaveLength(1);
+  expect(events()[0]?.receipt).toStartWith("inbox:");
+  expect(new SessionMessageStore(getSqlite()).list("owner")).toHaveLength(0);
+});
+
+test("failed receipt atomically rolls back enqueue, restart delivers both original and changed event once", async () => {
+  const home = process.env.ORC_HOME;
+  if (!home) throw new Error("Missing isolated test home");
+  const path = join(home, "monitor.db");
+  getSqlite().query("VACUUM INTO ?").run(path);
+  closeDb();
+  process.env.ORC_DB_PATH = path;
+  resetConfig();
+  const db = getSqlite();
+  store = new MonitorStore(db, () => now);
+  await create({ delivery: "wake" });
+  await tick();
+  db.exec(`CREATE TEMP TRIGGER interrupt_receipt BEFORE UPDATE OF receipt ON monitor_events
+  WHEN NEW.receipt LIKE 'session:%'
+  BEGIN SELECT RAISE(ABORT, 'interrupt acknowledgment'); END`);
+  failed = true;
+  await expect(renew()).rejects.toThrow("interrupt acknowledgment");
+  expect(new SessionMessageStore(db).list("owner")).toHaveLength(0);
+  expect(events()[0]?.receipt).toBeNull();
+  closeDb();
+  store = new MonitorStore(getSqlite(), () => now);
+  decision = "CHANGES_REQUESTED";
+  await renew();
+  await renew();
+  expect(new SessionMessageStore(getSqlite()).list("owner")).toHaveLength(2);
+  expect(events().filter((e) => e.receipt?.startsWith("session:"))).toHaveLength(2);
+});
+
+test("owner disappearing between observation and handoff falls back to inbox once", async () => {
+  const m = await create({ delivery: "wake" });
+  const [pending] = store.claim(1);
+  if (!pending) throw new Error("Missing lease");
+  store.settle(m.id, pending.lease, {
+    terminal: true,
+    baseline: "terminal",
+    event: { attention: true, summary: "Review update" },
+  });
+  getSqlite().run("UPDATE gateway_sessions SET id='former-owner' WHERE id='owner'");
+  await tick();
+  await tick();
+  expect(inbox()).toEqual([{ body: "Review update", path: "/notifications" }]);
+  expect(events()[0]?.receipt).toStartWith("inbox:");
+});
+
+test("unsupported wake target and later failed delivery fall back to the inbox once", async () => {
+  await create({ source: job, session_id: "cursor", delivery: "wake" });
+  getSqlite().run("UPDATE job_runs SET status='failed',exit_code=1 WHERE id='build'");
+  await tick();
+  expect(inbox()).toHaveLength(1);
+  await create({ delivery: "wake" });
+  await tick();
+  failed = true;
+  await renew();
+  const messages = new SessionMessageStore(getSqlite());
+  const [message] = messages.list("owner");
+  if (!message) throw new Error("Expected message");
+  messages.failed([message.id], "cannot resume");
+  await tick();
+  await tick();
+  expect(inbox()).toHaveLength(2);
+  expect(inbox().some((item) => item.body.startsWith("Could not confirm wake."))).toBe(true);
+});
+
+test("repeated source errors back off and pause without recording credentials", async () => {
+  const m = await create();
+  const bad = () =>
+    checkMonitors({
+      store,
+      pullDeps: () => {
+        throw new Error("private error");
+      },
+    });
+  await bad();
+  expect(store.get(m.id).next_check_at).toBe(now + 120);
+  now += 120;
+  await bad();
+  now += 240;
+  await bad();
+  expect(store.get(m.id)).toMatchObject({ state: "paused", checks: 3 });
+  expect(JSON.stringify(inbox())).not.toContain("private error");
+  expect(inbox()).toHaveLength(1);
+});
+
+test("bound MCP calls reach the same owner, reject an unrelated session and honor stop", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const path = new URL(String(input));
+    if (!path.pathname.startsWith("/api/monitors")) throw new Error("Unexpected request");
+    return app.request(path.pathname + path.search, init);
+  }) as typeof fetch;
+  try {
+    const call = (name: string, args: object, sender = "native-a") =>
+      req(app, "POST", "/mcp/tool", { name, args }, { "X-ORC-Session": sender });
+    expect(
+      (await req(app, "POST", "/mcp/tool", { name: "monitor_create", args: { source } })).status,
+    ).toBe(403);
+    const created = await call("monitor_create", { source });
+    expect(created.status).toBe(200);
+    const { monitor } = JSON.parse((await created.json()).result);
+    expect(monitor.session_id).toBe("owner");
+    expect((await call("monitor_get", { id: monitor.id }, "native-b")).status).toBe(403);
+    const listing = await call("monitor_list", {});
+    expect(JSON.parse((await listing.json()).result).monitors).toHaveLength(1);
+    for (const [name, state] of [
+      ["monitor_pause", "paused"],
+      ["monitor_resume", "active"],
+      ["monitor_stop", "stopped"],
+    ] as const) {
+      const response = await call(name, { id: monitor.id });
+      expect(JSON.parse((await response.json()).result).monitor.state).toBe(state);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("PR detach stops the matching active watch and discards an outstanding check", async () => {
+  const m = await create();
+  const [pending] = store.claim(1);
+  if (!pending) throw new Error("Missing lease");
+  const resp = await req(app, "PATCH", "/sessions/live/owner", {
+    association: { action: "detach", target: { kind: "github_pr", url } },
+  });
+  expect(resp.status).toBe(200);
+  store.settle(m.id, pending.lease, {
+    terminal: true,
+    baseline: "stale",
+    event: { attention: true, summary: "stale" },
+  });
+  expect(store.get(m.id).state).toBe("stopped");
+  expect(events()).toHaveLength(0);
+});
+
+test("ttl and max_checks persist and a session cannot accumulate unbounded watches", async () => {
+  const m = await create({ ttl_secs: 30 });
+  const build = await create({ source: job, max_checks: 1 });
+  await tick();
+  expect(store.get(build.id).state).toBe("expired");
+  now += 30;
+  await tick();
+  expect(store.get(m.id).state).toBe("expired");
+  for (let i = 0; i < 10; i++) {
+    const run_id = `run-${i}`;
+    getSqlite()
+      .query("INSERT INTO job_runs(id,job_id,status) VALUES(?,'job','running')")
+      .run(run_id);
+    await create({ source: { kind: "job_run", run_id } });
+  }
+  expect((await req(app, "POST", "/monitors", { session_id: "owner", source })).status).toBe(429);
+});

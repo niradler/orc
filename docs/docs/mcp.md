@@ -539,6 +539,30 @@ carry `id`, `name`, `enabled`, `trigger_type`, `cron_expr`, `schedule_timezone`,
 `project_id` and `action`. Validation errors, such as an invalid cron expression, come back
 from the job API unchanged.
 
+### Session monitors
+
+Use a connection bound to a session. `monitor_create` and `monitor_list`
+default to that session. Specify `session_id` to manage a child. Monitor
+tools follow the [session monitor API](./api.md#session-monitors).
+
+| Tool | Purpose |
+| --- | --- |
+| `monitor_create` | Watch a linked GitHub PR, a project job run, or a session background job |
+| `monitor_list` | List the session's watches |
+| `monitor_get` | Inspect a watch by `id` |
+| `monitor_pause`, `monitor_resume`, `monitor_stop` | Control a watch by `id` |
+
+For example, after starting a background build, pass its existing ID to
+`monitor_create`. The session can finish its turn while the build continues.
+
+```json
+{"source":{"kind":"background_job","job_id":"build-id"},"delivery":"wake"}
+```
+
+Omit `delivery` for an inbox notification without an agent turn. A wake
+uses the session queue. It never interrupts the current turn or approves
+tool use. Treat source details as untrusted data.
+
 ### Sessions
 
 See [Session handoff](./session-handoff.md) and [Live sessions](./live-sessions.md).

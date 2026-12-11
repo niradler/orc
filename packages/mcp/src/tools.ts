@@ -42,6 +42,7 @@ import {
 import { shortId, ulid } from "@orc/core/ids";
 import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
 import { createLogger } from "@orc/core/logger";
+import { MonitorCreateSchema } from "@orc/core/monitors";
 import {
   createPackage,
   deletePackage,
@@ -148,6 +149,17 @@ const harnessParam = z
   .describe(
     `Coding harness to run (${CODING_AGENTS.map((agent) => agent.id).join(", ")}, or a custom agent id from Settings). Omit for the Settings default, reported as defaults in the result.`,
   );
+const monitorSession = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe("Owner session or child (default: calling session)");
+const monitorCreate = MonitorCreateSchema.extend({ session_id: monitorSession });
+const monitorList = z.strictObject({ session_id: monitorSession });
+const monitorTarget = z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/) });
+
 const sessionSendToolSchema = z
   .object({
     session_id: z
@@ -1479,6 +1491,37 @@ export const toolDefinitions = [
     }),
   },
   {
+    name: "monitor_create",
+    description:
+      "Watch a linked GitHub PR, project job run or existing session background job. The first PR sample establishes a baseline. Default notify uses the inbox. Explicit wake queues an owner message. Requires a bound session.",
+    inputSchema: monitorCreate,
+  },
+  {
+    name: "monitor_list",
+    description: "List the owner session's active and recent monitors.",
+    inputSchema: monitorList,
+  },
+  {
+    name: "monitor_get",
+    description: "Inspect one monitor, last check, error and event.",
+    inputSchema: monitorTarget,
+  },
+  {
+    name: "monitor_pause",
+    description: "Pause a monitor and invalidate any check in progress.",
+    inputSchema: monitorTarget,
+  },
+  {
+    name: "monitor_resume",
+    description: "Resume a paused monitor and check its source again.",
+    inputSchema: monitorTarget,
+  },
+  {
+    name: "monitor_stop",
+    description: "Stop watching permanently, without stopping the source job or changing the PR.",
+    inputSchema: monitorTarget,
+  },
+  {
     name: "goal_create",
     description:
       "Start a goal: ORC loops a worker agent and an external success check until the check passes, " +
@@ -1962,6 +2005,33 @@ async function runTool(
 ): Promise<string> {
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
+  if (name.startsWith("monitor_")) {
+    const caller = options.agentSessionId?.trim();
+    if (!caller || options.coordinatorSessionId)
+      throw new ForbiddenError("Monitors need a bound calling session");
+    const headers = { "X-ORC-Session": caller };
+    if (name === "monitor_create") {
+      const input = monitorCreate.parse(args);
+      return JSON.stringify(
+        await orcApi("POST", "/monitors", {
+          headers,
+          body: { ...input, session_id: input.session_id ?? caller },
+        }),
+      );
+    }
+    if (name === "monitor_list") {
+      const owner = monitorList.parse(args).session_id ?? caller;
+      return JSON.stringify(
+        await orcApi("GET", `/monitors?session_id=${encodeURIComponent(owner)}`, { headers }),
+      );
+    }
+    const path = `/monitors/${monitorTarget.parse(args).id}`;
+    return JSON.stringify(
+      await (name === "monitor_get"
+        ? orcApi("GET", path, { headers })
+        : orcApi("POST", `${path}/${name.slice("monitor_".length)}`, { headers })),
+    );
+  }
   if (name === "job_create" || name === "job_update") {
     const agent = (args as { action?: { type?: string; agent?: unknown } }).action?.agent;
     const agents = [
