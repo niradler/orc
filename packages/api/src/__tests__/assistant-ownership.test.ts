@@ -81,4 +81,17 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     "memory-digest",
     "morning-brief",
   ]);
+
+  updateGlobalConfig((config) => {
+    config.assistant_state = { project_id: own.id, seeded_jobs: [] };
+  });
+  getSqlite().query("DELETE FROM jobs WHERE project_id = ?").run(own.id);
+  getSqlite()
+    .query(
+      "INSERT INTO jobs (id, name, project_id, command, trigger_type) VALUES ('oth001', 'memory-digest', 'usr001', 'true', 'manual')",
+    )
+    .run();
+  await seedAssistant(own);
+  expect(jobs(own.id)).toEqual(["morning-brief"]);
+  expect(jobs("usr001")).toEqual(["memory-digest"]);
 });

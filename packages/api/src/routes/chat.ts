@@ -1147,8 +1147,8 @@ async function seedAssistantJobs(project: { id: string; name: string; scope: str
     const seeded = new Set(loadConfig().assistant_state?.seeded_jobs ?? []);
     const existing = new Set(
       sqlite
-        .query<{ name: string }, [string]>("SELECT name FROM jobs WHERE project_id = ?")
-        .all(project.id)
+        .query<{ name: string }, []>("SELECT name FROM jobs")
+        .all()
         .map((row) => row.name),
     );
     for (const job of [

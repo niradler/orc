@@ -92,7 +92,14 @@ export function assistantProject(): { id: string; name: string; scope: string } 
   const profile = join(agents, `${ASSISTANT_PROFILE}.agent.md`);
   if (!existsSync(profile)) writeFileSync(profile, ASSISTANT_PROFILE_TEMPLATE, { flag: "wx" });
   if (owned) {
-    if (owned.id !== saved) saveAssistantState({ project_id: owned.id });
+    if (owned.id !== saved)
+      saveAssistantState({
+        project_id: owned.id,
+        seeded_jobs: sqlite
+          .query<{ name: string }, [string]>("SELECT name FROM jobs WHERE project_id = ?")
+          .all(owned.id)
+          .map((row) => row.name),
+      });
     return { id: owned.id, name: owned.name, scope };
   }
   const taken = (name: string) => !!sqlite.query("SELECT 1 FROM projects WHERE name = ?").get(name);
@@ -119,9 +126,12 @@ export function assistantInstructions(scope: string): string {
   const profile = readAgent(ASSISTANT_PROFILE, scope);
   if (!profile) throw new ValidationError("The assistant agent profile is missing.");
   const skill = readSkill("orc-assistant");
+  const saved = loadConfig().assistant_state?.project_id ?? "";
   const own = getSqlite()
-    .query<{ name: string }, [string]>("SELECT name FROM projects WHERE scope = ? LIMIT 1")
-    .get(scope)?.name;
+    .query<{ name: string }, [string, string, string]>(
+      "SELECT name FROM projects WHERE id = ? OR scope = ? ORDER BY id = ? DESC, created_at LIMIT 1",
+    )
+    .get(saved, scope, saved)?.name;
   return [
     renderAgentInstructions(profile),
     own && own !== ASSISTANT_PROJECT
