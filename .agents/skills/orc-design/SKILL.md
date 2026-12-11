@@ -23,6 +23,8 @@ audit on the result.
 
 ## Method
 
+Begin with the user request and the shortest existing path. Check the interaction in Assistant chat and the current product before proposing a surface. Show the specific gap and get direction on any new workflow. A feature name alone does not imply a new page, action or dialog.
+
 ```text
 - [ ] 1. Scope: name the surfaces and the states you will inspect. No open-ended "whole app".
 - [ ] 2. Baseline: run the dev server with demo data; capture desktop 1440 dark, 1440 light

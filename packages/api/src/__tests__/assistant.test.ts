@@ -719,3 +719,53 @@ test("two instances of one package isolate state and wake authority across a dat
   );
   await expect(sendToSession(late, sender(b.thread.id))).rejects.toThrow("higher permissions");
 }, 20000);
+
+test("Assistant and Reviewer can use ordinary MCP in both directions with a queued request and a notification back to chat", async () => {
+  const prior = process.env.ORC_API_BASE;
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+  process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
+  try {
+    await provisionAgents(() => {
+      throw Error("invalid agent");
+    });
+    const origin = await current();
+    createPackage("team", "name: team\nversion: 1.0.0\n", [
+      {
+        path: ".apm/agents/review.agent.md",
+        content: "---\nname: review\ndescription: Review changes\n---\nReview.",
+      },
+    ]);
+    saveDefinition(
+      AgentDefinitionSchema.parse({
+        id: "reviewpartner",
+        profile: "team/review",
+        allowedPeers: ["assistant"],
+        settings: { providerId: provider },
+      }),
+    );
+    const reviewer = currentAssistant("reviewpartner");
+    const send = async (session: string, session_id: string, body: string, mode: string) => {
+      const res = await mcp(session, "tools/call", {
+        name: "tool_invoke",
+        arguments: { name: "session_send", arguments: { session_id, mode, prompt: body } },
+      });
+      expect(res.result?.isError ?? false).toBe(false);
+      expect(res.error).toBeUndefined();
+    };
+    await send(origin.id, "agent:reviewpartner", "Please review migration plan 271", "queue");
+    await deliverIdleSessionMessages();
+    await drainChatTurns();
+    expect(prompts.at(-1)).toContain("review migration plan 271");
+    const before = prompts.length;
+    await send(reviewer.id, "agent:assistant", "Check schema version 271", "notify");
+    await deliverIdleSessionMessages();
+    await drainChatTurns();
+    expect(prompts.length).toBe(before);
+    await turn(origin.id, "What did Reviewer say?");
+    expect(prompts.at(-1)).toContain("Check schema version 271");
+  } finally {
+    server.stop(true);
+    if (prior === undefined) delete process.env.ORC_API_BASE;
+    else process.env.ORC_API_BASE = prior;
+  }
+}, 20000);
