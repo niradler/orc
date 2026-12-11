@@ -405,7 +405,7 @@ session checks the existing terminal directory before changing its session assoc
 Human shell terminals remain available in protected workspaces.
 # ORC Assistant approval presets
 
-The Rules catalog includes approval presets that ask the user before dangerous ORC MCP calls. Each matches the tool called directly (`mcp__orc__project_delete`), through `tool_invoke` (`input.name`) or named in a `tool_execute` script (`input.code`, a text match).
+The Rules catalog includes approval presets that ask the user before dangerous ORC MCP calls. Each matches the tool called directly (`mcp__orc__project_delete`), through `tool_invoke` (`input.name`, only when the tool is `tool_invoke`) or named in a `tool_execute` script (`input.code`, a text match).
 
 | Preset | Asks before |
 | --- | --- |

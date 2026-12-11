@@ -20,6 +20,8 @@ import { readSkill, renderSkillInstructions } from "@orc/core/skill-service";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { quoted, startupMemory } from "@orc/db/startup-memory";
+import { toolDefinitions } from "@orc/mcp/tools";
+import { z } from "zod";
 
 export const ASSISTANT_PROJECT = "assistant";
 export const ASSISTANT_PROFILE = "assistant";
@@ -182,6 +184,17 @@ const ACTED_INVOKE =
 const SESSION_PATTERN =
   /"(?:id|session_id)"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/g;
 
+let schemaText: string | undefined;
+function toolSchemaText(): string {
+  schemaText ??= JSON.stringify(
+    toolDefinitions.map((tool) => [
+      tool.description,
+      z.toJSONSchema(tool.inputSchema, { target: "draft-7", io: "input" }),
+    ]),
+  );
+  return schemaText;
+}
+
 export function handoffEvidence(messages: ChatMessage[]): string[] {
   const found = new Set<string>();
   for (const message of messages) {
@@ -200,7 +213,7 @@ export function handoffEvidence(messages: ChatMessage[]): string[] {
       if (id) found.add(id);
     }
   }
-  return [...found];
+  return [...found].filter((id) => !toolSchemaText().includes(id));
 }
 
 export function handoffMissing(text: string, evidence: string[]): string[] {

@@ -25,6 +25,7 @@ type Condition = {
   valueType: "string" | "json";
   negate: boolean;
   ignoreCase: boolean;
+  and?: EventRule["filter"]["conditions"][number]["and"];
 };
 const selectClass = "w-full rounded-md border border-control-border bg-background p-2 text-sm";
 const agentNames: Record<RuleHookBackend, string> = {
@@ -61,8 +62,9 @@ export function EventRuleEditor({
   const [match, setMatch] = useState(rule?.filter.match ?? "all");
   const [conditions, setConditions] = useState<Condition[]>(
     () =>
-      rule?.filter.conditions.map(({ predicate, negate }) => ({
+      rule?.filter.conditions.map(({ predicate, negate, and }) => ({
         key: crypto.randomUUID(),
+        and,
         field: predicate.field,
         operator: predicate.operator,
         value:
@@ -191,6 +193,7 @@ export function EventRuleEditor({
           match,
           conditions: conditions.map((condition) => ({
             negate: condition.negate,
+            ...(condition.and ? { and: condition.and } : {}),
             predicate: {
               field: condition.field,
               operator: condition.operator,
@@ -389,6 +392,12 @@ export function EventRuleEditor({
             key={condition.key}
             className="space-y-2 border-l border-outline-variant pl-3 py-1"
           >
+            {condition.and && (
+              <p className="text-xs text-muted-foreground" data-testid="rule-condition-and">
+                and {condition.and.field} {condition.and.operator}{" "}
+                {"value" in condition.and ? JSON.stringify(condition.and.value) : ""}
+              </p>
+            )}
             <div className="grid gap-2 md:grid-cols-3">
               <Input
                 aria-label={`Field ${index + 1}`}

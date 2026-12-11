@@ -18,12 +18,12 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function check(backend: string, phase: string, tool: string, input: unknown) {
+async function check(backend: string, phase: string, tool: string, input: unknown, cwd = root) {
   const response = await req(app, "POST", "/rules/check", {
     id: crypto.randomUUID(),
     session_id: "assistant-session",
     backend,
-    cwd: root,
+    cwd,
     phase,
     tool,
     input,
@@ -62,7 +62,7 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
         name: "project_delete",
         arguments: { project: "x" },
       }),
-    ).toEqual(["assistant-approve-invoke"]);
+    ).toEqual(["assistant-approve-delete"]);
     expect(
       await check(backend, "pre_tool", "mcp__orc__tool_describe", { name: "project_delete" }),
     ).toEqual([]);
@@ -116,7 +116,7 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
       name: "skill_update",
       arguments: { name: "orc-sdlc" },
     }),
-  ).toEqual(["assistant-approve-invoke"]);
+  ).toEqual(["assistant-approve-skill-write"]);
 
   expect(
     await check("codex", "runtime:permission_request", "mcp__orc_runtime_abc__tool_invoke", {
@@ -126,7 +126,7 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
         tool_params: { name: "project_delete", arguments: { project: "x" } },
       },
     }),
-  ).toEqual(["assistant-approve-codex-invoke"]);
+  ).toEqual(["assistant-approve-codex"]);
   expect(
     await check("codex", "runtime:permission_request", "mcp__orc_runtime_abc__tool_describe", {
       _meta: { tool_params: { name: "project_delete" } },
@@ -142,6 +142,40 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
       _meta: { tool_params: { project: "x" } },
     }),
   ).toEqual([]);
+});
+
+test("the delete preset alone asks for tool_invoke deletes and ignores other tools' names", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "orc-delete-only-")));
+  const activated = await req(app, "POST", "/rules/activate", {
+    policy: {
+      workspace,
+      project_id: null,
+      rules: [copyRuleTemplate("assistant-approve-delete")],
+    },
+    expected_id: null,
+    reason: "Delete preset only",
+  });
+  expect(activated.status).toBe(201);
+  const ask = (tool: string, input: unknown) => check("claude", "pre_tool", tool, input, workspace);
+  expect(
+    await ask("mcp__orc__tool_invoke", { name: "project_delete", arguments: { project: "x" } }),
+  ).toEqual(["assistant-approve-delete"]);
+  expect(await ask("mcp__orc__project_delete", { project: "x" })).toEqual([
+    "assistant-approve-delete",
+  ]);
+  expect(
+    await ask("mcp__orc__tool_execute", {
+      code: 'return await tools.call("project_delete", { project: "x" })',
+    }),
+  ).toEqual(["assistant-approve-delete"]);
+  expect(await ask("mcp__orc__job_create", { name: "nightly_delete", project: "x" })).toEqual([]);
+  expect(
+    await ask("mcp__orc__tool_invoke", {
+      name: "job_create",
+      arguments: { name: "nightly_delete", project: "x" },
+    }),
+  ).toEqual([]);
+  rmSync(workspace, { recursive: true, force: true });
 });
 
 test("assistant skills are discovered as built-ins", async () => {

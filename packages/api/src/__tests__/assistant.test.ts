@@ -20,7 +20,12 @@ import { SessionMessageStore } from "@orc/db/session-messages";
 import { drainChatTurns, runAssistantHandoff, spawnChat } from "../routes/chat";
 import type { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
-import { assistantLaunch, handoffMissing, handoffTrigger } from "../sessions/assistant";
+import {
+  assistantLaunch,
+  handoffEvidence,
+  handoffMissing,
+  handoffTrigger,
+} from "../sessions/assistant";
 import { sendToSession } from "../sessions/control";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -147,6 +152,25 @@ test("a restricted job's ORC connection reaches only its read and report tools",
     expect(JSON.stringify(result.content)).toContain("is not available in this session");
   }
   expect((await call("memory_list", {})).isError).not.toBe(true);
+});
+
+test("handoff evidence ignores ids that only appear in ORC tool schemas", () => {
+  const result = [
+    '{"id":"abc123","pr":"https://github.com/niradler/orc/pull/696"}',
+    "pr: Pull request URL, e.g. https://github.com/owner/repo/pull/12",
+  ].join("\n");
+  const evidence = handoffEvidence([
+    {
+      id: "m1",
+      role: "assistant",
+      content: "Updated the task.",
+      timestamp: 1,
+      activity: [{ type: "tool", id: "t1", name: "mcp__orc__task_update", input: "{}", result }],
+    },
+  ]);
+  expect(evidence).toContain("https://github.com/niradler/orc/pull/696");
+  expect(evidence).toContain("abc123");
+  expect(evidence).not.toContain("https://github.com/owner/repo/pull/12");
 });
 
 test("handoff triggers follow the configured thresholds", () => {
