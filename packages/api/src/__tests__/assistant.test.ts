@@ -22,9 +22,9 @@ import type { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
 import {
   assistantLaunch,
+  handoffBody,
   handoffEvidence,
   handoffMissing,
-  handoffBody,
   handoffTrigger,
 } from "../sessions/assistant";
 import { sendToSession } from "../sessions/control";

@@ -15,9 +15,8 @@ import {
   stopBackgroundJob,
 } from "@orc/core/background-jobs";
 import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
-import { CODING_AGENT_IDS } from "@orc/core/coding-agents";
 import type { ChatAgentOptions } from "@orc/core/chat-options";
-import { AGENT_ID_PATTERN, CODING_AGENTS } from "@orc/core/coding-agents";
+import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orc/core/coding-agents";
 import { clearSetupDismissal, loadConfig, resolveApiBase } from "@orc/core/config";
 import {
   ConflictError,

@@ -168,10 +168,10 @@ import {
   assistantSettings,
   assistantStartup,
   HANDOFF_PROMPT,
+  handoffBody,
   handoffBriefing,
   handoffEvidence,
   handoffMissing,
-  handoffBody,
   handoffTrigger,
   saveAssistantSettings,
 } from "../sessions/assistant.js";
