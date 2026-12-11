@@ -96,7 +96,9 @@ test("orc daemon start, status and stop on an isolated home release the port", a
     const headers = { Authorization: `Bearer ${SECRET}`, "Content-Type": "application/json" };
     const list = await fetch(jobsUrl, { headers, signal: AbortSignal.timeout(5000) });
     expect(list.ok).toBe(true);
-    const { jobs } = await list.json<{ jobs: { id: string; name: string; enabled: boolean }[] }>();
+    const { jobs } = (await list.json()) as {
+      jobs: { id: string; name: string; enabled: boolean }[];
+    };
     expect(jobs.filter((job) => job.name === "memory-digest")).toHaveLength(1);
     expect(jobs.find((job) => job.name === "morning-brief")?.enabled).toBe(false);
     for (const job of jobs.filter((job) => job.enabled)) {
