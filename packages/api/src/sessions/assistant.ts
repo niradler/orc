@@ -69,39 +69,64 @@ export function assistantProvider(settings: AssistantSettings, mock: boolean) {
   return profile;
 }
 
-export function assistantProject(): { id: string; scope: string; created: boolean } {
+export function assistantProject(): { id: string; name: string; scope: string } {
   const sqlite = getSqlite();
-  const existing = sqlite
-    .query<{ id: string; scope: string | null }, [string]>(
-      "SELECT id, scope FROM projects WHERE name = ? ORDER BY created_at LIMIT 1",
-    )
-    .get(ASSISTANT_PROJECT);
-  const scope = existing?.scope || join(orcHome(), ASSISTANT_PROJECT);
+  const home = join(orcHome(), ASSISTANT_PROJECT);
+  const saved = loadConfig().assistant_state?.project_id;
+  const owned =
+    (saved
+      ? sqlite
+          .query<{ id: string; name: string; scope: string | null }, [string]>(
+            "SELECT id, name, scope FROM projects WHERE id = ?",
+          )
+          .get(saved)
+      : null) ??
+    sqlite
+      .query<{ id: string; name: string; scope: string | null }, [string]>(
+        "SELECT id, name, scope FROM projects WHERE scope = ? ORDER BY created_at LIMIT 1",
+      )
+      .get(home);
+  const scope = owned?.scope || home;
   const agents = join(scope, ".apm", "agents");
   mkdirSync(agents, { recursive: true });
   const profile = join(agents, `${ASSISTANT_PROFILE}.agent.md`);
   if (!existsSync(profile)) writeFileSync(profile, ASSISTANT_PROFILE_TEMPLATE, { flag: "wx" });
-  if (existing) {
-    if (!existing.scope)
-      sqlite.query("UPDATE projects SET scope = ? WHERE id = ?").run(scope, existing.id);
-    return { id: existing.id, scope, created: false };
+  if (owned) {
+    if (owned.id !== saved) saveAssistantState({ project_id: owned.id });
+    return { id: owned.id, name: owned.name, scope };
   }
+  const taken = (name: string) => !!sqlite.query("SELECT 1 FROM projects WHERE name = ?").get(name);
+  const name =
+    [ASSISTANT_PROJECT, "orc-assistant"].find((n) => !taken(n)) ?? `orc-assistant-${ulid()}`;
   const id = ulid();
   const now = Math.floor(Date.now() / 1000);
   sqlite
     .query(
       "INSERT INTO projects (id, name, description, status, scope, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?)",
     )
-    .run(id, ASSISTANT_PROJECT, "The ORC Assistant's own project", scope, now, now);
-  return { id, scope, created: true };
+    .run(id, name, "The ORC Assistant's own project", scope, now, now);
+  saveAssistantState({ project_id: id, seeded_jobs: [] });
+  return { id, name, scope };
+}
+
+export function saveAssistantState(state: { project_id?: string; seeded_jobs?: string[] }) {
+  updateGlobalConfig((config) => {
+    config.assistant_state = { ...(config.assistant_state as object | undefined), ...state };
+  });
 }
 
 export function assistantInstructions(scope: string): string {
   const profile = readAgent(ASSISTANT_PROFILE, scope);
   if (!profile) throw new ValidationError("The assistant agent profile is missing.");
   const skill = readSkill("orc-assistant");
+  const own = getSqlite()
+    .query<{ name: string }, [string]>("SELECT name FROM projects WHERE scope = ? LIMIT 1")
+    .get(scope)?.name;
   return [
     renderAgentInstructions(profile),
+    own && own !== ASSISTANT_PROJECT
+      ? `Your own project is \`${own}\`. Where the orc-assistant skill says the \`${ASSISTANT_PROJECT}\` project, use \`${own}\`.`
+      : "",
     skill && "files" in skill ? renderSkillInstructions(skill) : "",
   ]
     .filter(Boolean)
@@ -182,6 +207,7 @@ export const HANDOFF_PROMPT = [
 const PR_PATTERN = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const SHA_PATTERN = /\b[0-9a-f]{40}\b/g;
 const TASK_PATTERN = /"(?:id|task_id)"\s*:\s*"([a-z0-9]{6})"|\[([a-z0-9]{6})\]/g;
+const BATCH_PATTERN = /→ ([a-z0-9]{6}) - /g;
 
 const ACTED =
   /^(?:mcp__[\w-]+__)?(task_create|task_update|task_batch_create|task_link|session_start)$/;
@@ -212,6 +238,10 @@ export function handoffEvidence(messages: ChatMessage[]): string[] {
       const text = `${item.input}\n${item.result ?? ""}`;
       for (const match of text.matchAll(PR_PATTERN)) found.add(match[0]);
       for (const match of text.matchAll(SHA_PATTERN)) found.add(match[0]);
+      if (tool === "task_batch_create") {
+        for (const match of (item.result ?? "").matchAll(BATCH_PATTERN)) found.add(match[1] ?? "");
+        continue;
+      }
       const ids = tool === "session_start" ? SESSION_PATTERN : TASK_PATTERN;
       const first = ids.exec(item.result ?? "");
       ids.lastIndex = 0;

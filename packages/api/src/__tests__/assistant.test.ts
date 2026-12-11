@@ -302,6 +302,14 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(failed?.handoff).toBeUndefined();
   expect((await current()).id).toBe(a.id);
 
+  replies.push(() => [
+    { type: "text", data: handoffText(`\n${PR}\n${SHA}\nfcs001`) },
+    { type: "error", data: "stream dropped" },
+  ]);
+  const partial = await runAssistantHandoff(a.id, "idle");
+  expect(partial?.handoff).toBeUndefined();
+  expect((await current()).id).toBe(a.id);
+
   replies.push(() => [{ type: "text", data: "## Goal\nwidget" }]);
   replies.push(() => [{ type: "text", data: handoffText(`\n${PR}\n${SHA}\nfcs001`) }]);
   const handed = await runAssistantHandoff(a.id, "idle");
@@ -309,7 +317,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(prompts.at(-1)).toContain("The handoff is missing:");
   expect(prompts.at(-1)).toContain(PR);
   const old = new ChatStore(getSqlite()).get(a.id);
-  expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(3);
+  expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(4);
 
   const notify = await req(app, "POST", "/session-messages", {
     session_id: "assistant",
@@ -428,4 +436,44 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   ).catch((error: Error) => error);
   if (worker instanceof Error) expect(worker.message).not.toContain("tool allowlist");
   else expect(worker.toolAllowlist ?? null).toBeNull();
+});
+
+test("handoff evidence keeps every task id from a batch, and validation sees the stored text", () => {
+  const evidence = handoffEvidence([
+    {
+      id: "m1",
+      role: "assistant",
+      content: "Created the tasks.",
+      timestamp: 1,
+      activity: [
+        {
+          type: "tool",
+          id: "t1",
+          name: "mcp__orc__task_batch_create",
+          input: "{}",
+          result: "Created 2 tasks:\n  a → bat001 - First\n  b → bat002 - Second",
+        },
+      ],
+    },
+  ]);
+  expect(evidence).toEqual(["bat001", "bat002"]);
+  const long = `${handoffText()}\n${"x".repeat(40000)}\nbat001 bat002`;
+  expect(handoffMissing(long, evidence)).toEqual([]);
+  expect(handoffMissing(long.slice(0, 40000), evidence)).toEqual(["bat001", "bat002"]);
+});
+
+test("the Assistant owns workers and cards on every thread, past 200 rollovers", () => {
+  const chats = new ChatStore(getSqlite());
+  const insert = getSqlite().query(
+    "INSERT INTO chat_threads (id, title, data, updated_at) VALUES (?, 'Assistant', ?, ?)",
+  );
+  for (let i = 0; i < 205; i++)
+    insert.run(
+      `old-${i}`,
+      JSON.stringify({ assistant: { id: "assistant" }, runtimeId: `rt-${i}` }),
+      i,
+    );
+  const ids = new Set(chats.assistantIds());
+  expect(ids.has("old-0")).toBe(true);
+  expect(ids.has("rt-0")).toBe(true);
 });

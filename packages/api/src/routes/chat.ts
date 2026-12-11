@@ -160,7 +160,6 @@ import { parseRemoteTarget, startRemoteChat } from "../remote-hosts.js";
 import { LIVE_CHAT_ID, liveRunFields, settleStaleRun } from "../session-watcher.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
-  ASSISTANT_PROJECT,
   assistantLaunch,
   assistantProject,
   assistantProvider,
@@ -174,6 +173,7 @@ import {
   handoffMissing,
   handoffTrigger,
   saveAssistantSettings,
+  saveAssistantState,
 } from "../sessions/assistant.js";
 import { listSessionAssociations, updateSessionAssociation } from "../sessions/associations.js";
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
@@ -658,35 +658,41 @@ export async function runAssistantHandoff(
     return initial?.assistant;
   const evidence = handoffEvidence(initial.messages);
   let prompt = HANDOFF_PROMPT;
+  let best: { text: string; missing: string[]; attempt: number } | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const thread = store().get(threadId);
     if (!thread?.assistant || (attempt > 0 && store().latestAssistant()?.id !== threadId)) break;
+    const before = thread.messages.length;
     const started = await beginTurn(thread, prompt, { handoff: true }).catch(() => null);
     if (!started) break;
     await started.done.catch(() => {});
     const saved = store().get(threadId);
-    if (!saved?.assistant) break;
+    if (!saved?.assistant || saved.messages.length <= before) break;
     const reply = saved.messages.at(-1);
-    const text = reply?.role === "assistant" ? handoffBody(reply.content.trim()) : "";
+    if (reply?.role !== "assistant" || reply.turn?.outcome !== "completed") break;
+    const text = handoffBody(reply.content.trim()).slice(0, 40000);
     if (!text) break;
-    const missing = handoffMissing(text, evidence);
-    saved.assistant.handoff = {
-      text: text.slice(0, 40000),
+    best = { text, missing: handoffMissing(text, evidence), attempt };
+    if (!best.missing.length) break;
+    prompt = `The handoff is missing: ${best.missing.join(", ")}. Rewrite the complete handoff under the same headings, including every missing item.`;
+  }
+  const finished = best && store().get(threadId);
+  if (best && finished?.assistant && !finished.assistant.handoff) {
+    finished.assistant.handoff = {
+      text: best.text,
       at: Date.now(),
-      status: missing.length ? "degraded" : "ok",
+      status: best.missing.length ? "degraded" : "ok",
       trigger,
-      missing: missing.slice(0, 100),
+      missing: best.missing.slice(0, 100),
     };
-    store().save(saved);
+    store().save(finished);
     changes.publish("sessions");
     logger.info("Assistant handoff written", {
       threadId,
-      attempt,
-      status: saved.assistant.handoff.status,
-      missing,
+      attempt: best.attempt,
+      status: finished.assistant.handoff.status,
+      missing: best.missing,
     });
-    if (!missing.length) break;
-    prompt = `The handoff is missing: ${missing.join(", ")}. Rewrite the complete handoff under the same headings, including every missing item.`;
   }
   const after = store().get(threadId);
   if (after?.assistant && !after.assistant.handoff && !retried) {
@@ -1089,10 +1095,18 @@ app.openapi(
   (c) => c.json(saveAssistantSettings(c.req.valid("json"))),
 );
 
+let seedChecked = false;
 export function currentAssistant(): ChatThread {
   const existing = store().latestAssistant();
-  if (existing && !existing.assistant?.handoff) return existing;
+  if (existing && !existing.assistant?.handoff) {
+    if (!seedChecked) {
+      seedChecked = true;
+      void seedAssistant(assistantProject());
+    }
+    return existing;
+  }
   const project = assistantProject();
+  seedChecked = true;
   void seedAssistant(project);
   const thread: ChatThread = {
     id: crypto.randomUUID(),
@@ -1117,15 +1131,20 @@ export function currentAssistant(): ChatThread {
   return created;
 }
 
-async function seedAssistant(project: {
-  id: string;
-  scope: string;
-  created: boolean;
-}): Promise<void> {
+let seeding: Promise<void> | undefined;
+export function seedAssistant(project: { id: string; name: string; scope: string }): Promise<void> {
+  seeding ??= seedAssistantJobs(project).finally(() => {
+    seeding = undefined;
+  });
+  return seeding;
+}
+
+async function seedAssistantJobs(project: { id: string; name: string; scope: string }) {
   try {
     const sqlite = getSqlite();
     const agent =
       assistantProvider(assistantSettings().settings, chatMockEnabled())?.agent ?? "claude";
+    const seeded = new Set(loadConfig().assistant_state?.seeded_jobs ?? []);
     const existing = new Set(
       sqlite
         .query<{ name: string }, [string]>("SELECT name FROM jobs WHERE project_id = ?")
@@ -1133,21 +1152,27 @@ async function seedAssistant(project: {
         .map((row) => row.name),
     );
     for (const job of [
-      { ...memoryDigestJob(project.id, ASSISTANT_PROJECT, agent), working_dir: orcHome() },
+      { ...memoryDigestJob(project.id, project.name, agent), working_dir: orcHome() },
       { ...morningBriefJob(project.id, agent), working_dir: project.scope },
     ]) {
-      if (!project.created || existing.has(job.name)) continue;
-      const res = await jobsRouter.request("/jobs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(job),
-      });
-      if (!res.ok)
-        logger.warn("Assistant job seed failed", {
-          job: job.name,
-          status: res.status,
-          body: await res.text(),
+      if (seeded.has(job.name)) continue;
+      if (!existing.has(job.name)) {
+        const res = await jobsRouter.request("/jobs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(job),
         });
+        if (!res.ok) {
+          logger.warn("Assistant job seed failed", {
+            job: job.name,
+            status: res.status,
+            body: await res.text(),
+          });
+          continue;
+        }
+      }
+      seeded.add(job.name);
+      saveAssistantState({ seeded_jobs: [...seeded] });
     }
   } catch (err) {
     logger.warn("Assistant seed failed", {

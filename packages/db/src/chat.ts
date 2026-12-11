@@ -109,8 +109,7 @@ export class ChatStore {
           (SELECT group_concat(json_extract(r.value, '$.runtimeId'), char(31))
              FROM json_each(t.data, '$.providerRefs') r) AS refs
         FROM chat_threads t WHERE CASE WHEN json_valid(t.data) THEN
-          json_extract(t.data, '$.assistant.id') = 'assistant' END
-        ORDER BY t.updated_at DESC LIMIT 200`,
+          json_extract(t.data, '$.assistant.id') = 'assistant' END`,
       )
       .all();
     const ids = new Set<string>();

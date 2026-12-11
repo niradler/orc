@@ -113,6 +113,12 @@ export const OrcConfigSchema = z.object({
   }).optional(),
   providers: StoredProvidersSchema.optional(),
   assistant: AssistantSettingsSchema.partial().optional(),
+  assistant_state: z
+    .object({
+      project_id: z.string().optional(),
+      seeded_jobs: z.array(z.string()).optional(),
+    })
+    .optional(),
   preferences: z
     .object({
       theme: z.enum(["dark", "light"]).optional(),
@@ -591,6 +597,7 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
     const {
       api: _workspaceApi,
       assistant: _workspaceAssistant,
+      assistant_state: _workspaceAssistantState,
       ...workspaceConfig
     } = loadJsonFile(localConfigPath) ?? {};
     raw = deepMerge(raw, workspaceConfig);
