@@ -175,6 +175,49 @@ async function sshSdkLaunch(
   };
 }
 
+// The channel disables settings sources to exclude instructions, hooks and tools.
+// Keep a configured local provider connection together. Never pair credentials
+// from the user settings file with a different endpoint from the environment.
+function channelProviderEnv(directory: string, env: Record<string, string | undefined>) {
+  const connection = [
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+  ];
+  if (
+    connection.some((k) => env[k] !== undefined) ||
+    env.CLAUDE_CODE_USE_BEDROCK ||
+    env.CLAUDE_CODE_USE_VERTEX ||
+    env.CLAUDE_CODE_USE_FOUNDRY
+  )
+    return {};
+  let settings: unknown;
+  try {
+    settings = JSON.parse(readFileSync(join(directory, "settings.json"), "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error("Cannot read the Claude provider settings for this channel.");
+  }
+  const local = (settings as { env?: Record<string, unknown> } | null)?.env;
+  if (!local) return {};
+  const allowed = [
+    ...connection,
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  ];
+  const output: Record<string, string> = {};
+  for (const key of allowed) {
+    const value = local[key];
+    if (typeof value === "string" && value && env[key] === undefined) output[key] = value;
+  }
+  if (output.ANTHROPIC_BASE_URL && !output.ANTHROPIC_AUTH_TOKEN && !output.ANTHROPIC_API_KEY)
+    throw new Error("The channel requires credentials for the custom Claude endpoint.");
+  return output;
+}
+
 function localSdkSpawn(pids: Set<number>, stderr: (chunk: string) => void) {
   return (options: SpawnOptions): SpawnedProcess => {
     const child = spawn(options.command, options.args, {
@@ -730,6 +773,12 @@ class ClaudeSDKSession implements AgentSession {
           env: {
             ...process.env,
             ...this.opts.env,
+            ...(this.opts.channelAssistant && this.host.kind === "local"
+              ? channelProviderEnv(this.opts.env?.CLAUDE_CONFIG_DIR ?? claudeConfigDirectory(), {
+                  ...process.env,
+                  ...this.opts.env,
+                })
+              : {}),
             ...(this.opts.channelAssistant ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
           },
           cwd: this.opts.cwd,

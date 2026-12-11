@@ -4,13 +4,21 @@ import { resolve } from "node:path";
 test("a channel Assistant excludes native settings, tools, private relay hooks and MCP", () => {
   const script = `
  import {mock} from "bun:test";
+ import {mkdtempSync,writeFileSync} from "node:fs";
+ import {join} from "node:path";
+ import {tmpdir} from "node:os";
+ const config=mkdtempSync(join(tmpdir(),"orc-connection-"));
+ const configured={ANTHROPIC_BASE_URL:"https://provider.invalid",ANTHROPIC_AUTH_TOKEN:"fixture",ANTHROPIC_MODEL:"channel-model"};
+ writeFileSync(join(config,"settings.json"),JSON.stringify({env:{...configured,CLAUDE_PRIVATE_VALUE:"private",NODE_OPTIONS:"ignored"},hooks:{SessionStart:[]}}));
+ process.env.CLAUDE_CONFIG_DIR=config;
+ for (const k of Object.keys(process.env))if(k.startsWith("ANTHROPIC_")||k.startsWith("CLAUDE_CODE_USE_")||k==="CLAUDE_CODE_OAUTH_TOKEN")delete process.env[k];
  let isolated=false;
  mock.module("@anthropic-ai/claude-agent-sdk",()=>({
  HOOK_EVENTS:["UserPromptSubmit"],
  query:({options})=>{
  const stream=(async function*(){
  const denied=await options.canUseTool("Bash",{command:"fixture"},{signal:options.abortController.signal});
- isolated=denied.behavior==="deny"&&!options.hooks&&options.settingSources?.length===0&&options.tools?.length===0&&options.allowedTools?.length===0&&options.strictMcpConfig===true&&Object.keys(options.mcpServers).length===0&&options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==="1"&&options.systemPrompt==="Channel only";
+ isolated=Object.entries(configured).every(([key,value])=>options.env[key]===value)&&!options.env.CLAUDE_PRIVATE_VALUE&&options.env.NODE_OPTIONS!=="ignored"&&denied.behavior==="deny"&&!options.hooks&&options.settingSources?.length===0&&options.tools?.length===0&&options.allowedTools?.length===0&&options.strictMcpConfig===true&&Object.keys(options.mcpServers).length===0&&options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==="1"&&options.systemPrompt==="Channel only";
  yield {type:"result",subtype:"success",session_id:"channel-fixture",is_error:false,usage:{},duration_ms:1};
  })();
  return {[Symbol.asyncIterator]:()=>stream,close:()=>{},return:async()=>stream.return()};

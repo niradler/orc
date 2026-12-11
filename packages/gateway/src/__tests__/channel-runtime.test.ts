@@ -12,7 +12,7 @@ import {
   type SessionOpts,
 } from "@orc/agent-runtime";
 import { ChannelService } from "@orc/channels";
-import type { ChannelTransport } from "@orc/channels/providers/base";
+import { type ChannelTransport, ProviderFailure } from "@orc/channels/providers/base";
 import { githubTransport } from "@orc/channels/providers/github";
 import { resetConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
@@ -55,6 +55,7 @@ let fixtureStartError = false;
 let fixtureResumeError: false | "send" | "events" = false;
 let beforeSlackRead: (() => Promise<void>) | undefined;
 let beforeEdit: (() => Promise<void>) | undefined;
+let rejectAnswer = false;
 let slackCursor: string | undefined;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
@@ -215,6 +216,8 @@ beforeAll(async () => {
     },
     identity: async () => ({ id: "bot", name: "bot" }),
     send: async (body) => {
+      if (rejectAnswer && body.text === "<b>Reply received</b>")
+        throw new ProviderFailure("rate_limited");
       sent.push(body);
       return String(sent.length);
     },
@@ -1895,6 +1898,22 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     expect(calls.slice(beforeFollowup).map(({ resume }) => resume)).toEqual([true]);
     expect(calls.at(-1)?.sent).toContain("issuecomment-10");
     expect(calls.at(-1)?.sent).not.toContain("Original GitHub description");
+    fixtureStartError = true;
+    deliver({ id: 11, thread: 22, text: "/orc summarize stale retry" });
+    for (let wait = 0; wait < 100 && !service.githubRetries(settings.id).length; wait++)
+      await Bun.sleep(10);
+    const [stale] = service.githubRetries(settings.id);
+    if (!stale) throw new Error("Expected a retry to test authorization");
+    const current = service.connection(settings.id);
+    await service.save({
+      ...current,
+      credentials: {},
+      routes: current.routes.map((route) => ({
+        ...route,
+        action: { type: "assistant", project_id: "p1" },
+      })),
+    });
+    expect(() => service.retryGitHubComment(settings.id, stale.id)).toThrow("no longer allowed");
   } finally {
     fixtureStartError = false;
     fixtureOutput = fixtureBefore;
@@ -2051,6 +2070,14 @@ test("Assistant resolves current settings, isolates private state and recovers a
     await stop();
     stop = await startChannelRuntime(service);
     await send("What about mercury?");
+    const oldButton = (
+      edited.at(-1)?.body.reply_markup as {
+        inline_keyboard: { text: string; callback_data: string }[][];
+      }
+    )?.inline_keyboard
+      .flat()
+      .find((button) => button.text === "Tasks")?.callback_data;
+    if (!oldButton) throw new Error("Expected a bound task button");
     expect(calls.at(-1)?.resume).toBe(true);
     expect(calls.at(-1)?.prompt).toContain("[msg:n2]");
     expect(calls.at(-1)?.prompt).not.toContain("PRIVATE_FOREIGN");
@@ -2068,6 +2095,8 @@ test("Assistant resolves current settings, isolates private state and recovers a
     await send("/project private-owner");
     expect(String(sent.at(-1)?.text)).toContain("not allowed");
     await send("/project p2");
+    await send(oldButton, { kind: "action" });
+    expect(String(sent.at(-1)?.text)).toContain("conversation changed");
     expect(String(sent.at(-1)?.text)).not.toContain(home);
     await send("/search mercury");
     expect(String(sent.at(-1)?.text)).not.toContain("[msg:n2]");
@@ -2100,12 +2129,35 @@ test("Assistant resolves current settings, isolates private state and recovers a
       beforeEdit = async () => {
         throw new Error("failed edit");
       };
+      const start = sent.length;
+      await send("ambiguous reply", { thread: "320" });
+      expect(sent.slice(start).map((p) => p.text)).toEqual(["Working…"]);
+      beforeEdit = async () => {
+        throw new ProviderFailure("rate_limited");
+      };
       await send("fallback reply", { thread: "321" });
       expect(sent.at(-1)).toMatchObject({
         chat_id: "chat",
         message_thread_id: 321,
         text: "<b>Reply received</b>",
       });
+      rejectAnswer = true;
+      await send("durable reply", { thread: "322" });
+      const afterGeneration = calls.length;
+      rejectAnswer = false;
+      const beforeRestart = sent.length;
+      await stop();
+      stop = await startChannelRuntime(service);
+      expect(calls.length).toBe(afterGeneration);
+      expect(sent.slice(beforeRestart)).toMatchObject([
+        { message_thread_id: 322, text: "<b>Reply received</b>" },
+      ]);
+      await stop();
+      stop = await startChannelRuntime(service);
+      expect(sent.length).toBe(beforeRestart + 1);
+      rejectAnswer = true;
+      await send("pending revoked reply", { thread: "323" });
+      rejectAnswer = false;
       const previous = sent.length;
       beforeEdit = async () => {
         beforeEdit = undefined;
@@ -2114,12 +2166,15 @@ test("Assistant resolves current settings, isolates private state and recovers a
           revision: service.connection(connection).revision,
           targets: [{ ...config.targets[0], user_ids: ["dana"] }],
         });
-        throw new Error("revoked");
+        throw new ProviderFailure("rate_limited");
       };
       await send("revoked reply", { thread: "321" });
       expect(service.connection(connection).targets[0]?.user_ids).toEqual(["dana"]);
+      await stop();
+      stop = await startChannelRuntime(service);
       expect(sent.slice(previous).map((item) => item.text)).toEqual(["Working…"]);
     } finally {
+      rejectAnswer = false;
       beforeEdit = undefined;
     }
   }));
@@ -2174,4 +2229,26 @@ test("Assistant joins a Slack thread with parent and missed replies under named 
       text: "/tasks",
     });
     expect(JSON.stringify(sent.at(-1))).toContain("explicit project grant");
+    const current = service.connection(connection);
+    await service.save({
+      ...current,
+      credentials: {},
+      targets: current.targets.map((t) => ({ ...t, project_ids: ["p1", "p2"] })),
+    });
+    await service.receive({
+      ...base,
+      root: "5.0",
+      message_id: "C1:5.0",
+      is_mention: true,
+      text: "/project p2",
+    });
+    await service.receive({
+      ...base,
+      root: "6.0",
+      message_id: "C1:6.0",
+      is_mention: true,
+      text: "Follow up in project two",
+    });
+    expect(calls.at(-1)?.prompt).toContain("Follow up in project two");
+    expect(calls.at(-1)?.prompt).not.toMatch(/Original thread question|Earlier reply|emerald/);
   }));

@@ -41,6 +41,7 @@ import {
   channelPrompt,
   ensureChannelSession,
 } from "./channel-commands.js";
+import { deliverAssistantReply, recoverAssistantReplies } from "./channel-delivery.js";
 import { recallChannel } from "./channel-recall.js";
 import { HumanRequestChannels } from "./human-requests.js";
 import {
@@ -54,6 +55,20 @@ import {
 import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons } from "./types.js";
 
 const logger = createLogger("gateway:channel-runtime");
+
+type ControlScope = { route: string; chat: string; project_id: string; session_id: string | null };
+function controlScope(route: string, chat: string): ControlScope {
+  const row = getSqlite()
+    .query<{ project_id: string; session_id: string | null }, [string]>(
+      "SELECT project_id,session_id FROM bridge_chats WHERE id=?",
+    )
+    .get(chat);
+  if (!row?.project_id) throw new ConflictError("Channel conversation has changed");
+  return { route, chat, ...row };
+}
+function bindControl(scope: ControlScope, value: string) {
+  return `bound:${JSON.stringify({ scope, value })}`;
+}
 
 function channelChatKey(
   route: ChannelRoute,
@@ -217,6 +232,7 @@ export async function startChannelRuntime(
 ): Promise<() => Promise<void>> {
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
+  const callbacks = new WeakMap<ChannelInbound, ControlScope>();
   const activeTurns = new Map<
     string,
     { session: AgentSession; recordId: string; messageId: string; cancelled: boolean }
@@ -326,6 +342,8 @@ export async function startChannelRuntime(
   };
   const dispatch: NonNullable<ChannelService["handler"]> = async (route, inbound, target) => {
     if (stopping || route.action.type === "ignore") return;
+    const callback = callbacks.get(inbound);
+    if (callback && (route.action.type !== "assistant" || callback.route !== route.id)) return;
     if (route.action.type === "job")
       return runJob(route as ChannelRoute & { action: { type: "job" } }, inbound, target);
     const assistant = route.action.type === "assistant" ? route.action : undefined;
@@ -350,6 +368,12 @@ export async function startChannelRuntime(
     const defaultModel =
       action.model ?? (action.agent === "default" ? defaults.model || undefined : undefined);
     const chatKey = channelChatKey(route, message, named, target);
+    if (
+      callback &&
+      (chatKey !== callback.chat ||
+        JSON.stringify(callback) !== JSON.stringify(controlScope(route.id, chatKey)))
+    )
+      return;
     const chat = await getOrCreateChat({
       platform: provider,
       chatId: message.chat,
@@ -437,7 +461,16 @@ export async function startChannelRuntime(
       if (!stillAuthorized()) return;
       const text = command.text ?? "";
       const replyProject = command.projectId ?? (permittedProject ? projectId : undefined);
-      await reply(message, target, text, "plain", replyProject, command.buttons);
+      const scope =
+        assistant && channelProvider(provider).info.capabilities.buttons
+          ? controlScope(route.id, chat.id)
+          : undefined;
+      const buttons = scope
+        ? command.buttons?.map((row) =>
+            row.map((button) => ({ ...button, value: bindControl(scope, button.value) })),
+          )
+        : command.buttons;
+      await reply(message, target, text, "plain", replyProject, buttons);
       await appendMessage({
         chatKey: chat.id,
         direction: "in",
@@ -610,8 +643,20 @@ export async function startChannelRuntime(
           : [],
       ),
     );
+    // Slack does not tag provider history with ORC project or instance IDs.
+    // Once the thread has multiple bindings, rely solely on its local scoped transcript.
+    const threadPrefix = `${JSON.stringify(["channel", message.connection, message.chat, message.thread ?? null]).slice(0, -1)},`;
+    const ambiguousScope =
+      assistant &&
+      thread &&
+      getSqlite()
+        .query(
+          "SELECT 1 FROM gateway_sessions WHERE substr(chat_id,1,?)=? AND (chat_id<>? OR project_id IS NOT ?) LIMIT 1",
+        )
+        .get(threadPrefix.length, threadPrefix, chat.id, projectId);
     const readSlack = (bootstrap: boolean, parentOnly = false) =>
-      (!assistant || history) && (provider === "slack" || provider === "slack-user")
+      (!assistant || (history && !ambiguousScope)) &&
+      (provider === "slack" || provider === "slack-user")
         ? service.readSlackContext(
             message,
             target,
@@ -622,6 +667,11 @@ export async function startChannelRuntime(
               bootstrap: bootstrap || typeof previousId !== "string",
               parentOnly,
               seen,
+              authors: assistant
+                ? assistant.session === "thread"
+                  ? target.user_ids.filter((id) => id !== CHANNEL_ANY)
+                  : [message.sender]
+                : undefined,
             },
             inbound,
           )
@@ -956,7 +1006,8 @@ export async function startChannelRuntime(
           throw new ValidationError(
             "Agent output exceeds the channel message limit; inspect the session in ORC",
           );
-        if (event.type === "text" && progressId && Date.now() - previewAt >= 1500) {
+        // Assistant output is staged durably before the first provider edit.
+        if (!assistant && event.type === "text" && progressId && Date.now() - previewAt >= 1500) {
           await updateProgress(previewTail(output) || "Working…", true);
           previewAt = Date.now();
         }
@@ -992,7 +1043,61 @@ export async function startChannelRuntime(
       phase = "deliver";
       if (!stillAuthorized()) throw new ValidationError("Channel authorization changed");
       let finalized = false;
-      if (output) {
+      if (output && assistant) {
+        const replyText = channelReplyText(message, output);
+        const chunked =
+          adapter.render({ text: replyText, format: "markdown", links: [] }).payloads.length > 1;
+        const scope = controlScope(route.id, chat.id);
+        const rows =
+          named && adapter.replyControls && !chunked
+            ? channelControls(true).map((row) =>
+                row.map((button) => ({
+                  label: button.label,
+                  value: adapter.info.capabilities.buttons
+                    ? service.store.action(
+                        message.connection,
+                        target.id,
+                        message.chat,
+                        message.thread,
+                        [message.sender],
+                        bindControl(scope, button.value),
+                      )
+                    : button.value,
+                })),
+              )
+            : [];
+        const delivered = await deliverAssistantReply(
+          service,
+          chat.id,
+          record.id,
+          output,
+          {
+            revision: connection.revision,
+            sender: message.sender,
+            route: route.id,
+            project: projectId,
+            destination: {
+              connection: message.connection,
+              target: target.id,
+              chat_id: message.chat,
+              ...(message.thread ? { thread_id: message.thread } : {}),
+            },
+            ...(replyText !== output ? { rendered: replyText } : {}),
+          },
+          rows.length ? adapter.controls(replyText, "markdown", rows) : undefined,
+          chunked ? undefined : progressId,
+        );
+        if (!delivered) {
+          await updateGatewaySession(record.id, {
+            status: "error",
+            runtime_session_id: null,
+            last_error: "Reply unconfirmed. Inspect the original delivery receipt before retrying.",
+            last_activity_at: new Date(),
+          });
+          return;
+        }
+        finalized = !chunked;
+      } else if (output) {
         const controls = named && adapter.replyControls;
         const replyText = channelReplyText(message, output);
         const chunked =
@@ -1003,7 +1108,7 @@ export async function startChannelRuntime(
           service.acceptsGitHubIdentity(service.connection(message.connection), message)
         ) {
           const rows = controls
-            ? channelControls(!!assistant).map((row) =>
+            ? channelControls().map((row) =>
                 row.map((button) => ({
                   label: button.label,
                   value: service.store.action(
@@ -1036,17 +1141,10 @@ export async function startChannelRuntime(
             output,
             "markdown",
             projectId,
-            controls && !chunked ? channelControls(!!assistant) : undefined,
+            controls && !chunked ? channelControls() : undefined,
           );
           if (controls && chunked)
-            await reply(
-              message,
-              target,
-              "Chat controls",
-              "plain",
-              projectId,
-              channelControls(!!assistant),
-            );
+            await reply(message, target, "Chat controls", "plain", projectId, channelControls());
         }
         await appendMessage({
           chatKey: chat.id,
@@ -1244,7 +1342,23 @@ export async function startChannelRuntime(
         );
         return true;
       }
-      text = value;
+      if (value.startsWith("bound:")) {
+        const bound = JSON.parse(value.slice(6)) as { scope: ControlScope; value: string };
+        if (
+          JSON.stringify(bound.scope) !==
+          JSON.stringify(controlScope(bound.scope.route, bound.scope.chat))
+        ) {
+          await reply(
+            message,
+            target,
+            "This conversation changed. Use /status for fresh controls.",
+            "plain",
+          );
+          return true;
+        }
+        callbacks.set(message, bound.scope);
+        text = bound.value;
+      } else text = value;
     }
     const command = channelCommand(text);
     if (command?.name === "help" || command?.name === "start") {
@@ -1376,6 +1490,7 @@ export async function startChannelRuntime(
     );
   };
   await service.start();
+  await recoverAssistantReplies(service);
   let notificationForwarding: Promise<void> | undefined;
   const timer = setInterval(() => {
     void notify().catch(() => {});

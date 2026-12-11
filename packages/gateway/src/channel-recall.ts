@@ -15,6 +15,7 @@ export function recallChannel(scope: Scope, session: string, query: string, expl
  substr(m.text,1,1600)||char(10)||substr(coalesce(json_extract(m.metadata,'$.channelHistory'),json_extract(m.metadata,'$.channelContext'),''),1,1600) AS body
  FROM bridge_messages m JOIN gateway_sessions s ON s.id=m.gateway_session_id AND s.chat_id=m.chat_id
  WHERE m.chat_id=? AND s.id=? AND s.project_id=? AND m.role IN ('user','assistant')
+ AND coalesce(json_extract(m.metadata,'$.channelDelivery.state'),'accepted')='accepted'
  ORDER BY m.created_at DESC,m.rowid DESC LIMIT 500`)
     .all(scope.chatKey, session, scope.projectId);
   const terms = [

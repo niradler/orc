@@ -489,7 +489,7 @@ export type ChannelRetryView = z.infer<typeof ChannelRetryViewSchema>;
 
 export type ChannelInbound = {
   origin?: { url: string };
-  retry?: { route_id: string; target_id: string; project_id: string };
+  retry?: { route_id: string; target_id: string; project_id: string; revision: number };
   attachments?: {
     fileId: string;
     name: string;
