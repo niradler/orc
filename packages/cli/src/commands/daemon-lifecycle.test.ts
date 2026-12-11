@@ -37,11 +37,12 @@ test("orc daemon start, status and stop on an isolated home release the port", a
   const port = freePort();
   const db = join(home, "orc.db");
   const env = { ...process.env, ORC_HOME: home, ORC_API_SECRET: SECRET };
-  const global = ["--port", String(port), "--host", "127.0.0.1", "--db", db, "--secret", SECRET];
+  const global = ["--port", String(port), "--host", "127.0.0.1", "--db", db];
   const cli = async (...args: string[]) => {
     const proc = Bun.spawn(["bun", CLI, ...global, ...args], {
       env,
       timeout: 60_000,
+      windowsHide: true,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -54,6 +55,8 @@ test("orc daemon start, status and stop on an isolated home release the port", a
   const log = join(home, "start.log");
   const daemon = Bun.spawn(["bun", CLI, ...global, "daemon", "start"], {
     env,
+    windowsHide: true,
+    timeout: 175_000,
     stdout: Bun.file(log),
     stderr: Bun.file(log),
   });
@@ -87,7 +90,27 @@ test("orc daemon start, status and stop on an isolated home release the port", a
     const status = await cli("daemon", "status");
     expect(status.stderr).toBe("");
     expect(status.exitCode).toBe(0);
-    expect(status.stdout).toContain("No scheduled jobs defined.");
+    expect(status.stdout).toContain("memory-digest");
+    expect(status.stdout).not.toContain("morning-brief");
+    const jobsUrl = `http://127.0.0.1:${port}/api/jobs`;
+    const headers = { Authorization: `Bearer ${SECRET}`, "Content-Type": "application/json" };
+    const list = await fetch(jobsUrl, { headers, signal: AbortSignal.timeout(5000) });
+    expect(list.ok).toBe(true);
+    const { jobs } = await list.json<{ jobs: { id: string; name: string; enabled: boolean }[] }>();
+    expect(jobs.filter((job) => job.name === "memory-digest")).toHaveLength(1);
+    expect(jobs.find((job) => job.name === "morning-brief")?.enabled).toBe(false);
+    for (const job of jobs.filter((job) => job.enabled)) {
+      const paused = await fetch(`${jobsUrl}/${job.id}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ enabled: false }),
+        signal: AbortSignal.timeout(5000),
+      });
+      expect(paused.ok).toBe(true);
+    }
+    const idle = await cli("daemon", "status");
+    expect(idle.exitCode).toBe(0);
+    expect(idle.stdout).toContain("No scheduled jobs defined.");
 
     const second = await cli("daemon", "start");
     expect(second.exitCode).toBe(1);
@@ -106,7 +129,11 @@ test("orc daemon start, status and stop on an isolated home release the port", a
     const again = await cli("daemon", "stop");
     expect(again.stdout).toContain("No daemon running");
   } finally {
-    if (daemonPid && isProcessAlive(daemonPid)) process.kill(daemonPid, "SIGKILL");
+    if (daemonPid && isProcessAlive(daemonPid)) {
+      await cli("daemon", "stop");
+      if (isProcessAlive(daemonPid)) process.kill(daemonPid, "SIGKILL");
+      await until(() => !isProcessAlive(daemonPid as number), 5000);
+    }
     daemon.kill("SIGKILL");
     await daemon.exited;
     rmSync(home, { recursive: true, force: true });
