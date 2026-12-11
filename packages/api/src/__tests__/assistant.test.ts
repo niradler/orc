@@ -132,6 +132,7 @@ test("a routine job's ORC connection reaches only its read and report tools", as
   const listed = await mcp("", "tools/list", undefined, "mode=routine");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
   expect(names).toContain("memory_list");
+  expect(names).toContain("audit_list");
   expect(names).not.toContain("job_create");
   for (const [name, args] of [
     ["shell_run", { command: "id", cwd: "/tmp" }],
