@@ -19,8 +19,10 @@ import type {
   SessionMessageResult,
   SessionStatus,
 } from "@orc/core/session-messages";
+import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
+import { SessionMessageStore } from "@orc/db/session-messages";
 import { deliverIdleAnswers } from "../human-request-delivery";
 import type { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
@@ -712,6 +714,87 @@ describe("agent session control", () => {
     expect(turns.filter((turn) => turn.prompt === "jump the queue")).toEqual([]);
     for (const turn of turns) turn.release();
     await req(app, "POST", `/sessions/live/${lead.id}/stop`);
+  });
+  test("should show a notify to the assistant alias without starting a turn, then hand it over once on claim", async () => {
+    const card = {
+      session_id: "assistant",
+      body: "## Morning digest\n\nThree PRs merged overnight.",
+      mode: "notify",
+      title: "Morning digest",
+      summary: "Three PRs merged overnight",
+      links: [
+        { kind: "pad", id: "pad-1", label: "Digest pad" },
+        { kind: "url", url: "https://example.com/report" },
+      ],
+    };
+    const missing = await req(app, "POST", "/session-messages", card);
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toContain("Open the ORC Assistant once");
+
+    const assistant = await startParent("assistant home", repo);
+    (await turnFor("assistant home")).release();
+    await until(() => !chatControl().running(assistant.id), "assistant idle");
+    const chats = new ChatStore(getSqlite());
+    chats.save({
+      ...(chats.get(assistant.id) as ChatThread),
+      assistant: { id: "assistant", startedOrder: 1 },
+    });
+    const routine = await startParent("routine sender", repo);
+    (await turnFor("routine sender")).release();
+    await until(() => !chatControl().running(routine.id), "routine idle");
+    const before = chats.get(assistant.id)?.messages.length;
+    const turnCount = turns.length;
+
+    const misuse = await req(
+      app,
+      "POST",
+      "/session-messages",
+      { ...card, mode: "queue" },
+      as(routine.id),
+    );
+    expect(misuse.status).toBe(400);
+
+    const sent = await req(app, "POST", "/session-messages", card, as(routine.id));
+    expect(sent.status).toBe(200);
+    const result = await sent.json<SessionMessageResult>();
+    expect(result.target.session_id).toBe(assistant.id);
+    expect(result.receipt?.note).toContain("never starts a turn");
+    expect(result.message).toMatchObject({
+      state: "queued",
+      sender_session_id: routine.id,
+      delivery: {
+        kind: "notify",
+        session_id: routine.id,
+        title: "Morning digest",
+        summary: "Three PRs merged overnight",
+        body: card.body,
+        links: card.links,
+      },
+    });
+
+    await deliverIdleSessionMessages();
+    await Bun.sleep(200);
+    expect(turns.length).toBe(turnCount);
+    expect(chatControl().running(assistant.id)).toBe(false);
+    expect(chats.get(assistant.id)?.messages.length).toBe(before);
+    expect((await status(assistant.id)).queue).toEqual([]);
+    expect((await inbox(assistant.id)).find((m) => m.id === result.message.id)?.state).toBe(
+      "queued",
+    );
+    expect((await req(app, "POST", `/session-messages/${result.message.id}/deliver`)).status).toBe(
+      409,
+    );
+
+    const mails = new SessionMessageStore(getSqlite());
+    const claimed = mails.claimNotify([assistant.id, "unrelated"]);
+    expect(claimed.map((m) => [m.id, m.state, m.delivered_via])).toEqual([
+      [result.message.id, "delivered", "chat"],
+    ]);
+    expect(mails.claimNotify([assistant.id])).toEqual([]);
+    expect((await inbox(assistant.id)).find((m) => m.id === result.message.id)?.state).toBe(
+      "delivered",
+    );
+    expect(turns.length).toBe(turnCount);
   });
   test("should withdraw messages queued for a stopped tree and deliver ones sent after the stop", async () => {
     const lead = await startParent("withdraw lead", repo);

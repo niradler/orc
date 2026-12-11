@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
+  AssistantSettingsSchema,
   ChatSettingsSchema,
   ComposerProfilesSchema,
   FavoriteModelsSchema,
@@ -111,6 +112,7 @@ export const OrcConfigSchema = z.object({
     excluded_sessions: z.array(z.uuid()).optional(),
   }).optional(),
   providers: StoredProvidersSchema.optional(),
+  assistant: AssistantSettingsSchema.partial().optional(),
   preferences: z
     .object({
       theme: z.enum(["dark", "light"]).optional(),
@@ -586,7 +588,11 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
   if (existsSync(globalPath)) raw = deepMerge(raw, loadJsonFile(globalPath));
   if (existsSync(localConfigPath)) {
     // The workspace must not choose the endpoint that receives the user's API credential.
-    const { api: _workspaceApi, ...workspaceConfig } = loadJsonFile(localConfigPath) ?? {};
+    const {
+      api: _workspaceApi,
+      assistant: _workspaceAssistant,
+      ...workspaceConfig
+    } = loadJsonFile(localConfigPath) ?? {};
     raw = deepMerge(raw, workspaceConfig);
   }
   raw = deepMerge(raw, fromEnv());

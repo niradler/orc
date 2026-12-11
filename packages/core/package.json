@@ -41,6 +41,7 @@
     "./workspace-environment": "./src/workspace-environment.ts",
     "./workspace-settings": "./src/workspace-settings.ts",
     "./job-actions": "./src/job-actions.ts",
+    "./job-input": "./src/job-input.ts",
     "./changes": "./src/changes.ts",
     ".": "./src/index.ts",
     "./config": "./src/config.ts",

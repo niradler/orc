@@ -22,6 +22,7 @@
     "./kb": "./src/kb.ts",
     "./kb-digest": "./src/kb-digest.ts",
     "./memories": "./src/memories.ts",
+    "./startup-memory": "./src/startup-memory.ts",
     "./scratchpads": "./src/scratchpads.ts",
     "./mcp-prompts": "./src/mcp-prompts.ts",
     "./mcp-tasks": "./src/mcp-tasks.ts",

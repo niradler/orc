@@ -1,10 +1,11 @@
 import { changes } from "@orc/core/changes";
 import { type ChatThread, nativeChatAgent } from "@orc/core/chat";
-import { ConflictError, ForbiddenError } from "@orc/core/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime } from "@orc/core/exec-host";
 import { createLogger } from "@orc/core/logger";
 import {
   childOutcomeSummary,
+  deliverySummary,
   SESSION_MESSAGE_MAX_BODY,
   type SessionDelivery,
   type SessionLineage,
@@ -87,16 +88,31 @@ async function steerQueuedMessage(
   }
 }
 
+function resolveAlias(sessionId: string): string {
+  if (sessionId !== "assistant") return sessionId;
+  const assistant = new ChatStore(getSqlite()).latestAssistant();
+  if (!assistant)
+    throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
+  return assistant.id;
+}
+
 export async function sendToSession(
-  input: SessionMessageCreate,
+  request: SessionMessageCreate,
   sender: SessionMessageSender,
   structuredDelivery?: SessionDelivery | null,
 ): Promise<SessionMessageResult> {
   const mails = new SessionMessageStore(getSqlite());
+  const { title, summary, links, ...input } = {
+    ...request,
+    session_id: resolveAlias(request.session_id),
+  };
+  const mode = input.mode ?? "queue";
+  const notify = mode === "notify";
+  if (!notify && (title || summary || links))
+    throw new ValidationError("title, summary and links are only for mode notify");
   let target = mails.target(input.session_id);
   let chat = target.status === "chat";
-  const mode = input.mode ?? "queue";
-  if (mode !== "queue") requireAncestor(sender, target.id);
+  if (mode !== "queue" && !notify) requireAncestor(sender, target.id);
   let effectiveInput = input;
   if (!chat && target.status === "stopped" && nativeChatAgent(target.backend)) {
     const adopted = await chatControl()
@@ -108,7 +124,22 @@ export async function sendToSession(
       chat = true;
     }
   }
-  const message = mails.create(effectiveInput, sender, structuredDelivery ?? null);
+  if (notify && !chat)
+    throw new ConflictError("mode notify only reaches ORC chat sessions; use mode queue");
+  const message = mails.create(
+    effectiveInput,
+    sender,
+    notify
+      ? {
+          kind: "notify",
+          session_id: sender.session_id ?? null,
+          title: title ?? sender.label,
+          summary: summary ?? deliverySummary(effectiveInput.body, 400),
+          body: effectiveInput.body,
+          ...(links?.length ? { links } : {}),
+        }
+      : (structuredDelivery ?? null),
+  );
   let delivery: SessionMessageResult["target"]["delivery"] = chat
     ? "chat"
     : target.status === "stopped"
@@ -132,14 +163,20 @@ export async function sendToSession(
       status: chat ? (chatControl().running(target.id) ? "running" : "idle") : target.status,
       delivery,
     },
-    receipt: sessionMessageReceipt(delivery, saved.state),
+    receipt:
+      notify && saved.state === "queued"
+        ? {
+            status: "queued",
+            note: "Shown in the conversation now. The agent reads it when the user next writes; it never starts a turn.",
+          }
+        : sessionMessageReceipt(delivery, saved.state),
   };
 }
 
 export async function deliverSessionMessageNow(id: string): Promise<SessionMessage> {
   const mails = new SessionMessageStore(getSqlite());
   const message = mails.get(id);
-  if (message.state !== "queued")
+  if (message.state !== "queued" || message.delivery?.kind === "notify")
     throw new ConflictError("Only a queued message can be delivered now");
   const waiting = chatControl().waiting(message.target_session_id);
   if (waiting)

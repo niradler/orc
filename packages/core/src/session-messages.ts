@@ -19,10 +19,10 @@ export const SessionMessageStateSchema = z.enum([
   "failed",
 ]);
 export const SessionMessageDeliverySchema = z.enum(["hook", "chat", "resume", "steer"]);
-export const SessionMessageModeSchema = z.enum(["queue", "steer", "interrupt"]);
+export const SessionMessageModeSchema = z.enum(["queue", "steer", "interrupt", "notify"]);
 export type SessionMessageMode = z.infer<typeof SessionMessageModeSchema>;
 
-export const SessionDeliveryKindSchema = z.enum(["child_outcome", "relay"]);
+export const SessionDeliveryKindSchema = z.enum(["child_outcome", "relay", "notify"]);
 export type SessionDeliveryKind = z.infer<typeof SessionDeliveryKindSchema>;
 
 export const SessionDeliveryOutcomeSchema = z.enum([
@@ -52,6 +52,27 @@ export type SessionMessageReceipt = z.infer<typeof SessionMessageReceiptSchema>;
 const identity = z.string().min(1).max(200);
 const backend = z.string().min(1).max(64);
 const timestamp = z.number().int().nonnegative();
+const linkLabel = z.string().trim().min(1).max(120).optional();
+
+export const SessionDeliveryLinkSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("pad"), id: identity, label: linkLabel }).strict(),
+  z.object({ kind: z.literal("task"), id: identity, label: linkLabel }).strict(),
+  z
+    .object({ kind: z.literal("kb"), kb_id: identity, document_id: identity, label: linkLabel })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("url"),
+      url: z
+        .string()
+        .url()
+        .max(2000)
+        .refine((value) => /^https?:\/\//i.test(value), "Use an http(s) URL"),
+      label: linkLabel,
+    })
+    .strict(),
+]);
+export type SessionDeliveryLink = z.infer<typeof SessionDeliveryLinkSchema>;
 
 export const SessionDeliverySchema = z.object({
   id: identity.optional(),
@@ -62,6 +83,7 @@ export const SessionDeliverySchema = z.object({
   waiting_for: z.enum(["question", "approval"]).optional(),
   summary: z.string().max(400),
   body: z.string().optional(),
+  links: z.array(SessionDeliveryLinkSchema).max(10).optional(),
   sender_kind: SessionMessageSenderKindSchema.optional(),
   hop: z.number().int().min(0).max(SESSION_MESSAGE_HOP_LIMIT).optional(),
   timestamp: timestamp.optional(),
@@ -101,6 +123,9 @@ export const SessionMessageCreateSchema = z
     /** Optional caller-supplied idempotency key for retries. */
     request_id: z.string().trim().min(1).max(128).optional(),
     mode: SessionMessageModeSchema.optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    summary: z.string().trim().min(1).max(400).optional(),
+    links: z.array(SessionDeliveryLinkSchema).max(10).optional(),
   })
   .strict();
 export type SessionMessageCreate = z.infer<typeof SessionMessageCreateSchema>;

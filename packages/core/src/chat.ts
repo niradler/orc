@@ -141,6 +141,17 @@ export const ChatSettingsSchema = z
   })
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettingsSchema>;
+
+export const AssistantSettingsSchema = z
+  .object({
+    providerId: ChatSettingsSchema.shape.providerId.unwrap().nullable().default(null),
+    model: ChatModelSchema.default(""),
+    idleSeconds: z.number().int().min(5).max(86400).default(300),
+    handoffPercent: z.number().int().min(1).max(100).default(40),
+    burstPercent: z.number().int().min(1).max(100).default(70),
+  })
+  .strict();
+export type AssistantSettings = z.infer<typeof AssistantSettingsSchema>;
 const ChatAgentIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i);
 export const FavoriteModelSchema = z
   .object({ agent: ChatAgentIdSchema, id: ChatModelSchema.refine((value) => value.length > 0) })
@@ -161,6 +172,7 @@ export const ComposerProfileSchema = z
       .regex(/^$|^[a-z][a-z0-9_-]{0,31}$/i)
       .default(""),
     permissionMode: ChatPermissionModeSchema.optional(),
+    startupMemory: z.boolean().optional(),
   })
   .strict();
 export type ComposerProfile = z.infer<typeof ComposerProfileSchema>;
@@ -531,7 +543,7 @@ export type ChatTurn = z.infer<typeof ChatTurnSchema>;
 export const ChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant"]),
-  automation: z.literal("idle_compaction").optional(),
+  automation: z.enum(["idle_compaction", "handoff"]).optional(),
   content: z.string(),
   timestamp: z.number(),
   turn: ChatTurnSchema.optional(),
@@ -789,6 +801,10 @@ export const ChatRecoverySchema = z.object({
 export type ChatRecovery = z.infer<typeof ChatRecoverySchema>;
 
 export const ASSISTANT_ID = "assistant";
+export const AssistantSettingsResponseSchema = z.object({
+  id: z.literal(ASSISTANT_ID),
+  settings: AssistantSettingsSchema,
+});
 export const ASSISTANT_HANDOFF_HEADINGS = [
   "Goal",
   "Pending asks",

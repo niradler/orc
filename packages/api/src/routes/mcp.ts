@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
+import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
@@ -21,6 +22,9 @@ import { skillDownloads } from "../skill-downloads.js";
 import { reassignSessions } from "./projects.js";
 
 const logger = createLogger("api:mcp");
+
+const ASSISTANT_CORE =
+  /^(context|search|human_request|session_[a-z_]+|task_[a-z_]+|memory_[a-z_]+|pad_[a-z_]+|kb_[a-z_]+|job_[a-z_]+)$/;
 
 const app = new Hono();
 
@@ -70,12 +74,14 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
+  const assistant = agentSessionId ? new ChatStore(getSqlite()).isAssistant(agentSessionId) : false;
   const server = createMcpServer({
     publicApiBaseUrl: origin,
     projectsChanged: reassignSessions,
     mode,
     requestSignal: c.req.raw.signal,
     allowCodeExecution: !!configuredApiSecret(loadConfig().api.secret),
+    ...(assistant ? { listed: (name: string) => ASSISTANT_CORE.test(name) } : {}),
     ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
     ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
     ...(preview.sessionId

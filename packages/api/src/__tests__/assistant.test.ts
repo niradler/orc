@@ -1,0 +1,250 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type AgentBackend,
+  type AgentEvent,
+  type AgentSession,
+  createBackend,
+  registerBackend,
+  type SessionOpts,
+} from "@orc/agent-runtime";
+import { ASSISTANT_HANDOFF_HEADINGS, type ChatThread } from "@orc/core/chat";
+import { orcHome } from "@orc/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
+import { ChatStore } from "@orc/db/chat";
+import { getSqlite } from "@orc/db/client";
+import { MemoryStore } from "@orc/db/memories";
+import { drainChatTurns, runAssistantHandoff } from "../routes/chat";
+import type { createApp } from "../server";
+import { handoffMissing, handoffTrigger } from "../sessions/assistant";
+import { req, setupTestApp, teardownTestApp } from "./helpers";
+
+let app: ReturnType<typeof createApp>;
+let original: AgentBackend;
+const provider = "assistant-fixture";
+const PR = "https://github.com/acme/widgets/pull/42";
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+const launches: SessionOpts[] = [];
+const prompts: string[] = [];
+const replies: (() => AgentEvent[])[] = [];
+
+const handoffText = (extra = "") =>
+  ASSISTANT_HANDOFF_HEADINGS.map((heading) => `## ${heading}\n-`).join("\n") + extra;
+
+function fixtureSession(id: string, options: SessionOpts): AgentSession {
+  launches.push(options);
+  let reply: AgentEvent[] = [];
+  return {
+    id,
+    systemPromptSlot: true,
+    getRuntimeSessionId: () => id,
+    alive: () => true,
+    send: async (prompt) => {
+      prompts.push(prompt);
+      reply = replies.shift()?.() ?? [{ type: "text", data: "Verified reply" }];
+    },
+    close: async () => {},
+    respondPermission: () => {},
+    async *events(): AsyncIterable<AgentEvent> {
+      for (const event of reply) yield event;
+      yield { type: "result", data: { runtimeSessionId: id } };
+    },
+  };
+}
+
+beforeAll(() => {
+  app = setupTestApp();
+  original = createBackend("claude");
+  registerBackend("claude", () => ({
+    ...original,
+    name: "claude",
+    preflight: async () => ({ ok: true }),
+    startSession: async (options) => fixtureSession(crypto.randomUUID(), options),
+    resumeSession: async (id, options) => fixtureSession(id, options),
+  }));
+  const settings = readProviderSettings();
+  const template = settings.providers.find((item) => item.agent === "claude");
+  if (!template) throw new Error("Missing built-in Claude fixture profile");
+  saveProviderSettings({
+    ...settings,
+    providers: [
+      ...settings.providers,
+      { ...template, id: provider, name: "Assistant fixture", enabled: true },
+    ],
+  });
+});
+
+afterAll(async () => {
+  await drainChatTurns();
+  registerBackend("claude", () => original);
+  teardownTestApp();
+});
+
+async function current() {
+  const res = await req(app, "POST", "/chat/assistant/thread");
+  expect(res.status).toBe(200);
+  return res.json<ChatThread>();
+}
+
+async function turn(threadId: string, text: string) {
+  const response = await req(app, "POST", "/chat/stream", {
+    threadId,
+    clientMessageId: crypto.randomUUID(),
+    messages: [{ role: "user", content: text }],
+    model: "ignored-model",
+    permissionMode: "bypassPermissions",
+  });
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+async function mcp(session: string, method: string, params?: Record<string, unknown>) {
+  const raw = await app.request(`/mcp?mode=meta&session=${session}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: "Bearer test-secret",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const text = await raw.text();
+  expect(raw.status).toBe(200);
+  return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+}
+
+test("handoff triggers follow the configured thresholds", () => {
+  const settings = { handoffPercent: 40, burstPercent: 70 };
+  expect(handoffTrigger({ context_tokens: 39, context_window: 100 }, settings, false)).toBeNull();
+  expect(handoffTrigger({ context_tokens: 40, context_window: 100 }, settings, false)).toBe("idle");
+  expect(handoffTrigger({ context_tokens: 70, context_window: 100 }, settings, false)).toBe(
+    "burst",
+  );
+  expect(handoffTrigger(undefined, settings, true)).toBe("burst");
+  expect(handoffTrigger(undefined, settings, false)).toBeNull();
+  expect(handoffMissing(handoffText(PR), [PR, SHA])).toEqual([SHA]);
+  expect(handoffMissing("## Goal\nx", [])).toContain("heading Exact IDs");
+});
+
+test("the Assistant runs one chained conversation with startup memory, handoff and notify", async () => {
+  const saved = await req(app, "PUT", "/settings/assistant", {
+    providerId: provider,
+    model: "assistant-model",
+    idleSeconds: 30,
+    handoffPercent: 40,
+    burstPercent: 70,
+  });
+  expect(saved.status).toBe(200);
+
+  const [a, b] = await Promise.all([current(), current()]);
+  expect(a.id).toBe(b.id);
+  expect(a.assistant?.startedOrder).toBe(1);
+  const scope = join(orcHome(), "assistant");
+  expect(a.cwd).toBe(scope);
+  expect(existsSync(join(scope, ".apm", "agents", "assistant.agent.md"))).toBe(true);
+
+  const projectId = a.projectId as string;
+  const memories = new MemoryStore(getSqlite());
+  memories.create({
+    project_id: projectId,
+    name: "user-profile",
+    description: "Who the user is",
+    content: "2026-12-11: prefers squash merges",
+  });
+  memories.create({
+    project_id: projectId,
+    name: "deploy-window",
+    description: "Deploys happen on Tuesdays",
+    content: "2026-12-11: deploy on Tuesdays",
+  });
+  getSqlite()
+    .query(
+      "INSERT INTO tasks (id, project_id, title, status, origin_session_id, created_at, updated_at) VALUES (?, ?, ?, 'doing', ?, unixepoch(), unixepoch())",
+    )
+    .run("fcs001", projectId, "Fix the widget", a.id);
+
+  replies.push(() => [
+    {
+      type: "tool_use",
+      data: { id: "t1", name: "mcp__orc__task_update", input: '{"id":"fcs001"}' },
+    },
+    {
+      type: "tool_result",
+      data: { toolUseId: "t1", content: `Updated: fcs001 ${PR} ${SHA}`, isError: false },
+    },
+    { type: "text", data: "Working on it" },
+  ]);
+  await turn(a.id, "Start the widget fix");
+  const first = prompts.at(-1) ?? "";
+  expect(first).toContain("<orc-startup-memory>");
+  expect(first).toContain("> 2026-12-11: prefers squash merges");
+  expect(first).toContain("- deploy-window: Deploys happen on Tuesdays");
+  expect(first).toContain("[fcs001] Fix the widget (doing)");
+  expect(first.endsWith("Start the widget fix")).toBe(true);
+  expect(
+    memories.list(projectId).find((memory) => memory.name === "user-profile")?.read_count,
+  ).toBeGreaterThan(0);
+  const launch = launches.at(-1);
+  expect(launch?.toolAllowlist).toEqual([]);
+  expect(launch?.orcMcpMode).toBe("meta");
+  expect(launch?.model).toBe("assistant-model");
+  expect(launch?.systemPromptAppend).toContain("## Agent profile: assistant");
+
+  await turn(a.id, "And the second step");
+  expect(prompts.at(-1)).toBe("And the second step");
+
+  const listed = await mcp(a.id, "tools/list");
+  const names = listed.result.tools.map((tool: { name: string }) => tool.name);
+  expect(names).toContain("task_create");
+  expect(names).toContain("session_search");
+  expect(names).toContain("job_create");
+  expect(names).not.toContain("shell_run");
+  const plain = await mcp(crypto.randomUUID(), "tools/list");
+  expect(plain.result.tools.map((tool: { name: string }) => tool.name)).not.toContain(
+    "task_create",
+  );
+
+  replies.push(() => [{ type: "text", data: "## Goal\nwidget" }]);
+  replies.push(() => [{ type: "text", data: handoffText(`\n${PR}\n${SHA}\nfcs001`) }]);
+  const handed = await runAssistantHandoff(a.id, "idle");
+  expect(handed?.handoff?.status).toBe("ok");
+  expect(prompts.at(-1)).toContain("The handoff is missing:");
+  expect(prompts.at(-1)).toContain(PR);
+  const old = new ChatStore(getSqlite()).get(a.id);
+  expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(2);
+
+  const notify = await req(app, "POST", "/session-messages", {
+    session_id: "assistant",
+    mode: "notify",
+    body: "Three tasks are open.",
+    title: "Morning brief",
+  });
+  expect(notify.status).toBeLessThan(300);
+  const turnsBefore = prompts.length;
+  await Bun.sleep(50);
+  expect(prompts.length).toBe(turnsBefore);
+
+  await turn(a.id, "What changed overnight?");
+  const next = await current();
+  expect(next.id).not.toBe(a.id);
+  expect(next.assistant?.previous).toBe(a.id);
+  expect(next.assistant?.startedOrder).toBe(2);
+  const opened = prompts.at(-1) ?? "";
+  expect(opened).toContain("<orc-startup-memory>");
+  expect(opened).toContain(`<orc-session-handoff session="${a.id}" status="ok">`);
+  expect(opened).toContain(`> ${PR}`);
+  expect(opened).toContain("Three tasks are open.");
+  expect(opened.endsWith("What changed overnight?")).toBe(true);
+  expect(new ChatStore(getSqlite()).get(a.id)?.messages.at(-1)?.content).not.toContain(
+    "What changed overnight?",
+  );
+
+  await turn(next.id, "Thanks");
+  expect(prompts.at(-1)).toBe("Thanks");
+
+  const forked = await req(app, "POST", `/chat/threads/${next.id}/fork`, {
+    messageId: next.messages[0]?.id ?? "x",
+  });
+  expect(forked.status).toBe(403);
+});

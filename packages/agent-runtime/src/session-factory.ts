@@ -9,6 +9,8 @@ import { AGENT_COMMAND_PATTERN } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import { createLogger } from "@orc/core/logger";
 import { packageInstructionsForAgent } from "@orc/core/package-service";
+import { getSqlite } from "@orc/db/client";
+import { startupMemory } from "@orc/db/startup-memory";
 import { sessionExecHost } from "./execution-host.js";
 import { backendSupportsToolAllowlist, createBackend, hasBackend } from "./registry.js";
 import type { AgentBackend, AgentBackendName, AgentSession, SessionOpts } from "./types.js";
@@ -111,7 +113,13 @@ export async function openAgentSession(
   const { backend, resolvedOpts } = await resolveBackend(backendName, profileOpts);
   validateProfileCapabilities(backend, resolvedOpts, profile);
   const context = profile
-    ? [renderAgentInstructions(profile), packageInstructionsForAgent(profile.path)]
+    ? [
+        renderAgentInstructions(profile),
+        packageInstructionsForAgent(profile.path),
+        profile.fields.startup_memory === true && opts.startupProjectId
+          ? startupMemory(getSqlite(), { projectId: opts.startupProjectId })
+          : "",
+      ]
         .filter(Boolean)
         .join("\n\n")
     : "";

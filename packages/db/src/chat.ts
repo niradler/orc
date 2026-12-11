@@ -82,6 +82,16 @@ export class ChatStore {
       )
       .all();
   }
+  isAssistant(id: string): boolean {
+    return Boolean(
+      this.db
+        .query(
+          `SELECT 1 FROM chat_threads WHERE id = ? AND CASE WHEN json_valid(data) THEN
+            json_extract(data, '$.assistant.id') = 'assistant' END`,
+        )
+        .get(id),
+    );
+  }
   latestAssistant(): ChatThread | null {
     const row = this.db
       .query<{ id: string }, []>(

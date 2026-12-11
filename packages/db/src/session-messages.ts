@@ -58,6 +58,9 @@ function normalizeHost(host: string | null | undefined): string {
   return !value || value === "local" ? "local" : value;
 }
 
+const NOTIFY =
+  "CASE WHEN json_valid(delivery) THEN json_extract(delivery, '$.kind') END IS 'notify'";
+
 export type ClaimOptions = {
   limit?: number;
 };
@@ -480,7 +483,7 @@ export class SessionMessageStore {
       Boolean(
         this.db
           .query(
-            "SELECT 1 FROM session_messages WHERE target_session_id = ? AND state IN ('queued', 'delivering') LIMIT 1",
+            `SELECT 1 FROM session_messages WHERE target_session_id = ? AND state IN ('queued', 'delivering') AND NOT ${NOTIFY} LIMIT 1`,
           )
           .get(id),
       ),
@@ -490,7 +493,7 @@ export class SessionMessageStore {
   queued(sessionId: string): SessionMessage[] {
     return this.db
       .query<MessageRow, [string]>(
-        "SELECT * FROM session_messages WHERE target_session_id = ? AND state = 'queued' ORDER BY position, created_at",
+        `SELECT * FROM session_messages WHERE target_session_id = ? AND state = 'queued' AND NOT ${NOTIFY} ORDER BY position, created_at`,
       )
       .all(sessionId)
       .map(toMessage);
@@ -548,7 +551,7 @@ export class SessionMessageStore {
         const rows = this.db
           .query<MessageRow, [string, string, number]>(
             `SELECT * FROM session_messages
-             WHERE target_native_id = ? AND target_backend = ? AND state = 'queued'
+             WHERE target_native_id = ? AND target_backend = ? AND state = 'queued' AND NOT ${NOTIFY}
              ORDER BY position, created_at LIMIT ?`,
           )
           .all(targetNativeId, sessionMessageBackend(targetBackend), options.limit ?? 10);
@@ -571,7 +574,7 @@ export class SessionMessageStore {
         const rows = this.db
           .query<MessageRow, [string, number]>(
             `SELECT * FROM session_messages
-             WHERE target_session_id = ? AND state = 'queued'
+             WHERE target_session_id = ? AND state = 'queued' AND NOT ${NOTIFY}
              ORDER BY position, created_at LIMIT ?`,
           )
           .all(sessionId, options.limit ?? 10);
@@ -585,6 +588,23 @@ export class SessionMessageStore {
         return rows.map((row) => toMessage({ ...row, state: "delivering" }));
       })
       .immediate();
+  }
+
+  claimNotify(sessionIds: string[]): SessionMessage[] {
+    const ids = [...new Set(sessionIds.filter(Boolean))];
+    if (!ids.length) return [];
+    const marks = ids.map(() => "?").join(",");
+    const now = this.now();
+    return this.db
+      .query<MessageRow, (string | number)[]>(
+        `UPDATE session_messages SET state = 'delivered', delivered_via = 'chat',
+           delivered_at = ?, updated_at = ?
+         WHERE target_session_id IN (${marks}) AND state = 'queued' AND ${NOTIFY}
+         RETURNING *`,
+      )
+      .all(now, now, ...ids)
+      .sort((a, b) => a.created_at - b.created_at || a.position - b.position)
+      .map(toMessage);
   }
 
   deliver(ids: string[], via: SessionMessage["delivered_via"]): void {
@@ -645,7 +665,7 @@ export class SessionMessageStore {
   pendingTargets(): string[] {
     return this.db
       .query<{ target_session_id: string }, []>(
-        "SELECT DISTINCT target_session_id FROM session_messages WHERE state = 'queued'",
+        `SELECT DISTINCT target_session_id FROM session_messages WHERE state = 'queued' AND NOT ${NOTIFY}`,
       )
       .all()
       .map((row) => row.target_session_id);
