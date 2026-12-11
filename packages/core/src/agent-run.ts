@@ -39,6 +39,15 @@ const permissionRank: Record<AgentPermission, number> = {
   auto: 3,
 };
 
+export function permissionModeRank(mode: string | null | undefined): number {
+  const known = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"].indexOf(
+    mode ?? "default",
+  );
+  if (known >= 0) return known;
+  if (mode?.includes("danger-full-access")) return 4;
+  return mode?.startsWith("never") ? 3 : 1;
+}
+
 export function optionsExceedPermissions(
   options: ChatAgentOptions | undefined,
   permissions: AgentPermission,

@@ -231,6 +231,15 @@ describe("agent session control", () => {
       as(parent.id),
     );
     expect((await again.json<SessionStatus>()).session_id).toBe(child.session_id);
+    const escalated = await req(
+      app,
+      "POST",
+      "/sessions/live/spawn",
+      { prompt: "child: run free", permission_mode: "bypassPermissions", request_id: "spawn-2" },
+      as(parent.id),
+    );
+    expect(escalated.status).toBe(403);
+    expect(await escalated.text()).toContain("cannot start a session in bypassPermissions");
 
     const steered = await (
       await req(

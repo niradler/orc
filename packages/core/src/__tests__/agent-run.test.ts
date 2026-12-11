@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   agentRunSessionOptions,
   optionsExceedPermissions,
+  permissionModeRank,
   withAgentRunEffort,
 } from "../agent-run.js";
 import { ChannelRouteSchema } from "../channels.js";
@@ -133,4 +134,13 @@ test("an agent job action picks its ORC MCP with mcp", () => {
   expect(JobActionSchema.safeParse(action).success).toBe(true);
   expect(JobActionSchema.safeParse({ ...action, mcp: "routine" }).success).toBe(false);
   expect(JobActionSchema.safeParse({ ...action, orc_tools: true }).success).toBe(false);
+});
+
+test("permission modes rank the same for chat and Codex sessions", () => {
+  expect(permissionModeRank("plan")).toBe(0);
+  expect(permissionModeRank(null)).toBe(1);
+  expect(permissionModeRank("on-request/read-only")).toBe(1);
+  expect(permissionModeRank("never/workspace-write")).toBe(3);
+  expect(permissionModeRank("never/danger-full-access")).toBe(4);
+  expect(permissionModeRank("bypassPermissions")).toBe(4);
 });

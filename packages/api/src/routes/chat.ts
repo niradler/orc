@@ -18,6 +18,7 @@ import {
   sessionRules,
   UNKNOWN_CAPABILITIES,
 } from "@orc/agent-runtime";
+import { permissionModeRank } from "@orc/core/agent-run";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import { changes } from "@orc/core/changes";
 import {
@@ -200,7 +201,7 @@ import {
 } from "../sessions/issue-start.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
-import { resolveSessionRef } from "../sessions/resolve.js";
+import { resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
 import { readTranscriptBytes, type TranscriptTurn } from "../sessions/transcript.js";
 import { loadTranscriptBytes, transcriptCacheKey } from "../sessions/transcript-source.js";
 import { activeTurns, type ChatTarget, registerChatControl, turnKey } from "../sessions/turns.js";
@@ -5005,6 +5006,11 @@ async function startChild(
     throw new ValidationError(unsupportedPermissionMode(requestedPermissionMode));
   }
   const permissionMode = requestedPermissionMode ?? source?.config.permissionMode ?? "default";
+  const caller = sessionPermission(parentId);
+  if (permissionModeRank(permissionMode) > caller.rank)
+    throw new ForbiddenError(
+      `This session runs in ${caller.mode} and cannot start a session in ${permissionMode}`,
+    );
   let agentOptions = sameAgent && source ? structuredClone(source.config.agentOptions) : undefined;
   if (effort) {
     const next = withChatEffort(effectiveAgent, agentOptions?.[effectiveAgent], effort);

@@ -1,3 +1,4 @@
+import { permissionModeRank } from "@orc/core/agent-run";
 import type { ChatMessage, ChatThread } from "@orc/core/chat";
 import { sessionMessageBackend } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
@@ -268,4 +269,10 @@ export function chatThreadTranscript(
     matches,
     turns: turns.slice(offset, offset + limit),
   };
+}
+
+export function sessionPermission(sessionId: string): { rank: number; mode: string } {
+  const ref = resolveSessionRef(sessionId);
+  const mode = ref?.thread?.config.permissionMode ?? ref?.gateway?.permission_mode ?? "default";
+  return { rank: permissionModeRank(mode), mode };
 }

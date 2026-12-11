@@ -1,4 +1,8 @@
-import { type AgentPermission, optionsExceedPermissions } from "@orc/core/agent-run";
+import {
+  type AgentPermission,
+  optionsExceedPermissions,
+  permissionModeRank,
+} from "@orc/core/agent-run";
 import {
   createAgent,
   deleteAgent,
@@ -1885,13 +1889,20 @@ const permissionLevels = ["read_only", "ask", "accept_edits", "auto", "bypass"] 
 
 async function callerPermission(options: ToolOptions): Promise<{ level: number; mode: string }> {
   if (!options.agentSessionId) return { level: 4, mode: "a local MCP client" };
-  const session = await orcApi<{ permission_mode?: string | null }>(
+  const id = encodeURIComponent(options.agentSessionId);
+  const thread = await orcApi<{ config?: { permissionMode?: string } }>(
     "GET",
-    `/sessions/live/${encodeURIComponent(options.agentSessionId)}`,
+    `/chat/threads/${id}`,
   ).catch(() => null);
-  const mode = session?.permission_mode ?? "default";
-  const level = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"].indexOf(mode);
-  return { level, mode };
+  const mode =
+    thread?.config?.permissionMode ??
+    (
+      await orcApi<{ permission_mode?: string | null }>("GET", `/sessions/live/${id}`).catch(
+        () => null,
+      )
+    )?.permission_mode ??
+    "default";
+  return { level: permissionModeRank(mode), mode };
 }
 
 function privilegedJob(

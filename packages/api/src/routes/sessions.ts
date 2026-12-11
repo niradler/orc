@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
+import { permissionModeRank } from "@orc/core/agent-run";
 import { changes } from "@orc/core/changes";
 import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
 import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
@@ -66,7 +67,7 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { emptySessionCacheUsage, loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { childWorkCountsMany, spawnChain } from "../sessions/control.js";
-import { chatThreadTranscript, resolveSessionRef } from "../sessions/resolve.js";
+import { chatThreadTranscript, resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
 import { searchSessions } from "../sessions/search.js";
 import { bodyLinkIndex, sessionIdsOfTask } from "../sessions/tasklinks.js";
 import { readTranscriptBytes } from "../sessions/transcript.js";
@@ -1561,13 +1562,10 @@ app.openapi(liveUpdateRoute, async (c) => {
     throw new NotFoundError("Session", id);
   }
   if (callerId && body.permission_mode) {
-    const rank = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"];
-    const caller = resolveSessionRef(callerId);
-    const own =
-      caller?.thread?.config.permissionMode ?? caller?.gateway?.permission_mode ?? "default";
-    if (rank.indexOf(body.permission_mode) > rank.indexOf(own))
+    const caller = sessionPermission(callerId);
+    if (permissionModeRank(body.permission_mode) > caller.rank)
       throw new ForbiddenError(
-        `This session runs in ${own} and cannot set ${body.permission_mode}; a person raises it in the session view`,
+        `This session runs in ${caller.mode} and cannot set ${body.permission_mode}; a person raises it in the session view`,
       );
   }
   if (hasChatConfigPatch && !thread) {
