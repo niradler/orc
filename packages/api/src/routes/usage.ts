@@ -164,7 +164,8 @@ app.openapi(
     },
     responses: {
       200: {
-        description: "Totals, agent and model distributions, and time buckets for the period",
+        description:
+          "Totals, agent and model distributions, time buckets, and coverage for the selected filters",
         content: { "application/json": { schema: UsageReportSchema } },
       },
     },
@@ -245,57 +246,52 @@ app.openapi(
       "bucket",
     );
 
-    const coverage = getSqlite()
-      .query<
-        {
-          unindexed_sessions: number;
-          unsupported_sessions: number;
-          unknown_sessions: number;
-          unindexed_tokens: number;
-          estimated_sessions: number;
-        },
-        (string | number | null)[]
-      >(
-        `WITH usage AS (
-           SELECT session_id, count(*) AS requests FROM usage_events
-           WHERE (? IS NULL OR ts >= ?)
-           GROUP BY session_id
-         )
-         SELECT
-           coalesce(sum(CASE WHEN gs.backend IN (${supportedBackendParams}) AND usage.session_id IS NULL
-             AND gs.usage_version < ? THEN 1 ELSE 0 END), 0) AS unindexed_sessions,
-           coalesce(sum(CASE WHEN gs.backend NOT IN (${supportedBackendParams})
-             THEN 1 ELSE 0 END), 0) AS unsupported_sessions,
-           coalesce(sum(CASE WHEN gs.backend IN (${supportedBackendParams}) AND usage.session_id IS NULL
-             AND gs.usage_version < ? THEN coalesce(gs.tokens_used, 0) ELSE 0 END), 0) AS unindexed_tokens,
-           coalesce(sum(CASE WHEN gs.backend IN (${supportedBackendParams})
-             AND gs.tokens_used IS NULL THEN 1 ELSE 0 END), 0) AS unknown_sessions,
-           coalesce(sum(CASE WHEN gs.backend = 'cursor' AND gs.tokens_used IS NOT NULL
-             THEN 1 ELSE 0 END), 0) AS estimated_sessions
-         FROM gateway_sessions gs
-         LEFT JOIN usage ON usage.session_id = gs.id
-         WHERE gs.chat_id = ?
-           AND NOT (gs.backend = 'claude' AND gs.parent_session_id IS NOT NULL)
-           AND (? IS NULL OR gs.created_at >= ?)`,
+    // Sessions with no ledger rows cannot be attributed to a model.
+    const coverage = model
+      ? null
+      : getSqlite()
+          .query<
+            {
+              unindexed_sessions: number;
+              unsupported_sessions: number;
+              unknown_sessions: number;
+              unindexed_tokens: number;
+            },
+            (string | number | null)[]
+          >(
+            `WITH missing AS (
+               SELECT backend IN (${supportedBackendParams}) AS supported,
+                 usage_version < ? AS pending, tokens_used
+               FROM gateway_sessions
+               WHERE chat_id = ?
+                 AND NOT (backend = 'claude' AND parent_session_id IS NOT NULL)
+                 AND (? IS NULL OR created_at >= ?)
+                 ${agent ? "AND backend = ?" : ""}
+                 ${projectId === "unassigned" ? "AND project_id IS NULL" : projectId ? "AND project_id = ?" : ""}
+                 AND NOT EXISTS (SELECT 1 FROM usage_events WHERE session_id = gateway_sessions.id)
+             )
+             SELECT
+               count(CASE WHEN supported AND pending THEN 1 END) AS unindexed_sessions,
+               count(CASE WHEN NOT supported THEN 1 END) AS unsupported_sessions,
+               count(CASE WHEN supported AND NOT pending AND tokens_used IS NULL THEN 1 END) AS unknown_sessions,
+               coalesce(sum(CASE WHEN supported AND pending THEN tokens_used END), 0) AS unindexed_tokens
+             FROM missing`,
+          )
+          .get(
+            ...supportedBackends,
+            USAGE_EVENT_VERSION,
+            LIVE_CHAT_ID,
+            sinceSeconds,
+            sinceSeconds,
+            ...(agent ? [agent] : []),
+            ...projectBinds,
+          );
+    const estimated = getSqlite()
+      .query<{ sessions: number }, (string | number)[]>(
+        `SELECT count(DISTINCT CASE WHEN estimated = 1 THEN session_id END) AS sessions
+         FROM usage_events ${totalsWhere.sql}`,
       )
-      .get(
-        sinceMs,
-        sinceMs,
-        ...supportedBackends,
-        USAGE_EVENT_VERSION,
-        ...supportedBackends,
-        USAGE_EVENT_VERSION,
-        ...supportedBackends,
-        ...supportedBackends,
-        LIVE_CHAT_ID,
-        sinceSeconds,
-        sinceSeconds,
-      );
-    const indexed = getSqlite()
-      .query<{ sessions: number }, (number | null)[]>(
-        "SELECT count(DISTINCT session_id) AS sessions FROM usage_events WHERE (? IS NULL OR ts >= ?)",
-      )
-      .get(sinceMs, sinceMs);
+      .get(...totalsWhere.binds);
 
     const empty = {
       input_tokens: 0,
@@ -324,12 +320,12 @@ app.openapi(
       })),
       buckets: buckets.map((row) => ({ ...row, bucket: row.bucket ?? "" })),
       coverage: {
-        indexed_sessions: indexed?.sessions ?? 0,
+        indexed_sessions: totals?.sessions ?? 0,
         unindexed_sessions: coverage?.unindexed_sessions ?? 0,
         unindexed_tokens: coverage?.unindexed_tokens ?? 0,
         unknown_sessions: coverage?.unknown_sessions ?? 0,
         unsupported_sessions: coverage?.unsupported_sessions ?? 0,
-        estimated_sessions: coverage?.estimated_sessions ?? 0,
+        estimated_sessions: estimated?.sessions ?? 0,
       },
     });
   },

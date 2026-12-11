@@ -13544,7 +13544,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Totals, agent and model distributions, and time buckets for the period */
+                /** @description Totals, agent and model distributions, time buckets, and coverage for the selected filters */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -24864,6 +24864,9 @@ export interface paths {
                     q?: string;
                     project_id?: string;
                     project_ids?: string;
+                    session?: string;
+                    after?: string;
+                    before?: string;
                     agent?: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                     mode?: "auto" | "lexical" | "semantic" | "hybrid";
                     limit?: number;

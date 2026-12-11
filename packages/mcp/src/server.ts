@@ -15,6 +15,7 @@ import { getSqlite } from "@orc/db/client";
 import { McpPromptStore } from "@orc/db/mcp-prompts";
 import { z } from "zod";
 import { codeToolListing, type ElicitFn, runCodeMode, scriptToolInfo } from "./code-mode.js";
+import { checkNestedTool } from "./code-rule-guard.js";
 import { createHumanElicit } from "./elicit.js";
 import { maybeAugmentCallTool, registerMcpTasks, TASKS_EXTENSION_ID } from "./mcp-tasks.js";
 import { normalizeMcpProjects, parseMcpProjects, resolveMcpProjects } from "./project-scope.js";
@@ -37,6 +38,7 @@ import { executeSpecTool, isSpecTool, specToolDefinitions } from "./spec-tools.j
 import {
   agentSessionFromEnv,
   executeToolDetailed,
+  type ProjectDefaultPolicy,
   type ToolName,
   type ToolOptions,
   toolDefinitions,
@@ -171,6 +173,27 @@ export function createMcpServer({
     );
   }
 
+  function parseToolInput(
+    toolDef: ListedTool & { projectDefault?: ProjectDefaultPolicy },
+    args: unknown,
+  ) {
+    let scopedArgs = args ?? {};
+    if (selected && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
+      const input = scopedArgs as Record<string, unknown>;
+      const hasProject = "project" in toolDef.inputSchema.shape;
+      const hasProjectId = "project_id" in toolDef.inputSchema.shape;
+      const explicit = input.project !== undefined || input.project_id !== undefined;
+      const policy = toolDef.projectDefault;
+      if (!explicit && selected.length === 1 && policy !== false && (policy?.(input) ?? true)) {
+        if (hasProject) scopedArgs = { ...input, project: selected[0]?.name };
+        else if (hasProjectId) scopedArgs = { ...input, project_id: selected[0]?.id };
+      }
+      if ("projects" in toolDef.inputSchema.shape && input.projects === undefined)
+        scopedArgs = { ...scopedArgs, projects: selected.map((p) => p.name) };
+    }
+    return toolDef.inputSchema.safeParse(scopedArgs);
+  }
+
   async function callToolInternal(
     name: string,
     args: unknown,
@@ -214,35 +237,18 @@ export function createMcpServer({
         };
       }
 
-      let scopedArgs = args ?? {};
-      if (selected && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
-        const input = scopedArgs as Record<string, unknown>;
-        const hasProject = "project" in toolDef.inputSchema.shape;
-        const hasProjectId = "project_id" in toolDef.inputSchema.shape;
-        const explicit = input.project !== undefined || input.project_id !== undefined;
-        const skipDefaultProject =
-          // Destructive: never turn an omitted target into the connection's project.
-          name === "project_delete" ||
-          name === "session_update" ||
-          (name === "session_start" && input.cwd !== undefined) ||
-          (name === "session_list" && (input.scope === "children" || input.parent !== undefined));
-        // The connection's projects are autofill defaults, not a permission
-        // boundary: any call may name another project. Fill one only when the
-        // call omitted it and the default is unambiguous.
-        if (!explicit && !skipDefaultProject && selected.length === 1) {
-          if (hasProject) scopedArgs = { ...input, project: selected[0]?.name };
-          else if (hasProjectId) scopedArgs = { ...input, project_id: selected[0]?.id };
-        }
-        if ("projects" in toolDef.inputSchema.shape && input.projects === undefined)
-          scopedArgs = { ...scopedArgs, projects: selected.map((p) => p.name) };
-      }
-      if (options.denied?.(name, scopedArgs as Record<string, unknown>))
+      const parsed = parseToolInput(toolDef, args);
+      if (
+        options.denied?.(
+          name,
+          (parsed.success ? parsed.data : (args ?? {})) as Record<string, unknown>,
+        )
+      )
         return {
           content: [{ type: "text" as const, text: `${name} is not available in this session` }],
           isError: true,
           errorCode: "FORBIDDEN",
         };
-      const parsed = toolDef.inputSchema.safeParse(scopedArgs);
       if (!parsed.success) {
         return {
           content: [
@@ -315,6 +321,15 @@ export function createMcpServer({
           signal,
           (tool, input) => callToolInternal(tool, input, true),
           elicit,
+          (name, input) => {
+            const tool = exposedTools.find((entry) => entry.name === name);
+            const parsed = tool && parseToolInput(tool, input);
+            return checkNestedTool(
+              options.coordinatorSessionId ? undefined : options.agentSessionId,
+              name,
+              parsed?.success ? parsed.data : input,
+            );
+          },
         );
       }
       return {

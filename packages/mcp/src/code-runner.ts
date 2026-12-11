@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { ForbiddenError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
 import {
   CODE_LIMITS,
@@ -43,6 +44,7 @@ export interface CodeRequest {
   timeoutMs?: number | undefined;
   envelope?: boolean | undefined;
   pause?: boolean | undefined;
+  authorize?: (() => ((signal: AbortSignal) => Promise<void>) | undefined) | undefined;
   dispatch(signal: AbortSignal): Promise<string>;
 }
 
@@ -155,7 +157,27 @@ export function runCodeWorker(
         if (!request || serialRunning || running >= CODE_LIMITS.parallelCalls) return;
         if (request.serial && running > 0) return;
         queue.shift();
-        if (request.pause) {
+        let approval: ((signal: AbortSignal) => Promise<void>) | undefined;
+        try {
+          approval = request.authorize?.();
+        } catch (error) {
+          post({
+            type: "reply",
+            id: request.id,
+            payload: envelopeErrorPayload(
+              "FORBIDDEN",
+              error instanceof ForbiddenError ? error.message : "Rule evaluation failed",
+            ),
+          });
+          continue;
+        }
+        if (approval && running > 0) {
+          request.authorize = () => approval;
+          request.serial = true;
+          queue.unshift(request);
+          return;
+        }
+        if (request.pause || approval) {
           const remainingPause = CODE_LIMITS.maxPauseMs - pausedMs;
           if (remainingPause <= 0) {
             finish(new Error("Code execution waited too long for user input"));
@@ -170,11 +192,12 @@ export function runCodeWorker(
           post({ type: "deadline", deadline: pauseStartedAt + remainingPause });
         }
         running++;
-        serialRunning = request.serial;
-        if (request.toolName) dispatchedTools.push(request.toolName);
+        serialRunning = request.serial || !!approval;
+
         let replied = false;
         let callTimer: ReturnType<typeof setTimeout> | undefined;
-        if (request.timeoutMs !== undefined) {
+        const startCallTimer = () => {
+          if (request.timeoutMs === undefined) return;
           const remaining = Math.max(1, effectiveDeadline - Date.now());
           const limitMs = Math.max(1, Math.min(request.timeoutMs, remaining));
           callTimer = setTimeout(() => {
@@ -192,15 +215,32 @@ export function runCodeWorker(
             });
           }, limitMs);
           callTimers.add(callTimer);
-        }
+        };
         const clearCallTimer = () => {
           if (!callTimer) return;
           clearTimeout(callTimer);
           callTimers.delete(callTimer);
           callTimer = undefined;
         };
-        void request
-          .dispatch(workerAbort.signal)
+        const dispatch = async () => {
+          if (approval) {
+            try {
+              await approval(workerAbort.signal);
+            } catch (error) {
+              return envelopeErrorPayload(
+                "FORBIDDEN",
+                error instanceof Error ? error.message : "Approval failed",
+              );
+            } finally {
+              resumeClock();
+            }
+          }
+          workerAbort.signal.throwIfAborted();
+          if (request.toolName) dispatchedTools.push(request.toolName);
+          startCallTimer();
+          return request.dispatch(workerAbort.signal);
+        };
+        void dispatch()
           .then(
             (payload) => {
               if (request.pause) resumeClock();

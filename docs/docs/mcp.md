@@ -276,6 +276,8 @@ tool_invoke({ name: "task_create", arguments: { title: "Fix login redirect", pro
 
 Use the same `tool_search` and `tool_describe` for direct calls and scripts. Pick `tool_invoke` for one call and `tool_execute` to batch independent reads or reduce results before they reach the conversation. Check the target state before retrying a write because a script can fail after committing it. Execution is enabled by default for authenticated HTTP and local stdio. Set `mcp.code_execution` to `false` to disable it. Conversation-bound connections also serve `speak`.
 
+ORC checks each scripted call against the calling session's workspace rules using the resolved target name and arguments. A block returns `FORBIDDEN`. An approval rule pauses execution until the user responds. If ORC cannot identify the caller and a protection rule could apply, invoke the target directly so the agent can enforce its rules.
+
 Send `tool_execute` an object with `code` and an optional `timeout_ms`. The code is a JavaScript async function body with `await` and `return`.
 
 | Inside the script                                             | What it returns                                                                                                                                                                                                                                                                       |
@@ -561,7 +563,7 @@ The `enabled` flag reflects configuration, not CLI installation or login health.
 | `session_delete`  | Hide a failed, stopped or finished session you started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript stays readable                                                                                       |
 | `session_options` | Inspect effective session defaults, configured hosts, provider accounts, composer profiles, and (with `agent` or `include_models`) discovered models, efforts, and capabilities                                                               |
 | `session_stop`    | Stop a started session's turn and, by default, the sessions it started                                                                                                                                                                        |
-| `session_search`  | Search archived and indexed session passages; `agent` accepts any supported harness id (`claude`, `codex`, `opencode`, `pi`, `cursor`, `gemini`, `copilot`, `qwen`, `droid`, `kimi`, `kiro`)                                                |
+| `session_search`  | Search archived passages by archive `session` ID and turn time. ISO timestamps `after` (inclusive) and `before` (exclusive) exclude undated passages; `agent` accepts any supported harness id (`claude`, `codex`, `opencode`, `pi`, `cursor`, `gemini`, `copilot`, `qwen`, `droid`, `kimi`, `kiro`)                                                |
 | `session_read`    | Read a cited archived-session passage or a page of turns; unarchived ORC chats and discovered native sessions fall back to their live transcript                                                                                              |
 | `session_sync`    | Request a one-hour upload capability for local session sync                                                                                                                                                                                   |
 
