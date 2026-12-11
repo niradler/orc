@@ -42,7 +42,7 @@ import {
 import { shortId, ulid } from "@orc/core/ids";
 import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
 import { createLogger } from "@orc/core/logger";
-import { MonitorCreateSchema } from "@orc/core/monitors";
+import { MonitorCreateFields, MonitorSchema, monitorIntervalAllowed } from "@orc/core/monitors";
 import {
   createPackage,
   deletePackage,
@@ -156,9 +156,32 @@ const monitorSession = z
   .max(200)
   .optional()
   .describe("Owner session or child (default: calling session)");
-const monitorCreate = MonitorCreateSchema.extend({ session_id: monitorSession });
+const monitorCreate = MonitorCreateFields.extend({ session_id: monitorSession }).refine(
+  monitorIntervalAllowed,
+  {
+    path: ["interval_secs"],
+    message: "Use at least 30 seconds for project jobs and GitHub",
+  },
+);
 const monitorList = z.strictObject({ session_id: monitorSession });
 const monitorTarget = z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/) });
+const shellRun = z.object({
+  command: z.string().trim().min(1).max(16_000),
+  cwd: z.string().trim().min(1).describe("Working directory for the command"),
+  label: z.string().trim().min(1).max(200).optional(),
+  project: projectParam,
+  monitor: z
+    .enum(["queue", "notify"])
+    .optional()
+    .describe(
+      "On completion, send a message to this agent (queue) or the inbox (notify). The main Assistant accepts notify only.",
+    ),
+});
+const monitorOwnerSchema = z.object({
+  session_id: z.string().min(1).max(200),
+  project_id: z.string().min(1).max(200).nullable(),
+  can_queue: z.boolean(),
+});
 
 const sessionSendToolSchema = z
   .object({
@@ -1132,13 +1155,8 @@ export const toolDefinitions = [
   {
     name: "shell_run",
     description:
-      "Start a detached background shell command outside the agent/daemon process tree with persistent disk logs and exit metadata. Survives turn teardown and ORC daemon restarts; use for long builds, test gates (e.g. ci:pr), or training runs.",
-    inputSchema: z.object({
-      command: z.string().trim().min(1).max(16_000),
-      cwd: z.string().trim().min(1).describe("Working directory for the command"),
-      label: z.string().trim().min(1).max(200).optional(),
-      project: projectParam,
-    }),
+      "Run a detached command once with persistent logs and exit metadata. Survives turn teardown and daemon restarts. Set monitor to queue or notify for automatic success or failure updates. Use shell_status with the returned id for output. If monitor_error is returned, the job already started. Do not rerun it.",
+    inputSchema: shellRun,
   },
   {
     name: "shell_status",
@@ -1493,7 +1511,7 @@ export const toolDefinitions = [
   {
     name: "monitor_create",
     description:
-      "Watch a linked GitHub PR, project job run or existing session background job. The first PR sample establishes a baseline. Default notify uses the inbox. Explicit wake queues an owner message. Requires a bound session.",
+      "Watch changes or build completion from this bound session. Link a GitHub PR first with session_associate. For builds, use the run_id from job_run or pass the id from shell_run as job_id. The first PR check establishes a baseline. Default notify uses the inbox. Set delivery to queue for an owner message. Inspect with monitor_get and stop with monitor_stop.",
     inputSchema: monitorCreate,
   },
   {
@@ -1977,6 +1995,31 @@ function privilegedJob(
   return null;
 }
 
+function boundMonitorCaller(options: ToolOptions) {
+  const caller = options.agentSessionId?.trim();
+  if (!caller || options.coordinatorSessionId)
+    throw new ForbiddenError("Monitors need a bound calling session");
+  return caller;
+}
+
+async function shellMonitorOwner(options: ToolOptions, delivery: "queue" | "notify") {
+  const caller = boundMonitorCaller(options);
+  if (options.denied?.("monitor_create", { session_id: caller, delivery }))
+    throw new ForbiddenError("monitor_create is not available in this session");
+  const listing = await orcApi<{ owner: unknown }>(
+    "GET",
+    `/monitors?session_id=${encodeURIComponent(caller)}`,
+    {
+      headers: { "X-ORC-Session": caller },
+      timeoutMs: 5000,
+    },
+  );
+  const owner = monitorOwnerSchema.parse(listing.owner);
+  if (delivery === "queue" && !owner.can_queue)
+    throw new ForbiddenError("Use notify for the main Assistant");
+  return owner;
+}
+
 export async function executeToolDetailed(
   name: ToolName,
   args: unknown,
@@ -2006,9 +2049,7 @@ async function runTool(
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("monitor_")) {
-    const caller = options.agentSessionId?.trim();
-    if (!caller || options.coordinatorSessionId)
-      throw new ForbiddenError("Monitors need a bound calling session");
+    const caller = boundMonitorCaller(options);
     const headers = { "X-ORC-Session": caller };
     if (name === "monitor_create") {
       const input = monitorCreate.parse(args);
@@ -3361,15 +3402,15 @@ async function runTool(
     }
 
     case "shell_run": {
-      const { command, cwd, label, project } = args as {
-        command: string;
-        cwd: string;
-        label?: string;
-        project?: string;
-      };
+      const { command, cwd, label, project, monitor } = shellRun.parse(args);
+      const owner = monitor ? await shellMonitorOwner(options, monitor) : null;
       const projectId = project
         ? resolveProjectId(project)?.id
-        : (options.projectScopes?.[0]?.id ?? resolveProjectId()?.id);
+        : owner
+          ? owner.project_id
+          : (options.projectScopes?.[0]?.id ?? resolveProjectId()?.id);
+      if (owner && projectId !== owner.project_id)
+        throw new ForbiddenError("Monitor the command in the calling session's project");
       const job = startBackgroundJob({
         command,
         cwd,
@@ -3377,7 +3418,29 @@ async function runTool(
         ...(options.agentSessionId ? { session_id: options.agentSessionId } : {}),
         ...(projectId ? { project_id: projectId } : {}),
       });
-      return JSON.stringify(job);
+      if (!monitor || !owner) return JSON.stringify(job);
+      // The command is independent of the watch. An ambiguous registration
+      // response must never look like permission to launch the command again.
+      try {
+        const registered = await orcApi<{ monitor: unknown }>("POST", "/monitors", {
+          body: {
+            session_id: owner.session_id,
+            source: { kind: "background_job", job_id: job.id },
+            delivery: monitor,
+            interval_secs: 10,
+            max_checks: 8641,
+          },
+          headers: { "X-ORC-Session": boundMonitorCaller(options) },
+          timeoutMs: 5000,
+        });
+        return JSON.stringify({ ...job, monitor: MonitorSchema.parse(registered.monitor) });
+      } catch {
+        return JSON.stringify({
+          ...job,
+          monitor: null,
+          monitor_error: `Job ${job.id} started. Do not rerun the command. Watch registration was not confirmed. Check monitor_list and, if missing, use monitor_create with the existing background_job ID.`,
+        });
+      }
     }
 
     case "shell_status": {
