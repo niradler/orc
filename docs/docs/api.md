@@ -729,7 +729,5 @@ by boot and the Agents view. Sessions use the scoped delivery tools.
 | PUT `/agent-instances/{id}` | Supply `definition` and, for edits, the complete prior definition in `previous`. A stale edit returns 409 |
 | POST `/agent-instances/{id}/thread` | Open or resume the current conversation |
 | GET `/agent-instances/{id}/export` | Read a portable definition without runtime state or grants |
-| GET `/agent-discussions` | List recent operator-led discussions |
-| GET or PUT `/agent-discussions/{id}` | Read the transcript or submit an indexed turn |
 
-The SDK exposes `agentInstances` and `agentDiscussions`. See [Persistent agents](./assistant.md#persistent-agents).
+The SDK exposes `agentInstances`. See [Persistent agents](./assistant.md#persistent-agents).

@@ -4,7 +4,6 @@ import { ChevronRight, Download, PackagePlus, Settings2, Upload } from "lucide-r
 import { useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { type AgentSetup, api } from "@/api/client";
-import { AgentDiscussion } from "@/components/AgentDiscussion";
 import { AgentInstanceEditor } from "@/components/AgentInstanceEditor";
 import { PackageRunDialog } from "@/components/PackageRunDialog";
 import { Button } from "@/components/ui/button";
@@ -197,7 +196,6 @@ export function AgentInstances({
         </div>
       </div>
       {install && <PackageRunDialog initial={install} onClose={() => setInstall(undefined)} />}
-      <AgentDiscussion instances={instances} />
       {profile && (
         <AgentInstanceEditor
           key={newProfile ?? template?.id ?? editing}

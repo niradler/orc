@@ -118,19 +118,22 @@ Import into a new ID to keep independent state. If the inventory reports an
 invalid definition, check the referenced profile and restore a valid definition
 in that instance's folder. Never copy another instance's database binding.
 
-### Choose an agent and share one answer
+### Delegate from chat
 
 In **Persistent agents**, open the agent by its ID. Use the row actions to edit
-its settings, install a package in its folder or export the definition. Open
-**Discussions** to select participants and choose which agent answers next.
-Only select an earlier answer to share when the next agent needs that context.
+its settings, install a package in its folder or export the definition.
+
+In Assistant chat, ask a named agent for help, for example, "Ask Reviewer to check
+the migration plan and notify me here." The recipient must allow Assistant to
+wake it. Use `session_send` to reach `agent:reviewer`. Ask the reviewer to send
+a notification back to `agent:assistant`. The Assistant reads it on the next
+turn. For a temporary worker, use `session_start` with `inventory_agent`.
 
 ::: details Desktop walkthrough
 ![Open a named instance from the Agents inventory](/screens/instances-desktop.png)
 
 ![Set a permanent ID and choose who can wake this instance](/screens/instance-editor-desktop.png)
 
-![Choose the next speaker and the answer to share](/screens/discussion-desktop.png)
 :::
 
 ::: details Phone walkthrough
@@ -138,7 +141,6 @@ Only select an earlier answer to share when the next agent needs that context.
 
 ![Review permissions and save settings](/screens/instance-editor-phone.png)
 
-![Continue a discussion from the phone](/screens/discussion-phone.png)
 :::
 
 ## Channel replies
