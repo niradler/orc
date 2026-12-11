@@ -3335,6 +3335,20 @@ async function runTool(
         job: string;
       };
       const id = await findJobId(job, project);
+      const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
+      const action = stored?.action as { type?: string; permissions?: string } | null | undefined;
+      const privileged =
+        !action ||
+        action.type === "command" ||
+        (action.type === "agent" &&
+          action.permissions !== undefined &&
+          action.permissions !== "read_only" &&
+          action.permissions !== "ask");
+      const editable = new Set(["name", "enabled", "cron_expr"]);
+      if (privileged && Object.keys(body).some((key) => !editable.has(key)))
+        throw new ValidationError(
+          "This job runs commands or with permissions above ask; over MCP only its name, schedule and enabled can change. Edit it on the Jobs page.",
+        );
       return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
     }
 
