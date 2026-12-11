@@ -245,6 +245,108 @@ test("job completion by run id shares one inbox notification with the normal job
   expect(new SessionMessageStore(getSqlite()).list("owner")).toHaveLength(0);
 });
 
+test("a wake stranded across expiry never interrupts the owner after restart", async () => {
+  const m = await create({ delivery: "wake", ttl_secs: 30 });
+  const [pending] = store.claim(1);
+  if (!pending) throw new Error("Missing lease");
+  store.settle(m.id, pending.lease, {
+    terminal: false,
+    baseline: "old",
+    event: { attention: true, summary: "Stale wake" },
+  });
+  now = m.expires_at;
+  store = new MonitorStore(getSqlite(), () => now);
+  await tick();
+  await tick();
+  expect(events()[0]?.receipt).toBe("expired");
+  expect(new SessionMessageStore(getSqlite()).list("owner")).toHaveLength(0);
+  expect(inbox().map((item) => item.body)).toEqual(["Monitor expired"]);
+});
+
+test("failed wake delivery is separate from the normal job completion notice", async () => {
+  await create({ delivery: "wake", source: job });
+  const db = getSqlite();
+  db.run("UPDATE job_runs SET status='success', ended_at=unixepoch(),exit_code=0 WHERE id='build'");
+  publishJobNotification(db, "build");
+  await tick();
+  const messages = new SessionMessageStore(db);
+  const [message] = messages.list("owner");
+  if (!message) throw new Error("Missing wake");
+  messages.failed([message.id], "cannot resume");
+  await tick();
+  publishJobNotification(db, "build");
+  await tick();
+  expect(inbox()).toHaveLength(2);
+  expect(
+    db.query("SELECT count(*) AS n FROM notifications WHERE source_key='job:build'").get(),
+  ).toEqual({ n: 1 });
+  expect(
+    db
+      .query("SELECT level FROM notifications WHERE title='Monitor could not wake its session'")
+      .get(),
+  ).toEqual({ level: "needs-you" });
+});
+
+test("a failed wake enqueue falls back after three attempts and pauses on exhausted inbox retries", async () => {
+  const m = await create({ delivery: "wake", interval_secs: 600 });
+  await tick();
+  const db = getSqlite();
+  db.exec(`CREATE TEMP TRIGGER reject_session BEFORE INSERT ON session_messages
+    BEGIN SELECT RAISE(ABORT,'session unavailable'); END;
+    CREATE TEMP TRIGGER reject_inbox BEFORE INSERT ON notifications
+    BEGIN SELECT RAISE(ABORT,'inbox unavailable'); END`);
+  now += 600;
+  failed = true;
+  await tick();
+  for (const delay of [5, 10]) {
+    now += delay;
+    await tick();
+  }
+  expect(db.query("SELECT wake,wake_failed,attempts FROM monitor_events").get()).toEqual({
+    wake: 0,
+    wake_failed: 1,
+    attempts: 0,
+  });
+  for (const delay of [20, 5, 10]) {
+    now += delay;
+    await tick();
+  }
+  expect(store.get(m.id)).toMatchObject({
+    state: "paused",
+    next_check_at: null,
+    last_error: "Monitor delivery failed after retries",
+  });
+  expect(events()[0]?.receipt).toBe("failed");
+});
+
+test("a broken owner cannot starve another, and retries back off then stop", async () => {
+  const first = await create({ delivery: "wake" });
+  await create({ session_id: "cursor", source: job });
+  for (const { monitor, lease } of store.claim(2)) {
+    store.settle(monitor.id, lease, {
+      terminal: true,
+      baseline: "terminal",
+      event: { attention: false, summary: monitor.id },
+    });
+  }
+  const db = getSqlite();
+  db.exec(`CREATE TEMP TRIGGER reject_first BEFORE INSERT ON session_messages
+    BEGIN SELECT RAISE(ABORT,'owner unavailable'); END;
+    CREATE TEMP TRIGGER reject_fallback BEFORE INSERT ON notifications WHEN NEW.body LIKE '%${first.id}%'
+    BEGIN SELECT RAISE(ABORT,'inbox unavailable'); END`);
+  await tick();
+  expect(inbox()).toHaveLength(1);
+  expect(events()[0]?.receipt).toBeNull();
+  const attempts = () =>
+    db.query("SELECT attempts FROM monitor_events WHERE monitor_id=?").get(first.id);
+  await tick();
+  expect(attempts()).toEqual({ attempts: 1 });
+  for (let i = 0; i < 7; i++) await renew();
+  expect(events()[0]?.receipt).toBe("failed");
+  expect(store.get(first.id).last_error).toContain("delivery failed");
+  expect(attempts()).toEqual({ attempts: 3 });
+});
+
 test("failed receipt atomically rolls back enqueue, restart delivers both original and changed event once", async () => {
   const home = process.env.ORC_HOME;
   if (!home) throw new Error("Missing isolated test home");
@@ -261,9 +363,10 @@ test("failed receipt atomically rolls back enqueue, restart delivers both origin
   WHEN NEW.receipt LIKE 'session:%'
   BEGIN SELECT RAISE(ABORT, 'interrupt acknowledgment'); END`);
   failed = true;
-  await expect(renew()).rejects.toThrow("interrupt acknowledgment");
+  await renew();
   expect(new SessionMessageStore(db).list("owner")).toHaveLength(0);
   expect(events()[0]?.receipt).toBeNull();
+  expect(db.query("SELECT attempts FROM monitor_events").get()).toEqual({ attempts: 1 });
   closeDb();
   store = new MonitorStore(getSqlite(), () => now);
   decision = "CHANGES_REQUESTED";
@@ -379,6 +482,11 @@ test("PR detach stops the matching active watch and discards an outstanding chec
 });
 
 test("ttl and max_checks persist and a session cannot accumulate unbounded watches", async () => {
+  const defaults = await create();
+  expect(defaults.interval_secs * (defaults.max_checks - 1)).toBeGreaterThanOrEqual(
+    defaults.ttl_secs,
+  );
+  await req(app, "POST", `/monitors/${defaults.id}/stop`);
   const m = await create({ ttl_secs: 30 });
   const build = await create({ source: job, max_checks: 1 });
   await tick();

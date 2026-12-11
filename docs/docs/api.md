@@ -318,7 +318,7 @@ new build or modifies the pull request. Use the authenticated API under `/api`.
   "delivery": "notify",
   "interval_secs": 60,
   "ttl_secs": 86400,
-  "max_checks": 1000
+  "max_checks": 1441
 }
 ```
 
@@ -337,6 +337,8 @@ code without forwarding logs or command text.
 
 The options above show the defaults. The minimum interval is 30 seconds.
 Expiry ranges from 30 seconds to 30 days, with a maximum of 10,000 checks.
+The watch ends at the earlier of its deadline or its final check.
+The default allows a baseline and a full day of minute checks.
 Each session can have 10 active or paused monitors, each project 50.
 Checks back off on errors and pause after three consecutive failures.
 Restart coalesces missed checks. A watch ends in `fired`, `stopped` or
@@ -347,6 +349,10 @@ message for the owner at a safe point. An unavailable wake falls back to
 the inbox. The main Assistant only accepts `notify`. A pause or stop does
 not retract a message already handed to the session queue. Session-bound
 callers can access only their own and descendant sessions.
+Pending wakes expire at the deadline. A failed handoff backs off for up to
+three attempts per destination. If the wake cannot be queued, the inbox
+receives the alert. Exhausted inbox retries pause an active watch and set
+`last_error`. Resume after resolving the delivery problem.
 
 ### Jobs, webhooks and channels
 

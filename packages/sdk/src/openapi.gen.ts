@@ -20990,7 +20990,7 @@ export interface paths {
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
-                                /** @default 1000 */
+                                /** @default 1441 */
                                 max_checks: number;
                                 id: string;
                                 project_id: string | null;
@@ -21053,7 +21053,7 @@ export interface paths {
                         interval_secs?: number;
                         /** @default 86400 */
                         ttl_secs?: number;
-                        /** @default 1000 */
+                        /** @default 1441 */
                         max_checks?: number;
                     };
                 };
@@ -21099,7 +21099,7 @@ export interface paths {
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
-                                /** @default 1000 */
+                                /** @default 1441 */
                                 max_checks: number;
                                 id: string;
                                 project_id: string | null;
@@ -21183,7 +21183,7 @@ export interface paths {
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
-                                /** @default 1000 */
+                                /** @default 1441 */
                                 max_checks: number;
                                 id: string;
                                 project_id: string | null;
@@ -21271,7 +21271,7 @@ export interface paths {
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
-                                /** @default 1000 */
+                                /** @default 1441 */
                                 max_checks: number;
                                 id: string;
                                 project_id: string | null;
@@ -21357,7 +21357,7 @@ export interface paths {
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
-                                /** @default 1000 */
+                                /** @default 1441 */
                                 max_checks: number;
                                 id: string;
                                 project_id: string | null;
@@ -21443,7 +21443,7 @@ export interface paths {
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
-                                /** @default 1000 */
+                                /** @default 1441 */
                                 max_checks: number;
                                 id: string;
                                 project_id: string | null;

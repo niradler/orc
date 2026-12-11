@@ -123,18 +123,21 @@ function enqueue(monitor: Monitor, event: MonitorEvent) {
     }
   }
   const source = monitor.source;
-  const job = source.kind === "job_run" && monitor.state === "fired";
+  // A failed wake needs its own actionable alert even when the normal
+  // job producer already published a successful completion.
+  const wakeFailed = event.wake || event.wake_failed;
+  const job = source.kind === "job_run" && monitor.state === "fired" && !wakeFailed;
   const path = valid
     ? `/chat?${owner.chatId ? "chatThread" : "sessionLive"}=${encodeURIComponent(owner.canonicalId)}&project=all`
     : "/notifications";
   const item = publishNotification(db, {
-    type: event.attention ? "monitor.failed" : "monitor.finished",
+    type: event.attention || wakeFailed ? "monitor.failed" : "monitor.finished",
     source_key: job ? `job:${source.run_id}` : `monitor:${event.id}`,
     source_id: job ? source.run_id : monitor.id,
     project_id: monitor.project_id,
-    title: event.wake ? "Monitor could not wake its session" : "Watch update",
+    title: wakeFailed ? "Monitor could not wake its session" : "Watch update",
     body: event.summary,
-    level: event.attention || event.wake ? "needs-you" : "done",
+    level: event.attention || wakeFailed ? "needs-you" : "done",
     path,
   });
   return `inbox:${item?.id ?? "expired"}`;

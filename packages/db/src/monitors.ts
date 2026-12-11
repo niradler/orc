@@ -24,13 +24,20 @@ export function installMonitors(db: Database): void {
     CREATE TABLE IF NOT EXISTS monitor_events (
       id TEXT PRIMARY KEY, monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
       summary TEXT NOT NULL, attention INTEGER NOT NULL, wake INTEGER NOT NULL,
-      created_at INTEGER NOT NULL, receipt TEXT, handed_off_at INTEGER
+      created_at INTEGER NOT NULL, receipt TEXT, handed_off_at INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+      wake_failed INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS monitor_events_pending ON monitor_events(created_at)
       WHERE receipt IS NULL;
     CREATE INDEX IF NOT EXISTS monitor_events_receipts ON monitor_events(receipt)
       WHERE receipt GLOB 'session:*';
   `);
+  const columns = db.query<{ name: string }, []>("PRAGMA table_info(monitor_events)").all();
+  for (const name of ["attempts", "retry_at", "wake_failed"]) {
+    if (!columns.some((column) => column.name === name))
+      db.exec(`ALTER TABLE monitor_events ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
+  }
 }
 
 type Row = Omit<Monitor, "source"> & {
@@ -60,6 +67,8 @@ export type MonitorEvent = {
   summary: string;
   attention: number;
   wake: number;
+  wake_failed: number;
+  attempts: number;
 };
 
 export class MonitorStore {
@@ -297,34 +306,83 @@ export class MonitorStore {
       } else {
         this.db
           .query(
-            "UPDATE monitor_events SET receipt=NULL,wake=0,attention=1,summary='Could not confirm wake. '||summary WHERE id=? AND receipt=?",
+            "UPDATE monitor_events SET receipt=NULL,wake=0,wake_failed=1,attention=1,attempts=0,retry_at=0,summary='Could not confirm wake. '||summary WHERE id=? AND receipt=?",
           )
           .run(id, receipt);
       }
     }
     const pending = this.db
-      .query<MonitorEvent, [number]>(
-        "SELECT * FROM monitor_events WHERE receipt IS NULL ORDER BY created_at,rowid LIMIT ?",
+      .query<MonitorEvent, [number, number]>(
+        "SELECT * FROM monitor_events WHERE receipt IS NULL AND retry_at<=? ORDER BY created_at,rowid LIMIT ?",
       )
-      .all(limit);
+      .all(this.now(), limit);
     let sent = 0;
     for (const event of pending) {
-      this.db
-        .transaction(() => {
-          if (
-            !this.db
-              .query("SELECT 1 FROM monitor_events WHERE id=? AND receipt IS NULL")
-              .get(event.id)
-          )
-            return;
-          const receipt = send(this.get(event.monitor_id), event);
-          this.db
-            .query("UPDATE monitor_events SET receipt=?,handed_off_at=? WHERE id=?")
-            .run(receipt, this.now(), event.id);
-          sent++;
-        })
-        .immediate();
+      try {
+        const handed = this.db
+          .transaction(() => {
+            const now = this.now();
+            const current = this.db
+              .query<MonitorEvent, [string, number]>(
+                "SELECT * FROM monitor_events WHERE id=? AND receipt IS NULL AND retry_at<=?",
+              )
+              .get(event.id, now);
+            if (!current) return false;
+            const monitor = this.get(current.monitor_id);
+            // A check can commit just before shutdown. The queue handoff must
+            // independently honor the deadline, even before the next expiry sweep.
+            const expired =
+              current.wake && (monitor.expires_at <= now || monitor.state === "paused");
+            const receipt = expired ? "expired" : send(monitor, current);
+            this.db
+              .query("UPDATE monitor_events SET receipt=?,handed_off_at=? WHERE id=?")
+              .run(receipt, expired ? null : now, current.id);
+            return !expired;
+          })
+          .immediate();
+        if (handed) sent++;
+      } catch {
+        this.retryDelivery(event);
+      }
     }
     return sent;
+  }
+
+  private retryDelivery(event: MonitorEvent) {
+    // The failed transaction rolled back both destination and receipt. Retry
+    // up to three attempts per destination, falling back to the inbox.
+    this.db
+      .transaction(() => {
+        const attempts = event.attempts + 1;
+        const fallback = !!event.wake && attempts === 3;
+        const failed = !event.wake && attempts >= 3;
+        const retryAt = this.now() + 5 * 2 ** event.attempts;
+        const result = this.db
+          .query(`UPDATE monitor_events SET attempts=?, retry_at=?,
+        wake=CASE WHEN ? THEN 0 ELSE wake END,
+        wake_failed=CASE WHEN ? THEN 1 ELSE wake_failed END,
+        receipt=?
+        WHERE id=? AND receipt IS NULL AND attempts=? AND wake=?`)
+          .run(
+            fallback ? 0 : attempts,
+            retryAt,
+            Number(fallback),
+            Number(fallback),
+            failed ? "failed" : null,
+            event.id,
+            event.attempts,
+            event.wake,
+          );
+        if (result.changes && failed) {
+          this.db
+            .query(
+              `UPDATE monitors SET last_error='Monitor delivery failed after retries',
+                state=CASE WHEN state='active' THEN 'paused' ELSE state END,
+                next_check_at=NULL,lease=NULL,lease_until=NULL WHERE id=?`,
+            )
+            .run(event.monitor_id);
+        }
+      })
+      .immediate();
   }
 }

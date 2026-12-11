@@ -33,7 +33,7 @@ export const MonitorCreateSchema = z.strictObject({
     .min(30)
     .max(30 * 86_400)
     .default(86_400),
-  max_checks: z.number().int().min(1).max(10_000).default(1_000),
+  max_checks: z.number().int().min(1).max(10_000).default(1_441),
 });
 
 const timestamp = z.number().int().nonnegative();
