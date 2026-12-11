@@ -10,6 +10,7 @@ import {
 } from "@orc/core/session-archive";
 import { SessionHandoffInputSchema } from "@orc/core/session-handoff";
 import { getSqlite } from "@orc/db/client";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import type { MiddlewareHandler } from "hono";
 import { getHandoffService, handoffDto } from "../handoffs/service.js";
 import { clientOrigin } from "../lib/client-origin.js";
@@ -239,7 +240,12 @@ app.openapi(
   }),
   async (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json(await (await getSessionArchive()).search(c.req.valid("query")));
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const result = await (await getSessionArchive()).search(c.req.valid("query"));
+    return c.json({
+      ...result,
+      sessions: result.sessions.filter((s) => access.allows(s.project_id)),
+    });
   },
 );
 
@@ -302,6 +308,9 @@ app.openapi(
     const svc = await getSessionArchive();
     const { id } = c.req.valid("param");
     const query = c.req.valid("query");
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(
+      svc.get(id).project_id,
+    );
     const bundle = svc.bundle(id, query.revision);
     const main = bundle.bundle.files.find((f) => f.path === "session.jsonl");
     return c.json(
@@ -332,9 +341,12 @@ app.openapi(
   }),
   async (c) => {
     const { revision, ordinal } = c.req.valid("query");
-    return c.json(
-      await (await getSessionArchive()).citation(c.req.valid("param").id, revision, ordinal),
+    const svc = await getSessionArchive();
+    const id = c.req.valid("param").id;
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(
+      svc.get(id).project_id,
     );
+    return c.json(await svc.citation(id, revision, ordinal));
   },
 );
 
