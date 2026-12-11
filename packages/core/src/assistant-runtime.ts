@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentDefinitionSchema } from "./agent-instances.js";
+import { readAgent } from "./agent-service.js";
 import { AgentInstanceIdSchema, type AssistantSettings, AssistantSettingsSchema } from "./chat.js";
 import { loadConfig } from "./config.js";
 import { ValidationError } from "./errors.js";
@@ -45,10 +46,22 @@ export function readAgentDefinition(id: string) {
   }
 }
 
+export const BUILTIN_PROFILE = "orc-assistant/assistant";
+
 export function resolveAssistantSettings(id: string): AssistantSettings {
   const definition = readAgentDefinition(id);
   if (!definition && id !== "assistant")
     throw new ValidationError("Unknown persistent agent instance.");
+  if (
+    definition &&
+    id !== "assistant" &&
+    definition.profile !== BUILTIN_PROFILE &&
+    !readAgent(definition.profile, definition.scope)
+  ) {
+    throw new ValidationError(
+      "Agent profile unavailable. Install the referenced package or profile first.",
+    );
+  }
   return definition?.settings ?? AssistantSettingsSchema.parse(loadConfig().assistant ?? {});
 }
 

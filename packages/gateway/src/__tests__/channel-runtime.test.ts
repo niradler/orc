@@ -14,6 +14,7 @@ import {
 import { ChannelService } from "@orc/channels";
 import { type ChannelTransport, ProviderFailure } from "@orc/channels/providers/base";
 import { githubTransport } from "@orc/channels/providers/github";
+import { resolveAssistantSettings } from "@orc/core/assistant-runtime";
 import { resetConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { getLogDir } from "@orc/core/logger";
@@ -1962,6 +1963,13 @@ async function withChannelAssistant(
           settings: { model, providerId, permissionMode: "acceptEdits" },
         }),
       );
+    const missing = join(home, ".orc", "assistants", "missing-profile");
+    mkdirSync(missing, { recursive: true });
+    writeFileSync(
+      join(missing, "instance.json"),
+      JSON.stringify({ id: "missing-profile", profile: "absent/reviewer" }),
+    );
+    expect(() => resolveAssistantSettings("missing-profile")).toThrow("profile unavailable");
     configure("test-first");
     await run(configure);
   } finally {

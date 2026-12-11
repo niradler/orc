@@ -134,8 +134,8 @@ function AssistantAccess({
         label="Permission limit"
         help={
           <HelpPopover label="Permission limit" testId={`${testId}-permissions-help`}>
-            The stricter channel or agent limit applies. Channel conversations run without local
-            files or MCP tools. Wildcard senders are always read-only.
+            Both limits currently allow conversation only. The Assistant cannot run local tools,
+            launch workers or approve changes from this channel. Use private chat for actions.
           </HelpPopover>
         }
       >
@@ -190,7 +190,7 @@ function routeActionLabel(route: Pick<ChannelRoute, "action">, projects: Project
   if (action.type === "job") return `Run job ${action.job_id} · reply with its output`;
   const project = projects.find((project) => project.id === action.project_id);
   if (action.type === "assistant")
-    return `${assistantName(action.instance_id)} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]} · ${action.permissions === "read_only" ? "Read only" : "Ask for approval"}`;
+    return `${assistantName(action.instance_id)} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]} · ${action.permissions === "read_only" ? "Read only" : "Approval required · conversation only"}`;
   return `${action.profile ? `Profile: ${action.profile} · ` : ""}Agent: ${action.agent} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]}${action.permissions !== "ask" ? ` · ${permissionLabels[action.permissions]}` : ""}${action.model ? ` · Model: ${action.model}` : ""}`;
 }
 

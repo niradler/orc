@@ -158,6 +158,8 @@ turn. For a temporary worker, use `session_start` with `inventory_agent`.
 | `/search migration` | Up to eight matching excerpts with message references, from the latest 500 recorded messages in this conversation. Per-message sessions have no history. |
 | `/tasks release` | Up to twelve matching task IDs, titles and statuses. The recipient needs an explicit grant for that project. |
 
+Assistant routes are conversation only. They use the selected provider without private notes, MCP tools, worker launches or approval actions. A missing profile stops routing. ORC can retry a confirmed delivery failure on restart after checking access again. If the provider might have accepted a reply, check the original conversation before sending again.
+
 Replies go to the original destination. Other people there can read them. Wildcard senders get no command access or continuing history. Search covers recorded excerpts only. It cannot search an entire workspace or your private Assistant sessions.
 
 ::: details See setup on desktop and rule priority on a phone

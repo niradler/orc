@@ -13,6 +13,7 @@ import {
 } from "@orc/core/agent-service";
 import {
   readAgentDefinition as agentDefinition,
+  BUILTIN_PROFILE,
   agentFolder as folder,
   safePath,
 } from "@orc/core/assistant-runtime";
@@ -40,7 +41,7 @@ export function agentDefinitionIds() {
   ];
 }
 
-export const BUILTIN_PROFILE = "orc-assistant/assistant";
+export { BUILTIN_PROFILE };
 export function requireProfile(profile: string, scope: string): AgentFull {
   if (profile === BUILTIN_PROFILE) {
     const path = "orc-assistant/.apm/agents/assistant.agent.md";
