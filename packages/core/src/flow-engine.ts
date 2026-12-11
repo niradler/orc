@@ -513,6 +513,23 @@ export function checkFlowTimeout(
   return { state, actions };
 }
 
+/** An interrupted command can have irreversible effects even without a stored verdict. */
+export function interruptCommand(
+  def: FlowDefinition,
+  current: FlowState,
+  nodeId: string,
+): FlowStep {
+  const state = cloneState(current);
+  const actions: FlowAction[] = [];
+  haltRun(
+    { ...def, limits: { ...def.limits, halt_task_status: "paused" } },
+    state,
+    actions,
+    `command_interrupted:${nodeId}`,
+  );
+  return { state, actions };
+}
+
 /** Human-readable one-liner for ledger comments and `orc flow status`. */
 export function describeHalt(reason: string): string {
   const [kind, ...rest] = reason.split(":");
@@ -524,6 +541,8 @@ export function describeHalt(reason: string): string {
       return "flow hit its max_node_executions budget";
     case "execution_timeout":
       return "flow exceeded its execution_timeout_secs";
+    case "command_interrupted":
+      return `command "${detail}" was interrupted. Check its effects before restarting`;
     case "no_matching_edge":
       return `no edge matched after ${detail} — nothing to route to`;
     case "node_error":

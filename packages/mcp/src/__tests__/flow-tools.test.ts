@@ -3,8 +3,9 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { resetConfig } from "@orc/core/config";
 import { getUserFlowsDir, reloadFlows } from "@orc/core/flow-service";
-import { closeDb, createTestDb, getDb } from "@orc/db/client";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
 import { tasks } from "@orc/db/schema";
+import { cancelFlowRun, getLatestFlowRunForTask, startFlowForTask } from "@orc/runner/flow-runner";
 import { eq } from "drizzle-orm";
 import { executeTool } from "../tools.js";
 
@@ -21,6 +22,49 @@ const definition = {
 };
 
 const flowDir = () => join(getUserFlowsDir(), FLOW);
+
+test("flow_report fences a replaced worker and preserves the first verdict", async () => {
+  const id = "report-fence";
+  getDb().insert(tasks).values({ id, title: id, status: "todo", flow_override: definition }).run();
+  const sqlite = getSqlite();
+  async function claim(session: string) {
+    const run = await startFlowForTask(id);
+    if (!run.ok) throw Error(run.error);
+    sqlite
+      .query(`INSERT INTO gateway_sessions
+      (id,chat_id,backend,mode,status,role,task_id,created_at,updated_at)
+      VALUES (?, '__task-loop__','codex','agent:codex','running','worker',?,unixepoch(),unixepoch())`)
+      .run(session, id);
+    const row = sqlite
+      .query(
+        "UPDATE flow_node_runs SET status='running', gateway_session_id=? WHERE flow_run_id=? RETURNING id",
+      )
+      .get(session, run.flowRunId) as { id: string };
+    return { run: run.flowRunId, step: row.id };
+  }
+  const first = await claim("old-session");
+  await cancelFlowRun(first.run, "replace");
+  const second = await claim("new-session");
+  const report = { task: id, node: "work", outcome: "ok" };
+  expect(await executeTool("flow_report", report, { agentSessionId: "old-session" })).toStartWith(
+    "Error:",
+  );
+  expect(await executeTool("flow_report", { ...report, node_run_id: first.step })).toStartWith(
+    "Error:",
+  );
+  expect(await executeTool("flow_report", report)).toStartWith("Error:");
+  expect(getLatestFlowRunForTask(id)?.nodes[0]?.outcome).toBeNull();
+  const active = { ...report, node_run_id: second.step, vars: { version: 1 } };
+  expect(await executeTool("flow_report", active, { agentSessionId: "new-session" })).toStartWith(
+    "Reported",
+  );
+  await executeTool(
+    "flow_report",
+    { ...active, vars: { version: 2 } },
+    { agentSessionId: "new-session" },
+  );
+  expect(getLatestFlowRunForTask(id)?.vars.version).toBe(1);
+});
 const task = (id: string) => getDb().select().from(tasks).where(eq(tasks.id, id)).get();
 
 beforeAll(() => {

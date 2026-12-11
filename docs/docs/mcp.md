@@ -428,7 +428,7 @@ See [Task flows](./task-flows.md).
 | `flow_create` | Create a reusable user flow from JSON                                      |
 | `flow_attach` | Attach a named flow or an inline graph to a task                           |
 | `flow_status` | Active nodes, outcome ledger, visit counts and halt reason of a task's run |
-| `flow_report` | Report your outcome as a flow node                                         |
+| `flow_report` | Report your outcome with the current prompt's `node_run_id` to identify this execution |
 
 ### Goals
 

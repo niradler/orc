@@ -255,10 +255,26 @@ Plus: a node that dies routes through `on_error` if it declares one, otherwise t
 A node reports its verdict with the `flow_report` MCP tool:
 
 ```
-flow_report(task: "<id>", node: "verify", outcome: "fail",
+flow_report(task: "<id>", node: "verify", node_run_id: "<current execution id>", outcome: "fail",
             summary: "auth check missing on the delete path",
             vars: { tests_ok: false })
 ```
+
+Copy `node_run_id` from the current prompt on each visit. A worker bound to a step
+can report only on that step. Unbound clients need the execution ID once the
+same step has been revisited or retried on a task. A repeated verdict leaves
+the first summary and variables intact. A different verdict is rejected.
+
+After a restart, ORC finishes a command whose verdict was saved. If the command
+started but no verdict was stored, ORC pauses the task with
+`command_interrupted:<node>`. Inspect the external effects before starting a new
+run. The original command may already have succeeded.
+
+Run one ORC dispatcher per local database. ORC checks local process IDs before
+recovering another worker or command. These checks assume one machine. Commands
+run one at a time, separately from the agent pool. Cancelling a command asks
+the local process to stop. A detached child or remote process can continue, so
+check the target before retrying.
 
 The node's prompt is assembled from its skill plus **exactly the outcomes its outgoing edges can route**, so the agent is told which verdicts are legal rather than inventing one the graph cannot use. Anything else is rejected with the valid list. `command` nodes are the exception: the runner records their verdict from the exit code, and each check posts a ledger comment with the result.
 

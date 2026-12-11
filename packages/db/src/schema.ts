@@ -596,7 +596,7 @@ export const flow_node_runs = sqliteTable(
       .references(() => tasks.id, { onDelete: "cascade" }),
     node_id: text("node_id").notNull(),
     node_kind: text("node_kind", {
-      enum: ["agent", "gate", "human", "terminal"],
+      enum: ["agent", "command", "gate", "human", "terminal"],
     }).notNull(),
     // The graph visit this row belongs to (the engine's attempt number).
     attempt: integer("attempt").default(1).notNull(),
@@ -617,6 +617,7 @@ export const flow_node_runs = sqliteTable(
       onDelete: "set null",
     }),
     resume_session: integer("resume_session", { mode: "boolean" }).default(false).notNull(),
+    command_owner_pid: integer("command_owner_pid"),
     started_at: integer("started_at", { mode: "timestamp" }),
     ended_at: integer("ended_at", { mode: "timestamp" }),
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
