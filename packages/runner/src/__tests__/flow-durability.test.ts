@@ -11,6 +11,7 @@ import { updateTaskStatus } from "@orc/task-service";
 import {
   cancelFlowRun,
   drainPendingNodes,
+  finishNodeRun,
   getFlowRunView,
   getLatestFlowRunForTask,
   recoverOrphanedFlowSessions,
@@ -440,7 +441,7 @@ test("a dead command owner is reconciled even after startup", async () => {
   expect(getLatestFlowRunForTask("afterdead")?.status).toBe("completed");
 });
 
-for (const entry of ["resume", "task"] as const) {
+for (const entry of ["resume", "task", "rejected"] as const) {
   test(`approval through ${entry} releases dependents and parent only after verification`, async () => {
     const id = `approve${entry}`;
     const db = getSqlite();
@@ -450,7 +451,7 @@ for (const entry of ["resume", "task"] as const) {
       entry: "work",
       nodes: {
         work: { kind: "human", task_status: "review" },
-        verify: { kind: "command", command: "exit 0" },
+        verify: { kind: "command", command: entry === "rejected" ? "exit 1" : "exit 0" },
         done: { kind: "terminal", task_status: "done" },
       },
       edges: [
@@ -473,7 +474,7 @@ for (const entry of ["resume", "task"] as const) {
       "INSERT INTO task_links(id,from_task_id,to_task_id,link_type) VALUES (?,?,?,'blocks'),(?,?,?,'subtask_of')",
       [dep, id, dep, parent, id, parent],
     );
-    if (entry === "task") {
+    if (entry !== "resume") {
       expect(
         (
           await updateTaskStatus({
@@ -510,6 +511,19 @@ for (const entry of ["resume", "task"] as const) {
         .get(id),
     ).toEqual({ n: 1 });
     await drainPendingNodes();
+    if (entry === "rejected") {
+      const failed = getFlowRunView(run.flowRunId);
+      expect(failed?.halt_reason).toBe("no_matching_edge:verify:failed");
+      expect(failed?.vars.verify_exit).toBe(1);
+      expect(failed?.nodes.find((row) => row.node_id === "verify")).toMatchObject({
+        status: "failed",
+        outcome: "failed",
+      });
+      expect(task(id)).toEqual({ status: "paused", claimed_by: null });
+      expect(task(dep)).toMatchObject({ status: "blocked" });
+      expect(task(parent)).toMatchObject({ status: "doing" });
+      return;
+    }
     expect(task(id)).toEqual({ status: "done", claimed_by: null });
     expect(task(dep)).toMatchObject({ status: "todo" });
     expect(task(parent)).toMatchObject({ status: "review" });
@@ -548,3 +562,49 @@ for (const action of ["approval", "override", "cancel"] as const) {
     expect(task(dep)).toMatchObject({ status: "todo" });
   });
 }
+
+test("a command without a verdict cannot infer the only declared outcome", async () => {
+  await makeTask("silentcmd", { kind: "command", command: "exit 0" });
+  await startFlowForTask("silentcmd");
+  const row = getSqlite()
+    .query("UPDATE flow_node_runs SET status='running' WHERE task_id='silentcmd' RETURNING id")
+    .get() as { id: string };
+  await finishNodeRun(row.id, null);
+  const run = getLatestFlowRunForTask("silentcmd");
+  expect(run?.halt_reason).toBe("no_outcome:work");
+  expect(run?.nodes[0]).toMatchObject({ outcome: null, status: "failed" });
+});
+
+test("a failed command verdict survives restart without a matching edge", async () => {
+  await makeTask("savedfailure", { kind: "command", command: "exit 0" });
+  await startFlowForTask("savedfailure");
+  getSqlite().run(
+    "UPDATE flow_node_runs SET status='running',outcome='failed' WHERE task_id='savedfailure'",
+  );
+  await recoverOrphanedFlowSessions();
+  const run = getLatestFlowRunForTask("savedfailure");
+  expect(run?.halt_reason).toBe("no_matching_edge:work:failed");
+  expect(run?.nodes[0]).toMatchObject({ outcome: "failed", status: "failed" });
+});
+
+test("an explicit failed edge routes a nonzero exit to its own terminal", async () => {
+  await makeTask("failureedge", { kind: "command", command: "exit 9" });
+  getSqlite().run(
+    `UPDATE tasks SET flow_override=json_set(flow_override,'$.nodes.blocked',json('{"kind":"terminal","task_status":"blocked"}'),'$.edges[#]',json('{"from":"work","to":"blocked","when":{"outcome":"failed"}}')) WHERE id='failureedge'`,
+  );
+  await startFlowForTask("failureedge");
+  await drainPendingNodes();
+  expect(task("failureedge")).toEqual({ status: "blocked", claimed_by: null });
+  expect(getLatestFlowRunForTask("failureedge")?.vars.work_exit).toBe(9);
+});
+
+test("a timed out command cannot take the only success edge", async () => {
+  await makeTask("cmdtimeout", { kind: "command", command: "exec sleep 2", timeout_secs: 1 });
+  await startFlowForTask("cmdtimeout");
+  await drainPendingNodes();
+  const run = getLatestFlowRunForTask("cmdtimeout");
+  expect(run?.status).toBe("halted");
+  expect(run?.nodes[0]?.status).toBe("failed");
+  expect(run?.nodes[0]?.outcome).not.toBe("passed");
+  expect(task("cmdtimeout")).toEqual({ status: "paused", claimed_by: null });
+}, 10000);

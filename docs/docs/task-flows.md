@@ -279,7 +279,7 @@ run one at a time, separately from the agent pool. Cancelling a command asks
 the local process to stop. A detached child or remote process can continue, so
 check the target before retrying.
 
-The node's prompt is assembled from its skill plus **exactly the outcomes its outgoing edges can route**, so the agent is told which verdicts are legal rather than inventing one the graph cannot use. Anything else is rejected with the valid list. `command` nodes are the exception: the runner records their verdict from the exit code, and each check posts a ledger comment with the result.
+The node's prompt is assembled from its skill plus **exactly the outcomes its outgoing edges can route**, so the agent is told which verdicts are legal rather than inventing one the graph cannot use. Anything else is rejected with the valid list. `command` nodes are the exception: the runner records their verdict from the exit code, and each check posts a ledger comment with the result. A nonzero exit records `failed`. If no edge matches that outcome, the run halts with `no_matching_edge`. A command never infers a verdict from task status.
 
 The node's prompt lists exactly the outcomes its outgoing edges can route, and anything else is rejected — with one honest exception: a node whose only outgoing edge is a catch-all has no derivable outcome list, so it accepts whatever it is given.
 

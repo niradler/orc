@@ -1229,7 +1229,10 @@ function reportNodeOutcomeUnlocked(
   }
   const def = parseJson<FlowDefinition | null>(run.definition, null);
   const valid = def ? declaredOutcomes(def, node.node_id) : [];
-  if (valid.length > 0 && !valid.includes(opts.outcome)) {
+  // Command exit codes are facts, even when no edge handles them. Keep the
+  // verdict and let the engine halt an unroutable result.
+  const commandResult = node.node_kind === "command" && expectedNodeRunId === node.id;
+  if (!commandResult && valid.length > 0 && !valid.includes(opts.outcome)) {
     return {
       ok: false,
       error: `Outcome "${opts.outcome}" is not routable from node "${node.node_id}". Valid: ${valid.join(", ")}`,
@@ -1927,7 +1930,7 @@ function finishNodeRunUnlocked(
   let outcome = row.outcome ?? undefined;
   const failure = error;
 
-  if (!failure && !outcome) {
+  if (row.node_kind === "agent" && !failure && !outcome) {
     const task = getTask(row.task_id);
     outcome = task ? inferOutcome(loaded.def, row.node_id, task.status) : undefined;
     if (outcome) {
@@ -1944,11 +1947,12 @@ function finishNodeRunUnlocked(
   // `on_error` instead would silently discard the verdict and, on orc-default,
   // block the task. The failure is still recorded on the row for the ledger.
   const errored = failure !== null && !outcome;
+  const failed = errored || (row.node_kind === "command" && outcome !== "passed");
   sqlite
     .query(
       "UPDATE flow_node_runs SET status = ?, error = COALESCE(?, error), ended_at = unixepoch() WHERE id = ?",
     )
-    .run(errored ? "failed" : "succeeded", failure, nodeRunId);
+    .run(failed ? "failed" : "succeeded", failure, nodeRunId);
   if (failure && outcome) {
     logger.warn(
       `Node ${row.node_id} reported "${outcome}" before failing (${failure}); routing on the reported outcome`,
@@ -2116,12 +2120,11 @@ async function runCommandNode(nodeRun: NodeRunRow, signal: AbortSignal): Promise
         },
         nodeRun.id,
       );
-      if (result.ok)
-        writeTaskComment(
-          task.id,
-          `Check **${nodeRun.node_id}**: ${outcome} (${detail}).`,
-          "system",
-        );
+      if (!result.ok) {
+        if (signal.aborted) return;
+        throw new Error(result.error);
+      }
+      writeTaskComment(task.id, `Check **${nodeRun.node_id}**: ${outcome} (${detail}).`, "system");
     }),
   );
   await finishNodeRun(nodeRun.id, null);
