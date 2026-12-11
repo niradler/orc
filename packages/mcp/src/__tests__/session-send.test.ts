@@ -4,7 +4,9 @@ import { SessionMessageResultSchema } from "@orc/core/session-messages";
 import { executeTool } from "../tools.js";
 
 let server: ReturnType<typeof Bun.serve>;
-let request: { path: string; session: string | null; mode: string | undefined } | undefined;
+let request:
+  | { path: string; session: string | null; mode: string | undefined; body: unknown }
+  | undefined;
 const originalBase = process.env.ORC_API_BASE;
 
 beforeAll(() => {
@@ -18,6 +20,7 @@ beforeAll(() => {
         path: new URL(req.url).pathname,
         session,
         mode: body.mode,
+        body,
       };
       return Response.json(
         SessionMessageResultSchema.parse({
@@ -101,4 +104,29 @@ test("refuses steer and interrupt without a calling session identity", async () 
       ),
     ).rejects.toThrow(/requires a bound calling session identity/);
   }
+});
+
+test("forwards an unbound notify card to the assistant alias", async () => {
+  const links = [{ kind: "task", id: "task-1" }];
+  await executeTool(
+    "session_send",
+    {
+      session_id: "assistant",
+      prompt: "Nightly run finished.",
+      mode: "notify",
+      title: "Nightly run",
+      summary: "All green",
+      links,
+    },
+    { agentSessionId: null },
+  );
+  expect(request?.session).toBeNull();
+  expect(request?.body).toEqual({
+    session_id: "assistant",
+    body: "Nightly run finished.",
+    mode: "notify",
+    title: "Nightly run",
+    summary: "All green",
+    links,
+  });
 });

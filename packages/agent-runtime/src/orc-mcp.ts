@@ -21,7 +21,7 @@ export const ORC_TOOL_PREFIX = `mcp__${ORC_MCP_SERVER_NAME}__`;
 // Permission rule matching every tool of the orc server; the served set is chosen by the MCP URL.
 export const ORC_TOOLS_RULE = `mcp__${ORC_MCP_SERVER_NAME}`;
 
-export type OrcMcpMode = McpSettings["default_mode"];
+export type OrcMcpMode = McpSettings["default_mode"] | "restricted";
 
 export type OrcHttpMcpServer = {
   type: "http";

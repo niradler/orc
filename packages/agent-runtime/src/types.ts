@@ -76,6 +76,7 @@ export type SessionOpts = {
    */
   systemPromptDelivered?: boolean | undefined;
   agentProfile?: string | undefined;
+  startupProjectId?: string | undefined;
   toolAllowlist?: string[] | undefined;
   /**
    * The caller accepts a session without its tool whitelist when the backend cannot enforce

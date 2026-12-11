@@ -1,0 +1,61 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { Link } from "react-router-dom";
+import { api } from "@/api/client";
+import { AssistantHistory } from "@/components/AssistantHistory";
+import { ChatPanel } from "@/components/ChatPanel";
+import { OrcLoader } from "@/components/OrcLoader";
+import { Button } from "@/components/ui/button";
+import { useChat } from "@/hooks/useChat";
+
+export function AssistantPanel(panel: Parameters<typeof ChatPanel>[0]) {
+  const { thread, streaming, openThread } = useChat();
+  const selected = thread?.assistant ? thread : null;
+  const latest = useQuery({
+    queryKey: ["sessions", "assistant-thread"],
+    queryFn: api.chat.assistantThread,
+    enabled: panel.open,
+    retry: false,
+  });
+  const behind =
+    !!selected?.assistant?.handoff && !!latest.data && latest.data.id !== selected.id && !streaming;
+  useEffect(() => {
+    if (!panel.open || !latest.data || (selected && !behind)) return;
+    openThread(latest.data);
+  }, [behind, latest.data, openThread, panel.open, selected]);
+
+  if (!panel.open) return null;
+  if (!selected)
+    return (
+      <div
+        data-testid="assistant-panel"
+        className={
+          panel.fullscreen
+            ? "flex min-h-0 flex-1 items-center justify-center p-4"
+            : "flex h-full w-[min(420px,100vw)] items-center justify-center border-l border-border p-4"
+        }
+      >
+        {latest.isError ? (
+          <div className="space-y-3">
+            <p role="alert" className="text-sm text-error">
+              {latest.error.message}
+            </p>
+            <Button type="button" onClick={() => void latest.refetch()}>
+              Try again
+            </Button>
+            <Link className="ml-3 underline" to="/settings?settingsSection=assistant">
+              Assistant settings
+            </Link>
+          </div>
+        ) : (
+          <OrcLoader label="Opening Assistant…" />
+        )}
+      </div>
+    );
+  return (
+    <ChatPanel
+      {...panel}
+      historyStart={<AssistantHistory key={selected.id} previous={selected.assistant?.previous} />}
+    />
+  );
+}

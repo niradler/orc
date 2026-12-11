@@ -4,6 +4,7 @@ import { readFlow } from "@orc/core/flow-service";
 import { ulid } from "@orc/core/ids";
 import { type JobAction, JobActionSchema, WebhookSubscriptionSchema } from "@orc/core/job-actions";
 import { publicJobEnvironment, storeJobEnvironment } from "@orc/core/job-environment";
+import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
 import {
   type JobEnvironment,
   JobEnvironmentSchema,
@@ -105,36 +106,10 @@ const JobSchema = z
   })
   .openapi("Job");
 
-const CreateJobSchema = z
-  .object({
-    name: z.string().min(1).max(100),
-    description: z.string().optional(),
-    command: z
-      .string()
-      .min(1)
-      .describe("Script executed with the configured shell and host privileges.")
-      .optional(),
-    settings: JobSettingsSchema.optional(),
-    environment: JobEnvironmentSchema.optional(),
-    action: JobActionSchema.optional(),
-    webhooks: z.array(WebhookSubscriptionSchema).max(30).optional(),
-    trigger_type: JobTriggerTypeSchema,
-    cron_expr: z.string().optional(),
-    enabled: z.boolean().default(false),
-    watch_path: z.string().optional(),
-    timeout_secs: z.number().int().positive().optional().default(300),
-    max_retries: z.number().int().min(0).optional().default(0),
-    overlap: JobOverlapSchema.optional().default("skip"),
-    notify_on: z.enum(["never", "failure", "always"]).optional().default("failure"),
-    env_vars: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
-    working_dir: z.string().optional(),
-    project_id: z.string().nullable().optional(),
-  })
-  .refine(
-    (input) => input.env_vars === undefined || input.environment === undefined,
-    "Use environment or env_vars, not both",
-  )
-  .openapi("CreateJob");
+const CreateJobSchema = JobCreateFieldsSchema.refine(
+  (input) => input.env_vars === undefined || input.environment === undefined,
+  "Use environment or env_vars, not both",
+).openapi("CreateJob");
 
 const JobRunSchema = z
   .object({
@@ -231,32 +206,10 @@ const createRoute_ = createRoute({
   },
 });
 
-const UpdateJobSchema = z
-  .object({
-    name: z.string().min(1).max(100).optional(),
-    description: z.string().optional(),
-    command: z.string().min(1).optional(),
-    settings: JobSettingsSchema.optional(),
-    environment: JobEnvironmentSchema.optional(),
-    action: JobActionSchema.optional(),
-    webhooks: z.array(WebhookSubscriptionSchema).max(30).optional(),
-    trigger_type: JobTriggerTypeSchema.optional(),
-    cron_expr: z.string().optional(),
-    watch_path: z.string().optional(),
-    timeout_secs: z.number().int().positive().optional(),
-    max_retries: z.number().int().min(0).optional(),
-    overlap: JobOverlapSchema.optional(),
-    notify_on: z.enum(["never", "failure", "always"]).optional(),
-    enabled: z.boolean().optional(),
-    env_vars: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
-    working_dir: z.string().optional(),
-    project_id: z.string().nullable().optional(),
-  })
-  .refine(
-    (input) => input.env_vars === undefined || input.environment === undefined,
-    "Use environment or env_vars, not both",
-  )
-  .openapi("UpdateJob");
+const UpdateJobSchema = JobUpdateFieldsSchema.refine(
+  (input) => input.env_vars === undefined || input.environment === undefined,
+  "Use environment or env_vars, not both",
+).openapi("UpdateJob");
 
 const updateRoute = createRoute({
   method: "patch",

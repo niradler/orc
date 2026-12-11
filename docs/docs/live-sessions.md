@@ -211,6 +211,16 @@ Agent-origin sends default to `mode: "queue"`; `steer` and `interrupt` are
 explicit choices. The delivery receipt reports `queued`, `steered`, `resumed`,
 `failed`, or `unsupported` so callers do not need to poll.
 
+`mode: "notify"` posts a card into a chat conversation without waking it: it
+shows inline in the chat at once (`title`, one-line `summary`, the message as
+an expandable body, and optional `links` to a pad, task, KB document or URL),
+never starts, steers or interrupts a turn, and is handed to the agent as
+context at the start of the next turn the user sends. Notify needs no ancestor
+relationship and works from unbound connections; the hourly and hop limits
+still apply. Target `assistant` resolves to the current ORC Assistant
+conversation, so a routine can report with
+`session_send {"session_id":"assistant","mode":"notify","prompt":"…","title":"…"}`.
+
 ```text
 /send                  list live sessions
 /send <id>            choose a target
@@ -226,7 +236,7 @@ subagents:
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_options`                 | Reads effective session defaults, configured hosts, provider accounts, composer profiles, and optional agent models/efforts/capabilities                                                                                                                                                                                                                  |
 | `session_start`                   | Starts a headless ORC chat with a prompt (`profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `project`, `cwd`, `host`, `worktree`) and returns its `session_id` immediately. A failed start still reports the effective `defaults` alongside the error                                             |
-| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (default), or explicit `steer` / `interrupt`                                                                                                                                                                                 |
+| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (default), explicit `steer` / `interrupt`, or `notify` (inline card, no turn); `assistant` targets the ORC Assistant                                                                                                       |
 | `session_status` / `session_list` | Unified paginated listing (`GET /api/sessions/live/list`) merging chats and discovered native sessions (`scope: all\|children\|chats\|native`, filters, `total`/`has_more`/`next_offset`) and live status (`queued`, `running`, `waiting`, `idle`, `interrupted`, `failed`, `stopped`, live activity, `background_tasks`, `runtime_model`, `start_error`) |
 | `session_update` | Updates title, visibility, project, or chat settings. |
 | `session_associate` | Attaches a task, GitHub issue or pull request to the current or specified session. Use `action: "detach"` to remove that association. |

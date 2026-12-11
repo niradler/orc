@@ -82,6 +82,63 @@ export class ChatStore {
       )
       .all();
   }
+  isAssistant(id: string): boolean {
+    return Boolean(
+      this.db
+        .query(
+          `SELECT 1 FROM chat_threads WHERE id = ? AND CASE WHEN json_valid(data) THEN
+            json_extract(data, '$.assistant.id') = 'assistant' END`,
+        )
+        .get(id),
+    );
+  }
+  latestAssistant(): ChatThread | null {
+    const row = this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
+          json_extract(data, '$.assistant.id') = 'assistant' END
+        ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC LIMIT 1`,
+      )
+      .get();
+    return row ? this.get(row.id) : null;
+  }
+  assistantIds(): string[] {
+    const rows = this.db
+      .query<{ id: string; runtime: string | null; refs: string | null }, []>(
+        `SELECT t.id, json_extract(t.data, '$.runtimeId') AS runtime,
+          (SELECT group_concat(json_extract(r.value, '$.runtimeId'), char(31))
+             FROM json_each(t.data, '$.providerRefs') r) AS refs
+        FROM chat_threads t WHERE CASE WHEN json_valid(t.data) THEN
+          json_extract(t.data, '$.assistant.id') = 'assistant' END`,
+      )
+      .all();
+    const ids = new Set<string>();
+    for (const row of rows) {
+      ids.add(row.id);
+      if (row.runtime) ids.add(row.runtime);
+      for (const ref of row.refs?.split("\u001f") ?? []) if (ref) ids.add(ref);
+    }
+    return [...ids];
+  }
+  saveAssistant(thread: ChatThread, previousId: string | null): ChatThread {
+    return this.db
+      .transaction(() => {
+        const existing = this.latestAssistant();
+        if (existing && existing.id !== previousId) return existing;
+        if (!thread.assistant) throw new Error("Expected an Assistant conversation");
+        const created: ChatThread = {
+          ...thread,
+          assistant: {
+            ...thread.assistant,
+            startedOrder: (existing?.assistant?.startedOrder ?? 0) + 1,
+            ...(existing ? { previous: existing.id } : {}),
+          },
+        };
+        this.save(created);
+        return created;
+      })
+      .immediate();
+  }
   byRuntime(backend: string, host: string | null, runtimeId: string): ChatThread[] {
     return this.db
       .query<{ id: string }, [string, string, string]>(

@@ -10,7 +10,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { skillVisibility, updateGlobalConfig } from "./config.js";
 import { NotFoundError, ValidationError } from "./errors.js";
-import { userHome } from "./home.js";
+import { orcHome } from "./home.js";
 import { parseMarkdownFrontmatter } from "./markdown-frontmatter.js";
 import { getPackagesDir } from "./package-paths.js";
 import { parsePluginManifest } from "./plugin-service.js";
@@ -245,8 +245,8 @@ const BUILTIN_SKILLS_DIR =
     (directory) => existsSync(join(directory, "orc-sdlc", "SKILL.md")),
   ) ??
   resolve(import.meta.dirname, "../../../skills");
-const USER_SKILLS_DIR = join(userHome(), ".orc", "skills");
-const CACHE_PATH = join(userHome(), ".orc", "skills-cache.json");
+const USER_SKILLS_DIR = join(orcHome(), "skills");
+const CACHE_PATH = join(orcHome(), "skills-cache.json");
 
 export function getBuiltinSkillsDir(): string {
   return BUILTIN_SKILLS_DIR;

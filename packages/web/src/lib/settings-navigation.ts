@@ -3,6 +3,7 @@ export const SETTINGS_GROUP_IDS = [
   "servers",
   "hosts",
   "agents",
+  "assistant",
   "connections",
   "knowledge",
   "secrets",
@@ -53,6 +54,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "agents",
     label: "Agents",
     description: "Providers, chat defaults and MCP setup",
+    domain: "workspace",
+  },
+  {
+    id: "assistant",
+    label: "Assistant",
+    description: "Provider, model and session handoff",
     domain: "workspace",
   },
   {

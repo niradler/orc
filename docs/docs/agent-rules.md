@@ -403,6 +403,24 @@ Native agent terminal launches also check the derived worktree directory before 
 a branch or worktree, then check the final directory before spawning. Reattaching a live
 session checks the existing terminal directory before changing its session association.
 Human shell terminals remain available in protected workspaces.
+# ORC Assistant approval presets
+
+The Rules catalog includes approval presets that ask the user before dangerous ORC MCP calls. Each matches the tool called directly (`mcp__orc__project_delete`), through `tool_invoke` (`input.name`, only when the tool is `tool_invoke`) or named in a `tool_execute` script (`input.code`, a text match).
+
+| Preset | Asks before |
+| --- | --- |
+| `assistant-approve-delete` | Any `*_delete` or `*purge*` ORC tool, and `kb_manage`, `kb_document` or `kb_digest` with `action: "delete"` |
+| `assistant-approve-channel-send` | `channel_send` |
+| `assistant-approve-bypass-worker` | Any ORC call with `permission_mode: "bypassPermissions"`, such as `session_start` or `session_update` |
+| `assistant-approve-skill-write` | `skill_create`, `skill_update`, `skill_file_write`, `skill_revert` |
+| `assistant-approve-codex` | The same calls when Codex asks to approve an ORC MCP call |
+
+| Agent | Enforced |
+| --- | --- |
+| Claude | Yes: the four `pre_tool` presets run in ORC's Claude pre-tool hook, in every permission mode |
+| Codex | Partly: `assistant-approve-codex` applies to Codex's own MCP approval requests, which it sends only in default permission mode; other modes pre-approve ORC tools |
+| Pi | No: ORC reports that workspace rules are advisory for Pi sessions |
+
 # Built-in continuity and learning catalog
 
 The Rules catalog includes editable templates for loading project context, recording significant tool events, snapshotting before compaction, restoring after compaction, and sharing Claude memory topics. Loading a template creates a draft; save it to activate it for the selected workspace. Every action remains configurable in the rule editor.

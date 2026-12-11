@@ -22,6 +22,9 @@ import { reassignSessions } from "./projects.js";
 
 const logger = createLogger("api:mcp");
 
+const RESTRICTED_TOOLS =
+  /^(context|search|project_list|skill_read|audit_list|tool_(search|describe|invoke)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
+
 const app = new Hono();
 
 // Defense-in-depth: the MCP HTTP endpoint exposes the full MCP tool surface
@@ -36,8 +39,11 @@ app.use("/mcp", (c, next) => bearerAuth(loadConfig().api.secret)(c, next));
 // SDK docs for stateless HTTP MCP.
 app.all("/mcp", async (c) => {
   let mode: McpMode;
+  let restricted = false;
   try {
-    mode = parseMcpMode(c.req.query("mode") ?? loadConfig().mcp.default_mode);
+    const requested = c.req.query("mode") ?? loadConfig().mcp.default_mode;
+    restricted = requested === "restricted";
+    mode = restricted ? "meta" : parseMcpMode(requested);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid mode" }, 400);
   }
@@ -75,7 +81,16 @@ app.all("/mcp", async (c) => {
     projectsChanged: reassignSessions,
     mode,
     requestSignal: c.req.raw.signal,
-    allowCodeExecution: !!configuredApiSecret(loadConfig().api.secret),
+    allowCodeExecution: !restricted && !!configuredApiSecret(loadConfig().api.secret),
+    ...(restricted
+      ? {
+          listed: (name: string) => RESTRICTED_TOOLS.test(name),
+          denied: (name: string, args: Record<string, unknown>) =>
+            !RESTRICTED_TOOLS.test(name) ||
+            (name === "session_send" && args.mode !== "notify") ||
+            (name === "kb_document" && args.action === "delete"),
+        }
+      : {}),
     ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
     ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
     ...(preview.sessionId

@@ -1,0 +1,315 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { ChatSettingsSchema } from "@orc/core/chat";
+import { expect, type Page, test } from "@playwright/test";
+import { API_SECRET, repoRoot } from "./_helpers";
+
+test.describe.configure({ mode: "serial" });
+
+const headers = { Authorization: `Bearer ${API_SECRET}` };
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(
+    (secret) =>
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
+    API_SECRET,
+  );
+});
+
+async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+function seedThread(thread: unknown): void {
+  const seeded = spawnSync(
+    "bun",
+    [
+      "-e",
+      'import {getSqlite} from "./packages/db/src/client.ts";import {ChatStore} from "./packages/db/src/chat.ts";new ChatStore(getSqlite()).save(JSON.parse(process.argv[1]));',
+      JSON.stringify(thread),
+    ],
+    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+  );
+  expect(seeded.status, seeded.stderr).toBe(0);
+}
+
+function message(role: "user" | "assistant", content: string, extra: object = {}) {
+  return { id: randomUUID(), role, content, timestamp: Date.now(), ...extra };
+}
+
+function assistantThread(id: string, startedOrder: number, messages: unknown[], assistant: object) {
+  return {
+    id,
+    title: "Assistant",
+    assistant: { id: "assistant", startedOrder, ...assistant },
+    config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
+    backend: "claude",
+    runtimeId: null,
+    cwd: "/tmp",
+    host: null,
+    sourceId: null,
+    updatedAt: Date.now(),
+    messages,
+  };
+}
+
+const handoffText = "## Goal\nKeep the Assistant chain readable.\n## Pending asks\nNone.";
+
+test("@sanity Assistant opens from the header, replies and persists across reload", async ({
+  page,
+}) => {
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const side = page.getByTestId("side-chat");
+  const input = side.getByRole("textbox", { name: "Message Assistant" });
+  await expect(input).toBeVisible();
+  await expect(side.getByTestId("chat-attach-button")).toHaveCount(0);
+  await expect(side.getByTestId("chat-config-button")).toHaveCount(0);
+  await input.fill("Reply with exactly: ASSISTANT-PERSIST.");
+  await side.getByTestId("chat-send-button").click();
+  const answer = side.locator("[data-testid='chat-message'][data-role='assistant']").last();
+  await expect(answer).toContainText("ASSISTANT-PERSIST");
+  await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("assistant-side-desktop.png") });
+  await expect(page).toHaveURL((url) => url.searchParams.has("chatThread"));
+  const threadId = new URL(page.url()).searchParams.get("chatThread");
+  await page.reload();
+  await expect(answer).toContainText("ASSISTANT-PERSIST");
+  expect(new URL(page.url()).searchParams.get("chatThread")).toBe(threadId);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  await expect(page).toHaveURL(/\/chat\?.*assistant=1/);
+  const phoneAnswer = page.locator("[data-testid='chat-message'][data-role='assistant']").last();
+  await expect(phoneAnswer).toContainText("ASSISTANT-PERSIST");
+  await expect(page.getByRole("textbox", { name: "Message Assistant" })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("assistant-page-phone.png") });
+});
+
+test("Assistant shows a pending rule approval in the panel and answers it", async ({
+  page,
+  request,
+}) => {
+  const thread = (await (await request.post("/api/chat/assistant/thread", { headers })).json()) as {
+    id: string;
+  };
+  const created = await request.post("/api/human-requests", {
+    headers,
+    data: {
+      origin: {
+        session_id: thread.id,
+        backend: "claude",
+        request_id: randomUUID(),
+        chat_thread_id: thread.id,
+      },
+      kind: "approval",
+      title: "Allow this ORC delete?",
+      prompt: "Allow this ORC delete?",
+      action: {
+        tool: "mcp__orc__project_delete",
+        input: { project: "scratch" },
+        cwd: "/tmp",
+        host: "local",
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const pending = (await created.json()) as { id: string };
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const cards = page.getByTestId("side-chat").getByTestId("assistant-pending-requests");
+  await expect(cards).toContainText("Allow this ORC delete?");
+  await page.screenshot({ path: test.info().outputPath("assistant-approval-desktop.png") });
+  await cards
+    .getByRole("button", { name: /deny|reject/i })
+    .first()
+    .click();
+  await expect(cards).toHaveCount(0);
+  const answered = (await (
+    await request.get(`/api/human-requests/${pending.id}`, { headers })
+  ).json()) as { status: string };
+  expect(answered.status).not.toBe("pending");
+});
+
+test("Assistant follows a handoff into a new session and scrolls back through older ones", async ({
+  page,
+  request,
+}) => {
+  const oldest = randomUUID();
+  const previous = randomUUID();
+  const order = Date.now();
+  seedThread(
+    assistantThread(
+      oldest,
+      order,
+      [
+        message("user", "OLDEST-QUESTION"),
+        message("assistant", "OLDEST-ANSWER"),
+        message("user", "Write the handoff.", { automation: "handoff" }),
+        message("assistant", handoffText),
+      ],
+      {
+        handoff: { text: handoffText, at: Date.now(), status: "ok", trigger: "idle", missing: [] },
+      },
+    ),
+  );
+  const filler = Array.from({ length: 24 }, (_, index) =>
+    message(index % 2 ? "assistant" : "user", `FILLER-${index} ${"lorem ipsum ".repeat(12)}`),
+  );
+  seedThread(
+    assistantThread(
+      previous,
+      order + 1,
+      [
+        ...filler,
+        message("user", "PREVIOUS-QUESTION"),
+        message("assistant", "PREVIOUS-ANSWER"),
+        message("user", "Write the handoff.", { automation: "handoff" }),
+        message("assistant", handoffText),
+      ],
+      {
+        previous: oldest,
+        handoff: {
+          text: handoffText,
+          at: Date.now(),
+          status: "degraded",
+          trigger: "burst",
+          missing: ["Exact IDs"],
+        },
+      },
+    ),
+  );
+
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const side = page.getByTestId("side-chat");
+  await expect(page).toHaveURL((url) => url.searchParams.get("chatThread") === previous);
+  await expect(side.getByTestId("assistant-handoff-prompt")).toHaveText("Handoff written");
+  const reply = side.getByTestId("assistant-handoff-reply");
+  await expect(reply).not.toHaveAttribute("open");
+  await reply.locator("summary").click();
+  await expect(reply).toContainText("Keep the Assistant chain readable.");
+
+  const input = side.getByRole("textbox", { name: "Message Assistant" });
+  await input.fill("Reply with exactly: NEW-SESSION-ANSWER.");
+  await side.getByTestId("chat-send-button").click();
+  await expect(
+    side.locator("[data-testid='chat-message'][data-role='assistant']").last(),
+  ).toContainText("NEW-SESSION-ANSWER");
+  await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+  await expect(page).toHaveURL((url) => {
+    const id = url.searchParams.get("chatThread");
+    return !!id && id !== previous;
+  });
+  const current = new URL(page.url()).searchParams.get("chatThread") ?? "";
+  const saved = await request.get(`/api/chat/threads/${current}`, { headers });
+  expect((await saved.json()).assistant.previous).toBe(previous);
+  await expect(side.getByText("PREVIOUS-ANSWER")).toHaveCount(0);
+
+  await page.reload();
+  await expect(
+    side.locator("[data-testid='chat-message'][data-role='assistant']").last(),
+  ).toContainText("NEW-SESSION-ANSWER");
+  await side.getByTestId("assistant-load-previous").click();
+  const dividers = side.getByTestId("assistant-session-divider");
+  await expect(dividers).toHaveCount(1);
+  await expect(dividers.first()).toContainText("New session · handoff");
+  await expect(side.getByTestId("assistant-handoff-degraded")).toBeVisible();
+  await expect(side.getByText("PREVIOUS-ANSWER")).toBeVisible();
+
+  const viewport = side.getByTestId("chat-messages");
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect(dividers).toHaveCount(2);
+  await expect(side.getByText("OLDEST-ANSWER")).toBeAttached();
+  await expect(side.getByTestId("assistant-load-previous")).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await page.screenshot({ path: test.info().outputPath("assistant-chain-desktop.png") });
+});
+
+test("Assistant settings save on a phone", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings?settingsSection=assistant");
+  const form = page.getByTestId("assistant-settings");
+  await expect(form.getByTestId("assistant-provider")).toBeVisible();
+  await form.getByTestId("assistant-idle-help").click();
+  await expect(page.getByRole("tooltip")).toContainText("idle");
+  await form.getByTestId("assistant-idle").fill("120");
+  await form.getByTestId("assistant-handoff").fill("35");
+  await form.getByTestId("assistant-burst").fill("80");
+  await form.getByTestId("assistant-model").fill("assistant-e2e-model");
+  await form.getByTestId("assistant-settings-save").click();
+  await expect(form.getByRole("status")).toHaveText("Saved");
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("assistant-settings-phone.png") });
+  const saved = await request.get("/api/settings/assistant", { headers });
+  expect((await saved.json()).settings).toMatchObject({
+    idleSeconds: 120,
+    handoffPercent: 35,
+    burstPercent: 80,
+    model: "assistant-e2e-model",
+  });
+  await page.reload();
+  await expect(form.getByTestId("assistant-idle")).toHaveValue("120");
+  await request.put("/api/settings/assistant", {
+    headers,
+    data: { providerId: null, model: "", idleSeconds: 300, handoffPercent: 40, burstPercent: 70 },
+  });
+});
+
+test("Assistant goes from the side panel to full screen and back on the same thread", async ({
+  page,
+}) => {
+  const id = randomUUID();
+  seedThread(
+    assistantThread(
+      id,
+      Date.now(),
+      [message("user", "ROUNDTRIP-QUESTION"), message("assistant", "ROUNDTRIP-ANSWER")],
+      {},
+    ),
+  );
+  await page.goto("/tasks?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const side = page.getByTestId("side-chat");
+  await expect(side.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+  await side.getByTestId("chat-fullscreen-button").click();
+  await expect(page).toHaveURL(/\/chat\?.*assistant=1/);
+  await expect(page.getByTestId("session-home").getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+  await page.getByTestId("chat-side-panel-button").click();
+  await expect(page).toHaveURL(/\/tasks\?.*assistant=side/);
+  expect(new URL(page.url()).searchParams.get("chatThread")).toBe(id);
+  await expect(side.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/chat?project=all&assistant=1");
+  await expect(page.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+  await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
+});
+
+test("A job session link opens its read-only view instead of a resume error", async ({ page }) => {
+  const id = randomUUID();
+  const seeded = spawnSync(
+    "bun",
+    [
+      "-e",
+      `import {getSqlite} from "./packages/db/src/client.ts";getSqlite().run("INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role) VALUES(?,'claude','job','/tmp','Job run','__task-loop__','exited','worker')",[process.argv[1]]);`,
+      id,
+    ],
+    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+  );
+  expect(seeded.status, seeded.stderr).toBe(0);
+  await page.goto(`/chat?project=all&sessionLive=${id}`);
+  await expect(page.getByTestId("session-view")).toBeVisible();
+  await expect(page.getByText(/Session not found/)).toHaveCount(0);
+});

@@ -499,11 +499,45 @@ See [Reusable agent packages](./agent-packages.md).
 | -------------- | --------------------------------------------------------------------------------------------------------------- |
 | `job_list`     | List jobs with enabled state, trigger, run count and ID                                                         |
 | `job_run`      | Trigger a job by name                                                                                           |
+| `job_create`   | Create a job: `POST /jobs` fields plus `project`                                                                |
+| `job_update`   | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields                                               |
+| `job_delete`   | Delete a job by `job` (id or name) with its runs                                                                |
 | `job_status`   | Run status, exit code and error; `logs: true` adds output                                                       |
 | `shell_run`    | Start a detached background shell command outside the daemon process tree with disk logs and exit metadata      |
 | `shell_status` | Read detached shell job status (`running`, `completed`, `failed`, `stopped`, `interrupted_by_restart`) and logs |
 | `shell_list`   | List detached background shell jobs filtered by status or session                                               |
 | `shell_stop`   | Stop a running detached background shell job and its process group                                              |
+
+An agent job runs a prompt on a schedule with its own agent, model and profile:
+
+```json
+{
+  "name": "weekday-brief",
+  "trigger_type": "cron",
+  "cron_expr": "0 9 * * 1-5",
+  "enabled": true,
+  "action": {
+    "type": "agent",
+    "prompt": "Brief me on open tasks",
+    "agent": "claude",
+    "model": "claude-sonnet-4-5",
+    "profile": "assistant",
+    "permissions": "read_only"
+  }
+}
+```
+
+`job_create`, `job_update` and `job_delete` act only on jobs within the calling session's
+permission mode: agent permissions or launch options above it are refused, and command jobs
+and `env_vars`/`environment` need `bypassPermissions` (or a client with no session). A
+stored job above the caller accepts only a new `name`, `cron_expr` or `enabled: false`.
+An agent job's `mcp` picks its ORC MCP: unset or `none` connects none, `meta` and `full`
+match `/mcp?mode=`, and `restricted` allows
+only memory, KB, task and session reads, pads, search and notify-only `session_send`. `job_update` and `job_delete` match the job by id or name inside
+the call's project; a name shared by several jobs needs `project` or the job id. Results
+carry `id`, `name`, `enabled`, `trigger_type`, `cron_expr`, `schedule_timezone`, `next_run_at`,
+`project_id` and `action`. Validation errors, such as an invalid cron expression, come back
+from the job API unchanged.
 
 ### Sessions
 
@@ -517,7 +551,7 @@ The `enabled` flag reflects configuration, not CLI installation or login health.
 | Tool              | Description                                                                                                                                                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_handoff` | Move a Claude Code or Codex session to ORC                                                                                                                                                                                                    |
-| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (next safe point), `steer` (into its running turn) or `interrupt` (stop the turn, deliver next)                     |
+| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (next safe point), `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). Target `assistant` reaches the current ORC Assistant conversation |
 | `speak`           | Say a short line to the user: posted to the chat and spoken when voice mode is on. Needs a conversation-bound connection; auto-approved                                                                                                       |
 | `session_start`   | Start a headless child session with a prompt; `project` (inherits its folder and configured `host`), `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running` configure where and how it runs; returns its id at once |
 | `session_status`  | Status of an ORC chat or discovered native session: last reply, queue, parent and children                                                                                                                                                    |

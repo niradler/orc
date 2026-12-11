@@ -362,6 +362,9 @@ describe("/chat/stream account switching", () => {
     expect(fork).toContain("User (original request): message 0");
     expect(fork.length).toBeGreaterThan(prompt.length * 4);
     expect(fork.length).toBeLessThan(103_000);
+    const relaunch = continuationPrompt(messages, "relaunch");
+    expect(relaunch).toContain("[ORC Assistant relaunch]");
+    expect(relaunch).not.toContain("account switch");
     expect(continuationPrompt([])).toBeUndefined();
   });
 

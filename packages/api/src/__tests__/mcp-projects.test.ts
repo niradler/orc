@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
+import { resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { readSkill, type SkillRefContent } from "@orc/core/skill-service";
 import { getDb, getSqlite } from "@orc/db/client";
 import { MemoryStore } from "@orc/db/memories";
@@ -29,6 +29,9 @@ beforeAll(async () => {
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
   process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
   resetConfig();
+  updateGlobalConfig((raw) => {
+    raw.skills = { hidden_builtins: ["memory-digest", "orc-assistant"] };
+  });
   const sqlite = getSqlite();
   sqlite.exec(
     "INSERT INTO projects(id,name) VALUES ('alpha','Alpha'),('beta','Beta'),('gamma','Gamma')",

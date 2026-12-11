@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
-import { agentRunSessionOptions, withAgentRunEffort } from "../agent-run.js";
+import {
+  agentRunSessionOptions,
+  optionsExceedPermissions,
+  permissionModeRank,
+  withAgentRunEffort,
+} from "../agent-run.js";
 import { ChannelRouteSchema } from "../channels.js";
+import { JobActionSchema } from "../job-actions.js";
 
 const bypass = {
   runtime: "claude-sdk" as const,
@@ -85,4 +91,58 @@ test("channel rules accept effort only on agents that take one", () => {
   expect(rule("claude", "banana")).toBe(false);
   expect(rule("cursor", "high")).toBe(false);
   expect(rule("default", "high")).toBe(true);
+});
+
+test("every launch option that approves more than ask ranks above ask", () => {
+  const claude = (permissionMode: "auto" | "acceptEdits" | "bypassPermissions" | "plan") => ({
+    runtime: "claude-sdk" as const,
+    options: { permissionMode },
+  });
+  expect(optionsExceedPermissions(claude("auto"), "ask")).toBe(true);
+  expect(optionsExceedPermissions(claude("auto"), "accept_edits")).toBe(true);
+  expect(optionsExceedPermissions(claude("auto"), "auto")).toBe(false);
+  expect(optionsExceedPermissions(claude("acceptEdits"), "ask")).toBe(true);
+  expect(optionsExceedPermissions(claude("plan"), "read_only")).toBe(false);
+  for (const args of [
+    ["-c", "approval_policy=never"],
+    ["--config", 'sandbox_mode="danger-full-access"'],
+  ])
+    expect(optionsExceedPermissions({ runtime: "codex", args }, "ask")).toBe(true);
+  expect(
+    optionsExceedPermissions({ runtime: "codex", args: ["-c", "model_verbosity=low"] }, "ask"),
+  ).toBe(false);
+  expect(
+    optionsExceedPermissions(
+      { runtime: "codex", args: ["-c", "approval_policy=on-request"] },
+      "ask",
+    ),
+  ).toBe(false);
+  for (const args of [["--approve-all"], ["--permission-policy", "x"], ["--policy=y"]])
+    expect(optionsExceedPermissions({ runtime: "acpx", args }, "ask")).toBe(true);
+  expect(optionsExceedPermissions({ runtime: "acpx", args: ["--approve-reads"] }, "ask")).toBe(
+    true,
+  );
+  expect(optionsExceedPermissions({ runtime: "acpx", args: ["--deny-all"] }, "read_only")).toBe(
+    false,
+  );
+});
+
+test("an agent job action picks its ORC MCP with mcp", () => {
+  const action = { type: "agent", prompt: "x", agent: "claude", permissions: "read_only" };
+  for (const mcp of ["meta", "full", "none", "restricted"])
+    expect(JobActionSchema.safeParse({ ...action, mcp }).success).toBe(true);
+  expect(JobActionSchema.safeParse(action).success).toBe(true);
+  expect(JobActionSchema.safeParse({ ...action, mcp: "routine" }).success).toBe(false);
+  expect(JobActionSchema.safeParse({ ...action, orc_tools: true }).success).toBe(false);
+});
+
+test("permission modes rank the same for chat and Codex sessions", () => {
+  expect(permissionModeRank("plan")).toBe(0);
+  expect(permissionModeRank(null)).toBe(1);
+  expect(permissionModeRank("on-request/read-only")).toBe(1);
+  expect(permissionModeRank("never/workspace-write")).toBe(3);
+  expect(permissionModeRank("never/read-only")).toBe(0);
+  expect(permissionModeRank("on-request/read-only")).toBe(1);
+  expect(permissionModeRank("never/danger-full-access")).toBe(4);
+  expect(permissionModeRank("bypassPermissions")).toBe(4);
 });

@@ -1,3 +1,4 @@
+import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
 import {
   createAgent,
   deleteAgent,
@@ -14,7 +15,8 @@ import {
   stopBackgroundJob,
 } from "@orc/core/background-jobs";
 import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
-import { AGENT_ID_PATTERN, CODING_AGENTS } from "@orc/core/coding-agents";
+import type { ChatAgentOptions } from "@orc/core/chat-options";
+import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orc/core/coding-agents";
 import { clearSetupDismissal, loadConfig, resolveApiBase } from "@orc/core/config";
 import {
   ConflictError,
@@ -38,6 +40,7 @@ import {
   SecretClaimResultSchema,
 } from "@orc/core/human-requests";
 import { shortId, ulid } from "@orc/core/ids";
+import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
 import { createLogger } from "@orc/core/logger";
 import {
   createPackage,
@@ -70,6 +73,7 @@ import {
   SessionAssociationSchema,
   SessionListResponseSchema,
   SessionListScopeSchema,
+  SessionMessageCreateSchema,
   SessionMessageModeSchema,
   SessionMessageResultSchema,
   SessionSpawnSchema,
@@ -117,7 +121,7 @@ import { withTaskAudit } from "@orc/db/task-audit";
 import { executeJob } from "@orc/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orc/task-service";
 
-import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi, orcApiBase } from "./api-client.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
@@ -151,16 +155,25 @@ const sessionSendToolSchema = z
       .min(1)
       .max(200)
       .describe(
-        "Target: an ORC session id from session_start/session_list/session_status, a live id, or a unique native agent session id.",
+        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation.',
       ),
     prompt: z
       .string()
       .trim()
       .min(1)
       .max(SESSION_MESSAGE_MAX_BODY)
-      .describe("The note to send to the session."),
+      .describe("The note to send to the session; for notify, the card body (markdown)."),
     mode: SessionMessageModeSchema.optional().describe(
-      "queue (default) waits for its next safe point; steer injects into its running turn; interrupt stops the turn and delivers next.",
+      "queue (default) waits for its next safe point; steer injects into its running turn; interrupt stops the turn and delivers next; notify shows a card in the conversation and never starts a turn.",
+    ),
+    title: SessionMessageCreateSchema.shape.title.describe(
+      "notify only: card title. Defaults to the sender label.",
+    ),
+    summary: SessionMessageCreateSchema.shape.summary.describe(
+      "notify only: one-line card summary. Defaults to the start of prompt.",
+    ),
+    links: SessionMessageCreateSchema.shape.links.describe(
+      "notify only: links shown on the card: {kind:'pad',id}, {kind:'task',id}, {kind:'kb',kb_id,document_id} or {kind:'url',url}, each with an optional label.",
     ),
   })
   .strict();
@@ -537,7 +550,7 @@ export const toolDefinitions = [
   {
     name: "session_send",
     description:
-      "Send a short note to another live or idle ORC session. Target with an ORC session id (session_start, session_list, session_status) or a unique native session id. mode queue (default) waits for the recipient's next safe point (or starts a turn when idle; unbound connections fall back to human relay); steer explicitly injects it into a running turn when the agent supports it, else queues; interrupt stops the running turn and delivers it as the next turn. Steer and interrupt require a bound calling session that started the target (or one of its ancestors). The receipt reports queued, steered, resumed, failed, or unsupported — do not poll; completion wakes you. It cannot approve tools or change configuration.",
+      "Send a short note to another live or idle ORC session. Target with an ORC session id (session_start, session_list, session_status) or a unique native session id. mode queue (default) waits for the recipient's next safe point (or starts a turn when idle; unbound connections fall back to human relay); steer explicitly injects it into a running turn when the agent supports it, else queues; interrupt stops the running turn and delivers it as the next turn; notify posts a card (title, summary, body, links) into the conversation at once without starting a turn, and the agent reads it at the start of the user's next turn — use it with session_id assistant to report a routine result to the ORC Assistant. Steer and interrupt require a bound calling session that started the target (or one of its ancestors). The receipt reports queued, steered, resumed, failed, or unsupported — do not poll; completion wakes you. It cannot approve tools or change configuration.",
     inputSchema: sessionSendToolSchema,
   },
   {
@@ -1070,6 +1083,29 @@ export const toolDefinitions = [
     }),
   },
   {
+    name: "job_create",
+    description:
+      "Create a job in a project: an agent prompt (action.type agent with agent/model/profile/permissions), a shell command or a task, run on a cron schedule, manually, on a file watch or webhook. Returns the job with next_run_at.",
+    inputSchema: JobCreateFieldsSchema.omit({ project_id: true }).extend({ project: projectParam }),
+  },
+  {
+    name: "job_update",
+    description:
+      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. Only the fields given change. Returns the job with next_run_at.",
+    inputSchema: JobUpdateFieldsSchema.omit({ project_id: true }).extend({
+      project: projectParam,
+      job: z.string().min(1).describe("Job id or name"),
+    }),
+  },
+  {
+    name: "job_delete",
+    description: "Delete a job addressed by id or name within the project, with its run history.",
+    inputSchema: z.object({
+      project: projectParam,
+      job: z.string().min(1).describe("Job id or name"),
+    }),
+  },
+  {
     name: "job_status",
     description:
       "Get run status + exit code + error for a specific run ID; pass logs:true to include output lines.",
@@ -1565,6 +1601,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  denied?: (name: string, args: Record<string, unknown>) => boolean;
   previewScope?: PreviewScope;
   /** Connection default projects: autofill and list defaults, never a permission boundary. */
   projectScopes?: readonly McpProject[];
@@ -1746,6 +1783,48 @@ function isUniqueNameFailure(error: unknown): boolean {
   return false;
 }
 
+async function findJobId(job: string, project: string | undefined): Promise<string> {
+  const target = resolveProjectId(project);
+  const rows = await getDb().query.jobs.findMany({
+    where: and(
+      or(eq(jobs.id, job), eq(jobs.name, job)),
+      target ? eq(jobs.project_id, target.id) : undefined,
+    ),
+  });
+  const row = rows.find((candidate) => candidate.id === job) ?? rows[0];
+  if (!row) throw new NotFoundError("Job", job);
+  if (row.id !== job && rows.length > 1)
+    throw new ValidationError(`Several jobs are named "${job}"; pass project or the job id`);
+  return row.id;
+}
+
+function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => void): string {
+  const j = job as {
+    id: string;
+    name: string;
+    enabled: boolean;
+    trigger_type: string;
+    cron_expr: string | null;
+    schedule_timezone: string;
+    next_run_at: string | null;
+    project_id: string | null;
+    action: { type: string };
+  };
+  const result = {
+    id: j.id,
+    name: j.name,
+    enabled: j.enabled,
+    trigger_type: j.trigger_type,
+    cron_expr: j.cron_expr,
+    schedule_timezone: j.schedule_timezone,
+    next_run_at: j.next_run_at,
+    project_id: j.project_id,
+    action: j.action,
+  };
+  setData?.(result);
+  return JSON.stringify(result);
+}
+
 function resolveProjectId(projectName?: string): { id: string; name: string } | null {
   const name = projectName || loadConfig().activeProject;
   if (!name) return null;
@@ -1813,6 +1892,48 @@ export type DetailedToolResult = {
   data?: Record<string, unknown>;
 };
 
+async function callerPermission(options: ToolOptions): Promise<{ level: number; mode: string }> {
+  if (!options.agentSessionId) return { level: 4, mode: "a local MCP client" };
+  const id = encodeURIComponent(options.agentSessionId);
+  const thread = await orcApi<{ config?: { permissionMode?: string } }>(
+    "GET",
+    `/chat/threads/${id}`,
+  ).catch(() => null);
+  const mode =
+    thread?.config?.permissionMode ??
+    (
+      await orcApi<{ permission_mode?: string | null }>("GET", `/sessions/live/${id}`).catch(
+        () => null,
+      )
+    )?.permission_mode ??
+    "default";
+  return { level: permissionModeRank(mode), mode };
+}
+
+function privilegedJob(
+  job: { command?: unknown; action?: unknown; env_vars?: unknown; environment?: unknown },
+  level: number,
+): string | null {
+  const action = job.action as
+    | { type?: unknown; permissions?: AgentPermission; options?: ChatAgentOptions }
+    | null
+    | undefined;
+  if (level >= 4) return null;
+  if (job.command || action?.type === "command") return "runs commands";
+  if (
+    (job.env_vars && Object.keys(job.env_vars).length) ||
+    (job.environment && Object.keys(job.environment).length)
+  )
+    return "sets environment variables";
+  if (action?.type !== "agent") return null;
+  const permissions = action.permissions ?? "ask";
+  const rank = { read_only: 0, ask: 1, accept_edits: 2, auto: 4 } as const;
+  if (rank[permissions] > level) return `runs with permissions ${permissions}`;
+  if (optionsExceedRank(action.options, level))
+    return "has launch options that approve more than that";
+  return null;
+}
+
 export async function executeToolDetailed(
   name: ToolName,
   args: unknown,
@@ -1839,6 +1960,27 @@ async function runTool(
   options: ToolOptions = {},
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
+  if (options.denied?.(name, args as Record<string, unknown>))
+    throw new ValidationError(`${name} is not available in this session`);
+  if (name === "job_create" || name === "job_update") {
+    const agent = (args as { action?: { type?: string; agent?: unknown } }).action?.agent;
+    const agents = [
+      ...CODING_AGENT_IDS,
+      "claude-cli",
+      "codex-cli",
+      "a2a",
+      "agentapi",
+      ...Object.keys(loadConfig().agent_loop.acp_commands ?? {}),
+    ];
+    if (typeof agent === "string" && !agents.includes(agent.trim()))
+      throw new ValidationError(`Unknown agent "${agent}". Use one of: ${agents.join(", ")}.`);
+    const caller = await callerPermission(options);
+    const reason = privilegedJob(args as Record<string, unknown>, caller.level);
+    if (reason)
+      throw new ValidationError(
+        `This session runs in ${caller.mode}, so it cannot create or change a job that ${reason}. Raise the session's permission mode, or set it on the Jobs page.`,
+      );
+  }
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
     if (options.projectScopes && options.projectScopes.length === 0)
       throw new ForbiddenError("No projects are selected in this MCP connection");
@@ -2156,12 +2298,12 @@ async function runTool(
         : "Not delivered: this conversation is not responding.";
   }
   if (name === "session_send") {
-    const { prompt, mode, session_id } = sessionSendToolSchema.parse(args);
-    const input = { session_id, body: prompt, ...(mode ? { mode } : {}) };
+    const { prompt, ...rest } = sessionSendToolSchema.parse(args);
+    const input = { ...rest, body: prompt };
     const mode_ = input.mode ?? "queue";
-    if (!options.agentSessionId && mode_ !== "queue")
+    if (!options.agentSessionId && mode_ !== "queue" && mode_ !== "notify")
       throw new ForbiddenError(
-        `session_send with mode "${mode_}" requires a bound calling session identity; reconnect MCP with ?session=<session id> or X-ORC-Session, or use mode "queue"`,
+        `session_send with mode "${mode_}" requires a bound calling session identity; reconnect MCP with ?session=<session id> or X-ORC-Session, or use mode "queue" or "notify"`,
       );
     return JSON.stringify(
       SessionMessageResultSchema.parse(
@@ -3234,6 +3376,53 @@ async function runTool(
       });
       executeJob({ jobId: job.id, runId, triggerBy: "mcp" }).catch(() => {});
       return `Triggered: ${name} → run_id: ${runId}`;
+    }
+
+    case "job_create": {
+      const { project, ...body } = args as z.infer<typeof JobCreateFieldsSchema> & {
+        project?: string;
+      };
+      const target = resolveProjectId(project);
+      return jobResult(
+        await orcApi("POST", "/jobs", { body: { ...body, project_id: target?.id ?? null } }),
+        setData,
+      );
+    }
+
+    case "job_update": {
+      const { project, job, ...body } = args as z.infer<typeof JobUpdateFieldsSchema> & {
+        project?: string;
+        job: string;
+      };
+      const id = await findJobId(job, project);
+      const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
+      const caller = await callerPermission(options);
+      const reason = stored ? privilegedJob(stored, caller.level) : null;
+      if (
+        reason &&
+        Object.entries(body).some(
+          ([key, value]) =>
+            !(key === "name" || key === "cron_expr" || (key === "enabled" && value === false)),
+        )
+      )
+        throw new ValidationError(
+          `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
+        );
+      return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
+    }
+
+    case "job_delete": {
+      const { project, job } = args as { project?: string; job: string };
+      const id = await findJobId(job, project);
+      const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
+      const caller = await callerPermission(options);
+      const reason = stored ? privilegedJob(stored, caller.level) : null;
+      if (reason)
+        throw new ValidationError(
+          `This job ${reason}, above this session's ${caller.mode}; delete it on the Jobs page.`,
+        );
+      await orcApi("DELETE", `/jobs/${encodeURIComponent(id)}`);
+      return `Deleted job: ${job} [id: ${id}]`;
     }
 
     case "job_status": {

@@ -89,6 +89,25 @@ export function JobActionFields({
               testId="job-agent"
               help="Jobs run unattended: tool requests the permission level does not cover are denied. Read-only limits the agent to reading and searching."
             />
+            <div className="grid min-w-0 gap-1 text-sm">
+              <label htmlFor={`${id}-mcp`}>ORC tools</label>
+              <select
+                id={`${id}-mcp`}
+                data-testid="job-agent-mcp"
+                className="w-full min-h-8 rounded-md border border-control-border bg-background px-3 text-sm"
+                value={value.mcp ?? "none"}
+                onChange={(event) => {
+                  const { mcp: _, ...rest } = value;
+                  const mcp = event.target.value as NonNullable<typeof value.mcp>;
+                  onChange(mcp === "none" ? rest : { ...rest, mcp });
+                }}
+              >
+                <option value="none">None</option>
+                <option value="meta">Meta</option>
+                <option value="full">Full</option>
+                <option value="restricted">Restricted</option>
+              </select>
+            </div>
           </div>
         </>
       )}

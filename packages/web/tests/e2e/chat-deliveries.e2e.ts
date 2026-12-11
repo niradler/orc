@@ -487,3 +487,100 @@ test("enables and triggers Deliver now on a live steerable turn even with sendWh
     await release();
   }
 });
+
+test("shows a notify card inline at its chronological position and keeps it after the claim", async ({
+  page,
+  request,
+}) => {
+  const now = Date.now();
+  const threadId = crypto.randomUUID();
+  seedThread(
+    makeThread(
+      threadId,
+      "Notify inline",
+      [
+        {
+          id: `${threadId}-u1`,
+          role: "user",
+          content: "Morning check-in",
+          timestamp: now - 60_000,
+        },
+        {
+          id: `${threadId}-a1`,
+          role: "assistant",
+          content: "Standing by.",
+          timestamp: now - 59_000,
+        },
+      ],
+      now - 59_000,
+    ),
+  );
+  const sent = await request.post("/api/session-messages", {
+    headers,
+    data: {
+      session_id: threadId,
+      body: "## Nightly digest\n\nThree PRs merged overnight.",
+      mode: "notify",
+      title: "Nightly digest",
+      summary: "Three PRs merged",
+      links: [
+        { kind: "task", id: "task-notify-1", label: "Digest task" },
+        { kind: "url", url: "https://example.com/report", label: "Report" },
+      ],
+    },
+  });
+  expect(sent.status(), await sent.text()).toBe(200);
+  const messageId = (await sent.json()).message.id as string;
+
+  await openChatThread(page, threadId, 1440, 900);
+  const notices = page.getByTestId("chat-notices");
+  await expect(notices).toHaveCount(1);
+  const card = notices.getByTestId("chat-delivery-card");
+  await expect(card).toHaveAttribute("data-kind", "notify");
+  await expect(card.getByTestId("chat-delivery-title")).toHaveText("Nightly digest");
+  await expect(card.getByTestId("chat-delivery-outcome")).toHaveText("Notice");
+  await expect(card.getByTestId("chat-delivery-summary")).toHaveText("Three PRs merged");
+  const order = await page
+    .locator('[data-testid="chat-message"], [data-testid="chat-notices"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid")));
+  expect(order).toEqual(["chat-message", "chat-message", "chat-notices"]);
+  await expect(page.getByTestId("chat-message-queue")).toHaveCount(0);
+
+  await card.getByTestId("chat-delivery-toggle").click();
+  await expect(card.getByTestId("chat-delivery-body")).toContainText("Three PRs merged overnight.");
+  const links = card.getByTestId("chat-delivery-link");
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(0)).toHaveAttribute("href", "/tasks/task-notify-1");
+  await expect(links.nth(1)).toHaveAttribute("href", "https://example.com/report");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(card).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    ),
+  ).toBe(false);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const claimed = spawnSync(
+    "bun",
+    [
+      "-e",
+      'import {getSqlite} from "./packages/db/src/client.ts";import {SessionMessageStore} from "./packages/db/src/session-messages.ts";console.log(JSON.stringify(new SessionMessageStore(getSqlite()).claimNotify([process.argv[1]]).map((m)=>m.id)));',
+      threadId,
+    ],
+    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+  );
+  expect(claimed.status, claimed.stderr).toBe(0);
+  expect(JSON.parse(claimed.stdout)).toEqual([messageId]);
+  const inbox = await request.get(`/api/sessions/live/${threadId}/messages`, { headers });
+  const stored = ((await inbox.json()).messages as { id: string; state: string }[]).find(
+    (message) => message.id === messageId,
+  );
+  expect(stored?.state).toBe("delivered");
+  await page.reload();
+  await expect(page.getByTestId("chat-notices").getByTestId("chat-delivery-title")).toHaveText(
+    "Nightly digest",
+  );
+  expect(await page.getByTestId("chat-message").count()).toBe(2);
+});

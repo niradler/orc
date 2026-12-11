@@ -202,6 +202,14 @@ test("marks rows abandoned by a previous process as interrupted and never retrie
       delivery_error: "ORC restarted while delivering this message",
     });
     expect(store.claim("claude", "native-s1")).toEqual([]);
+    const card = store.create({ session_id: "s1", mode: "notify", body: "brief" }, human, {
+      kind: "notify",
+      title: "Brief",
+      summary: "brief",
+    });
+    expect(store.claimNotify(["s1"]).map((m) => m.id)).toEqual([card.id]);
+    expect(store.interruptInFlight()).toBe(0);
+    expect(store.get(card.id).state).toBe("queued");
   } finally {
     db.close();
   }

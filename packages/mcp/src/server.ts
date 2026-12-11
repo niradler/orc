@@ -100,6 +100,7 @@ export interface McpServerOptions extends ToolOptions {
   projects?: string[];
   requestSignal?: AbortSignal;
   allowCodeExecution?: boolean;
+  listed?: (name: string) => boolean;
 }
 
 export function createMcpServer({
@@ -108,6 +109,7 @@ export function createMcpServer({
   projects,
   requestSignal,
   allowCodeExecution = true,
+  listed,
   ...options
 }: McpServerOptions = {}) {
   if (project !== undefined && projects !== undefined)
@@ -236,6 +238,17 @@ export function createMcpServer({
       }
 
       const parsed = parseToolInput(toolDef, args);
+      if (
+        options.denied?.(
+          name,
+          (parsed.success ? parsed.data : (args ?? {})) as Record<string, unknown>,
+        )
+      )
+        return {
+          content: [{ type: "text" as const, text: `${name} is not available in this session` }],
+          isError: true,
+          errorCode: "FORBIDDEN",
+        };
       if (!parsed.success) {
         return {
           content: [
@@ -287,7 +300,8 @@ export function createMcpServer({
       options.agentSessionId && !options.coordinatorSessionId
         ? listing(toolDefinitions.filter((tool) => tool.name === "speak"))
         : [];
-    return { tools: [...surface, ...speak] };
+    const core = listed ? listing(exposedTools.filter((tool) => listed(tool.name))) : [];
+    return { tools: [...surface, ...core, ...speak] };
   });
 
   // In meta mode a CallTool naming a real tool is routed through the same
