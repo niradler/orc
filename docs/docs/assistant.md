@@ -16,9 +16,10 @@ workspace header. On a phone it opens full screen.
   `<ORC_HOME>/assistant/.apm/agents/assistant.agent.md`, followed by the bundled
   `orc-assistant` skill. Edit either one; delete the profile file to restore the default
   on the next message. A changed profile, skill or provider applies on the next message.
-- **Providers.** Claude, Codex and Pi. Claude and Pi run with ORC tools only (no shell).
-  Codex has no tool allowlist, so it runs in its read-only mode and asks before any
-  command. Repository work goes to worker sessions started with `session_start`.
+- **Providers.** Claude and Codex. Claude runs with ORC tools only (no shell). Codex has no
+  tool allowlist, so it runs in its read-only mode and asks before any command. Pi is not
+  offered: it cannot enforce approval rules. Repository work goes to worker sessions started
+  with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
 - **Tools.** The Assistant's MCP connection lists `context`, `search`, `human_request` and
   the `task_*`, `session_*`, `memory_*`, `pad_*`, `kb_*` and `job_*` tools directly; every
   other ORC tool is reached through `tool_search` and `tool_invoke`.
@@ -63,7 +64,10 @@ Set the three thresholds in **Settings → Assistant**.
 ## Routines
 
 Ask the Assistant for a routine ("every weekday 9am brief me"). It creates an agent job
-with `job_create`. When the job runs it reports with `session_send` in mode `notify` to
+with `job_create`, with `permissions: "read_only"` and `orc_tools: true`: the job reads and
+uses ORC tools, and cannot edit files or run commands. Over MCP, `job_create` and
+`job_update` refuse command jobs and agent permissions above `ask`; a person grants those
+on the Jobs page. When the job runs it reports with `session_send` in mode `notify` to
 the `assistant` target: the card appears in the conversation at once and starts no LLM
 turn. The Assistant receives the card as context at the start of your next message.
 

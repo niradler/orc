@@ -525,7 +525,10 @@ An agent job runs a prompt on a schedule with its own agent, model and profile:
 }
 ```
 
-`job_update` and `job_delete` match the job by id or name inside the call's project. Results
+`job_create` and `job_update` refuse command jobs and agent permissions above `ask`; create
+those on the Jobs page or the REST API. An agent job with `orc_tools: true` keeps ORC tools
+under `read_only` or `ask`. `job_update` and `job_delete` match the job by id or name inside
+the call's project; a name shared by several jobs needs `project` or the job id. Results
 carry `id`, `name`, `enabled`, `trigger_type`, `cron_expr`, `schedule_timezone`, `next_run_at`,
 `project_id` and `action`. Validation errors, such as an invalid cron expression, come back
 from the job API unchanged.

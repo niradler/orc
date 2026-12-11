@@ -81,7 +81,12 @@ app.all("/mcp", async (c) => {
     mode,
     requestSignal: c.req.raw.signal,
     allowCodeExecution: !!configuredApiSecret(loadConfig().api.secret),
-    ...(assistant ? { listed: (name: string) => ASSISTANT_CORE.test(name) } : {}),
+    ...(assistant
+      ? {
+          listed: (name: string) => ASSISTANT_CORE.test(name),
+          denied: (name: string) => name.startsWith("shell_"),
+        }
+      : {}),
     ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
     ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
     ...(preview.sessionId

@@ -102,15 +102,23 @@ export class ChatStore {
       .get();
     return row ? this.get(row.id) : null;
   }
-  assistantChain(): ChatThread[] {
-    return this.db
-      .query<{ id: string }, []>(
-        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
-          json_extract(data, '$.assistant.id') = 'assistant' END
-        ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC`,
+  assistantIds(): string[] {
+    const rows = this.db
+      .query<{ id: string; runtime: string | null; refs: string | null }, []>(
+        `SELECT t.id, json_extract(t.data, '$.runtimeId') AS runtime,
+          (SELECT group_concat(json_extract(r.value, '$.runtimeId'), char(31))
+             FROM json_each(t.data, '$.providerRefs') r) AS refs
+        FROM chat_threads t WHERE CASE WHEN json_valid(t.data) THEN
+          json_extract(t.data, '$.assistant.id') = 'assistant' END`,
       )
-      .all()
-      .flatMap((row) => this.get(row.id) ?? []);
+      .all();
+    const ids = new Set<string>();
+    for (const row of rows) {
+      ids.add(row.id);
+      if (row.runtime) ids.add(row.runtime);
+      for (const ref of row.refs?.split("\u001f") ?? []) if (ref) ids.add(ref);
+    }
+    return [...ids];
   }
   saveAssistant(thread: ChatThread, previousId: string | null): ChatThread {
     return this.db

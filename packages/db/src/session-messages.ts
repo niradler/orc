@@ -597,12 +597,11 @@ export class SessionMessageStore {
     const now = this.now();
     return this.db
       .query<MessageRow, (string | number)[]>(
-        `UPDATE session_messages SET state = 'delivered', delivered_via = 'chat',
-           delivered_at = ?, updated_at = ?
+        `UPDATE session_messages SET state = 'delivering', updated_at = ?
          WHERE target_session_id IN (${marks}) AND state = 'queued' AND ${NOTIFY}
          RETURNING *`,
       )
-      .all(now, now, ...ids)
+      .all(now, ...ids)
       .sort((a, b) => a.created_at - b.created_at || a.position - b.position)
       .map(toMessage);
   }

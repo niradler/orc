@@ -26,7 +26,7 @@ import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
-import { drainChatTurns } from "./routes/chat.js";
+import { drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
 import { reconcileSessionProjects, startSessionWatcher } from "./session-watcher.js";
@@ -70,6 +70,11 @@ try {
     );
 } catch (error) {
   logger.error("Chat turn lease reconcile failed; the send path will settle them", error);
+}
+try {
+  rearmAssistantHandoff();
+} catch (error) {
+  logger.warn("Assistant handoff timer was not re-armed", error);
 }
 
 type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData;

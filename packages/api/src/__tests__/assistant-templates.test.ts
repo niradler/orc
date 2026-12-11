@@ -141,7 +141,15 @@ test("assistant job templates parse and create through the jobs API", async () =
   const project = await req(app, "POST", "/projects", { name: "assistant", scope: root });
   expect(project.status).toBe(201);
   const { id } = (await project.json()) as { id: string };
-  for (const template of [memoryDigestJob(id, "assistant"), morningBriefJob(id)]) {
+  for (const template of [
+    memoryDigestJob(id, "assistant", "codex"),
+    morningBriefJob(id, "codex"),
+  ]) {
+    expect(template.action).toMatchObject({
+      agent: "codex",
+      permissions: "read_only",
+      orc_tools: true,
+    });
     expect(JobCreateFieldsSchema.safeParse(template).success).toBe(true);
     const created = await req(app, "POST", "/jobs", template);
     expect(created.status).toBe(201);
@@ -149,7 +157,7 @@ test("assistant job templates parse and create through the jobs API", async () =
       name: template.name,
       cron_expr: template.cron_expr,
       project_id: id,
-      action: { type: "agent", agent: "claude" },
+      action: { type: "agent", agent: "codex", permissions: "read_only", orc_tools: true },
     });
   }
 });

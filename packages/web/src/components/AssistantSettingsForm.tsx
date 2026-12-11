@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useProviders } from "@/hooks/useAgents";
 
 const assistantSettingsKey = ["assistant-settings"];
-const ASSISTANT_AGENTS = ["claude", "codex", "pi"];
+const ASSISTANT_AGENTS = ["claude", "codex"];
 
 function Field({
   id,
@@ -77,7 +77,7 @@ export function AssistantSettingsForm() {
       <Field
         id="assistant-provider"
         label="Provider"
-        help="The enabled Claude, Codex or Pi provider that runs the Assistant. Automatic picks the first enabled Claude provider."
+        help="The enabled Claude or Codex provider that runs the Assistant. Automatic picks the first enabled Claude provider. Pi is not offered: it cannot enforce approval rules."
       >
         <select
           id="assistant-provider"
@@ -103,7 +103,7 @@ export function AssistantSettingsForm() {
         )}
         {providers.isSuccess && !choices.length && (
           <Link className="text-sm underline" to="/settings?settingsSection=agents">
-            Enable a Claude, Codex or Pi provider
+            Enable a Claude or Codex provider
           </Link>
         )}
       </Field>

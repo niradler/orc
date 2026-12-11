@@ -788,9 +788,10 @@ describe("agent session control", () => {
     const mails = new SessionMessageStore(getSqlite());
     const claimed = mails.claimNotify([assistant.id, "unrelated"]);
     expect(claimed.map((m) => [m.id, m.state, m.delivered_via])).toEqual([
-      [result.message.id, "delivered", "chat"],
+      [result.message.id, "delivering", null],
     ]);
     expect(mails.claimNotify([assistant.id])).toEqual([]);
+    mails.deliver([result.message.id], "chat");
     expect((await inbox(assistant.id)).find((m) => m.id === result.message.id)?.state).toBe(
       "delivered",
     );

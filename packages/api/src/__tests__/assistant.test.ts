@@ -16,8 +16,10 @@ import { SessionSpawnSchema } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { MemoryStore } from "@orc/db/memories";
+import { SessionMessageStore } from "@orc/db/session-messages";
 import { drainChatTurns, runAssistantHandoff, spawnChat } from "../routes/chat";
 import type { createApp } from "../server";
+import { deliverIdleSessionMessages } from "../session-message-delivery";
 import { handoffMissing, handoffTrigger } from "../sessions/assistant";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -219,6 +221,11 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     "task_create",
   );
 
+  replies.push(() => [{ type: "error", data: "provider unavailable" }]);
+  const failed = await runAssistantHandoff(a.id, "idle");
+  expect(failed?.handoff).toBeUndefined();
+  expect((await current()).id).toBe(a.id);
+
   replies.push(() => [{ type: "text", data: "## Goal\nwidget" }]);
   replies.push(() => [{ type: "text", data: handoffText(`\n${PR}\n${SHA}\nfcs001`) }]);
   const handed = await runAssistantHandoff(a.id, "idle");
@@ -226,7 +233,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(prompts.at(-1)).toContain("The handoff is missing:");
   expect(prompts.at(-1)).toContain(PR);
   const old = new ChatStore(getSqlite()).get(a.id);
-  expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(2);
+  expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(3);
 
   const notify = await req(app, "POST", "/session-messages", {
     session_id: "assistant",
@@ -238,6 +245,15 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   const turnsBefore = prompts.length;
   await Bun.sleep(50);
   expect(prompts.length).toBe(turnsBefore);
+  const noteBody = (await notify.json()) as Record<string, unknown>;
+  const noteId = (noteBody as { message: { id: string } }).message.id;
+  const rejected = await req(app, "POST", "/chat/stream", {
+    threadId: a.id,
+    clientMessageId: crypto.randomUUID(),
+    messages: [{ role: "user", content: "/help" }],
+  });
+  expect(rejected.status).toBe(400);
+  expect(new SessionMessageStore(getSqlite()).get(noteId).state).toBe("queued");
 
   await turn(a.id, "What changed overnight?");
   const next = await current();
@@ -253,6 +269,21 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(new ChatStore(getSqlite()).get(a.id)?.messages.at(-1)?.content).not.toContain(
     "What changed overnight?",
   );
+
+  const oldLength = new ChatStore(getSqlite()).get(a.id)?.messages.length;
+  const woke = prompts.length;
+  const relay = await req(app, "POST", "/session-messages", {
+    session_id: a.id,
+    mode: "queue",
+    body: "Worker finished: the add fix is on fix/calc-add.",
+  });
+  expect(relay.status).toBeLessThan(300);
+  await deliverIdleSessionMessages();
+  for (let i = 0; i < 100 && prompts.length === woke; i++) await Bun.sleep(20);
+  await drainChatTurns();
+  expect(prompts.at(-1)).toContain("Worker finished: the add fix is on fix/calc-add.");
+  expect(new ChatStore(getSqlite()).get(a.id)?.messages.length).toBe(oldLength);
+  expect((await current()).id).toBe(next.id);
 
   await turn(next.id, "Thanks");
   expect(prompts.at(-1)).toBe("Thanks");

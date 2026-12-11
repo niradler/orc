@@ -22,7 +22,7 @@ import { startupMemory } from "@orc/db/startup-memory";
 
 export const ASSISTANT_PROJECT = "assistant";
 export const ASSISTANT_PROFILE = "assistant";
-export const ASSISTANT_AGENTS = ["claude", "codex", "pi"] as const;
+export const ASSISTANT_AGENTS = ["claude", "codex"] as const;
 
 export const ASSISTANT_PROFILE_TEMPLATE = `---
 name: assistant
@@ -51,7 +51,7 @@ export function saveAssistantSettings(settings: AssistantSettings) {
   return assistantSettings();
 }
 
-function assistantProvider(settings: AssistantSettings, mock: boolean) {
+export function assistantProvider(settings: AssistantSettings, mock: boolean) {
   const supported = readProviderSettings().providers.filter(
     (provider) =>
       provider.enabled && (ASSISTANT_AGENTS as readonly string[]).includes(provider.agent),
@@ -61,7 +61,7 @@ function assistantProvider(settings: AssistantSettings, mock: boolean) {
     : (supported.find((provider) => provider.agent === "claude") ?? supported[0]);
   if (!profile && !mock)
     throw new ValidationError(
-      "Choose an enabled Claude, Codex or Pi provider in Settings → Assistant.",
+      "Choose an enabled Claude or Codex provider in Settings → Assistant. Pi cannot enforce approval rules.",
     );
   return profile;
 }
@@ -139,10 +139,10 @@ export function assistantSessionIds(threads: ChatThread[]): string[] {
 }
 
 export function assistantStartup(projectId: string, previousId?: string): string {
-  const chain = new ChatStore(getSqlite()).assistantChain();
+  const sessionIds = new ChatStore(getSqlite()).assistantIds();
   return startupMemory(getSqlite(), {
     projectId,
-    sessionIds: assistantSessionIds(chain),
+    sessionIds,
     previousId,
   });
 }
@@ -174,20 +174,29 @@ const PR_PATTERN = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const SHA_PATTERN = /\b[0-9a-f]{40}\b/g;
 const TASK_PATTERN = /"(?:id|task_id)"\s*:\s*"([a-z0-9]{6})"|\[([a-z0-9]{6})\]/g;
 
+const ACTED =
+  /^(?:mcp__[\w-]+__)?(task_create|task_update|task_batch_create|task_link|session_start)$/;
+const ACTED_INVOKE =
+  /"name"\s*:\s*"(task_create|task_update|task_batch_create|task_link|session_start)"/;
+const SESSION_PATTERN =
+  /"(?:id|session_id)"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/g;
+
 export function handoffEvidence(messages: ChatMessage[]): string[] {
   const found = new Set<string>();
   for (const message of messages) {
     if (message.automation === "handoff") continue;
     for (const item of message.activity ?? []) {
       if (item.type !== "tool") continue;
+      const tool = ACTED.exec(item.name)?.[1] ?? ACTED_INVOKE.exec(item.input)?.[1];
+      if (!tool) continue;
       const text = `${item.input}\n${item.result ?? ""}`;
       for (const match of text.matchAll(PR_PATTERN)) found.add(match[0]);
       for (const match of text.matchAll(SHA_PATTERN)) found.add(match[0]);
-      if (/task_/.test(item.name) || /"name"\s*:\s*"task_/.test(item.input))
-        for (const match of text.matchAll(TASK_PATTERN)) {
-          const id = match[1] ?? match[2];
-          if (id) found.add(id);
-        }
+      const ids = tool === "session_start" ? SESSION_PATTERN : TASK_PATTERN;
+      const first = ids.exec(item.result ?? "");
+      ids.lastIndex = 0;
+      const id = first?.[1] ?? first?.[2];
+      if (id) found.add(id);
     }
   }
   return [...found];

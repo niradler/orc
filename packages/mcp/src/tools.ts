@@ -1588,6 +1588,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  denied?: (name: string) => boolean;
   previewScope?: PreviewScope;
   /** Connection default projects: autofill and list defaults, never a permission boundary. */
   projectScopes?: readonly McpProject[];
@@ -1771,13 +1772,16 @@ function isUniqueNameFailure(error: unknown): boolean {
 
 async function findJobId(job: string, project: string | undefined): Promise<string> {
   const target = resolveProjectId(project);
-  const row = await getDb().query.jobs.findFirst({
+  const rows = await getDb().query.jobs.findMany({
     where: and(
       or(eq(jobs.id, job), eq(jobs.name, job)),
       target ? eq(jobs.project_id, target.id) : undefined,
     ),
   });
+  const row = rows.find((candidate) => candidate.id === job) ?? rows[0];
   if (!row) throw new NotFoundError("Job", job);
+  if (row.id !== job && rows.length > 1)
+    throw new ValidationError(`Several jobs are named "${job}"; pass project or the job id`);
   return row.id;
 }
 
@@ -1875,6 +1879,23 @@ export type DetailedToolResult = {
   data?: Record<string, unknown>;
 };
 
+function assertAgentJobOnly(args: unknown): void {
+  const input = args as { command?: unknown; action?: { type?: unknown; permissions?: unknown } };
+  if (input.command !== undefined || input.action?.type === "command")
+    throw new ValidationError(
+      "Command jobs are created by a person on the Jobs page or the REST API, not over MCP",
+    );
+  if (
+    input.action?.type === "agent" &&
+    input.action.permissions !== undefined &&
+    input.action.permissions !== "read_only" &&
+    input.action.permissions !== "ask"
+  )
+    throw new ValidationError(
+      'Over MCP an agent job runs with permissions "read_only" or "ask"; set orc_tools: true for ORC tools. A person grants more on the Jobs page.',
+    );
+}
+
 export async function executeToolDetailed(
   name: ToolName,
   args: unknown,
@@ -1901,6 +1922,8 @@ async function runTool(
   options: ToolOptions = {},
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
+  if (options.denied?.(name)) throw new ValidationError(`${name} is not available in this session`);
+  if (name === "job_create" || name === "job_update") assertAgentJobOnly(args);
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
     if (options.projectScopes && options.projectScopes.length === 0)
       throw new ForbiddenError("No projects are selected in this MCP connection");

@@ -3,9 +3,14 @@ import { MemoryStore } from "./memories.js";
 
 const PROFILE_MEMORIES = ["user-profile", "agent-notes"];
 const FOCUS_STATUSES = ["doing", "review", "blocked"];
+const INDEX_LIMIT = 100;
 
 function placeholders(values: readonly unknown[]): string {
   return values.map(() => "?").join(",");
+}
+
+function line(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/</g, "‹").trim();
 }
 
 function quoted(text: string): string {
@@ -48,13 +53,16 @@ export function startupMemory(
   const profile = PROFILE_MEMORIES.flatMap((name) => {
     if (!all.some((memory) => memory.name === name)) return [];
     const memory = store.read(options.projectId, name, "api");
-    return [`### ${name}\n${quoted(memory.content)}`];
+    return [`### ${name}\n${quoted(memory.content.replace(/</g, "‹"))}`];
   });
-  const index = all
-    .filter((memory) => !PROFILE_MEMORIES.includes(memory.name))
-    .map((memory) => `- ${memory.name}: ${memory.description}`);
+  const rest = all.filter((memory) => !PROFILE_MEMORIES.includes(memory.name));
+  const index = rest
+    .slice(0, INDEX_LIMIT)
+    .map((memory) => `> - ${line(memory.name)}: ${line(memory.description)}`);
+  if (rest.length > INDEX_LIMIT)
+    index.push(`+${rest.length - INDEX_LIMIT} more: use memory_list to see them.`);
   const focus = focusTasks(sqlite, options.sessionIds ?? []).map(
-    (task) => `- [${task.id}] ${task.title} (${task.status})`,
+    (task) => `> - [${task.id}] ${line(task.title)} (${task.status})`,
   );
   return [
     "<orc-startup-memory>",

@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatThread } from "@orc/core/chat";
 import { parseSessionDeliveryEnvelope } from "@orc/core/session-messages";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import {
   AssistantHandoffPrompt,
@@ -8,14 +8,27 @@ import {
   AssistantSessionDivider,
   handoffReplyIds,
 } from "@/components/AssistantHandoff";
-import { ChatDeliveryList } from "@/components/ChatDeliveryCard";
+import { ChatDeliveryList, placeNotices } from "@/components/ChatDeliveryCard";
 import { Markdown } from "@/components/Markdown";
+import { useSessionMessages } from "@/hooks/useSessions";
 
 type Session = { thread: ChatThread; messages: ChatMessage[]; before: number | null };
 
-function SessionMessages({ messages }: { messages: ChatMessage[] }) {
+function SessionMessages({ id, messages }: { id: string; messages: ChatMessage[] }) {
   const replies = handoffReplyIds(messages);
-  return messages.map((message) => {
+  const inbox = useSessionMessages(id);
+  const notices = placeNotices(messages, inbox.data, false);
+  const cards = (deliveries: ReturnType<typeof placeNotices>["trailing"]) =>
+    deliveries.length ? (
+      <div className="mx-auto mb-1 w-full max-w-(--chat-width) min-w-0">
+        <ChatDeliveryList
+          deliveries={deliveries}
+          timestamp={deliveries[0]?.timestamp ?? 0}
+          rawContent=""
+        />
+      </div>
+    ) : null;
+  const rows = messages.map((message) => {
     if (message.automation === "idle_compaction") return null;
     if (message.automation === "handoff") return <AssistantHandoffPrompt key={message.id} />;
     if (replies.has(message.id))
@@ -51,6 +64,17 @@ function SessionMessages({ messages }: { messages: ChatMessage[] }) {
       </div>
     );
   });
+  return (
+    <>
+      {messages.map((message, index) => (
+        <Fragment key={message.id}>
+          {cards(notices.byMessage.get(message.id) ?? [])}
+          {rows[index]}
+        </Fragment>
+      ))}
+      {cards(notices.trailing)}
+    </>
+  );
 }
 
 export function AssistantHistory({ previous }: { previous: string | undefined }) {
@@ -152,7 +176,7 @@ export function AssistantHistory({ previous }: { previous: string | undefined })
             data-testid="assistant-history-session"
             className="flex flex-col"
           >
-            <SessionMessages messages={session.messages} />
+            <SessionMessages id={session.thread.id} messages={session.messages} />
             <AssistantSessionDivider handoff={session.thread.assistant?.handoff} />
           </div>
         ))}

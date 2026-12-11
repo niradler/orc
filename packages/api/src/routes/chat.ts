@@ -108,6 +108,7 @@ import {
 } from "@orc/core/provider-service";
 import { ProviderIdSchema } from "@orc/core/providers";
 import type { PushMessage } from "@orc/core/push";
+import { canonicalWorkspace } from "@orc/core/rules";
 import { prepareSessionDirectory } from "@orc/core/session-dir";
 import {
   type SessionFile,
@@ -162,6 +163,7 @@ import {
   ASSISTANT_PROJECT,
   assistantLaunch,
   assistantProject,
+  assistantProvider,
   assistantSessionIds,
   assistantSettings,
   assistantStartup,
@@ -598,7 +600,15 @@ function armAssistantHandoff(
   assistantHandoffTimers.delete(thread.id);
   if (!thread.assistant || thread.assistant.handoff) return;
   const { settings } = assistantSettings();
-  const trigger = handoffTrigger(usage, settings, compacted);
+  const trigger = handoffTrigger(
+    {
+      context_tokens:
+        usage?.context_tokens ?? Math.ceil(JSON.stringify(thread.messages).length / 4),
+      context_window: usage?.context_window ?? 200_000,
+    },
+    settings,
+    compacted,
+  );
   logger.info("Assistant handoff check", { threadId: thread.id, usage, trigger });
   if (!trigger) return;
   const idleMs = settings.idleSeconds * 1000;
@@ -624,10 +634,18 @@ function armAssistantHandoff(
   assistantHandoffTimers.set(thread.id, timer);
 }
 
+export function rearmAssistantHandoff(): void {
+  const latest = store().latestAssistant();
+  const last = latest?.messages.at(-1);
+  if (!latest?.assistant || latest.assistant.handoff || last?.role !== "assistant") return;
+  armAssistantHandoff(latest, last.turn?.usage, undefined, false);
+}
+
 export async function runAssistantHandoff(
   threadId: string,
   trigger: "idle" | "burst" | "compact",
   updatedAt?: number,
+  retried = false,
 ): Promise<ChatThread["assistant"] | undefined> {
   const initial = store().get(threadId);
   if (
@@ -643,15 +661,15 @@ export async function runAssistantHandoff(
   for (let attempt = 0; attempt < 2; attempt++) {
     const thread = store().get(threadId);
     if (!thread?.assistant || (attempt > 0 && store().latestAssistant()?.id !== threadId)) break;
-    const { done } = await beginTurn(thread, prompt, { handoff: true });
-    await done.catch(() => {});
+    const started = await beginTurn(thread, prompt, { handoff: true }).catch(() => null);
+    if (!started) break;
+    await started.done.catch(() => {});
     const saved = store().get(threadId);
     if (!saved?.assistant) break;
     const reply = saved.messages.at(-1);
     const text = reply?.role === "assistant" ? reply.content.trim() : "";
-    const missing = text ? handoffMissing(text, evidence) : ["handoff text"];
-    const previous = saved.assistant.handoff;
-    if (!text && previous) break;
+    if (!text) break;
+    const missing = handoffMissing(text, evidence);
     saved.assistant.handoff = {
       text: text.slice(0, 40000),
       at: Date.now(),
@@ -670,8 +688,19 @@ export async function runAssistantHandoff(
     if (!missing.length) break;
     prompt = handoffRetryPrompt(missing);
   }
+  const after = store().get(threadId);
+  if (after?.assistant && !after.assistant.handoff && !retried) {
+    const timer = setTimeout(() => {
+      assistantHandoffTimers.delete(threadId);
+      void runAssistantHandoff(threadId, trigger, after.updatedAt, true).catch(() => {});
+    }, assistantSettings().settings.idleSeconds * 1000);
+    timer.unref();
+    assistantHandoffTimers.set(threadId, timer);
+    logger.warn("Assistant handoff not written; retrying after the idle period", { threadId });
+    return after.assistant;
+  }
   scheduleSessionIndexing(0, 0);
-  return store().get(threadId)?.assistant;
+  return after?.assistant;
 }
 
 async function takeResidentSession(
@@ -1058,7 +1087,7 @@ export function currentAssistant(): ChatThread {
   const existing = store().latestAssistant();
   if (existing && !existing.assistant?.handoff) return existing;
   const project = assistantProject();
-  if (project.created) void seedAssistant(project);
+  void seedAssistant(project);
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: "Assistant",
@@ -1084,15 +1113,28 @@ export function currentAssistant(): ChatThread {
 
 async function seedAssistant(project: { id: string; scope: string }): Promise<void> {
   try {
-    new RuleStore(getSqlite()).activate(
-      assistantRulePolicy(project.scope, project.id),
-      null,
-      "ORC Assistant approval presets",
+    const sqlite = getSqlite();
+    const rules = new RuleStore(sqlite);
+    const workspace = canonicalWorkspace(project.scope);
+    if (!rules.active(project.scope).some((revision) => revision.workspace === workspace))
+      rules.activate(
+        assistantRulePolicy(project.scope, project.id),
+        null,
+        "ORC Assistant approval presets",
+      );
+    const agent =
+      assistantProvider(assistantSettings().settings, chatMockEnabled())?.agent ?? "claude";
+    const existing = new Set(
+      sqlite
+        .query<{ name: string }, [string]>("SELECT name FROM jobs WHERE project_id = ?")
+        .all(project.id)
+        .map((row) => row.name),
     );
     for (const job of [
-      { ...memoryDigestJob(project.id, ASSISTANT_PROJECT), working_dir: orcHome() },
-      { ...morningBriefJob(project.id), working_dir: project.scope },
+      { ...memoryDigestJob(project.id, ASSISTANT_PROJECT, agent), working_dir: orcHome() },
+      { ...morningBriefJob(project.id, agent), working_dir: project.scope },
     ]) {
+      if (existing.has(job.name)) continue;
       const res = await jobsRouter.request("/jobs", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1112,13 +1154,19 @@ async function seedAssistant(project: { id: string; scope: string }): Promise<vo
   }
 }
 
-function claimAssistantNotes(thread: ChatThread): string {
-  const chain = store().assistantChain();
-  const ids = assistantSessionIds(chain.some((entry) => entry.id === thread.id) ? chain : [thread]);
+function claimChatNotes(thread: ChatThread): { text: string; ids: string[] } {
+  const ids = thread.assistant ? store().assistantIds() : assistantSessionIds([thread]);
   const claimed = new SessionMessageStore(getSqlite()).claimNotify(ids);
-  if (!claimed.length) return "";
+  if (!claimed.length) return { text: "", ids: [] };
+  return { text: sessionMessageContext(claimed), ids: claimed.map((message) => message.id) };
+}
+
+function settleNotes(ids: string[], started: boolean): void {
+  if (!ids.length) return;
+  const messages = new SessionMessageStore(getSqlite());
+  if (started) messages.deliver(ids, "chat");
+  else for (const id of ids) messages.release(id);
   changes.publish("session-messages");
-  return sessionMessageContext(claimed);
 }
 
 app.openapi(
@@ -3368,6 +3416,20 @@ async function openChat(
   toolAllowlist?: string[],
 ): Promise<ChatRun> {
   if (body.threadId && store().get(body.threadId)?.assistant) {
+    const text =
+      [...body.messages]
+        .reverse()
+        .find((message) => message.role === "user")
+        ?.content.trim() ?? "";
+    if (text.startsWith("/") && text !== "/compact")
+      throw new ValidationError("The Assistant supports only the /compact command.");
+    const latest = store().latestAssistant();
+    if (text === "/compact" && latest?.assistant?.handoff)
+      throw new ValidationError(
+        "This session already wrote its handoff; your next message starts a new session.",
+      );
+    if (text === "/compact" && !latest?.runtimeId)
+      throw new ValidationError("Nothing to compact yet: this session has no turns.");
     clearTimeout(assistantHandoffTimers.get(body.threadId));
     assistantHandoffTimers.delete(body.threadId);
     body = { ...body, threadId: currentAssistant().id };
@@ -3539,11 +3601,9 @@ async function openChat(
   if (!thread.assistant && body.model !== undefined) thread.config.model = body.model;
   if (!thread.assistant && body.agentOptions !== undefined)
     thread.config.agentOptions = body.agentOptions;
-  if (thread.assistant && input !== "/compact") {
-    const notes = claimAssistantNotes(thread);
-    if (notes) continuation = [continuation, notes].filter(Boolean).join("\n\n");
-  }
-  const { run } = await beginTurn(thread, input, {
+  const notes = input !== "/compact" ? claimChatNotes(thread) : { text: "", ids: [] };
+  if (notes.text) continuation = [continuation, notes.text].filter(Boolean).join("\n\n");
+  const started = beginTurn(thread, input, {
     context: body.context,
     messageId: body.clientMessageId,
     continuation,
@@ -3569,7 +3629,17 @@ async function openChat(
         files: uploads,
       });
     },
-  });
+  }).then(
+    (turn) => {
+      settleNotes(notes.ids, true);
+      return turn;
+    },
+    (error: unknown) => {
+      settleNotes(notes.ids, false);
+      throw error;
+    },
+  );
+  const { run } = await started;
   return run;
 }
 
@@ -3623,7 +3693,7 @@ async function beginTurn(
       thread.assistant.startup ??= handoffBriefing(
         assistantStartup(thread.projectId, previous?.id),
         previous,
-      );
+      ).slice(0, 200000);
       setup.continuation = [thread.assistant.startup, setup.continuation]
         .filter(Boolean)
         .join("\n\n");
@@ -5541,13 +5611,18 @@ function nativeRun(target: ChatTarget): [string, ChatRun] | undefined {
 
 registerChatControl({
   turn: (target, prompt, options) => {
-    const thread =
+    const addressed =
       "threadId" in target
         ? store().get(target.threadId)
         : store()
             .byRuntime(target.backend, target.host, target.runtimeId)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const thread = addressed?.assistant ? currentAssistant() : addressed;
     if (!thread || thread.spawnedBy?.prompt || threadRun(thread.id) || runs.size >= 4) return null;
+    if (thread.assistant) {
+      clearTimeout(assistantHandoffTimers.get(thread.id));
+      assistantHandoffTimers.delete(thread.id);
+    }
     return beginTurn(thread, prompt, { reserved: true, deliveries: options?.deliveries }).then(
       ({ done }) => done,
     );
