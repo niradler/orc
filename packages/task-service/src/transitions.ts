@@ -73,14 +73,13 @@ export function writeFlowTaskStatus(
   opts: TransitionOpts & { source: "flow" },
   afterCommit: Array<() => void>,
 ): TransitionResult {
-  const result = persistTaskTransition(opts, afterCommit);
-  if (result.ok) afterCommit.push(() => scheduleFollowup(opts));
-  return result;
+  return persistTaskTransition(opts, afterCommit);
 }
 
 function persistTaskTransition(
   opts: TransitionOpts,
   afterCommit: Array<() => void>,
+  routeStatus?: () => boolean,
 ): TransitionResult {
   const db = getDb();
   const task = db.select().from(tasks).where(eq(tasks.id, opts.taskId)).get();
@@ -98,6 +97,13 @@ function persistTaskTransition(
       ok: false,
       error: `Cannot transition from ${currentStatus} to ${opts.status}`,
     };
+  }
+
+  // A human can use "done" to answer a gate before verification. Only the
+  // graph's resulting status may release dependencies or retire worktrees.
+  if (routeStatus?.()) {
+    if (opts.comment) writeTaskComment(opts.taskId, opts.comment, opts.author ?? "human");
+    return { ok: true };
   }
 
   if (opts.status === "doing") {
@@ -274,6 +280,7 @@ function persistTaskTransition(
     }
   }
 
+  afterCommit.push(() => scheduleFollowup(opts));
   return { ok: true };
 }
 
@@ -285,8 +292,11 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
   ) {
     // A failed gate or cancellation must leave the human's task update unapplied.
     const { onTaskStatusChangedExternally } = await import("@orc/runner/flow-runner");
-    result = await onTaskStatusChangedExternally(opts.taskId, opts.status, opts.author, (effects) =>
-      persistTaskTransition(opts, effects),
+    result = await onTaskStatusChangedExternally(
+      opts.taskId,
+      opts.status,
+      opts.author,
+      (effects, routeStatus) => persistTaskTransition(opts, effects, routeStatus),
     );
   } else {
     const afterCommit: Array<() => void> = [];
@@ -294,7 +304,6 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
     if (result.ok) for (const effect of afterCommit) effect();
   }
   if (!result.ok) return result;
-  scheduleFollowup(opts);
   const db = getDb();
   const updated = await db.query.tasks.findFirst({
     where: eq(tasks.id, opts.taskId),

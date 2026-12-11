@@ -2448,13 +2448,14 @@ export async function onTaskStatusChangedExternally(
   taskId: string,
   status: TaskStatus,
   author?: string | undefined,
-  persist?: (effects: CommitEffects) => TransitionResult,
+  persist?: (effects: CommitEffects, routeStatus: () => boolean) => TransitionResult,
 ): Promise<TransitionResult> {
   return withTaskLock(taskId, () =>
     checkpoint<TransitionResult>((effects) => {
-      const result = persist?.(effects) ?? { ok: true };
-      if (result.ok) applyExternalStatus(effects, taskId, status, author);
-      return result;
+      const routeStatus = () => applyExternalStatus(effects, taskId, status, author);
+      if (persist) return persist(effects, routeStatus);
+      routeStatus();
+      return { ok: true };
     }),
   );
 }
@@ -2464,9 +2465,9 @@ function applyExternalStatus(
   taskId: string,
   status: TaskStatus,
   author?: string,
-): void {
+): boolean {
   const run = getActiveFlowRunForTask(taskId);
-  if (!run) return;
+  if (!run) return false;
   const sqlite = getSqlite();
 
   // An agent node setting the task status is the in-flow protocol, not
@@ -2476,7 +2477,7 @@ function applyExternalStatus(
   // was merely queued was silently ignored, and an agent got spawned on work
   // they had closed.
   const fromHuman = author === undefined || !["agent", "system"].includes(author);
-  if (!fromHuman) return;
+  if (!fromHuman) return false;
 
   // A verdict a waiting human node can route is fed into the graph rather than
   // ending the run — that is the gate being answered, not overridden.
@@ -2495,7 +2496,7 @@ function applyExternalStatus(
         { taskId, nodeId: waiting.node_id, outcome: asOutcome },
         waiting.id,
       );
-      if (result.ok) return;
+      if (result.ok) return true;
       // The gate cannot route that verdict; fall through and stop the run.
     }
   }
@@ -2510,6 +2511,7 @@ function applyExternalStatus(
       (status === "changes_requested" ? " A fresh run starts on the next cycle." : ""),
     "system",
   );
+  return false;
 }
 
 // ---------------------------------------------------------------------------

@@ -439,3 +439,112 @@ test("a dead command owner is reconciled even after startup", async () => {
   expect(getLatestFlowRunForTask("deadowner")?.halt_reason).toBe("command_interrupted:work");
   expect(getLatestFlowRunForTask("afterdead")?.status).toBe("completed");
 });
+
+for (const entry of ["resume", "task"] as const) {
+  test(`approval through ${entry} releases dependents and parent only after verification`, async () => {
+    const id = `approve${entry}`;
+    const db = getSqlite();
+    await makeTask(id, { kind: "human", task_status: "review" });
+    const graph = {
+      name: "approval",
+      entry: "work",
+      nodes: {
+        work: { kind: "human", task_status: "review" },
+        verify: { kind: "command", command: "exit 0" },
+        done: { kind: "terminal", task_status: "done" },
+      },
+      edges: [
+        { from: "work", to: "verify", when: { outcome: "approved" } },
+        { from: "verify", to: "done", when: { outcome: "passed" } },
+      ],
+    };
+    db.run("UPDATE tasks SET flow_override=? WHERE id=?", [JSON.stringify(graph), id]);
+    const run = await startFlowForTask(id);
+    if (!run.ok) throw Error(run.error);
+    const dep = `${id}dep`;
+    const parent = `${id}parent`;
+    db.run("INSERT INTO tasks(id,title,status) VALUES (?,?,'blocked'),(?,?,'doing')", [
+      dep,
+      dep,
+      parent,
+      parent,
+    ]);
+    db.run(
+      "INSERT INTO task_links(id,from_task_id,to_task_id,link_type) VALUES (?,?,?,'blocks'),(?,?,?,'subtask_of')",
+      [dep, id, dep, parent, id, parent],
+    );
+    if (entry === "task") {
+      expect(
+        (
+          await updateTaskStatus({
+            taskId: id,
+            status: "done",
+            author: "human",
+            expectedStatus: "doing",
+          })
+        ).ok,
+      ).toBe(false);
+      expect(getFlowRunView(run.flowRunId)?.nodes[0]?.status).toBe("awaiting_human");
+      expect(
+        (
+          await updateTaskStatus({
+            taskId: id,
+            status: "done",
+            author: "human",
+            expectedStatus: "review",
+            comment: "Approved",
+          })
+        ).ok,
+      ).toBe(true);
+    } else {
+      expect(
+        (await resumeHumanNode({ taskId: id, outcome: "approved", summary: "Approved" })).ok,
+      ).toBe(true);
+    }
+    expect(task(id)).toEqual({ status: "queued", claimed_by: run.flowRunId });
+    expect(task(dep)).toMatchObject({ status: "blocked" });
+    expect(task(parent)).toMatchObject({ status: "doing" });
+    expect(
+      db
+        .query("SELECT COUNT(*) n FROM comments WHERE resource_id=? AND content='Approved'")
+        .get(id),
+    ).toEqual({ n: 1 });
+    await drainPendingNodes();
+    expect(task(id)).toEqual({ status: "done", claimed_by: null });
+    expect(task(dep)).toMatchObject({ status: "todo" });
+    expect(task(parent)).toMatchObject({ status: "review" });
+    expect(db.query("SELECT progress FROM tasks WHERE id=?").get(parent)).toEqual({
+      progress: 100,
+    });
+  });
+}
+
+for (const action of ["approval", "override", "cancel"] as const) {
+  test(`a final ${action} releases dependents on a human task update`, async () => {
+    const taskId = `final${action}`;
+    const dep = `later${action}`;
+    const db = getSqlite();
+    await makeTask(taskId, { kind: "human", task_status: "review" });
+    if (action === "approval") {
+      db.run(
+        "UPDATE tasks SET flow_override=json_set(flow_override,'$.edges[0].when.outcome','approved') WHERE id=?",
+        [taskId],
+      );
+    }
+    const run = await startFlowForTask(taskId);
+    if (!run.ok) throw Error(run.error);
+    db.run("INSERT INTO tasks(id,title,status) VALUES (?,?,'blocked')", [dep, dep]);
+    db.run("INSERT INTO task_links(id,from_task_id,to_task_id,link_type) VALUES (?,?,?,'blocks')", [
+      dep,
+      taskId,
+      dep,
+    ]);
+    const status = action === "cancel" ? "cancelled" : "done";
+    expect((await updateTaskStatus({ taskId, status, author: "human" })).ok).toBe(true);
+    expect(getFlowRunView(run.flowRunId)?.status).toBe(
+      action === "approval" ? "completed" : "cancelled",
+    );
+    expect(task(taskId)).toEqual({ status, claimed_by: null });
+    expect(task(dep)).toMatchObject({ status: "todo" });
+  });
+}

@@ -139,6 +139,8 @@ An LLM decides *what happened*. Nothing else. Where that verdict leads is code.
 
 `gate` nodes run nothing and route immediately: use them for deterministic branching, fan-out points, and joins. `human` nodes wait for `orc flow resume`. `terminal` nodes end the run and decide the task's final status.
 
+When a human step accepts `approved`, marking its task `done` answers the gate. If the next step runs verification, dependent tasks stay blocked until the flow finishes with `done` or `cancelled`. The parent task receives completion credit at that point.
+
 `command` nodes run a shell command instead of an agent — the external success
 check a goal loop routes on. The command runs in the task's current worktree (or
 the project scope when there is no repository), with the node timeout enforced
