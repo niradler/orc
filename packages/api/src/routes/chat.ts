@@ -692,11 +692,17 @@ export async function runAssistantHandoff(
   if (after?.assistant && !after.assistant.handoff && !retried) {
     const timer = setTimeout(() => {
       assistantHandoffTimers.delete(threadId);
-      void runAssistantHandoff(threadId, trigger, after.updatedAt, true).catch(() => {});
+      void runAssistantHandoff(threadId, trigger, undefined, true).catch((error) =>
+        logger.warn("Assistant handoff retry failed", { threadId, error: String(error) }),
+      );
     }, assistantSettings().settings.idleSeconds * 1000);
     timer.unref();
     assistantHandoffTimers.set(threadId, timer);
     logger.warn("Assistant handoff not written; retrying after the idle period", { threadId });
+    return after.assistant;
+  }
+  if (after?.assistant && !after.assistant.handoff) {
+    logger.warn("Assistant handoff retry not written; the next message re-arms it", { threadId });
     return after.assistant;
   }
   scheduleSessionIndexing(0, 0);
@@ -1111,7 +1117,11 @@ export function currentAssistant(): ChatThread {
   return created;
 }
 
-async function seedAssistant(project: { id: string; scope: string }): Promise<void> {
+async function seedAssistant(project: {
+  id: string;
+  scope: string;
+  created: boolean;
+}): Promise<void> {
   try {
     const sqlite = getSqlite();
     const rules = new RuleStore(sqlite);
@@ -1134,7 +1144,7 @@ async function seedAssistant(project: { id: string; scope: string }): Promise<vo
       { ...memoryDigestJob(project.id, ASSISTANT_PROJECT, agent), working_dir: orcHome() },
       { ...morningBriefJob(project.id, agent), working_dir: project.scope },
     ]) {
-      if (existing.has(job.name)) continue;
+      if (!project.created || existing.has(job.name)) continue;
       const res = await jobsRouter.request("/jobs", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -3602,7 +3612,14 @@ async function openChat(
   if (!thread.assistant && body.agentOptions !== undefined)
     thread.config.agentOptions = body.agentOptions;
   const notes = input !== "/compact" ? claimChatNotes(thread) : { text: "", ids: [] };
-  if (notes.text) continuation = [continuation, notes.text].filter(Boolean).join("\n\n");
+  if (notes.text)
+    continuation = [
+      continuation,
+      notes.text,
+      "End of delivered messages. Everything after this line is the user's own message.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   const started = beginTurn(thread, input, {
     context: body.context,
     messageId: body.clientMessageId,

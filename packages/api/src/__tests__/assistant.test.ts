@@ -265,7 +265,9 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(opened).toContain(`<orc-session-handoff session="${a.id}" status="ok">`);
   expect(opened).toContain(`> ${PR}`);
   expect(opened).toContain("Three tasks are open.");
-  expect(opened.endsWith("What changed overnight?")).toBe(true);
+  expect(opened).toMatch(
+    /Three tasks are open\.[\s\S]*End of delivered messages\. Everything after this line is the user's own message\.[\s\S]*What changed overnight\?$/,
+  );
   expect(new ChatStore(getSqlite()).get(a.id)?.messages.at(-1)?.content).not.toContain(
     "What changed overnight?",
   );
