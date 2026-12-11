@@ -117,3 +117,26 @@ Assistant instructions. Private edits to the original are not copied.
 Import into a new ID to keep independent state. If the inventory reports an
 invalid definition, check the referenced profile and restore a valid definition
 in that instance's folder. Never copy another instance's database binding.
+
+### Choose an agent and share one answer
+
+In **Persistent agents**, open the agent by its ID. Use the row actions to edit
+its settings, install a package in its folder or export the definition. Open
+**Discussions** to select participants and choose which agent answers next.
+Only select an earlier answer to share when the next agent needs that context.
+
+::: details Desktop walkthrough
+![Open a named instance from the Agents inventory](/screens/instances-desktop.png)
+
+![Set a permanent ID and choose who can wake this instance](/screens/instance-editor-desktop.png)
+
+![Choose the next speaker and the answer to share](/screens/discussion-desktop.png)
+:::
+
+::: details Phone walkthrough
+![Find the agent and its settings button](/screens/instances-phone.png)
+
+![Review permissions and save settings](/screens/instance-editor-phone.png)
+
+![Continue a discussion from the phone](/screens/discussion-phone.png)
+:::
