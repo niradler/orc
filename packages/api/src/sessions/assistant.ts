@@ -4,11 +4,16 @@ import { join } from "node:path";
 import { chatBackendFor, createBackend } from "@orc/agent-runtime";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import {
+  readAgentDefinition as agentDefinition,
+  resolveAssistantSettings,
+  safePath,
+  selectedAssistantProvider,
+} from "@orc/core/assistant-runtime";
+import {
   AgentInstanceIdSchema,
   ASSISTANT_HANDOFF_HEADINGS,
   ASSISTANT_ID,
   type AssistantSettings,
-  AssistantSettingsSchema,
   type ChatMessage,
   type ChatThread,
 } from "@orc/core/chat";
@@ -16,7 +21,7 @@ import { loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { orcHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
-import { providerEffectiveHome, readProviderSettings } from "@orc/core/provider-service";
+import { providerEffectiveHome } from "@orc/core/provider-service";
 import { copyRuleTemplate } from "@orc/core/rule-catalog";
 import { readSkill, renderSkillInstructions } from "@orc/core/skill-service";
 import { ChatStore } from "@orc/db/chat";
@@ -26,18 +31,15 @@ import { quoted, startupMemory } from "@orc/db/startup-memory";
 import { toolDefinitions } from "@orc/mcp/tools";
 import { z } from "zod";
 import {
-  agentDefinition,
   agentProfileInstructions,
   agentProfileTools,
   BUILTIN_PROFILE,
-  safePath,
   saveAgentSettings,
 } from "./agent-definitions.js";
 import { ASSISTANT_PROFILE_TEMPLATE } from "./builtin-assistant.js";
 
 export const ASSISTANT_PROJECT = "assistant";
 export const ASSISTANT_PROFILE = "assistant";
-export const ASSISTANT_AGENTS = ["claude", "codex"] as const;
 
 export function assistantDefinition(instanceId: string) {
   const definition = agentDefinition(AgentInstanceIdSchema.parse(instanceId));
@@ -51,9 +53,7 @@ export function assistantSettings(id: string): { id: string; settings: Assistant
 export function assistantSettings(id = ASSISTANT_ID) {
   return {
     id,
-    settings:
-      assistantDefinition(id)?.settings ??
-      AssistantSettingsSchema.parse(loadConfig().assistant ?? {}),
+    settings: resolveAssistantSettings(id),
   };
 }
 
@@ -68,13 +68,7 @@ export function saveAssistantSettings(settings: AssistantSettings) {
 }
 
 export function assistantProvider(settings: AssistantSettings, mock: boolean) {
-  const supported = readProviderSettings().providers.filter(
-    (provider) =>
-      provider.enabled && (ASSISTANT_AGENTS as readonly string[]).includes(provider.agent),
-  );
-  const profile = settings.providerId
-    ? supported.find((provider) => provider.id === settings.providerId)
-    : (supported.find((provider) => provider.agent === "claude") ?? supported[0]);
+  const profile = selectedAssistantProvider(settings);
   if (!profile && !mock)
     throw new ValidationError(
       "Choose an enabled Claude or Codex provider in Settings → Assistant. Pi cannot enforce approval rules.",

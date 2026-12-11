@@ -7,6 +7,7 @@ import {
   DiscussionSchema,
   DiscussionSummarySchema,
 } from "@orc/core/agent-discussions";
+import { readAgentDefinition as agentDefinition } from "@orc/core/assistant-runtime";
 import { changes } from "@orc/core/changes";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { SessionMessageCreateSchema } from "@orc/core/session-messages";
@@ -15,7 +16,7 @@ import { getSqlite } from "@orc/db/client";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
-import { agentDefinition, requireProfile } from "../sessions/agent-definitions.js";
+import { requireProfile } from "../sessions/agent-definitions.js";
 import { requireAgentWake } from "../sessions/control.js";
 import { currentAssistant } from "./chat.js";
 

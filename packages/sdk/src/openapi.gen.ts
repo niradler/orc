@@ -14069,6 +14069,22 @@ export interface paths {
                                     type: "ignore";
                                 } | {
                                     /** @enum {string} */
+                                    type: "assistant";
+                                    /** @default assistant */
+                                    instance_id: string;
+                                    project_id: string;
+                                    /**
+                                     * @default read_only
+                                     * @enum {string}
+                                     */
+                                    permissions: "ask" | "read_only";
+                                    /**
+                                     * @default continue
+                                     * @enum {string}
+                                     */
+                                    session: "continue" | "thread" | "message";
+                                } | {
+                                    /** @enum {string} */
                                     type: "agent";
                                     agent: string;
                                     model?: string;
@@ -14255,6 +14271,22 @@ export interface paths {
                                 type: "ignore";
                             } | {
                                 /** @enum {string} */
+                                type: "assistant";
+                                /** @default assistant */
+                                instance_id?: string;
+                                project_id: string;
+                                /**
+                                 * @default read_only
+                                 * @enum {string}
+                                 */
+                                permissions?: "ask" | "read_only";
+                                /**
+                                 * @default continue
+                                 * @enum {string}
+                                 */
+                                session?: "continue" | "thread" | "message";
+                            } | {
+                                /** @enum {string} */
                                 type: "agent";
                                 agent: string;
                                 model?: string;
@@ -14394,6 +14426,22 @@ export interface paths {
                                 action: {
                                     /** @enum {string} */
                                     type: "ignore";
+                                } | {
+                                    /** @enum {string} */
+                                    type: "assistant";
+                                    /** @default assistant */
+                                    instance_id: string;
+                                    project_id: string;
+                                    /**
+                                     * @default read_only
+                                     * @enum {string}
+                                     */
+                                    permissions: "ask" | "read_only";
+                                    /**
+                                     * @default continue
+                                     * @enum {string}
+                                     */
+                                    session: "continue" | "thread" | "message";
                                 } | {
                                     /** @enum {string} */
                                     type: "agent";

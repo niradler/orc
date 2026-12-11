@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { resolveAssistantSettings } from "@orc/core/assistant-runtime";
 import { changes } from "@orc/core/changes";
 import {
   CHANNEL_ANY,
@@ -15,7 +17,9 @@ import {
   GitHubChannelRepositorySchema,
   targetAccepts,
 } from "@orc/core/channels";
+import { loadConfig } from "@orc/core/config";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { orcHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orc/core/secrets";
 import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES, type UploadFile } from "@orc/core/session-file-types";
@@ -249,7 +253,7 @@ export class ChannelService {
         routes:
           project === undefined
             ? c.routes
-            : c.routes.filter((r) => r.action.type === "agent" && r.action.project_id === project),
+            : c.routes.filter((r) => "project_id" in r.action && r.action.project_id === project),
       } as ChannelView;
     });
   }
@@ -288,11 +292,15 @@ export class ChannelService {
     );
     for (const route of parsed.routes)
       if (
-        route.action.type === "agent" &&
+        "project_id" in route.action &&
         !this.store.db.query("SELECT id FROM projects WHERE id=?").get(route.action.project_id)
       )
         throw new ValidationError("Route project does not exist");
-      else if (
+      else if (route.action.type === "assistant") {
+        resolveAssistantSettings(route.action.instance_id);
+        if (!this.publicProject(route.action.project_id))
+          throw new ValidationError("Private agent projects cannot be channel targets.");
+      } else if (
         route.action.type === "job" &&
         !this.store.db.query("SELECT id FROM jobs WHERE id=?").get(route.action.job_id)
       )
@@ -581,8 +589,24 @@ export class ChannelService {
       warnings: nativeContent ? [] : rendered.warnings,
     };
   }
+  publicProject(id: string): boolean {
+    if (loadConfig().assistant_state?.project_id === id) return false;
+    const row = this.store.db
+      .query<{ scope: string | null }, [string]>(
+        "SELECT scope FROM projects WHERE id=? AND NOT EXISTS (SELECT 1 FROM assistant_bindings WHERE project_id=projects.id)",
+      )
+      .get(id);
+    if (!row) return false;
+    const scope = row.scope;
+    if (!scope) return true;
+    return ["assistant", "assistants"].every((folder) => {
+      const diff = relative(join(orcHome(), folder), scope);
+      return isAbsolute(diff) || diff === ".." || diff.startsWith(`..${sep}`);
+    });
+  }
+
   routeProject(route: ChannelRoute): string | undefined {
-    if (route.action.type === "agent") return route.action.project_id;
+    if ("project_id" in route.action) return route.action.project_id;
     if (route.action.type !== "job") return undefined;
     return (
       this.store.db
@@ -819,7 +843,7 @@ export class ChannelService {
   ): boolean {
     if (
       !message.origin ||
-      route.action.type !== "agent" ||
+      !("project_id" in route.action) ||
       route.action.project_id !== projectId ||
       !target.user_ids.includes(message.sender) ||
       this.connection(message.connection).provider !== "github"
@@ -896,7 +920,7 @@ export class ChannelService {
       target.outbound &&
       target.user_ids.includes(message.sender) &&
       route?.id === retry.route_id &&
-      route.action.type === "agent" &&
+      "project_id" in route.action &&
       route.action.project_id === retry.project_id &&
       (!target.project_ids.length || target.project_ids.includes(retry.project_id))
     );
@@ -1002,7 +1026,7 @@ export class ChannelService {
     )
       return;
     const threadTurn =
-      route.action.type === "agent" &&
+      "project_id" in route.action &&
       route.action.session !== "message" &&
       (message.thread || route.action.session === "thread") &&
       threadKey;

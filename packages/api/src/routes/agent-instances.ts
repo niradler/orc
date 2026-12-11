@@ -1,11 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { AgentDefinitionSchema, AgentInventorySchema } from "@orc/core/agent-instances";
+import { readAgentDefinition as agentDefinition } from "@orc/core/assistant-runtime";
 import { AgentInstanceIdSchema, ChatThreadSchema } from "@orc/core/chat";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import {
-  agentDefinition,
   agentDefinitionIds,
   agentInventory,
   BUILTIN_PROFILE,

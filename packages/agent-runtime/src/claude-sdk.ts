@@ -648,22 +648,24 @@ class ClaudeSDKSession implements AgentSession {
         resume: this.runtimeSessionId,
       });
 
-      const rulesHook = this.opts.ruleGuard
-        ? createRulesHook(
-            this.opts.ruleGuard,
-            this.opts.cwd,
-            (event) => push(event),
-            (waiting) => {
-              this.humanWaitCount = Math.max(0, this.humanWaitCount + (waiting ? 1 : -1));
-            },
-            (id, receipts) => {
-              this.humanReceipts.set(id, receipts);
-            },
-          )
-        : createSessionMessagesHook(this.runtimeSessionId ?? this.id);
+      const rulesHook = this.opts.channelAssistant
+        ? undefined
+        : this.opts.ruleGuard
+          ? createRulesHook(
+              this.opts.ruleGuard,
+              this.opts.cwd,
+              (event) => push(event),
+              (waiting) => {
+                this.humanWaitCount = Math.max(0, this.humanWaitCount + (waiting ? 1 : -1));
+              },
+              (id, receipts) => {
+                this.humanReceipts.set(id, receipts);
+              },
+            )
+          : createSessionMessagesHook(this.runtimeSessionId ?? this.id);
       const dbPath = resolve(loadConfig().db.path);
       const settingsRuleHooks = new Set(
-        (this.host.kind === "ssh"
+        (this.opts.channelAssistant || this.host.kind === "ssh"
           ? []
           : [
               join(this.opts.env?.CLAUDE_CONFIG_DIR ?? claudeConfigDirectory(), "settings.json"),
@@ -692,7 +694,7 @@ class ClaudeSDKSession implements AgentSession {
         }),
       );
       const startupContext =
-        this.opts.ruleGuard && !settingsRuleHooks.has("SessionStart")
+        !this.opts.channelAssistant && this.opts.ruleGuard && !settingsRuleHooks.has("SessionStart")
           ? await sessionStartRuleContext(
               this.opts.ruleGuard,
               this.opts.cwd,
@@ -725,7 +727,11 @@ class ClaudeSDKSession implements AgentSession {
             ? {}
             : { spawnClaudeCodeProcess: localSdkSpawn(this.spawnedPids, onStderr) }),
           stderr: onStderr,
-          env: { ...process.env, ...this.opts.env },
+          env: {
+            ...process.env,
+            ...this.opts.env,
+            ...(this.opts.channelAssistant ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
+          },
           cwd: this.opts.cwd,
           ...(rulesHook
             ? {
@@ -748,7 +754,7 @@ class ClaudeSDKSession implements AgentSession {
               }
             : {}),
           permissionMode,
-          settingSources: ["user", "project", "local"],
+          settingSources: this.opts.channelAssistant ? [] : ["user", "project", "local"],
           ...(this.opts.toolAllowlist !== undefined
             ? {
                 strictMcpConfig: true,
@@ -794,19 +800,22 @@ class ClaudeSDKSession implements AgentSession {
                 ).flatMap((update) => (update.type === "addDirectories" ? update.directories : [])),
               }
             : {}),
-          systemPrompt: {
-            type: "preset",
-            preset: "claude_code",
-            append: [
-              this.opts.systemPromptAppend || ORC_SYSTEM_CONTEXT,
-              this.opts.ruleGuard?.context,
-              startupContext,
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-          },
+          systemPrompt: this.opts.channelAssistant
+            ? (this.opts.systemPromptAppend ?? "Answer only from this channel conversation.")
+            : {
+                type: "preset",
+                preset: "claude_code",
+                append: [
+                  this.opts.systemPromptAppend || ORC_SYSTEM_CONTEXT,
+                  this.opts.ruleGuard?.context,
+                  startupContext,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n"),
+              },
           abortController,
           onElicitation: async (request, { signal }) => {
+            if (this.opts.channelAssistant) return { action: "cancel" };
             const requestId = ulid();
             try {
               const form = elicitationForm(requestId, request);

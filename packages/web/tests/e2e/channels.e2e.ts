@@ -326,6 +326,8 @@ for (const width of [1440, 390]) {
       await editor.getByTestId("channel-routing").click();
       await editor.getByRole("button", { name: "Add routing rule", exact: true }).click();
       await editor.getByTestId("channel-route-name").fill("Ops deploys in work hours");
+      await expect(editor.getByTestId("channel-route-action")).toHaveValue("assistant:assistant");
+      await editor.getByTestId("channel-route-action").selectOption("agent");
       await editor.getByTestId("channel-route-project").selectOption(project.id);
       const builder = editor.getByTestId("channel-condition-builder");
       await builder.getByRole("button", { name: "Add group", exact: true }).click();
@@ -438,6 +440,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await editor.getByTestId("channel-routing").click();
     await editor.getByTestId("channel-route-add").click();
     await editor.getByTestId("channel-route-name").fill("Summarize review requests");
+    await editor.getByTestId("channel-route-action").selectOption("agent");
     const condition = editor.getByTestId("channel-condition-row").first();
     await condition.getByLabel("Condition field").selectOption("text");
     await condition.getByLabel("Condition comparison").selectOption("starts_with");

@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AgentDefinition,
@@ -19,50 +11,17 @@ import {
   readAgent,
   renderAgentInstructions,
 } from "@orc/core/agent-service";
+import {
+  readAgentDefinition as agentDefinition,
+  agentFolder as folder,
+  safePath,
+} from "@orc/core/assistant-runtime";
 import { AgentInstanceIdSchema, type AssistantSettings } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import { ConflictError, ValidationError } from "@orc/core/errors";
 import { orcHome } from "@orc/core/home";
 import { packageInstructionsForAgent } from "@orc/core/package-service";
 import { ASSISTANT_PROFILE_TEMPLATE } from "./builtin-assistant.js";
-
-export function safePath(parent: string, part: string) {
-  const path = join(parent, part);
-  try {
-    if (lstatSync(path).isSymbolicLink())
-      throw new ValidationError("Linked agent paths are not supported.");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  return path;
-}
-
-function folder(id: string) {
-  if (!AgentInstanceIdSchema.safeParse(id).success)
-    throw new ValidationError("Invalid persistent agent ID.");
-  return id === "assistant"
-    ? safePath(orcHome(), id)
-    : safePath(safePath(orcHome(), "assistants"), id);
-}
-
-export function agentDefinition(id: string) {
-  const scope = folder(id);
-  const file = safePath(scope, "instance.json");
-  if (!existsSync(file)) return undefined;
-  try {
-    if (lstatSync(file).size > 65536) throw new Error();
-    const data = AgentDefinitionSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-    if (
-      data.id !== id ||
-      (id === "assistant" && data.profile !== "assistant") ||
-      data.allowedPeers.includes(id)
-    )
-      throw new Error();
-    return { ...data, scope };
-  } catch {
-    throw new ValidationError(`Invalid instance.json for ${id}`);
-  }
-}
 
 export function agentDefinitionIds() {
   const dir = safePath(orcHome(), "assistants");

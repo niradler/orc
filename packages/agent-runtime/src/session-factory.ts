@@ -30,7 +30,7 @@ async function resolveBackend(
   name: string,
   opts: SessionOpts,
 ): Promise<{ backend: AgentBackend; resolvedOpts: SessionOpts }> {
-  if (loadConfig().agent_loop.acp_commands?.[name])
+  if (!opts.channelAssistant && loadConfig().agent_loop.acp_commands?.[name])
     return { backend: createBackend("acp"), resolvedOpts: { ...opts, acpAgent: name } };
   if (name === "a2a") {
     return { backend: createBackend("a2a"), resolvedOpts: opts };
@@ -42,7 +42,7 @@ async function resolveBackend(
     if (preflight.ok) {
       return { backend: claudeBackend, resolvedOpts: opts };
     }
-    if (sessionExecHost(opts).kind === "ssh") {
+    if (opts.channelAssistant || sessionExecHost(opts).kind === "ssh") {
       throw new Error(preflight.error ?? "Claude SDK preflight failed");
     }
     logger.warn("Claude SDK preflight failed, falling back to ACPX", {
