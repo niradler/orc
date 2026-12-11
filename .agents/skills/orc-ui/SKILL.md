@@ -10,6 +10,8 @@ ORC is a calm, precise daily coding-agent workspace. Content and current work ca
 
 ## UI development checklist
 
+First check whether the request belongs in chat or an existing view. Reuse the workflow as well as the components. For example, ordinary delegation and project recall already have session and knowledge tools. Add a new control only for an approved interaction that is missing. Confirm a person can complete chat-driven work without visiting a management screen to advance each step.
+
 ```text
 - [ ] 1. Align with design-system.md (tokens, density, elevation, HelpPopover copy budget)
 - [ ] 2. Reuse ORC primitives from patterns.md (ViewHeader, FormDialog, ResponsiveFilters, ActionHelp)

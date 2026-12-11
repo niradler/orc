@@ -31,6 +31,16 @@ Changes to `package.json`, `bun.lock`, `bunfig.toml`, `biome.json`, `Dockerfile`
 - A bug fix adds a test that fails on the old code at the highest of these levels that reaches the bug.
 - Edit the existing spec for a flow before adding a new file; one spec per flow.
 
+## User testing
+
+For a user-facing workflow, operate the changed ORC build through the normal UI or public API. Keep automated regression checks and the user walkthrough separate in the report.
+
+1. Use an isolated development home, database and loopback endpoint. Load the configured development secret privately. Verify the target and authentication before writing. Use demo data and the configured real provider. Keep external delivery disabled unless explicitly authorized.
+2. For chat, send a natural request through Assistant chat or its normal streaming API. Let the model choose and invoke tools. Read the reply and independently inspect the requested effect, such as the receiving session, stored task, source revision or delivery receipt. A queued request alone proves no outcome.
+3. Follow up in the conversation. Check a denied or ambiguous case, change the relevant state and repeat. Exercise restart, revoked access, other projects, duplicate delivery and stale citations when applicable. Check the unsafe side effect did not happen.
+4. Record the tested revision, redacted request, actual response, persisted outcome and limits. Repeat affected journeys after fixes. If the provider is blocked, report that gap. Automated E2E, scripted tool calls and mocked agents cannot substitute for driving a real conversation.
+5. Compare each HLD release gate with the evidence. Identify unsupported or deferred paths explicitly. Stop the disposable test instance and preserve the user's existing processes and data.
+
 ## Testing rules
 
 - **Real behavior over mocks**: tests use real SQLite and real processes, not mocks of the unit under test. Run package tests from the package directory (`bun --cwd packages/<name> test ...`) so `bunfig.toml` preloads `scripts/test-home-isolation.ts` and `_api-isolation.ts` (a root-level `bun test` skips those preloads).

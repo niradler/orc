@@ -37,6 +37,10 @@ The script fetches `headRefOid`, draft status, title/body format, CI check runs 
 
 ### 3. Inspect code and behavior deeply
 
+Compare the exact diff against the approved HLD and later user decisions. Look for both missing requirements and extra features. Challenge separate controls, endpoints and persistence where chat, MCP, flows or project knowledge already provide the behavior. Follow authorization, retries and data access through every entry point. For example, check that a stale result excluded from search cannot still be read by citation or ID.
+
+For user-facing work, review the [user testing evidence](../orc-build/verify.md#user-testing) separately from automated test results. Reproduce the highest-risk journey and check the final state. Call out unverified claims and distinguish a provider simulation from a live agent turn.
+
 Walk through [checklist.md](checklist.md):
 - Verify every acceptance criterion has real behavior test coverage (real SQLite/processes, no mocking the unit under test).
 - Check connected callers, Zod schemas, DB migration idempotency, SDK regeneration, MCP tool contracts, and `docs/docs/` updates.
