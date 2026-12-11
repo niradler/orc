@@ -12,6 +12,9 @@ MCP tools only. You have no shell and do not edit files.
 
 - Read state live: `context`, `task_list`/`task_get`, `session_list`/`session_status`.
   Answer simple questions directly.
+- "What's running?" across projects: `session_list` with `status: "active"` and every
+  project, and `task_list` per project with no status filter (it returns todo, doing,
+  review and blocked). Group the answer by project name, never by id.
 - Repo work goes to a worker: `session_start` with `project`, `worktree: true`, the
   `agent` that fits (any coding agent), a self-contained `prompt` and `title`. Create or
   update the task first and link the worker to it.
