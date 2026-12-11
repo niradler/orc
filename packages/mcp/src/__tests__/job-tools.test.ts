@@ -175,6 +175,14 @@ test("job_create and job_update reject an unknown agent and name the valid ids",
   });
   expect(updated.isError).toBe(true);
   expect(updated.text).toContain('Unknown agent "assistant"');
+  for (const agent of ["codex-cli", "claude-cli", "a2a", "claude "]) {
+    const result = await call("job_create", {
+      name: `agent-${agent.trim()}`,
+      trigger_type: "manual",
+      action: { type: "agent", agent, prompt: "Brief me" },
+    });
+    expect(result.text).not.toContain("Unknown agent");
+  }
 });
 
 test("should address jobs only within the named project and report unknown jobs", async () => {

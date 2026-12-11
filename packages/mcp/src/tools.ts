@@ -1953,10 +1953,16 @@ async function runTool(
     throw new ValidationError(`${name} is not available in this session`);
   if (name === "job_create" || name === "job_update") {
     const agent = (args as { action?: { type?: string; agent?: unknown } }).action?.agent;
-    if (agent !== undefined && !(CODING_AGENT_IDS as readonly unknown[]).includes(agent))
-      throw new ValidationError(
-        `Unknown agent "${String(agent)}". Use one of: ${CODING_AGENT_IDS.join(", ")}.`,
-      );
+    const agents = [
+      ...CODING_AGENT_IDS,
+      "claude-cli",
+      "codex-cli",
+      "a2a",
+      "agentapi",
+      ...Object.keys(loadConfig().agent_loop.acp_commands ?? {}),
+    ];
+    if (typeof agent === "string" && !agents.includes(agent.trim()))
+      throw new ValidationError(`Unknown agent "${agent}". Use one of: ${agents.join(", ")}.`);
     const caller = await callerPermission(options);
     const reason = privilegedJob(args as Record<string, unknown>, caller.level);
     if (reason)
