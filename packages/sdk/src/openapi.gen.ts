@@ -20957,6 +20957,11 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            owner: {
+                                session_id: string;
+                                project_id: string | null;
+                                can_queue: boolean;
+                            };
                             monitors: {
                                 session_id: string;
                                 source: {
@@ -20985,7 +20990,7 @@ export interface paths {
                                  * @default notify
                                  * @enum {string}
                                  */
-                                delivery: "notify" | "wake";
+                                delivery: "notify" | "queue";
                                 /** @default 60 */
                                 interval_secs: number;
                                 /** @default 86400 */
@@ -20993,6 +20998,7 @@ export interface paths {
                                 /** @default 1441 */
                                 max_checks: number;
                                 id: string;
+                                label: string | null;
                                 project_id: string | null;
                                 /** @enum {string} */
                                 state: "active" | "paused" | "fired" | "stopped" | "expired";
@@ -21048,7 +21054,7 @@ export interface paths {
                          * @default notify
                          * @enum {string}
                          */
-                        delivery?: "notify" | "wake";
+                        delivery?: "notify" | "queue";
                         /** @default 60 */
                         interval_secs?: number;
                         /** @default 86400 */
@@ -21094,7 +21100,7 @@ export interface paths {
                                  * @default notify
                                  * @enum {string}
                                  */
-                                delivery: "notify" | "wake";
+                                delivery: "notify" | "queue";
                                 /** @default 60 */
                                 interval_secs: number;
                                 /** @default 86400 */
@@ -21102,6 +21108,7 @@ export interface paths {
                                 /** @default 1441 */
                                 max_checks: number;
                                 id: string;
+                                label: string | null;
                                 project_id: string | null;
                                 /** @enum {string} */
                                 state: "active" | "paused" | "fired" | "stopped" | "expired";
@@ -21178,7 +21185,7 @@ export interface paths {
                                  * @default notify
                                  * @enum {string}
                                  */
-                                delivery: "notify" | "wake";
+                                delivery: "notify" | "queue";
                                 /** @default 60 */
                                 interval_secs: number;
                                 /** @default 86400 */
@@ -21186,6 +21193,7 @@ export interface paths {
                                 /** @default 1441 */
                                 max_checks: number;
                                 id: string;
+                                label: string | null;
                                 project_id: string | null;
                                 /** @enum {string} */
                                 state: "active" | "paused" | "fired" | "stopped" | "expired";
@@ -21204,7 +21212,32 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /** Clear a watch and its pending notifications without stopping its source */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Watch cleared */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            cleared: true;
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -21266,7 +21299,7 @@ export interface paths {
                                  * @default notify
                                  * @enum {string}
                                  */
-                                delivery: "notify" | "wake";
+                                delivery: "notify" | "queue";
                                 /** @default 60 */
                                 interval_secs: number;
                                 /** @default 86400 */
@@ -21274,6 +21307,7 @@ export interface paths {
                                 /** @default 1441 */
                                 max_checks: number;
                                 id: string;
+                                label: string | null;
                                 project_id: string | null;
                                 /** @enum {string} */
                                 state: "active" | "paused" | "fired" | "stopped" | "expired";
@@ -21352,7 +21386,7 @@ export interface paths {
                                  * @default notify
                                  * @enum {string}
                                  */
-                                delivery: "notify" | "wake";
+                                delivery: "notify" | "queue";
                                 /** @default 60 */
                                 interval_secs: number;
                                 /** @default 86400 */
@@ -21360,6 +21394,7 @@ export interface paths {
                                 /** @default 1441 */
                                 max_checks: number;
                                 id: string;
+                                label: string | null;
                                 project_id: string | null;
                                 /** @enum {string} */
                                 state: "active" | "paused" | "fired" | "stopped" | "expired";
@@ -21438,7 +21473,7 @@ export interface paths {
                                  * @default notify
                                  * @enum {string}
                                  */
-                                delivery: "notify" | "wake";
+                                delivery: "notify" | "queue";
                                 /** @default 60 */
                                 interval_secs: number;
                                 /** @default 86400 */
@@ -21446,6 +21481,7 @@ export interface paths {
                                 /** @default 1441 */
                                 max_checks: number;
                                 id: string;
+                                label: string | null;
                                 project_id: string | null;
                                 /** @enum {string} */
                                 state: "active" | "paused" | "fired" | "stopped" | "expired";

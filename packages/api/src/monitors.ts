@@ -57,19 +57,20 @@ function sourceStatus(source: MonitorSource, owner: ResolvedSession) {
       (job.project_id !== null && job.project_id !== project(owner))
     )
       throw new NotFoundError("Session background job", source.job_id);
-    return { status: job.status, exit_code: job.exit_code };
+    return { status: job.status, exit_code: job.exit_code, label: job.label };
   }
   const row = getSqlite()
     .query<
       {
         status: string;
+        label: string;
         exit_code: number | null;
         project_id: string | null;
         session_id: string | null;
       },
       [string]
     >(
-      "SELECT r.status,r.exit_code,j.project_id,r.session_id FROM job_runs r JOIN jobs j ON j.id=r.job_id WHERE r.id=?",
+      "SELECT r.status,r.exit_code,j.name AS label,j.project_id,r.session_id FROM job_runs r JOIN jobs j ON j.id=r.job_id WHERE r.id=?",
     )
     .get(source.run_id);
   if (
@@ -83,9 +84,17 @@ function sourceStatus(source: MonitorSource, owner: ResolvedSession) {
   return row;
 }
 
+export function monitorOwnerInfo(owner: ResolvedSession) {
+  return {
+    session_id: owner.canonicalId,
+    project_id: project(owner),
+    can_queue: !new ChatStore(getSqlite()).isAssistant(owner.canonicalId),
+  };
+}
+
 export function createMonitor(input: z.output<typeof MonitorCreateSchema>, caller?: string) {
   const owner = monitorOwner(input.session_id, caller);
-  if (input.delivery === "wake" && new ChatStore(getSqlite()).isAssistant(owner.canonicalId)) {
+  if (input.delivery === "queue" && !monitorOwnerInfo(owner).can_queue) {
     throw new ForbiddenError("Use notify for the main Assistant");
   }
   if (input.source.kind === "github_pr") {
@@ -93,12 +102,13 @@ export function createMonitor(input: z.output<typeof MonitorCreateSchema>, calle
     if (!pull) throw new ValidationError("Invalid GitHub pull request URL");
     input.source.url = pull.url;
   }
-  sourceStatus(input.source, owner);
+  const status = sourceStatus(input.source, owner);
   return new MonitorStore(getSqlite()).create(
     { ...input, session_id: owner.canonicalId },
     project(owner),
     caller ?? "user",
     owner.gateway?.id,
+    status?.label ?? null,
   );
 }
 
@@ -135,7 +145,7 @@ function enqueue(monitor: Monitor, event: MonitorEvent) {
     source_key: job ? `job:${source.run_id}` : `monitor:${event.id}`,
     source_id: job ? source.run_id : monitor.id,
     project_id: monitor.project_id,
-    title: wakeFailed ? "Monitor could not wake its session" : "Watch update",
+    title: wakeFailed ? "Monitor could not deliver to its session" : "Watch update",
     body: event.summary,
     level: event.attention || wakeFailed ? "needs-you" : "done",
     path,
@@ -176,7 +186,7 @@ export async function checkMonitors(
             event: terminal
               ? {
                   attention: !success,
-                  summary: `Job ${id} ${status.status}${status.exit_code === null ? "" : ` (exit ${status.exit_code})`}`,
+                  summary: `${source.kind === "background_job" ? "Command" : "Job"} ${id} ${status.status}${status.exit_code === null ? "" : ` (exit ${status.exit_code})`}`,
                 }
               : undefined,
           };

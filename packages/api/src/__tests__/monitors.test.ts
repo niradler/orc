@@ -166,8 +166,48 @@ test("authentication, session scope, PR link and job project boundaries", async 
   expect((await req(app, "GET", path, undefined, { "X-ORC-Session": "other" })).status).toBe(403);
 });
 
+test("clear cancels only this watch's queued wakes, fences late checks and keeps its source", async () => {
+  const m = await create({ delivery: "queue" });
+  const path = `/monitors/${m.id}`;
+  expect((await app.request(`/api${path}`, { method: "DELETE" })).status).toBe(401);
+  expect((await req(app, "DELETE", path, undefined, { "X-ORC-Session": "other" })).status).toBe(
+    403,
+  );
+  await tick();
+  failed = true;
+  await renew();
+  const messages = new SessionMessageStore(getSqlite());
+  expect(messages.queued("owner")).toHaveLength(1);
+  now += 60;
+  const claim = store.claim(1)[0];
+  if (!claim) throw new Error("missing claim");
+  expect((await req(app, "DELETE", path)).status).toBe(200);
+  expect(messages.queued("owner")).toHaveLength(0);
+  expect((await req(app, "GET", path)).status).toBe(404);
+  store.settle(m.id, claim.lease, { error: "late" });
+  expect(events()).toHaveLength(0);
+  expect(store.list("owner")).toHaveLength(0);
+  expect((await create()).id).not.toBe(m.id);
+});
+
+test("clearing a paused job watch preserves the running job and owner", async () => {
+  const m = await create({ source: job });
+  expect(m.label).toBe("job");
+  const listing = await req(app, "GET", "/monitors?session_id=owner");
+  expect((await listing.json()).owner).toEqual({
+    session_id: "owner",
+    project_id: "p1",
+    can_queue: true,
+  });
+  store.control(m.id, "pause", "user");
+  expect((await req(app, "DELETE", `/monitors/${m.id}`)).status).toBe(200);
+  expect(getSqlite().query("SELECT status FROM job_runs WHERE id='build'").get()).toEqual({
+    status: "running",
+  });
+});
+
 test("initial failure is visible without waking the owner, distinct PR transitions coalesce, merge stops polling", async () => {
-  const m = await create({ delivery: "wake" });
+  const m = await create({ delivery: "queue" });
   failed = true;
   await tick();
   expect(store.get(m.id).last_event).toContain("failed checks: test [REDACTED]");
@@ -246,7 +286,7 @@ test("job completion by run id shares one inbox notification with the normal job
 });
 
 test("a wake stranded across expiry never interrupts the owner after restart", async () => {
-  const m = await create({ delivery: "wake", ttl_secs: 30 });
+  const m = await create({ delivery: "queue", ttl_secs: 30 });
   const [pending] = store.claim(1);
   if (!pending) throw new Error("Missing lease");
   store.settle(m.id, pending.lease, {
@@ -264,7 +304,7 @@ test("a wake stranded across expiry never interrupts the owner after restart", a
 });
 
 test("failed wake delivery is separate from the normal job completion notice", async () => {
-  await create({ delivery: "wake", source: job });
+  await create({ delivery: "queue", source: job });
   const db = getSqlite();
   db.run("UPDATE job_runs SET status='success', ended_at=unixepoch(),exit_code=0 WHERE id='build'");
   publishJobNotification(db, "build");
@@ -282,13 +322,15 @@ test("failed wake delivery is separate from the normal job completion notice", a
   ).toEqual({ n: 1 });
   expect(
     db
-      .query("SELECT level FROM notifications WHERE title='Monitor could not wake its session'")
+      .query(
+        "SELECT level FROM notifications WHERE title='Monitor could not deliver to its session'",
+      )
       .get(),
   ).toEqual({ level: "needs-you" });
 });
 
 test("a failed wake enqueue falls back after three attempts and pauses on exhausted inbox retries", async () => {
-  const m = await create({ delivery: "wake", interval_secs: 600 });
+  const m = await create({ delivery: "queue", interval_secs: 600 });
   await tick();
   const db = getSqlite();
   db.exec(`CREATE TEMP TRIGGER reject_session BEFORE INSERT ON session_messages
@@ -320,7 +362,7 @@ test("a failed wake enqueue falls back after three attempts and pauses on exhaus
 });
 
 test("a broken owner cannot starve another, and retries back off then stop", async () => {
-  const first = await create({ delivery: "wake" });
+  const first = await create({ delivery: "queue" });
   await create({ session_id: "cursor", source: job });
   for (const { monitor, lease } of store.claim(2)) {
     store.settle(monitor.id, lease, {
@@ -357,7 +399,7 @@ test("failed receipt atomically rolls back enqueue, restart delivers both origin
   resetConfig();
   const db = getSqlite();
   store = new MonitorStore(db, () => now);
-  await create({ delivery: "wake" });
+  await create({ delivery: "queue" });
   await tick();
   db.exec(`CREATE TEMP TRIGGER interrupt_receipt BEFORE UPDATE OF receipt ON monitor_events
   WHEN NEW.receipt LIKE 'session:%'
@@ -377,7 +419,7 @@ test("failed receipt atomically rolls back enqueue, restart delivers both origin
 });
 
 test("owner disappearing between observation and handoff falls back to inbox once", async () => {
-  const m = await create({ delivery: "wake" });
+  const m = await create({ delivery: "queue" });
   const [pending] = store.claim(1);
   if (!pending) throw new Error("Missing lease");
   store.settle(m.id, pending.lease, {
@@ -393,11 +435,11 @@ test("owner disappearing between observation and handoff falls back to inbox onc
 });
 
 test("unsupported wake target and later failed delivery fall back to the inbox once", async () => {
-  await create({ source: job, session_id: "cursor", delivery: "wake" });
+  await create({ source: job, session_id: "cursor", delivery: "queue" });
   getSqlite().run("UPDATE job_runs SET status='failed',exit_code=1 WHERE id='build'");
   await tick();
   expect(inbox()).toHaveLength(1);
-  await create({ delivery: "wake" });
+  await create({ delivery: "queue" });
   await tick();
   failed = true;
   await renew();
@@ -408,7 +450,9 @@ test("unsupported wake target and later failed delivery fall back to the inbox o
   await tick();
   await tick();
   expect(inbox()).toHaveLength(2);
-  expect(inbox().some((item) => item.body.startsWith("Could not confirm wake."))).toBe(true);
+  expect(inbox().some((item) => item.body.startsWith("Could not confirm session delivery."))).toBe(
+    true,
+  );
 });
 
 test("repeated source errors back off and pause without recording credentials", async () => {

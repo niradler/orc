@@ -295,47 +295,50 @@ setup.
 
 ### Session monitors
 
-A monitor watches an existing resource while you continue working. It never runs a
-new build or modifies the pull request. Use the authenticated API under `/api`.
+For a command that should run once in the background, the agent calls MCP
+`shell_run` with `monitor: "queue"` and a descriptive label. For an inbox
+notification use `monitor: "notify"`. The authenticated API under `/api`
+can also attach a watch to a command that is already running.
 
 | Method | Path | Result |
 | --- | --- | --- |
 | POST | `/monitors` | Create and return `{monitor}` (201) |
-| GET | `/monitors?session_id=ID` | Up to 100 watches, active and paused first, then newest |
+| GET | `/monitors?session_id=ID` | Owner session, project and `can_queue`, plus up to 100 watches, active and paused first |
 | GET | `/monitors/{id}` | Inspect state, check times, latest event and error |
 | POST | `/monitors/{id}/pause` | Suspend checks and invalidate any check in flight |
 | POST | `/monitors/{id}/resume` | Resume a paused watch using its previous baseline |
 | POST | `/monitors/{id}/stop` | End this watch permanently |
+| DELETE | `/monitors/{id}` | Clear the watch, pending events and still-queued messages. Returns `{cleared:true}` |
 
 ```json
 {
   "session_id": "owner-session",
-  "source": {
-    "kind": "github_pr",
-    "url": "https://github.com/example/repo/pull/42",
-    "events": ["checks_failed", "review", "conflict", "closed"]
-  },
-  "delivery": "notify",
-  "interval_secs": 60,
+  "source": { "kind": "background_job", "job_id": "existing-job-id" },
+  "delivery": "queue",
+  "interval_secs": 10,
   "ttl_secs": 86400,
-  "max_checks": 1441
+  "max_checks": 8641
 }
 ```
 
-The PR must be linked to the session. The first successful check establishes
+The command must belong to that session. A finished command fires once.
+The message includes status and exit code. Read the output separately with
+`shell_status`. Clearing a watch leaves its command, logs, delivered notifications
+and any turn already in progress alone. For a configured job in the session's
+project, use `{"kind":"job_run","run_id":"..."}`.
+
+For a linked pull request use `{"kind":"github_pr","url":"https://github.com/example/repo/pull/42"}`.
+Optionally select a subset of `checks_failed`, `review`, `conflict` and `closed`
+in the source's `events` array. The first successful check establishes
 a baseline. A pre-existing failure appears in the watch without sending an
 alert. Each later check combines changes into one update per watch, including
 the PR URL and head. GitHub polling reads up to 100 check contexts and the
 latest 100 review threads. Merging or closing ends the watch even if you omit
 `closed`. Detaching the PR stops it. The default subscribes to all four events.
 
-To watch completion instead, use `{"kind":"job_run","run_id":"..."}` for
-an existing job run in the session's project or
-`{"kind":"background_job","job_id":"..."}` for a detached command belonging
-to that session. A finished job fires once. The check reads status and exit
-code without forwarding logs or command text.
-
-The options above show the defaults. The minimum interval is 30 seconds.
+The example uses the faster command checks set by `shell_run`. The minimum
+interval is 10 seconds for background commands and 30 seconds otherwise.
+Direct API defaults are `notify`, 60 seconds, 86,400 seconds and 1,441 checks.
 Expiry ranges from 30 seconds to 30 days, with a maximum of 10,000 checks.
 The watch ends at the earlier of its deadline or its final check.
 The default allows a baseline and a full day of minute checks.
@@ -344,13 +347,13 @@ Checks back off on errors and pause after three consecutive failures.
 Restart coalesces missed checks. A watch ends in `fired`, `stopped` or
 `expired`. Times are Unix seconds.
 
-`notify` uses the existing notification inbox. Opt in to `wake` to queue a
-message for the owner at a safe point. An unavailable wake falls back to
+`notify` uses the existing notification inbox. Opt in to `queue` to send a
+message for the owner at a safe point. Unavailable session delivery falls back to
 the inbox. The main Assistant only accepts `notify`. A pause or stop does
 not retract a message already handed to the session queue. Session-bound
 callers can access only their own and descendant sessions.
-Pending wakes expire at the deadline. A failed handoff backs off for up to
-three attempts per destination. If the wake cannot be queued, the inbox
+Pending events expire at the deadline. A failed handoff backs off for up to
+three attempts per destination. If the message cannot be queued, the inbox
 receives the alert. Exhausted inbox retries pause an active watch and set
 `last_error`. Resume after resolving the delivery problem.
 

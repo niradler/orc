@@ -22,11 +22,11 @@ export const MonitorSourceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export const MonitorCreateSchema = z.strictObject({
+export const MonitorCreateFields = z.strictObject({
   session_id: id,
   source: MonitorSourceSchema,
-  delivery: z.enum(["notify", "wake"]).default("notify"),
-  interval_secs: z.number().int().min(30).max(86_400).default(60),
+  delivery: z.enum(["notify", "queue"]).default("notify"),
+  interval_secs: z.number().int().min(10).max(86_400).default(60),
   ttl_secs: z
     .number()
     .int()
@@ -36,9 +36,22 @@ export const MonitorCreateSchema = z.strictObject({
   max_checks: z.number().int().min(1).max(10_000).default(1_441),
 });
 
+export function monitorIntervalAllowed({
+  source,
+  interval_secs,
+}: Pick<z.output<typeof MonitorCreateFields>, "source" | "interval_secs">) {
+  return source.kind === "background_job" || interval_secs >= 30;
+}
+
+export const MonitorCreateSchema = MonitorCreateFields.refine(monitorIntervalAllowed, {
+  path: ["interval_secs"],
+  message: "Use at least 30 seconds for project jobs and GitHub",
+});
+
 const timestamp = z.number().int().nonnegative();
-export const MonitorSchema = MonitorCreateSchema.extend({
+export const MonitorSchema = MonitorCreateFields.extend({
   id,
+  label: z.string().max(200).nullable(),
   project_id: id.nullable(),
   state: z.enum(["active", "paused", "fired", "stopped", "expired"]),
   checks: z.number().int().nonnegative(),

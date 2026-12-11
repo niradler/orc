@@ -1,10 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { changes } from "@orc/core/changes";
 import { MonitorCreateSchema, MonitorSchema } from "@orc/core/monitors";
 import { getSqlite } from "@orc/db/client";
 import { MonitorStore } from "@orc/db/monitors";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
-import { createMonitor, monitorOwner } from "../monitors.js";
+import { createMonitor, monitorOwner, monitorOwnerInfo } from "../monitors.js";
 
 const app = createRouter();
 app.use("/monitors", bodyLimit({ maxSize: 8192 }));
@@ -40,14 +41,28 @@ app.openapi(
     responses: {
       200: {
         description: "Session monitors",
-        content: { "application/json": { schema: z.object({ monitors: z.array(MonitorSchema) }) } },
+        content: {
+          "application/json": {
+            schema: z.object({
+              owner: z.object({
+                session_id: id,
+                project_id: id.nullable(),
+                can_queue: z.boolean(),
+              }),
+              monitors: z.array(MonitorSchema),
+            }),
+          },
+        },
       },
     },
   }),
   (c) => {
     const owner = monitorOwner(c.req.valid("query").session_id, c.req.header("X-ORC-Session"));
     return c.json(
-      { monitors: new MonitorStore(getSqlite()).list(owner.canonicalId, owner.gateway?.id) },
+      {
+        owner: monitorOwnerInfo(owner),
+        monitors: new MonitorStore(getSqlite()).list(owner.canonicalId, owner.gateway?.id),
+      },
       200,
     );
   },
@@ -71,6 +86,29 @@ app.openapi(
   (c) => {
     const { id } = c.req.valid("param");
     return c.json({ monitor: authorizedStore(id, c.req.header("X-ORC-Session")).get(id) }, 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "delete",
+    path: "/monitors/{id}",
+    tags: ["Monitors"],
+    summary: "Clear a watch and its pending notifications without stopping its source",
+    request: { params },
+    responses: {
+      200: {
+        description: "Watch cleared",
+        content: { "application/json": { schema: z.object({ cleared: z.literal(true) }) } },
+      },
+    },
+  }),
+  (c) => {
+    const { id } = c.req.valid("param");
+    const caller = c.req.header("X-ORC-Session");
+    authorizedStore(id, caller).clear(id, caller ?? "user");
+    changes.publish("session-messages");
+    return c.json({ cleared: true as const }, 200);
   },
 );
 

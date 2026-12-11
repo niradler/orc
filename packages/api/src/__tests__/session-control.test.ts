@@ -222,7 +222,7 @@ describe("agent session control", () => {
       {
         session_id: owner.id,
         source: { kind: "background_job", job_id: job.id },
-        delivery: "wake",
+        delivery: "queue",
       },
       as(owner.id),
     );
@@ -244,7 +244,7 @@ describe("agent session control", () => {
     await until(() => !chatControl().running(owner.id), "owner idle");
     const delivering = deliverIdleSessionMessages();
     const wake = await turnFor(marker);
-    expect(wake.prompt).toContain(`Job ${job.id} completed (exit 0)`);
+    expect(wake.prompt).toContain(`Command ${job.id} completed (exit 0)`);
     wake.release();
     await delivering;
     await checkMonitors();

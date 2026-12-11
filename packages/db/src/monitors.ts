@@ -4,6 +4,7 @@ import { ulid } from "@orc/core/ids";
 import { type Monitor, type MonitorCreateSchema, MonitorSchema } from "@orc/core/monitors";
 import type { z } from "zod";
 import { AuditLog } from "./audit.js";
+import { SessionMessageStore } from "./session-messages.js";
 
 export function installMonitors(db: Database): void {
   db.exec(`
@@ -14,7 +15,7 @@ export function installMonitors(db: Database): void {
       checks INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
       last_error TEXT, last_event TEXT, last_check_at INTEGER, next_check_at INTEGER,
       expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
-      baseline TEXT, lease TEXT, lease_until INTEGER
+      baseline TEXT, lease TEXT, lease_until INTEGER, label TEXT
     );
     CREATE INDEX IF NOT EXISTS monitors_due ON monitors(state,next_check_at);
     CREATE INDEX IF NOT EXISTS monitors_session ON monitors(session_id,created_at);
@@ -33,6 +34,9 @@ export function installMonitors(db: Database): void {
     CREATE INDEX IF NOT EXISTS monitor_events_receipts ON monitor_events(receipt)
       WHERE receipt GLOB 'session:*';
   `);
+  if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='label'").get())
+    db.exec("ALTER TABLE monitors ADD COLUMN label TEXT");
+  db.exec("UPDATE monitors SET delivery='queue' WHERE delivery='wake'");
   const columns = db.query<{ name: string }, []>("PRAGMA table_info(monitor_events)").all();
   for (const name of ["attempts", "retry_at", "wake_failed"]) {
     if (!columns.some((column) => column.name === name))
@@ -77,8 +81,12 @@ export class MonitorStore {
     private now: () => number = () => Math.floor(Date.now() / 1000),
   ) {}
 
+  private find(id: string) {
+    return this.db.query<Row, [string]>("SELECT * FROM monitors WHERE id=?").get(id);
+  }
+
   private row(id: string): Row {
-    const row = this.db.query<Row, [string]>("SELECT * FROM monitors WHERE id=?").get(id);
+    const row = this.find(id);
     if (!row) throw new NotFoundError("Monitor", id);
     return row;
   }
@@ -101,6 +109,7 @@ export class MonitorStore {
     project: string | null,
     actor: string,
     liveId: string | null = null,
+    label: string | null = null,
   ) {
     return this.db
       .transaction(() => {
@@ -131,8 +140,8 @@ export class MonitorStore {
         const id = ulid(),
           now = this.now();
         this.db
-          .query(`INSERT INTO monitors(id,session_id,project_id,source_id,source,delivery,interval_secs,ttl_secs,max_checks,state,next_check_at,expires_at,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,'active',?,?,?)`)
+          .query(`INSERT INTO monitors(id,session_id,project_id,source_id,source,delivery,interval_secs,ttl_secs,max_checks,state,next_check_at,expires_at,created_at,label)
+        VALUES (?,?,?,?,?,?,?,?,?,'active',?,?,?,?)`)
           .run(
             id,
             input.session_id,
@@ -146,6 +155,7 @@ export class MonitorStore {
             now,
             now + input.ttl_secs,
             now,
+            label?.slice(0, 200) ?? null,
           );
         new AuditLog(this.db).record({
           actor,
@@ -193,6 +203,31 @@ export class MonitorStore {
       .immediate();
   }
 
+  clear(id: string, actor: string) {
+    this.db
+      .transaction(() => {
+        const row = this.row(id);
+        const messages = new SessionMessageStore(this.db);
+        const queued = this.db
+          .query<{ id: string }, [string]>(
+            `SELECT m.id FROM monitor_events e JOIN session_messages m ON e.receipt='session:' || m.id
+         WHERE e.monitor_id=? AND m.state='queued'`,
+          )
+          .all(id);
+        for (const message of queued) messages.cancel(message.id);
+        // Events cascade. Already delivered notifications and the source stay intact.
+        this.db.query("DELETE FROM monitors WHERE id=?").run(id);
+        new AuditLog(this.db).record({
+          actor,
+          action: "monitor.cleared",
+          project_id: row.project_id,
+          session_id: row.session_id,
+          subject_ids: [id],
+        });
+      })
+      .immediate();
+  }
+
   private emit(row: Row, summary: string, attention: boolean, wake: boolean) {
     this.db
       .query(
@@ -203,7 +238,7 @@ export class MonitorStore {
         row.id,
         summary,
         Number(attention),
-        Number(wake && row.delivery === "wake"),
+        Number(wake && row.delivery === "queue"),
         this.now(),
       );
   }
@@ -244,9 +279,9 @@ export class MonitorStore {
     return this.db
       .transaction(() => {
         const now = this.now(),
-          row = this.row(id);
+          row = this.find(id);
         // A stop, pause, expiry, or newer check invalidates any response in flight.
-        if (row.state !== "active" || row.lease !== lease || row.expires_at <= now) return;
+        if (row?.state !== "active" || row.lease !== lease || row.expires_at <= now) return;
         const observation = "error" in result ? null : result;
         const failures = observation ? 0 : row.failures + 1;
         const event = observation?.event;
@@ -306,7 +341,7 @@ export class MonitorStore {
       } else {
         this.db
           .query(
-            "UPDATE monitor_events SET receipt=NULL,wake=0,wake_failed=1,attention=1,attempts=0,retry_at=0,summary='Could not confirm wake. '||summary WHERE id=? AND receipt=?",
+            "UPDATE monitor_events SET receipt=NULL,wake=0,wake_failed=1,attention=1,attempts=0,retry_at=0,summary='Could not confirm session delivery. '||summary WHERE id=? AND receipt=?",
           )
           .run(id, receipt);
       }
