@@ -9,7 +9,7 @@ export const JobActionSchema = z.discriminatedUnion("type", [
       type: z.literal("agent"),
       prompt: z.string().trim().min(1).max(100000),
       ...AgentRunSchema.shape,
-      mcp: z.enum(["meta", "full", "none", "restricted"]).optional(),
+      mcp: z.enum(["none", "meta", "full", "restricted"]).optional(),
     })
     .strict()
     .superRefine((action, context) => {

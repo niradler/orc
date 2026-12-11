@@ -95,17 +95,16 @@ export function JobActionFields({
                 id={`${id}-mcp`}
                 data-testid="job-agent-mcp"
                 className="w-full min-h-8 rounded-md border border-control-border bg-background px-3 text-sm"
-                value={value.mcp ?? ""}
+                value={value.mcp ?? "none"}
                 onChange={(event) => {
                   const { mcp: _, ...rest } = value;
-                  const mcp = event.target.value as NonNullable<typeof value.mcp> | "";
-                  onChange(mcp ? { ...rest, mcp } : rest);
+                  const mcp = event.target.value as NonNullable<typeof value.mcp>;
+                  onChange(mcp === "none" ? rest : { ...rest, mcp });
                 }}
               >
-                <option value="">Default</option>
+                <option value="none">None</option>
                 <option value="meta">Meta</option>
                 <option value="full">Full</option>
-                <option value="none">None</option>
                 <option value="restricted">Restricted</option>
               </select>
             </div>

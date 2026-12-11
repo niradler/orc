@@ -56,9 +56,9 @@ KB (`kb_list`). Create it with the three headings when missing; edit it with
 ## Routines
 
 "Every weekday 9am brief me" becomes `job_create`: an `agent` job with `profile:
-"assistant"`, `permissions: "read_only"`, a cron schedule, a prompt and a model chosen for
-the task; it gets ORC tools like a session. `mcp: "restricted"` limits it to memory, KB,
-task and session reads and notify cards; `mcp: "none"` gives it no ORC tools. A job cannot get more permission than your session has.
+"assistant"`, `permissions: "read_only"`, `mcp: "meta"` (ORC tools; without it the job has
+none), a cron schedule, a prompt and a model chosen for the task. `mcp: "restricted"`
+limits it to memory, KB, task and session reads and notify cards. A job cannot get more permission than your session has.
 Reuse an existing job with
 `job_update` when one fits; `job_list` shows its current action before you change it. The prompt tells
 the job to report with `session_send` `mode: "notify"` to `session_id: "assistant"`, with

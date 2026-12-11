@@ -66,9 +66,9 @@ Set the three thresholds in **Settings → Assistant**.
 ## Routines
 
 Ask the Assistant for a routine ("every weekday 9am brief me"). It creates an agent job
-with `job_create`, with `permissions: "read_only"`: the job uses ORC tools like a session
+with `job_create`, with `permissions: "read_only"` and `mcp: "meta"`: the job uses ORC tools
 and cannot edit files or run commands. `mcp: "restricted"` limits it to memory, KB, task and
-session reads and notify cards; `mcp: "none"` gives it no ORC tools. A job cannot get more permission
+session reads and notify cards; without `mcp` a job has no ORC tools. A job cannot get more permission
 than the session that creates it. When the job runs it reports with `session_send` in mode `notify` to
 the `assistant` target: the card appears in the conversation at once and starts no LLM
 turn. The Assistant receives the card as context at the start of your next message.

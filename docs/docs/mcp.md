@@ -529,8 +529,8 @@ An agent job runs a prompt on a schedule with its own agent, model and profile:
 permission mode: agent permissions or launch options above it are refused, and command jobs
 and `env_vars`/`environment` need `bypassPermissions` (or a client with no session). A
 stored job above the caller accepts only a new `name`, `cron_expr` or `enabled: false`.
-An agent job's `mcp` picks its ORC MCP: unset follows `mcp.default_mode` like a session,
-`meta` and `full` match `/mcp?mode=`, `none` connects no ORC MCP, and `restricted` allows
+An agent job's `mcp` picks its ORC MCP: unset or `none` connects none, `meta` and `full`
+match `/mcp?mode=`, and `restricted` allows
 only memory, KB, task and session reads, pads, search and notify-only `session_send`. `job_update` and `job_delete` match the job by id or name inside
 the call's project; a name shared by several jobs needs `project` or the job id. Results
 carry `id`, `name`, `enabled`, `trigger_type`, `cron_expr`, `schedule_timezone`, `next_run_at`,

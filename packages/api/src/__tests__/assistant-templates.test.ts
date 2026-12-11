@@ -165,6 +165,7 @@ test("assistant job templates parse and create through the jobs API", async () =
     expect(template.action).toMatchObject({
       agent: "codex",
       permissions: "read_only",
+      mcp: "meta",
     });
     expect(JobCreateFieldsSchema.safeParse(template).success).toBe(true);
     const created = await req(app, "POST", "/jobs", template);
@@ -173,7 +174,7 @@ test("assistant job templates parse and create through the jobs API", async () =
       name: template.name,
       cron_expr: template.cron_expr,
       project_id: id,
-      action: { type: "agent", agent: "codex", permissions: "read_only" },
+      action: { type: "agent", agent: "codex", permissions: "read_only", mcp: "meta" },
     });
   }
 });

@@ -316,7 +316,7 @@ test("should map agent permissions into the job session and upgrade stored legac
   expect(lastOptions).toMatchObject({
     autoApprove: false,
     permissionMode: "default",
-    orcMcp: true,
+    orcMcp: false,
     toolAllowlist: ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch"],
   });
   expect(lastOptions).not.toHaveProperty("orcMcpMode");
@@ -325,6 +325,7 @@ test("should map agent permissions into the job session and upgrade stored legac
     ["none", { orcMcp: false }],
     ["restricted", { orcMcp: true, orcMcpMode: "restricted" }],
     ["full", { orcMcp: true, orcMcpMode: "full" }],
+    ["meta", { orcMcp: true, orcMcpMode: "meta" }],
   ] as const) {
     const job = await (
       await req(app, "POST", "/jobs", {
