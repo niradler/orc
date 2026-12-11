@@ -107,7 +107,7 @@ An LLM decides *what happened*. Nothing else. Where that verdict leads is code.
   "isolation": "worktree",       // "shared" (default) or a git worktree per agent lane
   "limits": {
     "max_node_executions": 24,        // total node runs before halting
-    "execution_timeout_secs": 14400,  // wall clock for the whole run
+    "execution_timeout_secs": 3600,   // one hour by default, excluding human waits
     "max_parallel": 4,                // concurrent nodes per task
     "reset_on_revisit": true,         // re-entering a node starts a fresh session
     "halt_task_status": "paused"      // where the task lands when a rail trips
@@ -383,12 +383,16 @@ POST /api/goals
   "check": "bun test packages/api",        // exit 0 = goal met
   "metric_pattern": "(\\d+) pass",          // optional progress signal
   "agents": ["claude", "codex-cli"],        // ladder order, default ["claude"]
-  "budget": { "iterations": 30, "tokens": 2000000, "hours": 6 },
+  "budget": { "iterations": 30, "tokens": 2000000, "hours": 1 },
   "stall_limit": 3,
   "project_id": "…",                        // or task_id to attach to a task
   "skill": "orc-coder"
 }
 ```
+
+Each goal defaults to one hour. Choose a limit from 0.1 to 168 hours with
+`budget.hours` in the API or `hours` in MCP `goal_create`. For example, use
+`0.5` for a 30-minute goal. Existing runs keep their original budgets.
 
 The generated flow is: one worker stage per allowed agent → a `command` check
 after every worker turn → a guarded loopback while the check fails and budget
@@ -455,7 +459,7 @@ Human gates are first-class rather than bolted on:
 - `orc flow resume <task> --outcome <x>` (or `POST /tasks/{id}/flow/resume`, or `flow_report`) continues the graph.
 - A human moving the task **out of band** always wins, whatever the nodes are doing. Authority is decided by *who* made the change, not by what the graph is up to: a change authored by a human stops the run (or, if a gate is waiting and can route the verdict, answers it), while one authored by an agent or by the flow itself is the normal in-flow protocol and is left alone. Guessing from node status meant a human closing a task whose node was merely queued got silently ignored — and an agent was then spawned on work they had closed.
 - `done`, `cancelled`, `changes_requested`, `blocked` and `paused` all reach the flow, not just the three that end a task.
-- **A human gate does not burn the execution timeout.** Time a run spends `awaiting_human` is excluded from `execution_timeout_secs`, and the timeout sweep skips a run parked on a person. Otherwise the wall clock would be a fuse on every gate — four hours on orc-default's defaults — and the halt would cancel the node the human was about to answer.
+- **Execution defaults to one hour per run.** A flow or task override can specify a different `limits.execution_timeout_secs`. Queue time counts toward the limit. Time spent `awaiting_human` is excluded. Runs already in progress keep their original limit.
 - Only a `human` node pages a human. Agent reviewer nodes also move a task to `review`, and notifying on those meant one task sent "ready for review" once per review round, each time asking for an approval the flow would immediately override.
 
 ## In the web dashboard

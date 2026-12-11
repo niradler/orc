@@ -29,12 +29,7 @@ export type FlowState = {
   /** joinNodeId → (sourceNodeId → its arrival) */
   joins: Record<string, Record<string, JoinArrival>>;
   started_at: number;
-  /**
-   * Seconds the run spent waiting on a human, excluded from the execution
-   * timeout. Without this, `execution_timeout_secs` is a fuse on every human
-   * gate — four hours on orc-default's defaults — and the halt would cancel the
-   * very node the human was about to answer.
-   */
+  /** Seconds spent waiting for human input, excluded from the execution timeout. */
   paused_secs?: number;
   halt_reason?: string;
   task_status?: TaskStatus;

@@ -1510,7 +1510,7 @@ export const toolDefinitions = [
         .optional()
         .describe("Max check iterations (default 30)"),
       tokens: z.number().int().min(1).optional().describe("Max recorded worker tokens"),
-      hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 6)"),
+      hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 1)"),
       stall_limit: z
         .number()
         .int()
