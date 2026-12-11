@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { ChatSettingsSchema } from "@orc/core/chat";
-import { expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { API_SECRET, repoRoot } from "./_helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -23,15 +23,19 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-function seedThread(thread: unknown): void {
+async function seedThread(request: APIRequestContext, thread: object) {
+  const response = await request.post("/api/chat/assistant/thread", { headers });
+  expect(response.status()).toBe(200);
+  const { cwd, projectId } = await response.json();
+  expect(projectId).toBeTruthy();
   const seeded = spawnSync(
     "bun",
     [
       "-e",
       'import {getSqlite} from "./packages/db/src/client.ts";import {ChatStore} from "./packages/db/src/chat.ts";new ChatStore(getSqlite()).save(JSON.parse(process.argv[1]));',
-      JSON.stringify(thread),
+      JSON.stringify({ ...thread, cwd, projectId }),
     ],
-    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000, windowsHide: true },
   );
   expect(seeded.status, seeded.stderr).toBe(0);
 }
@@ -48,7 +52,6 @@ function assistantThread(id: string, startedOrder: number, messages: unknown[], 
     config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
     backend: "claude",
     runtimeId: null,
-    cwd: "/tmp",
     host: null,
     sourceId: null,
     updatedAt: Date.now(),
@@ -144,7 +147,8 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   const oldest = randomUUID();
   const previous = randomUUID();
   const order = Date.now();
-  seedThread(
+  await seedThread(
+    request,
     assistantThread(
       oldest,
       order,
@@ -162,7 +166,8 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   const filler = Array.from({ length: 24 }, (_, index) =>
     message(index % 2 ? "assistant" : "user", `FILLER-${index} ${"lorem ipsum ".repeat(12)}`),
   );
-  seedThread(
+  await seedThread(
+    request,
     assistantThread(
       previous,
       order + 1,
@@ -269,9 +274,11 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
 
 test("Assistant goes from the side panel to full screen and back on the same thread", async ({
   page,
+  request,
 }) => {
   const id = randomUUID();
-  seedThread(
+  await seedThread(
+    request,
     assistantThread(
       id,
       Date.now(),
@@ -306,7 +313,7 @@ test("A job session link opens its read-only view instead of a resume error", as
       `import {getSqlite} from "./packages/db/src/client.ts";getSqlite().run("INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role) VALUES(?,'claude','job','/tmp','Job run','__task-loop__','exited','worker')",[process.argv[1]]);`,
       id,
     ],
-    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000, windowsHide: true },
   );
   expect(seeded.status, seeded.stderr).toBe(0);
   await page.goto(`/chat?project=all&sessionLive=${id}`);

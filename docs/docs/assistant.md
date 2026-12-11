@@ -82,3 +82,38 @@ turn. The Assistant receives the card as context at the start of your next messa
 | `GET` `PUT` | `/settings/assistant` | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
 | `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
 | `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
+
+## Persistent agents
+
+In **Agents**, open a shared or packaged profile. Choose **Launch agent** for a
+single run, or **Create persistent agent** for an address you can return to.
+Pick a unique lowercase ID, a compatible provider, and any optional routines,
+approval presets and peers. Two instances of one profile keep separate projects,
+notes, conversations, worker ownership and notifications. Open **Persistent agents**
+to revisit an instance. The header Assistant keeps the special ID `assistant`.
+
+Use `session_send` with `session_id: "agent:reviewer"` to reach the current
+reviewer conversation. The recipient must allow a peer to wake it. A peer with
+lower permissions cannot wake one with higher permissions. Use `notify` to leave
+a card without starting a turn. A grant to wake a peer does not authorize
+steering or interrupting it. Instances run in a single developer's ORC installation.
+These ownership checks separate work and delivery. They do not isolate processes
+or replace tools' own access controls.
+
+ORC keeps the default package and `instance.json` in `<ORC_HOME>/assistant/`.
+Named instances use `<ORC_HOME>/assistants/<id>/`. When upgrading, the first
+boot copies the previous Assistant settings. Existing conversations and project
+bindings stay in place. Subsequent boots load the definitions, restore timers and
+retry incomplete setup. A preset seeds a routine or rule once. Manage existing
+schedules in Jobs and existing policies in Rules. Clearing a preset leaves
+current work untouched. Opening an instance or restoring a timer does not
+itself send a model prompt.
+
+Export creates a portable JSON definition with a profile reference, timing
+settings and presets. It excludes grants, permissions, local model and provider
+settings, credentials, local paths and history. Install the referenced profile
+on the destination before importing. The built-in template uses the stock
+Assistant instructions. Private edits to the original are not copied.
+Import into a new ID to keep independent state. If the inventory reports an
+invalid definition, check the referenced profile and restore a valid definition
+in that instance's folder. Never copy another instance's database binding.

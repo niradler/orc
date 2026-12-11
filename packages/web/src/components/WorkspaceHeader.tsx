@@ -81,7 +81,9 @@ export function WorkspaceHeader({
         <div className="min-w-0 flex-1 truncate text-sm text-outline">
           <span className="text-on-surface">{name}</span>
           <span className="mx-2">/</span>
-          {assistantPage ? "Assistant" : (workspacePage(pathname)?.label ?? "Projects")}
+          {assistantPage
+            ? (new URLSearchParams(search).get("agentInstance") ?? "Assistant")
+            : (workspacePage(pathname)?.label ?? "Projects")}
         </div>
         <AgentNotificationBell />
         <CommandPalette

@@ -186,6 +186,7 @@ function AppShell({
   sideTabRef.current = sideTab;
   const chatFullscreen = pathname === "/chat" || searchParams.get("chat") === "full";
   const chatRequested = searchParams.get("chat") === "open";
+  const instance = searchParams.get("agentInstance") ?? "assistant";
   const assistantPage = chatFullscreen && searchParams.get("assistant") === "1";
   const assistantSide = chatRequested && searchParams.get("assistant") === "side";
   useSessionHomeEntry(chatFullscreen);
@@ -195,7 +196,10 @@ function AppShell({
     const next = open || onChatPage ? new URLSearchParams(current) : clearSessionHome(current);
     if (open) next.set("chat", "open");
     else {
-      if (next.get("assistant") === "side") next.delete("assistant");
+      if (next.get("assistant") === "side") {
+        next.delete("assistant");
+        next.delete("agentInstance");
+      }
       next.delete("chat");
       next.delete(SIDE_CHAT_THREAD_PARAM);
       if (!onChatPage) next.delete(CHAT_THREAD_PARAM);
@@ -221,10 +225,19 @@ function AppShell({
       sideTabRef.current.thread?.id ??
       (chatFullscreen ? current.get(SIDE_CHAT_THREAD_PARAM) : current.get(CHAT_THREAD_PARAM));
     if (sideThread) next.set(CHAT_THREAD_PARAM, sideThread);
-    if (assistantSide) next.set("assistant", "1");
+    if (assistantSide) {
+      next.set("assistant", "1");
+      if (instance !== "assistant") next.set("agentInstance", instance);
+    }
     handoff("side", "page");
     const source = clearSessionHome(new URLSearchParams(current));
-    for (const key of ["chat", "assistant", CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM])
+    for (const key of [
+      "chat",
+      "assistant",
+      "agentInstance",
+      CHAT_THREAD_PARAM,
+      SIDE_CHAT_THREAD_PARAM,
+    ])
       source.delete(key);
     navigate(
       { pathname: "/chat", search: next.toString(), hash: window.location.hash },
@@ -242,6 +255,7 @@ function AppShell({
       sideChat.newTab({ fresh: true });
       const next = new URLSearchParams(window.location.search);
       next.delete("assistant");
+      next.delete("agentInstance");
       next.delete(chatFullscreen ? SIDE_CHAT_THREAD_PARAM : CHAT_THREAD_PARAM);
       navigate({ search: next.toString(), hash });
       return;
@@ -250,6 +264,13 @@ function AppShell({
     setChatVisible(!chatRequested);
   }
   function openAssistant(): void {
+    if ((assistantPage || assistantSide) && instance !== "assistant") {
+      const next = new URLSearchParams(window.location.search);
+      next.delete("agentInstance");
+      next.delete(assistantSide && chatFullscreen ? SIDE_CHAT_THREAD_PARAM : CHAT_THREAD_PARAM);
+      navigate({ search: next.toString(), hash });
+      return;
+    }
     if (assistantPage) return;
     if (assistantSide) {
       setChatVisible(false);
@@ -259,6 +280,7 @@ function AppShell({
     if (desktopViewport) {
       current.set("chat", "open");
       current.set("assistant", "side");
+      current.delete("agentInstance");
       current.delete(chatFullscreen ? SIDE_CHAT_THREAD_PARAM : CHAT_THREAD_PARAM);
       navigate({ search: current.toString(), hash });
       return;
@@ -296,6 +318,7 @@ function AppShell({
       target.searchParams.set("project", searchParams.get("project") ?? projectId);
     target.searchParams.set("chat", "open");
     target.searchParams.set("assistant", "side");
+    if (instance !== "assistant") target.searchParams.set("agentInstance", instance);
     const thread = pageTab.thread?.id;
     if (thread) target.searchParams.set(CHAT_THREAD_PARAM, thread);
     handoff("page", "side");
@@ -372,6 +395,7 @@ function AppShell({
     const source = clearSessionHome(new URLSearchParams(window.location.search));
     source.delete("chat");
     source.delete("assistant");
+    source.delete("agentInstance");
     source.delete(CHAT_THREAD_PARAM);
     source.delete(SIDE_CHAT_THREAD_PARAM);
     const query = source.toString();
@@ -420,7 +444,7 @@ function AppShell({
               onOpenNav={() => setMobileNavOpen(true)}
               onOpenChat={openChat}
               onOpenAssistant={openAssistant}
-              assistantOpen={assistantPage || assistantSide}
+              assistantOpen={instance === "assistant" && (assistantPage || assistantSide)}
               assistantPage={assistantPage}
               chatPage={homeOpen}
               chatOpen={chatOpen}
@@ -431,6 +455,7 @@ function AppShell({
               <ChatSurfaceProvider surface="page">
                 {assistantPage ? (
                   <AssistantPanel
+                    instance={instance}
                     open
                     embedded
                     fullscreen
@@ -525,6 +550,7 @@ function AppShell({
             <ChatSurfaceProvider surface="side">
               {assistantSide ? (
                 <AssistantPanel
+                  instance={instance}
                   open={chatOpen}
                   onToggle={() => setChatVisible(false)}
                   onToggleFullscreen={expandSideChat}

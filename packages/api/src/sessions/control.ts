@@ -1,5 +1,11 @@
+import { permissionModeRank } from "@orc/core/agent-run";
 import { changes } from "@orc/core/changes";
-import { type ChatThread, nativeChatAgent } from "@orc/core/chat";
+import {
+  AgentInstanceIdSchema,
+  ASSISTANT_ID,
+  type ChatThread,
+  nativeChatAgent,
+} from "@orc/core/chat";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { execHostFor, hostRuntime } from "@orc/core/exec-host";
 import { createLogger } from "@orc/core/logger";
@@ -24,6 +30,7 @@ import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { sessionWaitingForHuman } from "../session-watcher.js";
+import { assistantDefinition, assistantSettings } from "./assistant.js";
 import { subagentToolCalls } from "./subagent-links.js";
 import { chatControl } from "./turns.js";
 
@@ -88,39 +95,63 @@ async function steerQueuedMessage(
   }
 }
 
+export function requireAgentWake(instanceId: string, sender: SessionMessageSender): void {
+  if (sender.kind !== "session") return;
+  const chats = new ChatStore(getSqlite());
+  const sourceId = sender.session_id;
+  const lineage = sourceId ? [sourceId, ...spawnChain(sourceId)] : [];
+  const owned = new Set(chats.assistantIds(instanceId));
+  if (lineage.some((id) => owned.has(id))) return;
+  const peer = sourceId ? chats.get(sourceId) : null;
+  const destination = assistantDefinition(instanceId);
+  if (peer?.assistant && destination?.allowedPeers.includes(peer.assistant.id)) {
+    const current = assistantSettings(peer.assistant.id).settings;
+    if (
+      permissionModeRank(destination.settings.permissionMode) >
+      Math.min(
+        permissionModeRank(peer.config.permissionMode),
+        permissionModeRank(current.permissionMode),
+      )
+    )
+      throw new ForbiddenError("An agent cannot wake a peer with higher permissions.");
+    return;
+  }
+  throw new ForbiddenError(
+    "Only the Assistant's own workers can wake the Assistant unless explicitly allowed as peers; send mode notify instead",
+  );
+}
+
 export async function sendToSession(
   request: SessionMessageCreate,
   sender: SessionMessageSender,
   structuredDelivery?: SessionDelivery | null,
 ): Promise<SessionMessageResult> {
   const mails = new SessionMessageStore(getSqlite());
-  const sessionId =
-    request.session_id === "assistant"
-      ? new ChatStore(getSqlite()).latestAssistant()?.id
-      : request.session_id;
-  if (!sessionId)
-    throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
-  const { title, summary, links, ...input } = { ...request, session_id: sessionId };
-  const mode = input.mode ?? "queue";
+  const chats = new ChatStore(getSqlite());
+  const { title, summary, links, ...messageInput } = request;
+  const mode = messageInput.mode ?? "queue";
   const notify = mode === "notify";
   if (!notify && (title || summary || links))
     throw new ValidationError("title, summary and links are only for mode notify");
+  const alias =
+    request.session_id === ASSISTANT_ID
+      ? ASSISTANT_ID
+      : request.session_id.startsWith("agent:")
+        ? AgentInstanceIdSchema.parse(request.session_id.slice(6))
+        : undefined;
+  if (alias && !notify) requireAgentWake(alias, sender);
+  const sessionId = alias
+    ? (chats.latestAssistant(alias)?.id ??
+      (alias === ASSISTANT_ID ? undefined : chatControl().currentAssistant?.(alias).id))
+    : request.session_id;
+  if (!sessionId)
+    throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
+  const input = { ...messageInput, session_id: sessionId };
   let target = mails.target(input.session_id);
   let chat = target.status === "chat";
   if (mode !== "queue" && !notify) requireAncestor(sender, target.id);
-  if (!notify && sender.kind === "session") {
-    const chats = new ChatStore(getSqlite());
-    if (chats.isAssistant(target.id)) {
-      const assistant = new Set(chats.assistantIds());
-      const lineage = sender.session_id
-        ? [sender.session_id, ...spawnChain(sender.session_id)]
-        : [];
-      if (!lineage.some((id) => assistant.has(id)))
-        throw new ForbiddenError(
-          "Only the Assistant's own workers can wake the Assistant; send mode notify instead",
-        );
-    }
-  }
+  const owner = chats.assistantOwner(target.id);
+  if (!notify && owner && !alias) requireAgentWake(owner, sender);
   let effectiveInput = input;
   if (!chat && target.status === "stopped" && nativeChatAgent(target.backend)) {
     const adopted = await chatControl()

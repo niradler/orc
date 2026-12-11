@@ -1,3 +1,4 @@
+import type { AgentDefinition, AgentInventory } from "@orc/core/agent-instances";
 import type {
   ChannelConnection,
   ChannelPairingView,
@@ -660,7 +661,7 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
   });
 }
 
-async function req<T>(
+export async function req<T>(
   method: string,
   path: string,
   body?: unknown,
@@ -759,6 +760,18 @@ function remoteTarget(host: string | null | undefined): { id: string; host: stri
 }
 
 export const api = {
+  agentInstances: {
+    list: () => req<AgentInventory>("GET", "/agent-instances"),
+    save: ({ definition, previous }: { definition: AgentDefinition; previous?: AgentDefinition }) =>
+      req<AgentDefinition>("PUT", `/agent-instances/${encodeURIComponent(definition.id)}`, {
+        definition,
+        previous,
+      }),
+    thread: (id: string) =>
+      req<ChatThread>("POST", `/agent-instances/${encodeURIComponent(id)}/thread`),
+    export: (id: string) =>
+      req<AgentDefinition>("GET", `/agent-instances/${encodeURIComponent(id)}/export`),
+  },
   proxies: {
     list: (sessionId: string) =>
       req<PortForwardPage>("GET", `/sessions/${encodeURIComponent(sessionId)}/port-forwards`),

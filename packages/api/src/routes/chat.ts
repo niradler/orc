@@ -158,14 +158,23 @@ import {
 import { notify, truncate } from "../push/service.js";
 import { parseRemoteTarget, startRemoteChat } from "../remote-hosts.js";
 import { LIVE_CHAT_ID, liveRunFields, settleStaleRun } from "../session-watcher.js";
+import {
+  agentProfileTools,
+  BUILTIN_PROFILE,
+  inventoryInstructions,
+  inventoryTools,
+  requireProfile,
+} from "../sessions/agent-definitions.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
+  assistantDefinition,
   assistantLaunch,
   assistantProject,
   assistantProvider,
   assistantSessionIds,
   assistantSettings,
   assistantStartup,
+  assistantState,
   HANDOFF_PROMPT,
   handoffBody,
   handoffBriefing,
@@ -595,11 +604,12 @@ function armAssistantHandoff(
   usage: ChatTurn["usage"] | undefined,
   cache: PromptCacheObservation | undefined,
   compacted: boolean,
+  restoring = false,
 ): void {
   clearTimeout(assistantHandoffTimers.get(thread.id));
   assistantHandoffTimers.delete(thread.id);
   if (!thread.assistant || thread.assistant.handoff) return;
-  const { settings } = assistantSettings();
+  const { settings } = assistantSettings(thread.assistant.id);
   const trigger = handoffTrigger(
     {
       context_tokens:
@@ -614,8 +624,9 @@ function armAssistantHandoff(
   const idleMs = settings.idleSeconds * 1000;
   const expiry = cache?.expiresNoEarlierThan;
   const lead = idleCompactionPolicy(loadConfig().idle_compaction, thread).lead_seconds * 1000;
-  const delay =
-    trigger !== "idle"
+  const delay = restoring
+    ? idleMs
+    : trigger !== "idle"
       ? 0
       : expiry !== undefined
         ? Math.max(0, Math.min(idleMs, expiry - lead - Date.now()))
@@ -634,11 +645,11 @@ function armAssistantHandoff(
   assistantHandoffTimers.set(thread.id, timer);
 }
 
-export function rearmAssistantHandoff(): void {
-  const latest = store().latestAssistant();
+export function rearmAssistantHandoff(instanceId = ASSISTANT_ID): void {
+  const latest = store().latestAssistant(instanceId);
   const last = latest?.messages.at(-1);
   if (!latest?.assistant || latest.assistant.handoff || last?.role !== "assistant") return;
-  armAssistantHandoff(latest, last.turn?.usage, undefined, false);
+  armAssistantHandoff(latest, last.turn?.usage, undefined, false, true);
 }
 
 export async function runAssistantHandoff(
@@ -652,7 +663,7 @@ export async function runAssistantHandoff(
     !initial?.assistant ||
     initial.assistant.handoff ||
     threadRun(threadId) ||
-    store().latestAssistant()?.id !== threadId ||
+    store().latestAssistant(initial.assistant.id)?.id !== threadId ||
     (messageCount !== undefined && initial.messages.length !== messageCount)
   )
     return initial?.assistant;
@@ -661,7 +672,11 @@ export async function runAssistantHandoff(
   let best: { text: string; missing: string[]; attempt: number } | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const thread = store().get(threadId);
-    if (!thread?.assistant || (attempt > 0 && store().latestAssistant()?.id !== threadId)) break;
+    if (
+      !thread?.assistant ||
+      (attempt > 0 && store().latestAssistant(thread.assistant.id)?.id !== threadId)
+    )
+      break;
     const before = thread.messages.length;
     const started = await beginTurn(thread, prompt, { handoff: true }).catch(() => null);
     if (!started) break;
@@ -701,7 +716,7 @@ export async function runAssistantHandoff(
       void runAssistantHandoff(threadId, trigger, undefined, true).catch((error) =>
         logger.warn("Assistant handoff retry failed", { threadId, error: String(error) }),
       );
-    }, assistantSettings().settings.idleSeconds * 1000);
+    }, assistantSettings(after.assistant.id).settings.idleSeconds * 1000);
     timer.unref();
     assistantHandoffTimers.set(threadId, timer);
     logger.warn("Assistant handoff not written; retrying after the idle period", { threadId });
@@ -1095,23 +1110,17 @@ app.openapi(
   (c) => c.json(saveAssistantSettings(c.req.valid("json"))),
 );
 
-let seedChecked = false;
-export function currentAssistant(): ChatThread {
-  const existing = store().latestAssistant();
-  if (existing && !existing.assistant?.handoff) {
-    if (!seedChecked) {
-      seedChecked = true;
-      void seedAssistant(assistantProject());
-    }
-    return existing;
-  }
-  const project = assistantProject();
-  seedChecked = true;
-  void seedAssistant(project);
+export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
+  const project = assistantProject(instanceId);
+  const existing = store().latestAssistant(instanceId);
+  if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
+    throw new ConflictError("Persistent agent conversation ownership mismatch.");
+  void seedAssistant(project, instanceId);
+  if (existing && !existing.assistant?.handoff) return existing;
   const thread: ChatThread = {
     id: crypto.randomUUID(),
-    title: "Assistant",
-    assistant: { id: ASSISTANT_ID },
+    title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
+    assistant: { id: instanceId },
     config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
     backend: "claude",
     runtimeId: null,
@@ -1131,32 +1140,67 @@ export function currentAssistant(): ChatThread {
   return created;
 }
 
-let seeding: Promise<void> | undefined;
-export function seedAssistant(project: { id: string; name: string; scope: string }): Promise<void> {
-  seeding ??= seedAssistantJobs(project).finally(() => {
-    seeding = undefined;
+const seeding = new Map<string, Promise<void>>();
+export function seedAssistant(
+  project: { id: string; name: string; scope: string },
+  instanceId = ASSISTANT_ID,
+): Promise<void> {
+  const pending = seeding.get(project.id);
+  if (pending) return pending;
+  const seed = seedAssistantJobs(project, instanceId).finally(() => {
+    seeding.delete(project.id);
   });
-  return seeding;
+  seeding.set(project.id, seed);
+  return seed;
 }
 
-async function seedAssistantJobs(project: { id: string; name: string; scope: string }) {
+async function seedAssistantJobs(
+  project: { id: string; name: string; scope: string },
+  instanceId: string,
+) {
   try {
     const sqlite = getSqlite();
+    const definition = assistantDefinition(instanceId);
+    const seeded = new Set(assistantState(instanceId)?.seeded_jobs ?? []);
+    const builtin = instanceId === ASSISTANT_ID;
+    const routines: readonly string[] = definition?.routines ?? ["memory-digest", "morning-brief"];
+    const jobName = (key: string) => (builtin ? key : `${instanceId}-${key}`);
+    if (routines.every((key) => seeded.has(jobName(key)))) return;
     const agent =
-      assistantProvider(assistantSettings().settings, chatMockEnabled())?.agent ?? "claude";
-    const seeded = new Set(loadConfig().assistant_state?.seeded_jobs ?? []);
-    const existing = new Set(
-      sqlite
-        .query<{ name: string }, []>("SELECT name FROM jobs")
-        .all()
-        .map((row) => row.name),
+      assistantProvider(assistantSettings(instanceId).settings, chatMockEnabled())?.agent ??
+      "claude";
+    const owner = sqlite.query<{ project_id: string | null }, [string]>(
+      "SELECT project_id FROM jobs WHERE name = ?",
     );
-    for (const job of [
-      { ...memoryDigestJob(project.id, project.name, agent), working_dir: orcHome() },
-      { ...morningBriefJob(project.id, agent), working_dir: project.scope },
+    for (const template of [
+      {
+        ...memoryDigestJob(project.id, project.name, agent),
+        working_dir: builtin ? orcHome() : project.scope,
+      },
+      {
+        ...morningBriefJob(
+          project.id,
+          agent,
+          definition?.profile === BUILTIN_PROFILE ? "assistant" : definition?.profile,
+          instanceId,
+        ),
+        working_dir: project.scope,
+      },
     ]) {
-      if (seeded.has(job.name)) continue;
-      if (!existing.has(job.name)) {
+      if (!routines.includes(template.name)) continue;
+      const key = jobName(template.name);
+      if (seeded.has(key)) continue;
+      // Job names are globally unique. Only a job in the bound project
+      // can satisfy a preset after a crash between creation and its receipt.
+      const fallback = `${key}-${project.id}`;
+      const preferred = owner.get(key);
+      const alternate = owner.get(fallback);
+      if (preferred?.project_id !== project.id && alternate?.project_id !== project.id) {
+        const job = { ...template, name: preferred ? fallback : key };
+        if (preferred && alternate) {
+          logger.warn("Assistant job names already in use", { instanceId, key });
+          continue;
+        }
         const res = await jobsRouter.request("/jobs", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -1166,13 +1210,12 @@ async function seedAssistantJobs(project: { id: string; name: string; scope: str
           logger.warn("Assistant job seed failed", {
             job: job.name,
             status: res.status,
-            body: await res.text(),
           });
           continue;
         }
       }
-      seeded.add(job.name);
-      saveAssistantState({ seeded_jobs: [...seeded] });
+      seeded.add(key);
+      saveAssistantState({ seeded_jobs: [...seeded] }, instanceId);
     }
   } catch (err) {
     logger.warn("Assistant seed failed", {
@@ -1204,10 +1247,17 @@ app.openapi(
 
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {
   const project = notificationProjectLabel(getSqlite(), thread.projectId, thread.cwd);
+  const params = new URLSearchParams();
+  if (thread.assistant) {
+    params.set("assistant", "1");
+    if (thread.assistant.id !== ASSISTANT_ID) params.set("agentInstance", thread.assistant.id);
+  }
+  params.set("chatThread", thread.id);
+  params.set("project", thread.projectId ?? "all");
   return {
     title: notificationTitle(`${status} · ${truncate(thread.title, 120)}`, project),
     body,
-    url: `/chat?${thread.assistant ? "assistant=1&" : ""}chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
+    url: `/chat?${params}`,
     tag: `chat:${thread.id}`,
   };
 }
@@ -3437,7 +3487,8 @@ async function openChat(
   spawnedBy?: ChatSpawn,
   toolAllowlist?: string[],
 ): Promise<ChatRun> {
-  if (body.threadId && store().get(body.threadId)?.assistant) {
+  const instanceId = body.threadId && store().assistantOwner(body.threadId);
+  if (body.threadId && instanceId) {
     const text =
       [...body.messages]
         .reverse()
@@ -3445,7 +3496,7 @@ async function openChat(
         ?.content.trim() ?? "";
     if (text.startsWith("/") && text !== "/compact")
       throw new ValidationError("The Assistant supports only the /compact command.");
-    const latest = store().latestAssistant();
+    const latest = store().latestAssistant(instanceId);
     if (text === "/compact" && latest?.assistant?.handoff)
       throw new ValidationError(
         "This session already wrote its handoff; your next message starts a new session.",
@@ -3454,7 +3505,7 @@ async function openChat(
       throw new ValidationError("Nothing to compact yet: this session has no turns.");
     clearTimeout(assistantHandoffTimers.get(body.threadId));
     assistantHandoffTimers.delete(body.threadId);
-    body = { ...body, threadId: currentAssistant().id };
+    body = { ...body, threadId: currentAssistant(instanceId).id };
   }
   const pending = body.threadId ? residentSessions.get(body.threadId) : undefined;
   if (pending?.idleCompaction) {
@@ -3493,7 +3544,10 @@ async function openChat(
       throw new ConflictError("Wait for the current response before switching providers.");
     thread = await settleBusyTurn(thread, body.confirmBusy);
   }
-  if (!body.threadId && spawnedBy) thread.spawnedBy = spawnedBy;
+  if (!body.threadId && spawnedBy) {
+    thread.spawnedBy = spawnedBy;
+    if (body.system) applyInventoryInstructions(thread, body.system);
+  }
   if (!body.threadId && toolAllowlist) thread.toolAllowlist = toolAllowlist;
   if (body.threadId && body.projectId && body.projectId !== thread.projectId)
     throw new ValidationError("An existing conversation keeps its project");
@@ -3626,7 +3680,9 @@ async function openChat(
   const claimed =
     input !== "/compact"
       ? new SessionMessageStore(getSqlite()).claimNotify(
-          thread.assistant ? store().assistantIds() : assistantSessionIds([thread]),
+          thread.assistant
+            ? store().assistantIds(thread.assistant.id)
+            : assistantSessionIds([thread]),
         )
       : [];
   const notes = {
@@ -3697,9 +3753,15 @@ async function beginTurn(
   if (isDraining()) throw drainingError();
   let assistantInstructionsText: string | undefined;
   if (thread.assistant) {
+    if (!thread.projectId || assistantState(thread.assistant.id)?.project_id !== thread.projectId)
+      throw new ConflictError("Persistent agent conversation ownership mismatch.");
     if (input.trimStart().startsWith("/") && input.trim() !== "/compact")
       throw new ValidationError("The Assistant supports only the /compact command.");
-    const { config, launch, instructions } = assistantLaunch(chatMockEnabled(), thread.cwd);
+    const { config, launch, instructions, tools } = assistantLaunch(
+      chatMockEnabled(),
+      thread.cwd,
+      thread.assistant.id,
+    );
     assistantInstructionsText = instructions;
     if (thread.assistant.launch !== launch) {
       if (setup.idleCompaction || setup.handoff || input.trim() === "/compact")
@@ -3717,12 +3779,16 @@ async function beginTurn(
     }
     thread.config = config;
     thread.backend = chatBackendFor(config.agent);
-    if (backendSupportsToolAllowlist(thread.backend)) thread.toolAllowlist = [];
+    if (backendSupportsToolAllowlist(thread.backend)) thread.toolAllowlist = tools ?? [];
+    else if (tools)
+      throw new ValidationError("Selected provider cannot enforce this agent's tool allowlist.");
     else delete thread.toolAllowlist;
     if (!thread.runtimeId && !setup.handoff && input.trim() !== "/compact" && thread.projectId) {
       const previous = thread.assistant.previous ? store().get(thread.assistant.previous) : null;
+      if (previous && previous.assistant?.id !== thread.assistant.id)
+        throw new ConflictError("Persistent agent handoff ownership mismatch.");
       thread.assistant.startup ??= handoffBriefing(
-        assistantStartup(thread.projectId, previous?.id),
+        assistantStartup(thread.projectId, previous?.id, thread.assistant.id),
         previous,
       );
       setup.continuation = [thread.assistant.startup, setup.continuation]
@@ -5013,7 +5079,19 @@ async function startChild(
         ? undefined
         : parent.projectId;
   const source = store().get(parentId);
-  const childAllowlist = source?.assistant ? undefined : source?.toolAllowlist;
+  const selected = input.inventory_agent
+    ? requireProfile(input.inventory_agent, cwd ?? process.cwd())
+    : undefined;
+  const inherited = source?.assistant
+    ? source.assistant.id === ASSISTANT_ID
+      ? undefined
+      : agentProfileTools(source.assistant.id)
+    : source?.toolAllowlist;
+  const requested = selected ? inventoryTools(selected) : undefined;
+  const childAllowlist =
+    inherited && requested
+      ? requested.filter((tool) => inherited.includes(tool))
+      : (inherited ?? requested);
   const rawAgent = input.agent ?? composerProfile?.agent ?? parent.agent ?? undefined;
   const agent = rawAgent ? canonicalAgentId(rawAgent) : undefined;
   const effectiveAgent = agent ?? canonicalAgentId(config.preferences.chat?.agent ?? "claude");
@@ -5027,7 +5105,10 @@ async function startChild(
     input.provider_id ??
     composerProfile?.providerId ??
     (sameAgent ? source?.config.providerId : undefined);
-  const model = input.model ?? (composerProfile?.model ? composerProfile.model : undefined);
+  const model =
+    input.model ??
+    selected?.fields.model ??
+    (composerProfile?.model ? composerProfile.model : undefined);
   const effort = input.effort ?? (composerProfile?.effort ? composerProfile.effort : undefined);
   const requestedPermissionMode = input.permission_mode ?? composerProfile?.permissionMode;
   if (requestedPermissionMode && !permissionModeSupported(backend, requestedPermissionMode)) {
@@ -5055,6 +5136,7 @@ async function startChild(
     );
   const body: z.infer<typeof requestSchema> = {
     messages: [{ role: "user", content: input.prompt }],
+    ...(selected ? { system: inventoryInstructions(selected) } : {}),
     ...(agent || effort ? { agent: effectiveAgent } : {}),
     ...(model ? { model } : {}),
     ...(providerId ? { providerId } : {}),
@@ -5097,6 +5179,13 @@ async function startChild(
   return run.thread;
 }
 
+function applyInventoryInstructions(thread: ChatThread, system: string) {
+  thread.config = ChatSettingsSchema.parse({
+    ...thread.config,
+    system: [thread.config.system, system].filter(Boolean).join("\n\n"),
+  });
+}
+
 async function queueChild(
   body: z.infer<typeof requestSchema>,
   input: SessionSpawn,
@@ -5111,6 +5200,7 @@ async function queueChild(
     body.providerId,
   );
   if (body.projectId) thread.projectId = body.projectId;
+  if (body.system) applyInventoryInstructions(thread, body.system);
   if (toolAllowlist) thread.toolAllowlist = toolAllowlist;
   if (body.permissionMode !== undefined) thread.config.permissionMode = body.permissionMode;
   if (body.agentOptions !== undefined) thread.config.agentOptions = body.agentOptions;
@@ -5655,6 +5745,7 @@ function nativeRun(target: ChatTarget): [string, ChatRun] | undefined {
 }
 
 registerChatControl({
+  currentAssistant,
   turn: (target, prompt, options) => {
     const addressed =
       "threadId" in target
@@ -5662,7 +5753,7 @@ registerChatControl({
         : store()
             .byRuntime(target.backend, target.host, target.runtimeId)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    const thread = addressed?.assistant ? currentAssistant() : addressed;
+    const thread = addressed?.assistant ? currentAssistant(addressed.assistant.id) : addressed;
     if (!thread || thread.spawnedBy?.prompt || threadRun(thread.id) || runs.size >= 4) return null;
     if (thread.assistant) {
       clearTimeout(assistantHandoffTimers.get(thread.id));

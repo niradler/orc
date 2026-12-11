@@ -227,6 +227,31 @@ conversation, so a routine can report with
 /send <id> Fix the failing test
 ```
 
+## Discussions between persistent agents
+
+In **Agents → Discussions**, select two to four persistent agents. Choose the first
+speaker and send a question. ORC queues one turn in the agent's own conversation.
+The discussion shows who answered. You can reopen it after a restart. Membership is
+fixed once you send the first question. Each discussion supports up to 12 questions.
+
+For a second opinion, select the next speaker. **Share with this agent** starts at
+**No previous answer**. Select an answer to quote it with your next question. The
+recipient must allow the original speaker as a peer and cannot have higher permissions
+than that speaker. Otherwise, ask a separate question without a quote. Answers longer
+than 5,500 characters cannot be quoted. Review the text before sharing it.
+
+Agents receive only the prompts addressed to them and the replies you explicitly
+quote. An answer is withheld if the turn also handled unrelated messages, failed,
+was interrupted, or lost its original transcript. Private histories are never copied
+into the discussion. A discussion grants no new permissions and sends no automatic
+follow-ups.
+
+The authenticated dashboard uses `GET /api/agent-discussions` for recent discussions
+and `GET /api/agent-discussions/{id}` for the transcript. `PUT /api/agent-discussions/{id}`
+takes a discussion UUID and a body with `members`, `speaker`, `prompt`, the zero-based
+turn `index`, and an optional earlier answer index `quote`. Retrying the same turn
+with the same contents returns the current transcript without scheduling it again.
+
 ## Delegating to other sessions
 
 An agent can start and drive other sessions, the way Claude Code drives its

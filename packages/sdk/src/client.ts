@@ -1,3 +1,5 @@
+import type { Discussion, DiscussionPrompt, DiscussionSummary } from "@orc/core/agent-discussions";
+import type { AgentDefinition, AgentInventory } from "@orc/core/agent-instances";
 import type {
   ChannelConnection,
   ChannelPairingView,
@@ -845,6 +847,27 @@ export function createOrcClient(options?: OrcClientOptions) {
         c<AgentFull>("PUT", `/agents/${encodeURIComponent(id)}`, input),
       read: (id: string) => c<AgentFull>("GET", `/agents/${encodeURIComponent(id)}`),
       create: (input: { id: string; content: string }) => c<AgentFull>("POST", "/agents", input),
+    },
+    agentDiscussions: {
+      list: () => c<DiscussionSummary[]>("GET", "/agent-discussions"),
+      read: (id: string) => c<Discussion>("GET", `/agent-discussions/${encodeURIComponent(id)}`),
+      ask: (id: string, input: DiscussionPrompt) =>
+        c<Discussion>("PUT", `/agent-discussions/${encodeURIComponent(id)}`, input),
+    },
+    agentInstances: {
+      list: () => c<AgentInventory>("GET", "/agent-instances"),
+      save: (definition: AgentDefinition, previous?: AgentDefinition) =>
+        c<AgentDefinition>("PUT", `/agent-instances/${encodeURIComponent(definition.id)}`, {
+          definition,
+          previous,
+        }),
+      thread: (id: string) =>
+        c<import("@orc/core/chat").ChatThread>(
+          "POST",
+          `/agent-instances/${encodeURIComponent(id)}/thread`,
+        ),
+      export: (id: string) =>
+        c<AgentDefinition>("GET", `/agent-instances/${encodeURIComponent(id)}/export`),
     },
     agentPackages: {
       delete: (name: string, expectedRevision: string) =>

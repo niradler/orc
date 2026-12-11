@@ -1,6 +1,10 @@
 import { changes } from "@orc/core/changes";
 import { createLogger } from "@orc/core/logger";
-import { sessionDeliveryFromMessage, sessionMessageContext } from "@orc/core/session-messages";
+import {
+  type SessionMessage,
+  sessionDeliveryFromMessage,
+  sessionMessageContext,
+} from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
 import { getDb, getSqlite } from "@orc/db/client";
 import { gateway_sessions } from "@orc/db/schema";
@@ -14,6 +18,7 @@ import {
   pushTargetForSession,
   sessionIdle,
 } from "./human-request-delivery.js";
+import { requireAgentWake } from "./sessions/control.js";
 import {
   activeTurns,
   type ChatTurnOptions,
@@ -28,6 +33,7 @@ const SWEEP_MS = 5 * 60 * 1000;
 
 type DeliveryDeps = {
   store: SessionMessageStore;
+  authorize?(message: SessionMessage): void;
   target(sessionId: string): Promise<PushTarget | null>;
   idle(target: PushTarget): Promise<boolean>;
   resumed(target: PushTarget): Promise<void>;
@@ -72,6 +78,16 @@ async function exitedTarget(sessionId: string): Promise<PushTarget | null> {
 function defaultDeps(): DeliveryDeps {
   return {
     store: new SessionMessageStore(getSqlite()),
+    authorize(message) {
+      if (message.sender_kind !== "session") return;
+      const owner = new ChatStore(getSqlite()).assistantOwner(message.target_session_id);
+      if (owner)
+        requireAgentWake(owner, {
+          kind: message.sender_kind,
+          session_id: message.sender_session_id,
+          label: message.sender_label,
+        });
+    },
     target: exitedTarget,
     idle: async (target) =>
       target.threadId
@@ -112,7 +128,20 @@ function deliver(
 ): Promise<void> {
   return deliverWhenIdle(deps, key, target, busy, {
     label: "session messages into an exited session",
-    claim: () => deps.store.claimTarget(target.sourceId),
+    claim: () =>
+      deps.store.claimTarget(target.sourceId).filter((message) => {
+        try {
+          deps.authorize?.(message);
+          return true;
+        } catch (error) {
+          deps.store.failed(
+            [message.id],
+            error instanceof Error ? error.message : "No longer authorized",
+          );
+          changes.publish("session-messages");
+          return false;
+        }
+      }),
     prompt: sessionMessageContext,
     deliveries: (claimed) => claimed.map(sessionDeliveryFromMessage),
     delivered: (claimed, via) =>

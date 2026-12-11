@@ -356,6 +356,13 @@ export function ChatPanel({
     openThread,
   } = useChat();
   const assistant = !!thread?.assistant;
+  const namedInstance =
+    thread?.assistant && thread.assistant.id !== "assistant" ? thread.assistant.id : undefined;
+  const assistantSettingsUrl = namedInstance
+    ? `/packages/agents?instanceSettings=${encodeURIComponent(namedInstance)}`
+    : "/settings?settingsSection=assistant";
+  const assistantSettingsLabel = namedInstance ? `${namedInstance} settings` : "Assistant settings";
+  const assistantMessage = `Message ${namedInstance ?? "Assistant"}`;
   const issueStart = thread?.issueStart;
   const scheduledIssue = issueStart?.sendAt != null;
   const restoredIssue = useRef<string | null>(null);
@@ -875,9 +882,9 @@ export function ChatPanel({
   const actionMenuRows = (includeSessionActions: boolean) => (
     <>
       {assistant ? (
-        <Link to="/settings?settingsSection=assistant" className={actionButton}>
+        <Link to={assistantSettingsUrl} className={actionButton}>
           <Settings2 size={17} />
-          Assistant settings
+          {assistantSettingsLabel}
         </Link>
       ) : (
         <button
@@ -1351,11 +1358,11 @@ export function ChatPanel({
                     onCompact={() => void send("/compact")}
                   />
                   {assistant ? (
-                    <ActionHelp label="Assistant settings">
+                    <ActionHelp label={assistantSettingsLabel}>
                       <Link
-                        to="/settings?settingsSection=assistant"
+                        to={assistantSettingsUrl}
                         className={iconButton}
-                        aria-label="Assistant settings"
+                        aria-label={assistantSettingsLabel}
                       >
                         <Settings2 size={17} />
                       </Link>
@@ -2145,7 +2152,7 @@ export function ChatPanel({
                   <textarea
                     ref={input}
                     data-testid="chat-input"
-                    aria-label={assistant ? "Message Assistant" : "Message your agent"}
+                    aria-label={assistant ? assistantMessage : "Message your agent"}
                     aria-controls={!assistant && promptMenu.open ? "chat-prompt-menu" : undefined}
                     aria-activedescendant={
                       !assistant && activeCommandOption
@@ -2153,7 +2160,7 @@ export function ChatPanel({
                         : undefined
                     }
                     placeholder={
-                      assistant ? "Message Assistant" : "Ask anything. / for commands, @ for files"
+                      assistant ? assistantMessage : "Ask anything. / for commands, @ for files"
                     }
                     disabled={!ready || scheduledIssue}
                     value={scheduledIssue ? issueStart?.prompt.split("\n\n", 1)[0] : draft}

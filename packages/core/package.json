@@ -71,6 +71,8 @@
     "./skill-edit": "./src/skill-edit.ts",
     "./skill-sync": "./src/skill-sync.ts",
     "./agent-service": "./src/agent-service.ts",
+    "./agent-instances": "./src/agent-instances.ts",
+    "./agent-discussions": "./src/agent-discussions.ts",
     "./package-service": "./src/package-service.ts",
     "./package-launch": "./src/package-launch.ts",
     "./package-catalog": "./src/package-catalog.ts",
@@ -101,6 +103,7 @@
     "./rule-catalog": "./src/rule-catalog.ts",
     "./rule-builtin": "./src/rule-builtin.ts",
     "./agent-run": "./src/agent-run.ts",
+    "./installation": "./src/installation.ts",
     "./home": "./src/home.ts"
   },
   "scripts": {

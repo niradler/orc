@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from "node:fs";
 import { globalConfigPath, loadConfig } from "@orc/core/config";
+import { installationIdentity } from "@orc/core/installation";
 import { getLogFilePath } from "@orc/core/logger";
 import { ORC_VERSION } from "@orc/core/version";
 import { Command } from "commander";
@@ -75,6 +76,15 @@ program.addCommand(padCommand());
 program.addCommand(jobCommand());
 program.addCommand(sessionCommand());
 program.addCommand(daemonCommand());
+program
+  .command("installation")
+  .description("Show this ORC home's persistent ID")
+  .option("--clone-of <source-id>", "Assign a new ID in an offline copy of ORC_HOME")
+  .action((options: { cloneOf?: string }) => {
+    if (options.cloneOf !== undefined && (!process.env.ORC_HOME?.trim() || readDaemonPid()))
+      throw new Error("Use an explicit offline ORC_HOME for cloning.");
+    console.log(installationIdentity(options.cloneOf).id);
+  });
 program.addCommand(logsCommand());
 program.addCommand(channelsCommand());
 program.addCommand(skillCommand());

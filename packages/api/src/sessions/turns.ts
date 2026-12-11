@@ -15,6 +15,7 @@ export type ChatTurnOptions = {
 };
 
 export type ChatControl = {
+  currentAssistant?: (instanceId: string) => ChatThread;
   turn(target: ChatTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
   steer(target: ChatTarget, text: string, options?: ChatTurnOptions): Promise<boolean>;
   canSteer(target: ChatTarget): boolean;

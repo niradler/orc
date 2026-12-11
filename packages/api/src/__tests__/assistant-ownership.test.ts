@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { AgentDefinitionSchema } from "@orc/core/agent-instances";
 import { loadConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
@@ -8,6 +9,7 @@ import { getSqlite } from "@orc/db/client";
 import { MemoryStore } from "@orc/db/memories";
 import { drainChatTurns, seedAssistant } from "../routes/chat";
 import type { createApp } from "../server";
+import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { assistantInstructions, assistantProject } from "../sessions/assistant";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -92,6 +94,37 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     )
     .run();
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual(["morning-brief"]);
+  expect(jobs(own.id)).toEqual([`memory-digest-${own.id}`, "morning-brief"]);
   expect(jobs("usr001")).toEqual(["memory-digest"]);
+  updateGlobalConfig((config) => {
+    config.assistant_state = { project_id: own.id, seeded_jobs: [] };
+  });
+  await seedAssistant(own);
+  expect(jobs(own.id)).toEqual([`memory-digest-${own.id}`, "morning-brief"]);
+  expect(loadConfig().assistant_state?.seeded_jobs?.sort()).toEqual([
+    "memory-digest",
+    "morning-brief",
+  ]);
+});
+
+test("persistent Assistant profiles reject linked APM directories before writing", () => {
+  for (const id of ["linked-apm", "linked-agents"]) {
+    saveDefinition(AgentDefinitionSchema.parse({ id, profile: BUILTIN_PROFILE }));
+    const home = join(orcHome(), "assistants", id);
+    const outside = join(orcHome(), "elsewhere", id);
+    mkdirSync(outside, { recursive: true });
+    const apm = join(home, ".apm");
+    if (id === "linked-agents") mkdirSync(apm);
+    symlinkSync(
+      outside,
+      id === "linked-apm" ? apm : join(apm, "agents"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(() => assistantProject(id)).toThrow("Linked agent paths");
+    expect(existsSync(join(outside, "agents"))).toBe(false);
+    expect(existsSync(join(outside, "assistant.agent.md"))).toBe(false);
+    expect(
+      getSqlite().query("SELECT project_id FROM assistant_bindings WHERE instance_id=?").get(id),
+    ).toBeNull();
+  }
 });

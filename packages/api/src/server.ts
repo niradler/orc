@@ -11,6 +11,8 @@ import { createRouter } from "./lib/router.js";
 import { constraintFailure } from "./lib/sqlite-errors.js";
 import { bearerAuth } from "./middleware/auth.js";
 import { handleProxyHttp } from "./port-proxy/http.js";
+import { agentDiscussionsRouter } from "./routes/agent-discussions.js";
+import { agentInstancesRouter } from "./routes/agent-instances.js";
 import { auditRouter } from "./routes/audit.js";
 import { authRouter } from "./routes/auth.js";
 import { backendsRouter } from "./routes/backends.js";
@@ -167,6 +169,8 @@ export function createApp() {
   app.route("/api", skillsRouter);
   app.route("/api", rulesRouter);
   app.route("/api", searchRouter);
+  app.route("/api", agentInstancesRouter);
+  app.route("/api", agentDiscussionsRouter);
   app.route("/api", primitivesRouter);
   app.route("/api", flowsRouter);
   app.route("/api", goalsRouter);
