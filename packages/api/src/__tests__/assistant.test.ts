@@ -245,6 +245,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   const listed = await mcp(a.id, "tools/list");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
   expect(names).toContain("task_create");
+  expect(names).toContain("project_list");
   expect(names).toContain("session_search");
   expect(names).toContain("job_create");
   expect(names).not.toContain("shell_run");
