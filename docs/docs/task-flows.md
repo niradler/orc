@@ -260,8 +260,9 @@ flow_report(task: "<id>", node: "verify", node_run_id: "<current execution id>",
             vars: { tests_ok: false })
 ```
 
-Copy `node_run_id` from the current prompt on each visit. A worker bound to a step
-can report only on that step. Unbound clients need the execution ID once the
+Copy `node_run_id` from the current prompt on each visit. Only running agent
+steps accept `flow_report`. Use the human approval controls for waiting gates.
+A bound session can report only for its own worker. Unbound clients need the execution ID once the
 same step has been revisited or retried on a task. A repeated verdict leaves
 the first summary and variables intact. A different verdict is rejected.
 

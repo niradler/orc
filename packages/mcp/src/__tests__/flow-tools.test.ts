@@ -43,6 +43,14 @@ test("flow_report fences a replaced worker and preserves the first verdict", asy
     return { run: run.flowRunId, step: row.id };
   }
   const first = await claim("old-session");
+  expect(
+    await executeTool(
+      "flow_report",
+      { task: id, node: "work", node_run_id: first.step, outcome: "ok" },
+      { agentSessionId: "unrelated" },
+    ),
+  ).toStartWith("Error:");
+  expect(getLatestFlowRunForTask(id)?.nodes[0]?.outcome).toBeNull();
   await cancelFlowRun(first.run, "replace");
   const second = await claim("new-session");
   const report = { task: id, node: "work", outcome: "ok" };

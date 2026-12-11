@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { resetConfig } from "@orc/core/config";
 import { closeDb, getDb, getSqlite } from "@orc/db/client";
 import { tasks } from "@orc/db/schema";
+import { updateTaskStatus } from "@orc/task-service";
 import {
   cancelFlowRun,
   drainPendingNodes,
@@ -58,6 +59,7 @@ async function makeTask(id: string, entry: Record<string, unknown>) {
       title: id,
       status: "todo",
       author: "human",
+      agent_backend: "durability-stub",
       required_review: false,
       created_at: new Date(),
       updated_at: new Date(),
@@ -375,3 +377,65 @@ test("a gate resumes in a new process using its frozen definition", async () => 
   expect(getLatestFlowRunForTask("frozen")?.status).toBe("completed");
   expect(task("frozen")).toEqual({ status: "done", claimed_by: null });
 }, 15000);
+
+test("a worker verdict committed before restart wins over infrastructure retries", async () => {
+  await makeTask("savedworker", { kind: "agent", prompt: "Review", backend: "durability-stub" });
+  const run = await startFlowForTask("savedworker");
+  if (!run.ok) throw Error(run.error);
+  try {
+    getSqlite().run("UPDATE flow_node_runs SET status='running' WHERE task_id='savedworker'");
+    expect((await reportNodeOutcome({ taskId: "savedworker", outcome: "passed" })).ok).toBe(true);
+    await recoverOrphanedFlowSessions();
+    expect(getLatestFlowRunForTask("savedworker")?.status).toBe("completed");
+    expect(task("savedworker")).toEqual({ status: "done", claimed_by: null });
+  } finally {
+    await cancelFlowRun(run.flowRunId, "end fixture");
+  }
+});
+
+test("external cancellation rolls back the task and gate on a failed checkpoint", async () => {
+  await makeTask("external", { kind: "human", task_status: "review" });
+  const run = await startFlowForTask("external");
+  if (!run.ok) throw Error(run.error);
+  failCheckpoint("external");
+  await expect(
+    updateTaskStatus({
+      taskId: "external",
+      status: "cancelled",
+      author: "human",
+      comment: "Closing",
+    }),
+  ).rejects.toThrow("checkpoint failure");
+  expect(task("external")).toEqual({ status: "review", claimed_by: run.flowRunId });
+  expect(getLatestFlowRunForTask("external")?.nodes[0]?.status).toBe("awaiting_human");
+  expect(
+    getSqlite()
+      .query("SELECT 1 FROM comments WHERE resource_id='external' AND content='Closing'")
+      .get(),
+  ).toBeNull();
+});
+
+test("an agent report cannot approve a human gate", async () => {
+  await makeTask("realgate", { kind: "human", task_status: "review" });
+  await startFlowForTask("realgate");
+  for (const sessionId of ["unrelated", null]) {
+    expect(
+      (await reportNodeOutcome({ taskId: "realgate", outcome: "passed", reporter: { sessionId } }))
+        .ok,
+    ).toBe(false);
+  }
+  expect(getLatestFlowRunForTask("realgate")?.nodes[0]?.status).toBe("awaiting_human");
+});
+
+test("a dead command owner is reconciled even after startup", async () => {
+  await makeTask("deadowner", { kind: "command", command: "exit 0" });
+  await startFlowForTask("deadowner");
+  getSqlite().run(
+    "UPDATE flow_node_runs SET status='running',command_owner_pid=2147483646,started_at=unixepoch()-300 WHERE task_id='deadowner'",
+  );
+  await makeTask("afterdead", { kind: "command", command: "exit 0" });
+  await startFlowForTask("afterdead");
+  await drainPendingNodes();
+  expect(getLatestFlowRunForTask("deadowner")?.halt_reason).toBe("command_interrupted:work");
+  expect(getLatestFlowRunForTask("afterdead")?.status).toBe("completed");
+});

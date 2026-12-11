@@ -278,26 +278,22 @@ function persistTaskTransition(
 }
 
 export async function updateTaskStatus(opts: TransitionOpts): Promise<TransitionResult> {
-  const afterCommit: Array<() => void> = [];
-  const result = persistTaskTransition(opts, afterCommit);
-  if (!result.ok) return result;
-  for (const effect of afterCommit) effect();
-
-  // Any status a human might set to take a task off the agents has to reach the
-  // flow, not just the three that end it.
-  if (["done", "cancelled", "changes_requested", "blocked", "paused"].includes(opts.status)) {
-    if (opts.source !== "flow") {
-      // Awaited, not fire-and-forget: the caller must not see this return while
-      // the run is still live, or a drain in that window spawns a node for work
-      // the human just closed.
-      try {
-        const flowRunner = await import("@orc/runner/flow-runner");
-        await flowRunner.onTaskStatusChangedExternally(opts.taskId, opts.status, opts.author);
-      } catch (err) {
-        logger.warn("flow notification failed", { err });
-      }
-    }
+  let result: TransitionResult;
+  if (
+    opts.source !== "flow" &&
+    ["done", "cancelled", "changes_requested", "blocked", "paused"].includes(opts.status)
+  ) {
+    // A failed gate or cancellation must leave the human's task update unapplied.
+    const { onTaskStatusChangedExternally } = await import("@orc/runner/flow-runner");
+    result = await onTaskStatusChangedExternally(opts.taskId, opts.status, opts.author, (effects) =>
+      persistTaskTransition(opts, effects),
+    );
+  } else {
+    const afterCommit: Array<() => void> = [];
+    result = persistTaskTransition(opts, afterCommit);
+    if (result.ok) for (const effect of afterCommit) effect();
   }
+  if (!result.ok) return result;
   scheduleFollowup(opts);
   const db = getDb();
   const updated = await db.query.tasks.findFirst({

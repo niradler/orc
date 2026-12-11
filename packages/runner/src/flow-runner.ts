@@ -40,7 +40,12 @@ import type { EffectiveSkill } from "@orc/db/skill-history";
 import { SkillHistory } from "@orc/db/skill-history";
 import { withTaskAudit } from "@orc/db/task-audit";
 import { deleteWorkspaceEnvironment } from "@orc/db/workspaces";
-import { addTaskComment, writeFlowTaskStatus, writeTaskComment } from "@orc/task-service";
+import {
+  addTaskComment,
+  type TransitionResult,
+  writeFlowTaskStatus,
+  writeTaskComment,
+} from "@orc/task-service";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:flow");
@@ -1193,11 +1198,10 @@ function reportNodeOutcomeUnlocked(
   if (opts.reporter) {
     const session = opts.reporter.sessionId;
     const owner = session !== null && node.gateway_session_id === session;
-    if (
-      !owner &&
-      session &&
-      sqlite.query("SELECT 1 FROM flow_node_runs WHERE gateway_session_id=? LIMIT 1").get(session)
-    ) {
+    if (node.node_kind !== "agent" || node.status !== "running") {
+      return { ok: false, error: "Only a running agent step can accept flow_report" };
+    }
+    if (session !== null && !owner) {
       return { ok: false, error: "This worker does not own the active step" };
     }
     // A legacy unbound caller can identify the first visit by name alone.
@@ -1211,12 +1215,9 @@ function reportNodeOutcomeUnlocked(
     ) {
       return {
         ok: false,
-        error:
-          "Use node_run_id from the current worker prompt for repeated steps, or resume the waiting human gate directly",
+        error: "Use node_run_id from the current worker prompt for repeated steps",
       };
     }
-    if (node.node_kind === "command")
-      return { ok: false, error: "Command results are recorded by the runner" };
   }
   if (node.outcome !== null) {
     if (node.outcome !== opts.outcome)
@@ -1968,6 +1969,23 @@ function finishNodeRunUnlocked(
 // Command nodes
 // ---------------------------------------------------------------------------
 
+async function recoverRunningCommands(): Promise<number> {
+  const sqlite = getSqlite();
+  const commands = sqlite
+    .query(
+      `SELECT fnr.id,fnr.task_id FROM flow_node_runs fnr
+      JOIN flow_runs fr ON fr.id = fnr.flow_run_id
+      WHERE fnr.status = 'running' AND fnr.node_kind = 'command' AND fr.status = 'running'`,
+    )
+    .all() as { id: string; task_id: string }[];
+  let recovered = 0;
+  for (const command of commands) {
+    const settled = await recoverCommand(command);
+    if (settled) recovered++;
+  }
+  return recovered;
+}
+
 async function recoverCommand(command: { id: string; task_id: string }): Promise<boolean> {
   const sqlite = getSqlite();
   return withTaskLock(command.task_id, () =>
@@ -2132,7 +2150,7 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
     const row = sqlite
       .query("SELECT * FROM flow_node_runs WHERE id = ?")
       .get(nodeRunId) as NodeRunRow | null;
-    if (row?.status !== "running") return null;
+    if (row?.status !== "running" || row.outcome !== null) return null;
 
     const loaded = loadRun(row.flow_run_id);
     if (loaded?.state.status !== "running") return null;
@@ -2430,7 +2448,23 @@ export async function onTaskStatusChangedExternally(
   taskId: string,
   status: TaskStatus,
   author?: string | undefined,
-): Promise<void> {
+  persist?: (effects: CommitEffects) => TransitionResult,
+): Promise<TransitionResult> {
+  return withTaskLock(taskId, () =>
+    checkpoint<TransitionResult>((effects) => {
+      const result = persist?.(effects) ?? { ok: true };
+      if (result.ok) applyExternalStatus(effects, taskId, status, author);
+      return result;
+    }),
+  );
+}
+
+function applyExternalStatus(
+  effects: CommitEffects,
+  taskId: string,
+  status: TaskStatus,
+  author?: string,
+): void {
   const run = getActiveFlowRunForTask(taskId);
   if (!run) return;
   const sqlite = getSqlite();
@@ -2448,19 +2482,19 @@ export async function onTaskStatusChangedExternally(
   // ending the run — that is the gate being answered, not overridden.
   const waiting = sqlite
     .query(
-      "SELECT node_id FROM flow_node_runs WHERE flow_run_id = ? AND status = 'awaiting_human' LIMIT 1",
+      "SELECT id,node_id FROM flow_node_runs WHERE flow_run_id = ? AND status = 'awaiting_human' ORDER BY created_at ASC LIMIT 1",
     )
-    .get(run.id) as { node_id: string } | null;
+    .get(run.id) as { id: string; node_id: string } | null;
 
   if (waiting) {
     const asOutcome =
       status === "done" ? "approved" : status === "changes_requested" ? "changes_requested" : null;
     if (asOutcome) {
-      const result = await resumeHumanNode({
-        taskId,
-        outcome: asOutcome,
-        author: "human",
-      });
+      const result = reportNodeOutcomeUnlocked(
+        effects,
+        { taskId, nodeId: waiting.node_id, outcome: asOutcome },
+        waiting.id,
+      );
       if (result.ok) return;
       // The gate cannot route that verdict; fall through and stop the run.
     }
@@ -2469,8 +2503,8 @@ export async function onTaskStatusChangedExternally(
   // Otherwise the human has taken the task off the agents. Stop the run whatever
   // its nodes are doing — a queued node is not a reason to ignore them, and
   // leaving it queued means an agent gets spawned on work they just closed.
-  await cancelFlowRun(run.id, `human set the task to ${status}`);
-  await addTaskComment(
+  cancelFlowRunUnlocked(effects, run.id, `human set the task to ${status}`);
+  writeTaskComment(
     taskId,
     `Flow **${run.flow_name}** stopped — a human set the task to \`${status}\`.` +
       (status === "changes_requested" ? " A fresh run starts on the next cycle." : ""),
@@ -2671,7 +2705,7 @@ async function reconcileFlowNodeLivenessUnlocked(
   const graceSecs = Math.max(0, opts.graceSecs ?? LIVENESS_GRACE_SECS);
   const now = opts.nowSecs ?? nowSecs();
   const isPidAlive = opts.isPidAlive ?? isProcessAlive;
-  let reconciled = 0;
+  let reconciled = await recoverRunningCommands();
 
   const runningSessions = sqlite
     .query(
@@ -2829,18 +2863,7 @@ async function reconcileFlowNodeLivenessUnlocked(
  */
 export async function recoverOrphanedFlowSessions(): Promise<number> {
   const sqlite = getSqlite();
-  const commands = sqlite
-    .query(
-      `SELECT fnr.id,fnr.task_id FROM flow_node_runs fnr
-      JOIN flow_runs fr ON fr.id = fnr.flow_run_id
-      WHERE fnr.status = 'running' AND fnr.node_kind = 'command' AND fr.status = 'running'`,
-    )
-    .all() as { id: string; task_id: string }[];
-  let recovered = 0;
-  for (const command of commands) {
-    const settled = await recoverCommand(command);
-    if (settled) recovered++;
-  }
+  let recovered = await recoverRunningCommands();
   const orphans = sqlite
     .query(
       `SELECT id, task_id, role, pid FROM gateway_sessions
