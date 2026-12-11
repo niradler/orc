@@ -20991,7 +20991,10 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 delivery: "notify" | "queue";
-                                /** @default 60 */
+                                /**
+                                 * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                                 * @default 60
+                                 */
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
@@ -21055,7 +21058,10 @@ export interface paths {
                          * @enum {string}
                          */
                         delivery?: "notify" | "queue";
-                        /** @default 60 */
+                        /**
+                         * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                         * @default 60
+                         */
                         interval_secs?: number;
                         /** @default 86400 */
                         ttl_secs?: number;
@@ -21101,7 +21107,10 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 delivery: "notify" | "queue";
-                                /** @default 60 */
+                                /**
+                                 * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                                 * @default 60
+                                 */
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
@@ -21186,7 +21195,10 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 delivery: "notify" | "queue";
-                                /** @default 60 */
+                                /**
+                                 * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                                 * @default 60
+                                 */
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
@@ -21300,7 +21312,10 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 delivery: "notify" | "queue";
-                                /** @default 60 */
+                                /**
+                                 * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                                 * @default 60
+                                 */
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
@@ -21387,7 +21402,10 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 delivery: "notify" | "queue";
-                                /** @default 60 */
+                                /**
+                                 * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                                 * @default 60
+                                 */
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;
@@ -21474,7 +21492,10 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 delivery: "notify" | "queue";
-                                /** @default 60 */
+                                /**
+                                 * @description Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.
+                                 * @default 60
+                                 */
                                 interval_secs: number;
                                 /** @default 86400 */
                                 ttl_secs: number;

@@ -26,7 +26,15 @@ export const MonitorCreateFields = z.strictObject({
   session_id: id,
   source: MonitorSourceSchema,
   delivery: z.enum(["notify", "queue"]).default("notify"),
-  interval_secs: z.number().int().min(10).max(86_400).default(60),
+  interval_secs: z
+    .number()
+    .int()
+    .min(10)
+    .max(86_400)
+    .default(60)
+    .describe(
+      "Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.",
+    ),
   ttl_secs: z
     .number()
     .int()
