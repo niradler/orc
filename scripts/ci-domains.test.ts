@@ -127,9 +127,16 @@ test("should serialize affected-file runs for packages whose test script seriali
   const selection = selectDomains(["packages/core/src/ids.ts"], domains, dependents);
   const steps = new Map(packageTestSteps(root, selection, { sanity: false, e2e: false }));
   // A direct `bun test` never reads the package script, so the gate must carry
-  // the script's --max-concurrency=1 into the affected-files step itself.
+  // both file isolation and test serialization into the affected-files step.
   const mcp = steps.get("Test @orc/mcp affected files");
-  expect(mcp?.slice(0, 5)).toEqual(["bun", "test", "--cwd", "packages/mcp", "--max-concurrency=1"]);
+  expect(mcp?.slice(0, 6)).toEqual([
+    "bun",
+    "test",
+    "--cwd",
+    "packages/mcp",
+    "--parallel=1",
+    "--max-concurrency=1",
+  ]);
   const api = steps.get("Test @orc/api affected files");
   expect(api?.[4]).not.toBe("--max-concurrency=1");
   const knowledge = steps.get("Test @orc/knowledge affected files");

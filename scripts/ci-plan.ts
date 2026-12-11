@@ -57,7 +57,7 @@ export function packageTestSteps(
           "test",
           "--cwd",
           `packages/${domain.folder}`,
-          ...(domain.serialTests ? ["--max-concurrency=1"] : []),
+          ...(domain.serialTests ? ["--parallel=1", "--max-concurrency=1"] : []),
           ...(domain.testTimeout ? ["--timeout", domain.testTimeout] : []),
           ...files,
         ],
