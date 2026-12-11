@@ -38,6 +38,7 @@ import { executeSpecTool, isSpecTool, specToolDefinitions } from "./spec-tools.j
 import {
   agentSessionFromEnv,
   executeToolDetailed,
+  type ProjectDefaultPolicy,
   type ToolName,
   type ToolOptions,
   toolDefinitions,
@@ -170,24 +171,18 @@ export function createMcpServer({
     );
   }
 
-  function parseToolInput(toolDef: ListedTool, args: unknown) {
-    const name = toolDef.name;
+  function parseToolInput(
+    toolDef: ListedTool & { projectDefault?: ProjectDefaultPolicy },
+    args: unknown,
+  ) {
     let scopedArgs = args ?? {};
     if (selected && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
       const input = scopedArgs as Record<string, unknown>;
       const hasProject = "project" in toolDef.inputSchema.shape;
       const hasProjectId = "project_id" in toolDef.inputSchema.shape;
       const explicit = input.project !== undefined || input.project_id !== undefined;
-      const skipDefaultProject =
-        // Destructive: never turn an omitted target into the connection's project.
-        name === "project_delete" ||
-        name === "session_update" ||
-        (name === "session_start" && input.cwd !== undefined) ||
-        (name === "session_list" && (input.scope === "children" || input.parent !== undefined));
-      // The connection's projects are autofill defaults, not a permission
-      // boundary: any call may name another project. Fill one only when the
-      // call omitted it and the default is unambiguous.
-      if (!explicit && !skipDefaultProject && selected.length === 1) {
+      const policy = toolDef.projectDefault;
+      if (!explicit && selected.length === 1 && policy !== false && (policy?.(input) ?? true)) {
         if (hasProject) scopedArgs = { ...input, project: selected[0]?.name };
         else if (hasProjectId) scopedArgs = { ...input, project_id: selected[0]?.id };
       }

@@ -391,6 +391,8 @@ const digestCompleteParams = z
     note: z.string().trim().min(1).max(2000),
   })
   .strict();
+export type ProjectDefaultPolicy = false | ((input: Readonly<Record<string, unknown>>) => boolean);
+
 export const toolDefinitions = [
   {
     name: "proxy_create",
@@ -546,6 +548,7 @@ export const toolDefinitions = [
   },
   {
     name: "session_start",
+    projectDefault: (input) => input.cwd === undefined,
     description:
       "Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project's checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify (default true; false for coordinators) ORC queues the child's final reply, failure, stop or human question for your next safe point without interrupting your turn.",
     inputSchema: sessionSpawnToolSchema,
@@ -584,12 +587,14 @@ export const toolDefinitions = [
   },
   {
     name: "session_list",
+    projectDefault: (input) => input.scope !== "children" && input.parent === undefined,
     description:
       "Find a current or past ORC chat or native coding session by title, project or status. Returns canonical session_id, source, pagination and live status. Use session_read for the transcript. Pass project all for every project or scope children for sessions this session started.",
     inputSchema: sessionListToolSchema,
   },
   {
     name: "session_update",
+    projectDefault: false,
     description:
       "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks, GitHub issues or pull requests.",
     inputSchema: sessionUpdateToolSchema,
@@ -1188,6 +1193,7 @@ export const toolDefinitions = [
   },
   {
     name: "project_delete",
+    projectDefault: false,
     description:
       "Delete a project safely: it is archived now and permanently removed after ttl_days (default 30). " +
       "Until then restore true cancels the deletion and reactivates it. ttl_days 0 removes it immediately and cannot be undone. " +
@@ -1549,7 +1555,12 @@ export const toolDefinitions = [
       start: z.boolean().optional().describe("Start the flow now instead of waiting for the loop"),
     }),
   },
-] as const;
+] as const satisfies readonly {
+  name: string;
+  description: string;
+  inputSchema: z.ZodObject;
+  projectDefault?: ProjectDefaultPolicy;
+}[];
 
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
