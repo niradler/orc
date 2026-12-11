@@ -115,13 +115,13 @@ import {
   tasks,
 } from "@orc/db/schema";
 import { ScratchpadStore } from "@orc/db/scratchpads";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { AgentProjectAccess, SessionMessageStore } from "@orc/db/session-messages";
 import { SkillHistory, type SkillListSort } from "@orc/db/skill-history";
 import { withTaskAudit } from "@orc/db/task-audit";
 import { executeJob } from "@orc/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orc/task-service";
 
-import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi, orcApiBase } from "./api-client.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
@@ -1726,6 +1726,11 @@ function padProject(project: string): string {
   return resolved.id;
 }
 
+// The server assigns an unbound operator a coordinator for spawning only.
+function boundSession(options: ToolOptions) {
+  return options.coordinatorSessionId ? undefined : options.agentSessionId;
+}
+
 /** Memories belong to a project; there is no global memory. */
 function memoryProject(project: string | undefined, options: ToolOptions): string {
   const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
@@ -1742,6 +1747,7 @@ function memoryProject(project: string | undefined, options: ToolOptions): strin
         : "Memories belong to a project: no projects exist yet, so create one with project_create or pass project once it exists.",
     );
   }
+  new AgentProjectAccess(getSqlite(), boundSession(options)).require(resolved.id);
   return resolved.id;
 }
 
@@ -2177,6 +2183,8 @@ async function runTool(
       ).toString();
     return JSON.stringify(grant);
   }
+  const bound = boundSession(options);
+  const sessionHeaders = bound ? { headers: { "X-ORC-Session": bound } } : {};
   if (name === "session_search") {
     const input = ArchiveSearchSchema.omit({ project_id: true, project_ids: true })
       .extend({ project: projectParam })
@@ -2197,7 +2205,7 @@ async function runTool(
       ...(input.after ? { after: input.after } : {}),
       ...(input.before ? { before: input.before } : {}),
     });
-    return JSON.stringify(await orcApi("GET", `/sessions/archive?${params}`));
+    return JSON.stringify(await orcApi("GET", `/sessions/archive?${params}`, sessionHeaders));
   }
   if (name === "session_read") {
     const input = z
@@ -2222,6 +2230,7 @@ async function runTool(
         await orcApi(
           "GET",
           `/sessions/archive/${encodeURIComponent(input.id)}/${input.ordinal !== undefined ? "passage" : "transcript"}?${params}`,
+          sessionHeaders,
         ),
       );
     } catch (err) {
@@ -2245,7 +2254,11 @@ async function runTool(
             | { type: "tool_result"; content: string }
           >;
         }[];
-      }>("GET", `/sessions/live/${encodeURIComponent(input.id)}/transcript?${liveParams}`);
+      }>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(input.id)}/transcript?${liveParams}`,
+        sessionHeaders,
+      );
       const turns = transcript.turns.map((turn) => ({
         index: turn.index,
         role: turn.role,
@@ -2406,7 +2419,12 @@ async function runTool(
       limit: String(input.limit),
       offset: String(input.offset),
     });
-    if (input.parent) params.set("parent", input.parent);
+    if (
+      options.coordinatorSessionId &&
+      (input.parent === "self" || (!input.parent && scope === "children"))
+    )
+      params.set("parent", options.coordinatorSessionId);
+    else if (input.parent) params.set("parent", input.parent);
     if (input.project === "unassigned") {
       params.set("project_id", "unassigned");
     } else if (input.project && input.project !== "all") {
@@ -2427,9 +2445,7 @@ async function runTool(
     if (input.include_subagents) params.set("include_subagents", "true");
     if (input.sync) params.set("sync", "true");
     const result = SessionListResponseSchema.parse(
-      await orcApi("GET", `/sessions/live/list?${params}`, {
-        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
-      }),
+      await orcApi("GET", `/sessions/live/list?${params}`, sessionHeaders),
     );
     const coordinator = options.coordinatorSessionId ?? null;
     return JSON.stringify(
@@ -2485,6 +2501,8 @@ async function runTool(
     const coordinator = options.coordinatorSessionId ?? null;
     if (name === "session_start") {
       const { project, ...input } = sessionSpawnToolSchema.parse(args);
+      const targetProject = project ? padProject(project) : undefined;
+      if (targetProject && bound) new AgentProjectAccess(getSqlite(), bound).require(targetProject);
       const defaults = providerChatDefaults();
       const defaultsInfo = {
         agent: defaults.agent,
@@ -2498,7 +2516,7 @@ async function runTool(
             body: {
               ...input,
               notify: input.notify ?? !coordinator,
-              ...(project ? { project_id: padProject(project) } : {}),
+              ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),
           }),
@@ -2527,9 +2545,7 @@ async function runTool(
     }
     const scoped = async (id: string) => {
       const current = SessionStatusSchema.parse(
-        await orcApi("GET", `/sessions/live/${encodeURIComponent(id)}/status`, {
-          ...(headers ? { headers } : {}),
-        }),
+        await orcApi("GET", `/sessions/live/${encodeURIComponent(id)}/status`, sessionHeaders),
       );
       return current;
     };
@@ -2564,7 +2580,7 @@ async function runTool(
       const result = await orcApi<{ sessions: unknown[]; timed_out: boolean }>(
         "POST",
         "/sessions/live/wait",
-        { body: wait, ...(headers ? { headers } : {}), timeoutMs: (wait.timeout_s + 30) * 1000 },
+        { body: wait, ...sessionHeaders, timeoutMs: (wait.timeout_s + 30) * 1000 },
       );
       return JSON.stringify(
         input.session_ids
@@ -2616,6 +2632,21 @@ async function runTool(
     return JSON.stringify(handoff);
   }
   const db = getDb();
+  let policy: AgentProjectAccess | undefined;
+  const projectAccess = () => (policy ??= new AgentProjectAccess(getSqlite(db), bound));
+  const allowedProjects = (column: typeof tasks.project_id | typeof sessions.project_id) => {
+    const excluded = projectAccess().excludedProjectIds;
+    return excluded.length ? or(isNull(column), notInArray(column, excluded)) : undefined;
+  };
+  const canAccessTask = (id: string) => {
+    const task = getSqlite(db)
+      .query<{ project_id: string | null }, [string]>("SELECT project_id FROM tasks WHERE id=?")
+      .get(id);
+    return projectAccess().allows(task?.project_id);
+  };
+  const requireTask = (id: string) => {
+    if (!canAccessTask(id)) throw new ForbiddenError("Private agent project.");
+  };
 
   switch (name) {
     case "skill_update": {
@@ -2708,7 +2739,10 @@ async function runTool(
           : options.projectScopes
             ? options.projectScopes.map((item) => item.id)
             : undefined;
-      const matched = new MemoryStore(getSqlite(db)).list(projectIds ?? null, { q, sort });
+      const access = projectAccess();
+      const matched = new MemoryStore(getSqlite(db))
+        .list(projectIds ?? null, { q, sort })
+        .filter((memory) => access.allows(memory.project_id));
       const shown = matched.slice(0, limit ?? MEMORY_LIST_LIMIT);
       setData?.({ memories: shown, total: matched.length });
       const projectNames = new Map(
@@ -2737,7 +2771,11 @@ async function runTool(
 
     case "memory_read": {
       const { name: memoryName, project } = args as { name: string; project?: string };
-      const ids = selectedProjectIds(project, options) ?? [memoryProject(project, options)];
+      const access = projectAccess();
+      const ids = (
+        selectedProjectIds(project, options) ?? [memoryProject(project, options)]
+      ).filter((id) => access.allows(id));
+      if (!ids.length) throw new ForbiddenError("Private agent project.");
       const owner = ids.find((id) =>
         getSqlite(db)
           .query("SELECT 1 FROM memories WHERE project_id=? AND name=?")
@@ -2988,7 +3026,7 @@ async function runTool(
         limit?: number;
       };
       const projectIds = selectedProjectIds(project, options);
-      const conditions = [];
+      const conditions = [allowedProjects(tasks.project_id)];
       if (status) {
         conditions.push(eq(tasks.status, status));
       }
@@ -3040,7 +3078,11 @@ async function runTool(
     case "task_get": {
       const { ids } = args as { ids: string[] };
       const rows = await Promise.all(
-        ids.map((id) => db.query.tasks.findFirst({ where: eq(tasks.id, id) })),
+        ids.map((id) =>
+          db.query.tasks.findFirst({
+            where: and(eq(tasks.id, id), allowedProjects(tasks.project_id)),
+          }),
+        ),
       );
       const found = rows.filter((t): t is NonNullable<typeof t> => Boolean(t));
       if (found.length === 0) {
@@ -3152,6 +3194,7 @@ async function runTool(
         max_review_rounds?: number;
       };
       const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
+      projectAccess().require(resolved?.id);
       const id = ulid();
       const now = new Date();
       withTaskAudit(getSqlite(), [id], () => {
@@ -3212,6 +3255,7 @@ async function runTool(
       };
       const existing = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
       if (!existing) throw new NotFoundError("Task", id);
+      projectAccess().require(existing.project_id);
       validateGithubTaskEdit(existing, fields);
       if (status && status !== existing.status) {
         const result = await updateTaskStatus({
@@ -3463,12 +3507,14 @@ async function runTool(
       };
       const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
       if (!task) throw new NotFoundError("Task", id);
+      projectAccess().require(task.project_id);
       if (action === "add") {
         if (!to_task_id || !link_type)
           throw new ValidationError("Adding a link requires to_task_id and link_type");
         if (to_task_id === id) throw new ValidationError("Cannot link a task to itself");
         const target = await db.query.tasks.findFirst({ where: eq(tasks.id, to_task_id) });
         if (!target) throw new NotFoundError("Task", to_task_id);
+        projectAccess().require(target.project_id);
         const existing = await db.query.task_links.findFirst({
           where: and(eq(task_links.from_task_id, id), eq(task_links.to_task_id, to_task_id)),
         });
@@ -3491,15 +3537,20 @@ async function runTool(
         const link = await db.query.task_links.findFirst({ where: eq(task_links.id, link_id) });
         if (!link || (link.from_task_id !== id && link.to_task_id !== id))
           throw new NotFoundError("TaskLink", link_id);
+        requireTask(link.from_task_id === id ? link.to_task_id : link.from_task_id);
         await db.delete(task_links).where(eq(task_links.id, link_id));
         import("@orc/runner/task-loop")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
       }
-      const rows = await db.query.task_links.findMany({
-        where: sql`${task_links.from_task_id} = ${id} OR ${task_links.to_task_id} = ${id}`,
-      });
+      const rows = (
+        await db.query.task_links.findMany({
+          where: sql`${task_links.from_task_id} = ${id} OR ${task_links.to_task_id} = ${id}`,
+        })
+      ).filter((link) =>
+        canAccessTask(link.from_task_id === id ? link.to_task_id : link.from_task_id),
+      );
       if (rows.length === 0) return `No links for task ${id}.`;
       return rows
         .map((l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`)
@@ -3522,9 +3573,11 @@ async function runTool(
         : resolveProjectId(input.project);
       const scoped = explicitScope || Boolean(resolved);
       const scopeId = resolved?.id ?? null;
-      const scopeIds = options.projectScopes?.map((p) => p.id);
+      const access = projectAccess();
+      access.require(scopeId);
+      const scopeIds = options.projectScopes?.map((p) => p.id).filter((id) => access.allows(id));
 
-      const taskConditions = [];
+      const taskConditions = [allowedProjects(tasks.project_id)];
       if (scopeIds) taskConditions.push(inArray(tasks.project_id, scopeIds));
       else if (scoped) taskConditions.push(sql`${tasks.project_id} IS ${scopeId}`);
       taskConditions.push(notInArray(tasks.status, ["done", "cancelled"]));
@@ -3542,11 +3595,14 @@ async function runTool(
           : [];
 
       const lastSession = await db.query.sessions.findFirst({
-        where: scopeIds
-          ? inArray(sessions.project_id, scopeIds)
-          : scoped
-            ? sql`${sessions.project_id} IS ${scopeId}`
-            : undefined,
+        where: and(
+          allowedProjects(sessions.project_id),
+          scopeIds
+            ? inArray(sessions.project_id, scopeIds)
+            : scoped
+              ? sql`${sessions.project_id} IS ${scopeId}`
+              : undefined,
+        ),
         orderBy: [desc(sessions.created_at)],
       });
 
@@ -3724,6 +3780,7 @@ async function runTool(
         );
       const id = input.project_id ?? resolveProjectId(input.project)?.id;
       if (!id) throw new ValidationError("Pass project (name) or project_id");
+      projectAccess().require(id);
       const row = getSqlite()
         .query<{ id: string; name: string; status: string }, [string]>(
           "SELECT id, name, status FROM projects WHERE id=?",
@@ -3790,6 +3847,7 @@ async function runTool(
         author?: string;
       };
       const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
+      projectAccess().require(resolved?.id);
       const now = new Date();
       const mapping: Record<string, string> = {};
 
@@ -3890,8 +3948,10 @@ async function runTool(
         }
       }
       if (!resources || resources.includes("memories")) {
+        const access = projectAccess();
         const memResults = new MemoryStore(getSqlite(db))
           .list(scopeIds ?? resolved?.id ?? null, { q: query })
+          .filter((memory) => access.allows(memory.project_id))
           .slice(0, Math.ceil(lim / 2));
         if (memResults.length > 0) {
           // memory_read takes a name plus a project name, so print both.
@@ -3916,6 +3976,10 @@ async function runTool(
           .split(/\s+/)
           .filter((w) => w.length > 0);
         const taskLim = Math.ceil(lim / 2);
+        const excluded = projectAccess().excludedProjectIds;
+        const restriction = excluded.length
+          ? ` AND (t.project_id IS NULL OR t.project_id NOT IN (${excluded.map(() => "?").join(",")}))`
+          : "";
         let taskRows: { id: string; title: string; status: string }[] = [];
 
         if (words.length > 0) {
@@ -3927,14 +3991,14 @@ async function runTool(
               sql += ` AND t.project_id IN (${scopeIds.map(() => "?").join(",")})`;
               params.push(...scopeIds);
             }
-            sql += " ORDER BY rank LIMIT ?";
-            params.push(taskLim);
+            sql += `${restriction} ORDER BY rank LIMIT ?`;
+            params.push(...excluded, taskLim);
             taskRows = sqlite.query(sql).all(...params) as typeof taskRows;
           } catch {
-            const likeSql = `SELECT id, title, status FROM tasks WHERE (title LIKE ? OR body LIKE ?)${scopeIds ? ` AND project_id IN (${scopeIds.map(() => "?").join(",")})` : ""} ORDER BY updated_at DESC LIMIT ?`;
+            const likeSql = `SELECT id, title, status FROM tasks t WHERE (title LIKE ? OR body LIKE ?)${scopeIds ? ` AND project_id IN (${scopeIds.map(() => "?").join(",")})` : ""}${restriction} ORDER BY updated_at DESC LIMIT ?`;
             const likeParams: (string | number)[] = [`%${query}%`, `%${query}%`];
             if (scopeIds) likeParams.push(...scopeIds);
-            likeParams.push(taskLim);
+            likeParams.push(...excluded, taskLim);
             taskRows = sqlite.query(likeSql).all(...likeParams) as typeof taskRows;
           }
         }
@@ -4155,6 +4219,7 @@ async function runTool(
         summary?: string;
         vars?: Record<string, unknown>;
       };
+      requireTask(taskId);
       const { reportNodeOutcome } = await import("@orc/runner/flow-runner");
       const result = await reportNodeOutcome({
         taskId,
@@ -4189,8 +4254,10 @@ async function runTool(
       if (a.task) {
         const owner = await db.query.tasks.findFirst({ where: eq(tasks.id, a.task) });
         if (!owner) return `Task not found: ${a.task}`;
+        projectAccess().require(owner.project_id);
       }
       const resolved = resolveProjectId(a.project ?? options.projectScopes?.[0]?.name);
+      projectAccess().require(resolved?.id);
       const spec = GoalSpecSchema.parse({
         objective: a.objective,
         check: a.check,
@@ -4217,11 +4284,13 @@ async function runTool(
       if (id) {
         const found = await getGoal(id);
         if (!found) return `Goal not found: ${id}`;
+        requireTask(found.goal.task_id);
         return JSON.stringify(found);
       }
       if (task) {
         const owner = await db.query.tasks.findFirst({ where: eq(tasks.id, task) });
         if (!owner) return `Task not found: ${task}`;
+        projectAccess().require(owner.project_id);
         const goal = await getTaskGoal(task);
         return goal ? JSON.stringify(goal) : `No goal on task ${task}.`;
       }
@@ -4233,6 +4302,7 @@ async function runTool(
       const { getGoal, stopGoal } = await import("@orc/runner/goal-service");
       const found = await getGoal(id);
       if (!found) return `Goal not found: ${id}`;
+      requireTask(found.goal.task_id);
       const goal = await stopGoal(id);
       return `Goal ${goal.id} stopped.`;
     }
@@ -4244,6 +4314,7 @@ async function runTool(
         setData?.({ task_id: taskId, found: false, run: null });
         return `Task not found: ${taskId}`;
       }
+      projectAccess().require(owner.project_id);
       const { getLatestFlowRunForTask } = await import("@orc/runner/flow-runner");
       const run = getLatestFlowRunForTask(taskId);
       if (!run) {
@@ -4383,6 +4454,7 @@ async function runTool(
         where: eq(tasks.id, taskId),
       });
       if (!target) return `Task not found: ${taskId}`;
+      projectAccess().require(target.project_id);
       if (start && ["done", "cancelled"].includes(target.status))
         return `Error: task is ${target.status}; move it back to todo before starting a flow on it.`;
 
