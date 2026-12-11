@@ -508,6 +508,9 @@ See [Reusable agent packages](./agent-packages.md).
 | `shell_list`   | List detached background shell jobs filtered by status or session                                               |
 | `shell_stop`   | Stop a running detached background shell job and its process group                                              |
 
+On Windows, `shell_run` starts the command shell without opening a terminal window.
+Use `shell_status` to read its output. Programs that open their own windows can still do so.
+
 An agent job runs a prompt on a schedule with its own agent, model and profile:
 
 ```json
