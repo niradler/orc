@@ -13,7 +13,7 @@ function line(text: string): string {
   return text.replace(/\s+/g, " ").replace(/</g, "‹").trim();
 }
 
-function quoted(text: string): string {
+export function quoted(text: string): string {
   return text
     .split("\n")
     .map((line) => `> ${line}`)

@@ -88,24 +88,19 @@ async function steerQueuedMessage(
   }
 }
 
-function resolveAlias(sessionId: string): string {
-  if (sessionId !== "assistant") return sessionId;
-  const assistant = new ChatStore(getSqlite()).latestAssistant();
-  if (!assistant)
-    throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
-  return assistant.id;
-}
-
 export async function sendToSession(
   request: SessionMessageCreate,
   sender: SessionMessageSender,
   structuredDelivery?: SessionDelivery | null,
 ): Promise<SessionMessageResult> {
   const mails = new SessionMessageStore(getSqlite());
-  const { title, summary, links, ...input } = {
-    ...request,
-    session_id: resolveAlias(request.session_id),
-  };
+  const sessionId =
+    request.session_id === "assistant"
+      ? new ChatStore(getSqlite()).latestAssistant()?.id
+      : request.session_id;
+  if (!sessionId)
+    throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
+  const { title, summary, links, ...input } = { ...request, session_id: sessionId };
   const mode = input.mode ?? "queue";
   const notify = mode === "notify";
   if (!notify && (title || summary || links))

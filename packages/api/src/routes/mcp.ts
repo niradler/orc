@@ -27,7 +27,7 @@ const ASSISTANT_CORE =
   /^(context|search|human_request|session_[a-z_]+|task_[a-z_]+|memory_[a-z_]+|pad_[a-z_]+|kb_[a-z_]+|job_[a-z_]+)$/;
 
 const ROUTINE_TOOLS =
-  /^(context|search|project_list|skill_read|audit_list|tool_(search|describe|invoke|execute)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
+  /^(context|search|project_list|skill_read|audit_list|tool_(search|describe|invoke)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
 
 const app = new Hono();
 
@@ -86,12 +86,14 @@ app.all("/mcp", async (c) => {
     projectsChanged: reassignSessions,
     mode,
     requestSignal: c.req.raw.signal,
-    allowCodeExecution: !!configuredApiSecret(loadConfig().api.secret),
+    allowCodeExecution: !routine && !assistant && !!configuredApiSecret(loadConfig().api.secret),
     ...(routine
       ? {
           listed: (name: string) => ROUTINE_TOOLS.test(name),
           denied: (name: string, args: Record<string, unknown>) =>
-            !ROUTINE_TOOLS.test(name) || (name === "session_send" && args.mode !== "notify"),
+            !ROUTINE_TOOLS.test(name) ||
+            (name === "session_send" && args.mode !== "notify") ||
+            (name === "kb_document" && args.action === "delete"),
         }
       : assistant
         ? {

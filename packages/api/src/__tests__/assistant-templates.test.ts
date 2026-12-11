@@ -95,6 +95,16 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
     }),
   ).toEqual([]);
   expect(
+    await check("claude", "pre_tool", "mcp__orc__session_update", {
+      session_id: "w",
+      permission_mode: "auto",
+    }),
+  ).toEqual(["assistant-approve-bypass-worker"]);
+  for (const name of ["agent_package_import", "agent_update", "agent_create"])
+    expect(await check("claude", "pre_tool", `mcp__orc__${name}`, { name: "x" })).toEqual([
+      "assistant-approve-skill-write",
+    ]);
+  expect(
     await check("claude", "pre_tool", "mcp__orc__tool_invoke", {
       name: "skill_update",
       arguments: { name: "orc-sdlc" },

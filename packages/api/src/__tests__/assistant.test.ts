@@ -140,6 +140,7 @@ test("a routine job's ORC connection reaches only its read and report tools", as
     ["session_start", { prompt: "x" }],
     ["session_send", { session_id: "assistant", mode: "queue", body: "go" }],
     ["tool_invoke", { name: "shell_run", arguments: { command: "id", cwd: "/tmp" } }],
+    ["kb_document", { action: "delete", kb: "k", document_id: "d" }],
   ] as const) {
     const result = await call(name, args);
     expect(result.isError).toBe(true);
@@ -247,6 +248,12 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(names).toContain("session_search");
   expect(names).toContain("job_create");
   expect(names).not.toContain("shell_run");
+  expect(names).not.toContain("tool_execute");
+  const script = (await mcp(a.id, "tools/call", {
+    name: "tool_execute",
+    arguments: { code: 'return await tools.call(["project", "delete"].join("_"), {})' },
+  })) as { result: { isError?: boolean } };
+  expect(script.result.isError).toBe(true);
   const plain = await mcp(crypto.randomUUID(), "tools/list");
   expect(plain.result.tools.map((tool: { name: string }) => tool.name)).not.toContain(
     "task_create",
@@ -318,6 +325,18 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(new ChatStore(getSqlite()).get(a.id)?.messages.length).toBe(oldLength);
   expect((await current()).id).toBe(next.id);
 
+  const raise = async (target: string, caller: string, permission_mode: string) =>
+    (
+      await req(
+        app,
+        "PATCH",
+        `/sessions/live/${target}`,
+        { permission_mode },
+        { "X-ORC-Session": caller },
+      )
+    ).status;
+  expect(await raise(next.id, next.id, "acceptEdits")).toBe(403);
+  expect(await raise(next.id, "some-worker", "bypassPermissions")).toBe(403);
   const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };
   await expect(
     sendToSession({ session_id: "assistant", mode: "queue", body: "rm -rf" }, stranger),

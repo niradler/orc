@@ -43,8 +43,9 @@ function argEquals(key: string, value: string, prefixes: string[]): Condition[] 
   }));
 }
 
-const assistantInvokeNames =
-  "\\w+_delete|\\w*purge\\w*|channel_send|skill_create|skill_update|skill_file_write|skill_revert";
+const skillWrites =
+  "skill_create|skill_update|skill_file_write|skill_revert|agent_create|agent_update|agent_package_import|agent_package_update";
+const assistantInvokeNames = `\\w+_delete|\\w*purge\\w*|channel_send|${skillWrites}`;
 
 function invokeFilter(prefix: string): EventRule["filter"] {
   return {
@@ -79,10 +80,12 @@ const assistantApprovals = [
     id: "assistant-approve-bypass-worker",
     name: "ORC Assistant · Approve bypassPermissions",
     description:
-      "Ask before an ORC call sets permission_mode bypassPermissions, such as session_start or session_update.",
-    prompt: "Allow a session with bypassPermissions?",
+      "Ask before an ORC call sets permission_mode bypassPermissions or auto, such as session_start or session_update.",
+    prompt: "Allow a session that approves its own tools?",
     conditions: (prefixes: string[]) => [
-      ...argEquals("permission_mode", "bypassPermissions", prefixes),
+      ...prefixes.map((prefix) =>
+        regex(`${prefix}.permission_mode`, "^(?:bypassPermissions|auto)$"),
+      ),
       ...prefixes
         .filter((prefix) => !prefix.endsWith("arguments"))
         .map((prefix) => regex(`${prefix}.code`, "bypassPermissions")),
@@ -91,10 +94,10 @@ const assistantApprovals = [
   {
     id: "assistant-approve-skill-write",
     name: "ORC Assistant · Approve skill writes",
-    description: "Ask before skill_create, skill_update, skill_file_write or skill_revert.",
+    description:
+      "Ask before skill writes and agent or agent-package installs or updates, which load for every agent.",
     prompt: "Allow this skill change?",
-    conditions: (prefixes: string[]) =>
-      orcCalls("skill_create|skill_update|skill_file_write|skill_revert", prefixes),
+    conditions: (prefixes: string[]) => orcCalls(skillWrites, prefixes),
   },
 ];
 

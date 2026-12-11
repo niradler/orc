@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { agentRunSessionOptions, withAgentRunEffort } from "../agent-run.js";
+import {
+  agentRunSessionOptions,
+  optionsExceedPermissions,
+  withAgentRunEffort,
+} from "../agent-run.js";
 import { ChannelRouteSchema } from "../channels.js";
 
 const bypass = {
@@ -85,4 +89,32 @@ test("channel rules accept effort only on agents that take one", () => {
   expect(rule("claude", "banana")).toBe(false);
   expect(rule("cursor", "high")).toBe(false);
   expect(rule("default", "high")).toBe(true);
+});
+
+test("every launch option that approves more than ask ranks above ask", () => {
+  const claude = (permissionMode: "auto" | "acceptEdits" | "bypassPermissions" | "plan") => ({
+    runtime: "claude-sdk" as const,
+    options: { permissionMode },
+  });
+  expect(optionsExceedPermissions(claude("auto"), "ask")).toBe(true);
+  expect(optionsExceedPermissions(claude("auto"), "accept_edits")).toBe(true);
+  expect(optionsExceedPermissions(claude("auto"), "auto")).toBe(false);
+  expect(optionsExceedPermissions(claude("acceptEdits"), "ask")).toBe(true);
+  expect(optionsExceedPermissions(claude("plan"), "read_only")).toBe(false);
+  for (const args of [
+    ["-c", "approval_policy=never"],
+    ["--config", 'sandbox_mode="danger-full-access"'],
+  ])
+    expect(optionsExceedPermissions({ runtime: "codex", args }, "ask")).toBe(true);
+  expect(
+    optionsExceedPermissions({ runtime: "codex", args: ["-c", "model_verbosity=low"] }, "ask"),
+  ).toBe(false);
+  for (const args of [["--approve-all"], ["--permission-policy", "x"], ["--policy=y"]])
+    expect(optionsExceedPermissions({ runtime: "acpx", args }, "ask")).toBe(true);
+  expect(optionsExceedPermissions({ runtime: "acpx", args: ["--approve-reads"] }, "ask")).toBe(
+    true,
+  );
+  expect(optionsExceedPermissions({ runtime: "acpx", args: ["--deny-all"] }, "read_only")).toBe(
+    false,
+  );
 });

@@ -171,7 +171,6 @@ import {
   handoffBriefing,
   handoffEvidence,
   handoffMissing,
-  handoffRetryPrompt,
   handoffTrigger,
   saveAssistantSettings,
 } from "../sessions/assistant.js";
@@ -686,7 +685,7 @@ export async function runAssistantHandoff(
       missing,
     });
     if (!missing.length) break;
-    prompt = handoffRetryPrompt(missing);
+    prompt = `The handoff is missing: ${missing.join(", ")}. Rewrite the complete handoff under the same headings, including every missing item.`;
   }
   const after = store().get(threadId);
   if (after?.assistant && !after.assistant.handoff && !retried) {
@@ -1162,13 +1161,6 @@ async function seedAssistant(project: {
       error: err instanceof Error ? err.message : String(err),
     });
   }
-}
-
-function claimChatNotes(thread: ChatThread): { text: string; ids: string[] } {
-  const ids = thread.assistant ? store().assistantIds() : assistantSessionIds([thread]);
-  const claimed = new SessionMessageStore(getSqlite()).claimNotify(ids);
-  if (!claimed.length) return { text: "", ids: [] };
-  return { text: sessionMessageContext(claimed), ids: claimed.map((message) => message.id) };
 }
 
 function settleNotes(ids: string[], started: boolean): void {
@@ -3611,7 +3603,16 @@ async function openChat(
   if (!thread.assistant && body.model !== undefined) thread.config.model = body.model;
   if (!thread.assistant && body.agentOptions !== undefined)
     thread.config.agentOptions = body.agentOptions;
-  const notes = input !== "/compact" ? claimChatNotes(thread) : { text: "", ids: [] };
+  const claimed =
+    input !== "/compact"
+      ? new SessionMessageStore(getSqlite()).claimNotify(
+          thread.assistant ? store().assistantIds() : assistantSessionIds([thread]),
+        )
+      : [];
+  const notes = {
+    text: claimed.length ? sessionMessageContext(claimed) : "",
+    ids: claimed.map((message) => message.id),
+  };
 
   const started = beginTurn(thread, input, {
     context: body.context,
@@ -3703,7 +3704,7 @@ async function beginTurn(
       thread.assistant.startup ??= handoffBriefing(
         assistantStartup(thread.projectId, previous?.id),
         previous,
-      ).slice(0, 200000);
+      );
       setup.continuation = [thread.assistant.startup, setup.continuation]
         .filter(Boolean)
         .join("\n\n");
@@ -5009,6 +5010,15 @@ async function startChild(
   const model = input.model ?? (composerProfile?.model ? composerProfile.model : undefined);
   const effort = input.effort ?? (composerProfile?.effort ? composerProfile.effort : undefined);
   const requestedPermissionMode = input.permission_mode ?? composerProfile?.permissionMode;
+  if (
+    source?.assistant &&
+    input.permission_mode === undefined &&
+    composerProfile?.permissionMode &&
+    !["default", "plan"].includes(composerProfile.permissionMode)
+  )
+    throw new ValidationError(
+      `Profile ${input.profile} runs with ${composerProfile.permissionMode}; pass permission_mode explicitly so the approval rules can see it`,
+    );
   if (requestedPermissionMode && !permissionModeSupported(backend, requestedPermissionMode)) {
     throw new ValidationError(unsupportedPermissionMode(requestedPermissionMode));
   }

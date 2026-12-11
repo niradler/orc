@@ -18,7 +18,7 @@ import { providerEffectiveHome, readProviderSettings } from "@orc/core/provider-
 import { readSkill, renderSkillInstructions } from "@orc/core/skill-service";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
-import { startupMemory } from "@orc/db/startup-memory";
+import { quoted, startupMemory } from "@orc/db/startup-memory";
 
 export const ASSISTANT_PROJECT = "assistant";
 export const ASSISTANT_PROFILE = "assistant";
@@ -166,10 +166,6 @@ export const HANDOFF_PROMPT = [
   "Under Tasks in progress list each task id with its worker session ids and PRs. Under Exact IDs list every SHA and path. Every task id, PR and SHA from this session must appear.",
 ].join("\n");
 
-export function handoffRetryPrompt(missing: string[]): string {
-  return `The handoff is missing: ${missing.join(", ")}. Rewrite the complete handoff under the same headings, including every missing item.`;
-}
-
 const PR_PATTERN = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const SHA_PATTERN = /\b[0-9a-f]{40}\b/g;
 const TASK_PATTERN = /"(?:id|task_id)"\s*:\s*"([a-z0-9]{6})"|\[([a-z0-9]{6})\]/g;
@@ -207,13 +203,6 @@ export function handoffMissing(text: string, evidence: string[]): string[] {
     (heading) => !new RegExp(`^##\\s+${heading}\\s*$`, "im").test(text),
   ).map((heading) => `heading ${heading}`);
   return [...headings, ...evidence.filter((id) => !text.includes(id))];
-}
-
-function quoted(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n");
 }
 
 export function handoffBriefing(startup: string, previous: ChatThread | null): string {

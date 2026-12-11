@@ -1,3 +1,4 @@
+import { optionsExceedPermissions } from "@orc/core/agent-run";
 import {
   createAgent,
   deleteAgent,
@@ -14,6 +15,7 @@ import {
   stopBackgroundJob,
 } from "@orc/core/background-jobs";
 import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
+import type { ChatAgentOptions } from "@orc/core/chat-options";
 import { AGENT_ID_PATTERN, CODING_AGENTS } from "@orc/core/coding-agents";
 import { clearSetupDismissal, loadConfig, resolveApiBase } from "@orc/core/config";
 import {
@@ -1879,21 +1881,32 @@ export type DetailedToolResult = {
   data?: Record<string, unknown>;
 };
 
-function assertAgentJobOnly(args: unknown): void {
-  const input = args as { command?: unknown; action?: { type?: unknown; permissions?: unknown } };
-  if (input.command !== undefined || input.action?.type === "command")
-    throw new ValidationError(
-      "Command jobs are created by a person on the Jobs page or the REST API, not over MCP",
-    );
+function privilegedJob(job: {
+  command?: unknown;
+  action?: unknown;
+  env_vars?: unknown;
+  environment?: unknown;
+}): string | null {
+  const action = job.action as
+    | { type?: unknown; permissions?: unknown; options?: ChatAgentOptions }
+    | null
+    | undefined;
+  if (job.command || action?.type === "command") return "runs commands";
   if (
-    input.action?.type === "agent" &&
-    input.action.permissions !== undefined &&
-    input.action.permissions !== "read_only" &&
-    input.action.permissions !== "ask"
+    action?.type === "agent" &&
+    action.permissions !== undefined &&
+    action.permissions !== "read_only" &&
+    action.permissions !== "ask"
   )
-    throw new ValidationError(
-      'Over MCP an agent job runs with permissions "read_only" or "ask"; set orc_tools: true for ORC tools. A person grants more on the Jobs page.',
-    );
+    return "runs with permissions above ask";
+  if (action?.type === "agent" && optionsExceedPermissions(action.options, "ask"))
+    return "has launch options that approve more than ask";
+  if (
+    (job.env_vars && Object.keys(job.env_vars).length) ||
+    (job.environment && Object.keys(job.environment).length)
+  )
+    return "sets environment variables";
+  return null;
 }
 
 export async function executeToolDetailed(
@@ -1924,7 +1937,17 @@ async function runTool(
 ): Promise<string> {
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
-  if (name === "job_create" || name === "job_update") assertAgentJobOnly(args);
+  if (name === "job_create" || name === "job_update") {
+    const input = args as Record<string, unknown>;
+    const reason =
+      input.env_vars !== undefined || input.environment !== undefined
+        ? "sets environment variables"
+        : privilegedJob(input);
+    if (reason)
+      throw new ValidationError(
+        `Over MCP a job cannot be created or changed so that it ${reason}. Agent jobs run with permissions "read_only" or "ask" (orc_tools: true for ORC tools); a person grants more on the Jobs page or the REST API.`,
+      );
+  }
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
     if (options.projectScopes && options.projectScopes.length === 0)
       throw new ForbiddenError("No projects are selected in this MCP connection");
@@ -3337,18 +3360,16 @@ async function runTool(
       };
       const id = await findJobId(job, project);
       const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
-      const action = stored?.action as { type?: string; permissions?: string } | null | undefined;
-      const privileged =
-        !action ||
-        action.type === "command" ||
-        (action.type === "agent" &&
-          action.permissions !== undefined &&
-          action.permissions !== "read_only" &&
-          action.permissions !== "ask");
-      const editable = new Set(["name", "enabled", "cron_expr"]);
-      if (privileged && Object.keys(body).some((key) => !editable.has(key)))
+      const reason = stored ? privilegedJob(stored) : null;
+      if (
+        reason &&
+        Object.entries(body).some(
+          ([key, value]) =>
+            !(key === "name" || key === "cron_expr" || (key === "enabled" && value === false)),
+        )
+      )
         throw new ValidationError(
-          "This job runs commands or with permissions above ask; over MCP only its name, schedule and enabled can change. Edit it on the Jobs page.",
+          `This job ${reason}; over MCP only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
         );
       return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
     }
@@ -3356,6 +3377,12 @@ async function runTool(
     case "job_delete": {
       const { project, job } = args as { project?: string; job: string };
       const id = await findJobId(job, project);
+      const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
+      const reason = stored ? privilegedJob(stored) : null;
+      if (reason)
+        throw new ValidationError(
+          `This job ${reason}; a person deletes it on the Jobs page, not over MCP.`,
+        );
       await orcApi("DELETE", `/jobs/${encodeURIComponent(id)}`);
       return `Deleted job: ${job} [id: ${id}]`;
     }

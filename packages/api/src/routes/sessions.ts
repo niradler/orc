@@ -1560,6 +1560,19 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
     throw new NotFoundError("Session", id);
   }
+  if (callerId && body.permission_mode !== undefined && thread) {
+    const rank = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"];
+    const current = rank.indexOf(thread.config.permissionMode ?? "default");
+    if (
+      thread.assistant ||
+      callerId === thread.id ||
+      callerId === thread.runtimeId ||
+      rank.indexOf(body.permission_mode ?? "default") > current
+    )
+      throw new ForbiddenError(
+        "An agent can only lower another session's permission mode; a person raises it in the session view",
+      );
+  }
   if (hasChatConfigPatch && !thread) {
     throw new ValidationError(
       "model, effort, permission_mode and send_while_running can only be updated on ORC chat sessions",

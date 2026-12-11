@@ -653,11 +653,17 @@ export class SessionMessageStore {
 
   /** Mark rows abandoned by a previous ORC process; they are never retried. */
   interruptInFlight(): number {
+    const now = this.now();
+    this.db
+      .query(
+        `UPDATE session_messages SET state = 'queued', updated_at = ? WHERE state = 'delivering' AND ${NOTIFY}`,
+      )
+      .run(now);
     return this.db
       .query(
         "UPDATE session_messages SET state = 'interrupted', delivery_error = 'ORC restarted while delivering this message', updated_at = ? WHERE state = 'delivering'",
       )
-      .run(this.now()).changes;
+      .run(now).changes;
   }
 
   /** Destinations with queued messages, for idle or exited session delivery. */
