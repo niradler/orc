@@ -207,7 +207,8 @@ for (const exit of [0, 1]) {
     expect(listBackgroundJobs()).toHaveLength(1);
     const messages = new SessionMessageStore(getSqlite()).list(owner);
     expect(messages).toHaveLength(1);
-    expect(messages[0]?.body).toContain(`Command ${job.id} ${status} (exit ${exit})`);
+    expect(messages[0]?.body).toStartWith(`Command ${job.id} ${status} (exit ${exit})`);
+    expect(messages[0]?.body).toContain(`shell_status with job_id ${job.id}`);
     expect(messages[0]?.body).not.toContain("fixture-result-");
     expect(await run("monitor_get", { id: job.monitor.id })).toMatchObject({
       monitor: { state: "fired" },
