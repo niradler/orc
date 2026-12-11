@@ -106,12 +106,21 @@ test("should run a changed package fully and only the dependent tests that impor
   const steps = new Map(packageTestSteps(root, selection, { sanity: false, e2e: false }));
   expect(steps.get("Test @orc/core")).toEqual(["bun", "run", "--filter", "@orc/core", "test"]);
   const api = steps.get("Test @orc/api affected files");
-  expect(api?.slice(0, 4)).toEqual(["bun", "--cwd", "packages/api", "test"]);
+  expect(api?.slice(0, 4)).toEqual(["bun", "test", "--cwd", "packages/api"]);
   const files = api?.slice(4) ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.every((file) => file.startsWith("./") && /\.test\.tsx?$/.test(file))).toBe(true);
   const all = [...new Bun.Glob("src/**/*.test.ts").scanSync(join(root, "packages/api"))];
   expect(files.length).toBeLessThan(all.length);
+});
+
+test("web flow unit tests never reach Playwright as a browser filter", () => {
+  const selection = selectDomains(["packages/core/src/flows/builtin.ts"], domains, dependents);
+  const steps = new Map(packageTestSteps(root, selection, { sanity: true, e2e: false }));
+  const web = steps.get("Test @orc/web affected files");
+  expect(web?.slice(0, 4)).toEqual(["bun", "test", "--cwd", "packages/web"]);
+  expect(web).toContain("./tests/unit/flow-graph.test.ts");
+  expect(steps.get("Sanity e2e")).toContain("@sanity");
 });
 
 test("should serialize affected-file runs for packages whose test script serializes", () => {
@@ -120,7 +129,7 @@ test("should serialize affected-file runs for packages whose test script seriali
   // A direct `bun test` never reads the package script, so the gate must carry
   // the script's --max-concurrency=1 into the affected-files step itself.
   const mcp = steps.get("Test @orc/mcp affected files");
-  expect(mcp?.slice(0, 5)).toEqual(["bun", "--cwd", "packages/mcp", "test", "--max-concurrency=1"]);
+  expect(mcp?.slice(0, 5)).toEqual(["bun", "test", "--cwd", "packages/mcp", "--max-concurrency=1"]);
   const api = steps.get("Test @orc/api affected files");
   expect(api?.[4]).not.toBe("--max-concurrency=1");
   const knowledge = steps.get("Test @orc/knowledge affected files");
