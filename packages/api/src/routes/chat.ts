@@ -3097,7 +3097,7 @@ app.openapi(
     const { mode } = c.req.valid("json");
     const { thread } = run;
     if (thread.assistant)
-      throw new ForbiddenError("Assistant permissions are managed by ORC rules.");
+      throw new ValidationError("Set the Assistant's permission mode in Settings → Assistant.");
     if (!run.session?.setPermissionMode)
       throw new ValidationError("This backend does not support changing live permissions.");
     if (!permissionModeSupported(thread.backend, mode))
@@ -5001,15 +5001,6 @@ async function startChild(
   const model = input.model ?? (composerProfile?.model ? composerProfile.model : undefined);
   const effort = input.effort ?? (composerProfile?.effort ? composerProfile.effort : undefined);
   const requestedPermissionMode = input.permission_mode ?? composerProfile?.permissionMode;
-  if (
-    source?.assistant &&
-    input.permission_mode === undefined &&
-    composerProfile?.permissionMode &&
-    !["default", "plan"].includes(composerProfile.permissionMode)
-  )
-    throw new ValidationError(
-      `Profile ${input.profile} runs with ${composerProfile.permissionMode}; pass permission_mode explicitly so the approval rules can see it`,
-    );
   if (requestedPermissionMode && !permissionModeSupported(backend, requestedPermissionMode)) {
     throw new ValidationError(unsupportedPermissionMode(requestedPermissionMode));
   }

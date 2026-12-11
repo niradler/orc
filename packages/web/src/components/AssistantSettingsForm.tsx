@@ -108,6 +108,30 @@ export function AssistantSettingsForm() {
         )}
       </Field>
       <Field
+        id="assistant-permission"
+        label="Permission mode"
+        help="How the Assistant's agent asks before acting. Say in its profile when you want to be asked; add rules on the Rules page."
+      >
+        <select
+          id="assistant-permission"
+          value={settings.permissionMode}
+          data-testid="assistant-permission-mode"
+          className="block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm"
+          onChange={(event) =>
+            setDraft({
+              ...settings,
+              permissionMode: event.target.value as AssistantSettings["permissionMode"],
+            })
+          }
+        >
+          <option value="default">Default (ask)</option>
+          <option value="acceptEdits">Accept edits</option>
+          <option value="auto">Auto</option>
+          <option value="bypassPermissions">Bypass permissions</option>
+          <option value="plan">Plan</option>
+        </select>
+      </Field>
+      <Field
         id="assistant-model"
         label="Model"
         help="Model id for the Assistant. Empty uses the provider's default model."

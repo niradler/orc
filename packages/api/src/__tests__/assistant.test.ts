@@ -20,7 +20,7 @@ import { SessionMessageStore } from "@orc/db/session-messages";
 import { drainChatTurns, runAssistantHandoff, spawnChat } from "../routes/chat";
 import type { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
-import { handoffMissing, handoffTrigger } from "../sessions/assistant";
+import { assistantLaunch, handoffMissing, handoffTrigger } from "../sessions/assistant";
 import { sendToSession } from "../sessions/control";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -169,6 +169,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     idleSeconds: 30,
     handoffPercent: 40,
     burstPercent: 70,
+    permissionMode: "bypassPermissions",
   });
   expect(saved.status).toBe(200);
 
@@ -178,6 +179,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   const scope = join(orcHome(), "assistant");
   expect(a.cwd).toBe(scope);
   expect(existsSync(join(scope, ".apm", "agents", "assistant.agent.md"))).toBe(true);
+  expect(assistantLaunch(true, scope).config.permissionMode).toBe("bypassPermissions");
   await Bun.sleep(200);
   const seeded = getSqlite()
     .query<{ name: string; enabled: number; working_dir: string }, [string]>(
@@ -330,11 +332,16 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
         { "X-ORC-Session": caller },
       )
     ).status;
-  expect(await raise(next.id, next.id, "acceptEdits")).toBe(403);
-  expect(await raise(next.id, "some-worker", "bypassPermissions")).toBe(403);
   const chats = new ChatStore(getSqlite());
-  const boss = chats.get(a.id) as ChatThread;
-  chats.save({ ...boss, config: { ...boss.config, permissionMode: "bypassPermissions" } });
+  const setMode = (id: string, permissionMode: "default" | "bypassPermissions") => {
+    const thread = chats.get(id) as ChatThread;
+    chats.save({ ...thread, config: { ...thread.config, permissionMode } });
+  };
+  setMode(next.id, "default");
+  setMode(a.id, "bypassPermissions");
+  expect(await raise(next.id, next.id, "acceptEdits")).toBe(403);
+  expect(await raise(a.id, next.id, "bypassPermissions")).toBe(403);
+  expect(await raise(next.id, "some-worker", "bypassPermissions")).toBe(403);
   expect(await raise(next.id, a.id, "bypassPermissions")).toBe(200);
   expect(await raise(next.id, next.id, "default")).toBe(200);
   const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };

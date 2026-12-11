@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { chatBackendFor, createBackend } from "@orc/agent-runtime";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import {
   ASSISTANT_HANDOFF_HEADINGS,
@@ -117,7 +118,11 @@ export function assistantLaunch(mock: boolean, scope: string) {
     system: "",
     autoApprove: false,
     mcp: "orc",
-    permissionMode: "default",
+    permissionMode: createBackend(chatBackendFor(agent)).capabilities?.permissionModes?.includes(
+      settings.permissionMode,
+    )
+      ? settings.permissionMode
+      : "default",
     sendWhileRunning: "queue",
     agentOptions: {},
   } as const;
