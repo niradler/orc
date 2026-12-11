@@ -266,3 +266,33 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
     data: { providerId: null, model: "", idleSeconds: 300, handoffPercent: 40, burstPercent: 70 },
   });
 });
+
+test("Assistant goes from the side panel to full screen and back on the same thread", async ({
+  page,
+}) => {
+  const id = randomUUID();
+  seedThread(
+    assistantThread(
+      id,
+      Date.now(),
+      [message("user", "ROUNDTRIP-QUESTION"), message("assistant", "ROUNDTRIP-ANSWER")],
+      {},
+    ),
+  );
+  await page.goto("/tasks?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const side = page.getByTestId("side-chat");
+  await expect(side.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+  await side.getByTestId("chat-fullscreen-button").click();
+  await expect(page).toHaveURL(/\/chat\?.*assistant=1/);
+  await expect(page.getByTestId("session-home").getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+  await page.getByTestId("chat-side-panel-button").click();
+  await expect(page).toHaveURL(/\/tasks\?.*assistant=side/);
+  expect(new URL(page.url()).searchParams.get("chatThread")).toBe(id);
+  await expect(side.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/chat?project=all&assistant=1");
+  await expect(page.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
+  await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
+});

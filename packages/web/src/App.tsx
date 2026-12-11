@@ -223,7 +223,15 @@ function AppShell({
     if (sideThread) next.set(CHAT_THREAD_PARAM, sideThread);
     if (assistantSide) next.set("assistant", "1");
     handoff("side", "page");
-    navigate({ pathname: "/chat", search: next.toString(), hash: window.location.hash });
+    const source = clearSessionHome(new URLSearchParams(current));
+    for (const key of ["chat", "assistant", CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM])
+      source.delete(key);
+    navigate(
+      { pathname: "/chat", search: next.toString(), hash: window.location.hash },
+      assistantSide
+        ? { state: { chatSource: `${window.location.pathname}${source.size ? `?${source}` : ""}` } }
+        : undefined,
+    );
   }
   function openChat(): void {
     if (!desktopViewport) {
@@ -277,6 +285,21 @@ function AppShell({
       const search = new URLSearchParams({ project: searchParams.get("project") ?? projectId });
       navigate({ pathname: "/activity", search: search.toString() }, { replace: true });
     }
+  }
+  function sideAssistant(): void {
+    const state = window.history.state as { usr?: { chatSource?: unknown } } | null;
+    const source = state?.usr?.chatSource;
+    const fromSource =
+      typeof source === "string" && source.startsWith("/") && !source.startsWith("/chat");
+    const target = new URL(fromSource ? source : "/activity", window.location.origin);
+    if (!target.searchParams.has("project"))
+      target.searchParams.set("project", searchParams.get("project") ?? projectId);
+    target.searchParams.set("chat", "open");
+    target.searchParams.set("assistant", "side");
+    const thread = pageTab.thread?.id;
+    if (thread) target.searchParams.set(CHAT_THREAD_PARAM, thread);
+    handoff("page", "side");
+    navigate({ pathname: target.pathname, search: target.search, hash });
   }
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -413,6 +436,7 @@ function AppShell({
                     fullscreen
                     onToggle={minimizeChat}
                     onClose={minimizeChat}
+                    {...(desktopViewport ? { onSidePanel: sideAssistant } : {})}
                   />
                 ) : (
                   <ChatPanel

@@ -426,11 +426,11 @@ export function RequestCard({
             <div className="min-w-0 space-y-2 text-sm">
               <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs">
                 <div className="flex min-w-0 gap-1">
-                  <dt className="text-muted-foreground">Host:</dt>
+                  <dt className="shrink-0 text-muted-foreground">Host:</dt>
                   <dd className="wrap-anywhere">{request.input.action.host}</dd>
                 </div>
                 <div className="flex min-w-0 gap-1">
-                  <dt className="text-muted-foreground">Folder:</dt>
+                  <dt className="shrink-0 text-muted-foreground">Folder:</dt>
                   <dd className="wrap-anywhere">{request.input.action.cwd}</dd>
                 </div>
               </dl>

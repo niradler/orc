@@ -2126,7 +2126,8 @@ function useChatLinks(store: ChatStore, desktopViewport: boolean) {
       if (sideCurrent) next.set(links.sideParam, sideCurrent);
       else next.delete(links.sideParam);
     }
-    if (next.toString() !== current.toString()) setParams(next, { replace: true });
+    if (next.toString() !== current.toString())
+      setParams(next, { replace: true, state: window.history.state?.usr });
   }, [
     links.redirecting,
     links.pageShown,

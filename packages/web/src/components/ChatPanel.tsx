@@ -20,6 +20,7 @@ import {
   ListPlus,
   LoaderCircle,
   Maximize2,
+  Minimize2,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -176,6 +177,7 @@ interface ChatPanelProps {
   onClose?: () => void;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  onSidePanel?: () => void;
   historyStart?: ReactNode;
 }
 const iconButton =
@@ -299,6 +301,7 @@ export function ChatPanel({
   onClose,
   fullscreen = false,
   onToggleFullscreen,
+  onSidePanel,
   historyStart,
 }: ChatPanelProps) {
   const {
@@ -1407,6 +1410,19 @@ export function ChatPanel({
                 </button>
               </ActionHelp>
             )}
+            {onSidePanel && (
+              <ActionHelp label="Side panel">
+                <button
+                  type="button"
+                  data-testid="chat-side-panel-button"
+                  onClick={onSidePanel}
+                  className={iconButton}
+                  aria-label="Side panel"
+                >
+                  <Minimize2 size={17} />
+                </button>
+              </ActionHelp>
+            )}
             {/* The chat page is a regular page: navigation (Back, the sidebar or
                 another destination) leaves it, so it has no close button. */}
             {!fullscreen && (
@@ -1761,7 +1777,7 @@ export function ChatPanel({
             )}
             {assistant && !permission && !question && threadPendingRequests.length > 0 && (
               <div
-                className="mx-auto w-full max-w-[calc(var(--chat-width)+3rem)] shrink-0 max-h-[45vh] overflow-y-auto"
+                className="mx-auto w-full max-w-[calc(var(--chat-width)+3rem)] shrink-0 max-h-[45vh] overflow-y-auto px-4 sm:px-6"
                 data-testid="assistant-pending-requests"
               >
                 {threadPendingRequests
