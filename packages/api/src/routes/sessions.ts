@@ -35,6 +35,7 @@ import {
   tasks,
 } from "@orc/db/schema";
 import { ScratchpadStore } from "@orc/db/scratchpads";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import {
   and,
   asc,
@@ -1040,8 +1041,10 @@ app.openapi(liveListUnifiedRoute, async (c) => {
   const hostFilter = host ? normalizeHost(host) : null;
   const needle = q?.toLowerCase() ?? null;
 
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
   const filtered = items
     .filter((item) => {
+      if (!access.allows(item.project_id)) return false;
       if (!include_hidden && item.hidden) return false;
       if (parentKeys && (!item.parent_session_id || !parentKeys.has(item.parent_session_id))) {
         return false;
@@ -1479,7 +1482,10 @@ app.openapi(liveTranscriptRoute, async (c) => {
   const { offset, limit, q } = c.req.valid("query");
   const resolved = resolveSessionRef(id);
   if (!resolved) throw new NotFoundError("Session", id);
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+  access.require(resolved.thread?.projectId);
   const own = resolved.gateway;
+  access.require(own?.project_id);
   const row =
     own && !own.transcript_path && own.runtime_session_id
       ? (getSqlite()
@@ -1488,6 +1494,7 @@ app.openapi(liveTranscriptRoute, async (c) => {
           )
           .get(own.runtime_session_id, own.backend) ?? own)
       : own;
+  access.require(row?.project_id);
   if (row?.transcript_path) {
     const runtime = hostRuntime(execHostFor(row.execution_host ?? null));
     if (await runtime.isFile(row.transcript_path)) {
@@ -1548,6 +1555,12 @@ app.openapi(liveUpdateRoute, async (c) => {
   const row = resolved.gateway;
   const thread = resolved.thread;
   const callerId = c.req.header("X-ORC-Session")?.trim();
+  const access = new AgentProjectAccess(getSqlite(), callerId);
+  access.require(row?.project_id);
+  access.require(thread?.projectId);
+  access.require(body.project_id);
+  if (thread?.assistant && body.project_id !== undefined && body.project_id !== thread.projectId)
+    throw new ForbiddenError("A persistent agent cannot change its private project.");
   if (callerId && (body.hidden !== undefined || body.association !== undefined)) {
     if (!canChangeSessionAssociations(resolved, callerId)) {
       throw new ForbiddenError(
