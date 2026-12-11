@@ -5,7 +5,7 @@ import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { z } from "zod";
 import { activityAdvanced, droppedTranscripts, oneLine } from "./common.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
-import { type ParsedUsage, parsePiUsage } from "./usage-parsers.js";
+import { lifetimeUsage, type ParsedUsage, parsePiUsage } from "./usage-parsers.js";
 
 const headerSchema = z.object({
   type: z.literal("session"),
@@ -122,6 +122,20 @@ export function piAdapter(
         directories.map((directory) => runtime.listFiles(directory)),
       );
       const files = listings.flat();
+      const listedPaths = new Set(files.map((file) => file.path));
+      const registered = new Map<string, string>();
+      if (runtime.host.kind === "local") {
+        for (const [id, before] of known) {
+          const path = before.session?.transcriptPath;
+          if (!path || listedPaths.has(path) || before.usageVersion === USAGE_EVENT_VERSION)
+            continue;
+          // Native registrations can use a custom session directory outside the scan roots.
+          const file = await runtime.stat(path);
+          if (!file) continue;
+          registered.set(file.path, id);
+          files.push(file);
+        }
+      }
       const seen = new Set<string>();
       const empty = new Set<string>();
       for (const file of files) {
@@ -182,6 +196,8 @@ export function piAdapter(
         if (!cached.value) continue;
         const { usage } = cached.value;
         const record: SessionRecord = { ...cached.value.record };
+        const registeredId = registered.get(file.path);
+        if (registeredId && registeredId !== record.externalId) continue;
         const lastActivityAt = record.lastActivityAt;
         const before = known.get(record.externalId);
         if (
@@ -196,23 +212,32 @@ export function piAdapter(
       }
       for (const path of parsedFiles.keys()) if (!seen.has(path)) parsedFiles.delete(path);
       const listed = new Set(records.map((record) => record.externalId));
-      // Two roots can hold a file for one session id, and only one of them is empty.
-      // Nulling the stored path then would overwrite the readable copy, which keeps its
-      // row, so an empty copy only hides a session that was not listed at all.
-      for (const { session } of known.values())
-        if (
-          session?.transcriptPath &&
-          !listed.has(session.externalId) &&
-          empty.has(session.transcriptPath)
-        )
-          records.push({ ...session, transcriptPath: null });
-      for (const record of await droppedTranscripts(
+      const dropped = await droppedTranscripts(
         known,
         seen,
         listings.every((listing) => listing.length < LIST_FILES_LIMIT),
         runtime,
-      ))
-        if (!listed.has(record.externalId)) records.push(record);
+      );
+      const droppedIds = new Set(dropped.map((record) => record.externalId));
+      for (const [id, before] of known) {
+        const record = before.session;
+        if (!record || listed.has(id)) continue;
+        const path = record.transcriptPath;
+        // An empty or deleted copy only hides the row if there is no readable copy.
+        if (path && !empty.has(path) && !droppedIds.has(id)) continue;
+        if (!path && before.usageVersion === USAGE_EVENT_VERSION) continue;
+        records.push({
+          ...record,
+          transcriptPath: null,
+          ...(before.usageVersion !== USAGE_EVENT_VERSION
+            ? {
+                usageVersion: USAGE_EVENT_VERSION,
+                usage: async () =>
+                  lifetimeUsage(before.tokensUsed ?? 0, record.lastActivityAt.getTime()),
+              }
+            : {}),
+        });
+      }
       return records;
     },
   };

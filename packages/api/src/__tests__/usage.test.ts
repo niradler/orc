@@ -179,8 +179,14 @@ test("should report request totals, model facets and time buckets with filters",
   expect(data.buckets[0]?.bucket.endsWith(":00Z")).toBe(true);
   expect(data.agents.map((row) => row.agent)).toEqual(["codex"]);
   expect(data.models.map((row) => row.model).sort()).toEqual(["model-a", "model-b"]);
-  expect(data.coverage.unindexed_sessions).toBeGreaterThanOrEqual(1);
-  expect(data.coverage.unknown_sessions).toBeGreaterThanOrEqual(1);
+  expect(data.coverage).toEqual({
+    indexed_sessions: 1,
+    unindexed_sessions: 0,
+    unknown_sessions: 0,
+    unsupported_sessions: 0,
+    unindexed_tokens: 0,
+    estimated_sessions: 0,
+  });
   const baselineCoverage = UsageReportSchema.parse(
     await (await app.request("/api/usage/report?days=30", { headers })).json(),
   ).coverage;
@@ -193,7 +199,7 @@ test("should report request totals, model facets and time buckets with filters",
   ).coverage;
   // An attempted session with no requests is no longer pending; it stays unknowable.
   expect(attemptedCoverage.unindexed_sessions).toBe(baselineCoverage.unindexed_sessions - 1);
-  expect(attemptedCoverage.unknown_sessions).toBe(baselineCoverage.unknown_sessions);
+  expect(attemptedCoverage.unknown_sessions).toBe(baselineCoverage.unknown_sessions + 1);
 
   const unknown = UsageReportSchema.parse(
     await (
@@ -202,6 +208,7 @@ test("should report request totals, model facets and time buckets with filters",
   );
   expect(unknown.totals.total_tokens).toBe(30);
   expect(unknown.totals.estimated_requests).toBe(1);
+  expect(unknown.coverage.estimated_sessions).toBe(1);
   expect(unknown.models[0]?.model).toBeNull();
 
   const all = UsageReportSchema.parse(
@@ -719,6 +726,68 @@ test("should cache concurrent reads, use only fixed HTTPS endpoints, and never r
   ]);
   expect(first.map((account) => account.status)).toEqual(["available", "signed_out"]);
   expect(JSON.stringify(first)).not.toContain("private-");
+});
+
+test("should read Claude Keychain logins without mixing config directories", async () => {
+  const calls: string[][] = [];
+  const reader = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      platform: "darwin",
+      read: async () => {
+        throw new Error("no credential file");
+      },
+      run: async (command, args) => {
+        expect(command).toBe("/usr/bin/security");
+        calls.push(args);
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ claudeAiOauth: { accessToken: "private-keychain-token" } }),
+          stderr: "",
+        };
+      },
+      fetch: async (_url, { headers }) => {
+        expect(new Headers(headers).get("Authorization")).toBe("Bearer private-keychain-token");
+        return Response.json({ seven_day: { utilization: 37.5 } });
+      },
+    },
+    () => [{ provider: "claude" }, { provider: "claude", home: "/accounts/work" }],
+  );
+  const quotas = await reader();
+  expect(calls.map((args) => args[args.indexOf("-s") + 1])).toEqual([
+    "Claude Code-credentials",
+    "Claude Code-credentials-" +
+      new Bun.CryptoHasher("sha256").update("/accounts/work").digest("hex").slice(0, 8),
+  ]);
+  expect(quotas.map(({ status, windows }) => [status, windows[0]?.used_percent])).toEqual([
+    ["available", 37.5],
+    ["available", 37.5],
+  ]);
+  expect(JSON.stringify(quotas)).not.toContain("private-keychain-token");
+});
+
+test("should keep real Codex windows when optional limits lack a name or duration", () => {
+  expect(
+    decodeCodexQuota({
+      rate_limit: { primary_window: { used_percent: 17.5, limit_window_seconds: 604800 } },
+      additional_rate_limits: [
+        {
+          metered_feature: "Model preview",
+          rate_limit: {
+            primary_window: {
+              used_percent: 0,
+              limit_window_seconds: null,
+            },
+          },
+        },
+        { rate_limit: { primary_window: { used_percent: 42 } } },
+        { limit_name: "Optional limit", rate_limit: { primary_window: { used_percent: null } } },
+      ],
+    }),
+  ).toEqual([
+    { label: "7-day window", used_percent: 17.5, resets_at: null },
+    { label: "Model preview · Primary window", used_percent: 0, resets_at: null },
+  ]);
 });
 
 test("should bypass a cached quota on explicit refresh and coalesce concurrent refreshes", async () => {

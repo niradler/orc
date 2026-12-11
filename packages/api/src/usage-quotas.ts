@@ -1,14 +1,20 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { userHome } from "@orc/core/home";
-import { providerEffectiveHome, storedProviderProfiles } from "@orc/core/provider-service";
+import {
+  expandAgentHome,
+  providerConfiguredHome,
+  storedProviderProfiles,
+} from "@orc/core/provider-service";
 import type { UsageQuota } from "@orc/core/usage";
 import { z } from "zod";
 
 const Percent = z.number().finite().min(0).max(100);
 const CodexWindow = z.object({
-  used_percent: Percent,
-  limit_window_seconds: z.number().positive().optional(),
+  used_percent: Percent.nullish(),
+  limit_window_seconds: z.number().positive().nullish(),
   reset_at: z.number().nonnegative().nullable().optional(),
 });
 const CodexLimits = z.object({
@@ -20,7 +26,8 @@ const CodexResponse = z.object({
   additional_rate_limits: z
     .array(
       z.object({
-        limit_name: z.string().min(1).max(200),
+        limit_name: z.string().max(200).nullish(),
+        metered_feature: z.string().max(200).nullish(),
         rate_limit: CodexLimits.nullish(),
       }),
     )
@@ -80,6 +87,8 @@ type QuotaDependencies = {
   home: string;
   codexHome?: string | undefined;
   claudeHome?: string | undefined;
+  claudeSecureStorageHome?: string | undefined;
+  platform?: NodeJS.Platform;
   run?: (command: string, args: string[]) => Promise<QuotaProcess>;
 };
 
@@ -98,14 +107,14 @@ export function decodeCodexQuota(body: unknown): UsageQuota["windows"] {
   const response = CodexResponse.parse(body);
   const groups = [
     { name: "", limits: response.rate_limit },
-    ...(response.additional_rate_limits ?? []).map((limit) => ({
-      name: limit.limit_name,
-      limits: limit.rate_limit,
-    })),
+    ...(response.additional_rate_limits ?? []).flatMap((limit) => {
+      const name = limit.limit_name || limit.metered_feature;
+      return name ? [{ name, limits: limit.rate_limit }] : [];
+    }),
   ];
   return groups.flatMap(({ name, limits }) =>
     [limits?.primary_window, limits?.secondary_window].flatMap((window, index) => {
-      if (!window) return [];
+      if (window?.used_percent == null) return [];
       let label = index === 0 ? "Primary window" : "Secondary window";
       if (window.limit_window_seconds) {
         const hours = window.limit_window_seconds / 3600;
@@ -296,6 +305,34 @@ async function readAlibabaQuota(
   }
 }
 
+async function readClaudeAccessToken(
+  dependencies: QuotaDependencies,
+  directory: string | undefined,
+): Promise<string> {
+  const home = directory ?? dependencies.claudeHome ?? join(dependencies.home, ".claude");
+  try {
+    const raw = await dependencies.read(join(home, ".credentials.json"));
+    return ClaudeCredentials.parse(JSON.parse(raw)).claudeAiOauth.accessToken;
+  } catch (error) {
+    if (dependencies.platform !== "darwin" || !dependencies.run) throw error;
+  }
+  // Claude scopes its Keychain service to the configured directory when one is set.
+  const secureHome = directory ?? dependencies.claudeSecureStorageHome ?? dependencies.claudeHome;
+  const suffix = secureHome
+    ? `-${createHash("sha256").update(secureHome.normalize("NFC")).digest("hex").slice(0, 8)}`
+    : "";
+  const { exitCode, stdout } = await dependencies.run("/usr/bin/security", [
+    "find-generic-password",
+    "-a",
+    userInfo().username,
+    "-s",
+    `Claude Code-credentials${suffix}`,
+    "-w",
+  ]);
+  if (exitCode !== 0) throw new Error("Claude Keychain login not found");
+  return ClaudeCredentials.parse(JSON.parse(stdout)).claudeAiOauth.accessToken;
+}
+
 async function readQuota(
   dependencies: QuotaDependencies,
   target: QuotaTarget,
@@ -315,15 +352,9 @@ async function readQuota(
       headers = { Authorization: `Bearer ${tokens.access_token}` };
       if (tokens.account_id) headers["ChatGPT-Account-Id"] = tokens.account_id;
     } else {
-      const raw = await dependencies.read(
-        join(
-          target.home ?? dependencies.claudeHome ?? join(dependencies.home, ".claude"),
-          ".credentials.json",
-        ),
-      );
-      const { claudeAiOauth } = ClaudeCredentials.parse(JSON.parse(raw));
+      const token = await readClaudeAccessToken(dependencies, target.home);
       headers = {
-        Authorization: `Bearer ${claudeAiOauth.accessToken}`,
+        Authorization: `Bearer ${token}`,
         "anthropic-beta": "oauth-2025-04-20",
       };
     }
@@ -331,8 +362,7 @@ async function readQuota(
     return {
       ...result,
       status: "signed_out",
-      message:
-        "No readable local account login in this provider's config directory. Sign in with this provider’s CLI on the API host. Keychain-only and API-key logins are not supported.",
+      message: "No readable subscription login. Sign in with this provider’s CLI on the API host.",
     };
   }
   try {
@@ -341,7 +371,7 @@ async function readQuota(
         ? "https://chatgpt.com/backend-api/wham/usage"
         : "https://api.anthropic.com/api/oauth/usage";
     const response = await dependencies.fetch(url, {
-      headers,
+      headers: { Accept: "application/json", ...headers },
       signal: AbortSignal.timeout(8000),
       redirect: "error",
     });
@@ -412,7 +442,7 @@ function configuredTargets(): QuotaTarget[] {
       provider: profile.agent as QuotaTarget["provider"],
       providerId: profile.id,
       name: profile.name,
-      home: providerEffectiveHome(profile),
+      home: providerConfiguredHome(profile),
     }));
   if (Bun.which("bl", { PATH: process.env.PATH ?? "" })) targets.push({ provider: "alibaba" });
   return targets;
@@ -438,8 +468,10 @@ export const readUsageQuotas = createTargetQuotaReader(
     read: (path) => readFile(path, "utf8"),
     fetch: globalThis.fetch,
     home: userHome(),
-    codexHome: process.env.CODEX_HOME,
-    claudeHome: process.env.CLAUDE_CONFIG_DIR,
+    codexHome: expandAgentHome(process.env.CODEX_HOME),
+    claudeHome: expandAgentHome(process.env.CLAUDE_CONFIG_DIR),
+    claudeSecureStorageHome: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR,
+    platform: process.platform,
     run: runQuotaCommand,
   },
   configuredTargets,

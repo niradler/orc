@@ -7,6 +7,7 @@ import { USAGE_EVENT_VERSION } from "@orc/core/usage";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
 import { readRange } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
+import { lifetimeUsage } from "./usage-parsers.js";
 
 export const CURSOR_PROJECTS_DIR = join(userHome(), ".cursor", "projects");
 export function cursorStateDbPath(
@@ -245,10 +246,21 @@ export function cursorAdapter(
           });
         }
       }
+      for (const [id, before] of known) {
+        if (byId.has(id) || before.usageVersion === USAGE_EVENT_VERSION) continue;
+        const session = before.session;
+        if (!session || session.transcriptPath) continue;
+        byId.set(id, {
+          ...session,
+          usageVersion: USAGE_EVENT_VERSION,
+          usage: async () =>
+            lifetimeUsage(before.tokensUsed ?? 0, session.lastActivityAt.getTime()),
+        });
+      }
       const records = [...byId.values()];
       for (const record of records) {
         const tokens = record.tokensUsed ?? 0;
-        if (tokens <= 0) continue;
+        if (record.usage) continue;
         const before = known.get(record.externalId);
         if (
           before &&
@@ -256,6 +268,13 @@ export function cursorAdapter(
           before.usageVersion === USAGE_EVENT_VERSION
         )
           continue;
+        if (tokens <= 0) {
+          if (before?.usageVersion !== USAGE_EVENT_VERSION) {
+            record.usage = async () => lifetimeUsage(0, record.lastActivityAt.getTime());
+            record.usageVersion = USAGE_EVENT_VERSION;
+          }
+          continue;
+        }
         record.usage = async () => ({
           tokens,
           model: null,

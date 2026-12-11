@@ -454,7 +454,7 @@ export default function Settings() {
 
             {mounted("usage") && (
               <div hidden={activeGroup !== "usage"}>
-                <UsageSettings />
+                <UsageSettings active={activeGroup === "usage"} />
               </div>
             )}
 

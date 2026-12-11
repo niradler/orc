@@ -315,12 +315,62 @@ for (const width of [1440, 390])
       const modelRows = section.getByTestId("usage-model-row");
       await expect(modelRows.nth(0)).toContainText("80.0%");
       await expect(modelRows.nth(1)).toContainText("20.0%");
-      await expect(section).toContainText("Coverage");
+      await expect(section).not.toContainText("not indexed yet");
+      await expect(section).not.toContainText("Gemini messages");
       expect(await section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       await page.reload();
       await expect(section).toBeVisible();
     });
   }
+
+test("usage fetches on entry, refresh and filter changes only", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(
+    (secret) =>
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
+    API_SECRET,
+  );
+  let reports = 0;
+  let quotaReads = 0;
+  await page.route("**/api/usage/report?*", (route) => {
+    reports++;
+    return route.fulfill({ json: report });
+  });
+  await page.route("**/api/usage/quotas*", (route) => {
+    quotaReads++;
+    expect(new URL(route.request().url()).searchParams.get("refresh")).toBe("true");
+    return route.fulfill({ json: quotas });
+  });
+  await page.route("**/api/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: 'event: ready\ndata: {}\n\nevent: change\ndata: {"resources":["usage"]}\n\n',
+    }),
+  );
+  await page.goto("/settings");
+  expect([reports, quotaReads]).toEqual([0, 0]);
+  await settingsSection(page, "usage");
+  const refresh = page.getByTestId("usage-refresh");
+  await expect(refresh).toHaveText("Refresh");
+  expect([reports, quotaReads]).toEqual([1, 1]);
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(65_000);
+  expect([reports, quotaReads]).toEqual([1, 1]);
+
+  await refresh.click();
+  await expect(refresh).toHaveText("Refresh");
+  expect([reports, quotaReads]).toEqual([2, 2]);
+  await page.getByTestId("usage-period").selectOption("7");
+  await expect.poll(() => reports).toBe(3);
+  expect(quotaReads).toBe(2);
+  await settingsSection(page, "general");
+  await settingsSection(page, "usage");
+  await expect.poll(() => [reports, quotaReads]).toEqual([4, 3]);
+});
 
 test("usage handles errors, retry and empty reports", async ({ page }) => {
   await page.addInitScript(
@@ -355,7 +405,7 @@ test("usage handles errors, retry and empty reports", async ({ page }) => {
   failed = false;
   await page.getByTestId("usage-refresh").click();
   await expect(page.getByTestId("settings-usage")).toContainText(
-    "No request-level usage in this period yet",
+    "No usage recorded for these filters.",
   );
 });
 

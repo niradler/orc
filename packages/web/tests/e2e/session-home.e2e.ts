@@ -195,8 +195,11 @@ for (const width of [1440, 390])
     });
 
     test("opens from Activity Sessions and leaving returns to that page", async ({ page }) => {
-      await mockSessionHome(page);
+      await mockSessionHome(page, Date.now(), true);
       await page.goto("/activity?project=all");
+      const billing = page.getByTestId("activity-session-group").filter({ hasText: "billing-api" });
+      await expect(billing).toContainText("6 live");
+      await billing.screenshot({ path: test.info().outputPath(`activity-live-${width}.png`) });
       await page
         .locator(`[data-testid="activity-session-link"][data-session-id="${HOME.codexLive}"]`)
         .click();

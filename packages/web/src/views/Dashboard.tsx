@@ -105,7 +105,11 @@ export default function Dashboard({ projectId: savedProjectId }: DashboardProps)
   const sessionGroups = groupSessions(
     scopedSessions.filter((session, index) => index < 20 || session.status !== "stopped"),
     projects ?? [],
-  ).map((group) => ({ ...group, sessions: group.sessions.slice(0, 5) }));
+  ).map((group) => {
+    const live = group.sessions.filter((session) => session.status !== "stopped");
+    const recent = group.sessions.filter((session) => session.status === "stopped");
+    return { ...group, sessions: [...live, ...recent.slice(0, Math.max(0, 5 - live.length))] };
+  });
   const scopedJobs =
     projectId === "unassigned"
       ? (jobs ?? []).filter((job) => job.project_id === null)
