@@ -187,6 +187,8 @@ test("handoff triggers follow the configured thresholds", () => {
 });
 
 test("the Assistant runs one chained conversation with startup memory, handoff and notify", async () => {
+  const fresh = await req(app, "GET", "/settings/assistant");
+  expect((await fresh.json()).settings.permissionMode).toBe("bypassPermissions");
   const saved = await req(app, "PUT", "/settings/assistant", {
     providerId: provider,
     model: "assistant-model",

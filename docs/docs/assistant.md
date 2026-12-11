@@ -17,7 +17,7 @@ workspace header. On a phone it opens full screen.
   `orc-assistant` skill. Edit either one; delete the profile file to restore the default
   on the next message. A changed profile, skill or provider applies on the next message.
 - **Providers.** Claude and Codex. Pi is not offered: it cannot enforce approval rules.
-  The permission mode in **Settings → Assistant** (default: Default) means:
+  The permission mode in **Settings → Assistant** (default: Bypass) means:
   - Claude: ORC tools only, no shell, all pre-approved. The mode sets only how far the
     Assistant may raise jobs and workers.
   - Codex: the mode is Codex's own approval and shell sandbox. Bypass runs an unsandboxed
@@ -25,7 +25,9 @@ workspace header. On a phone it opens full screen.
   with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
 - **Tools.** The Assistant uses ORC's meta tools (`tool_search`, `tool_describe`,
   `tool_invoke`, and `tool_execute` when `mcp.code_execution` is on), like any session.
-- **Approvals.** None are enabled by default. Say in the Assistant's profile when you want
+- **Approvals.** None are enabled by default: the Assistant runs in Bypass, and what protects
+  you is your rules and profile instructions, plus what the OS itself refuses without your
+  password. Lower the mode in Settings when your use calls for it. Say in the Assistant's profile when you want
   to be asked, or enable the `ORC Assistant ·` presets in the rules catalog
   ([Agent rules](./agent-rules.md)). An agent cannot raise a session's permission mode
   above its own.

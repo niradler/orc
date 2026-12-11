@@ -149,7 +149,7 @@ export const AssistantSettingsSchema = z
     idleSeconds: z.number().int().min(5).max(86400).default(300),
     handoffPercent: z.number().int().min(1).max(100).default(40),
     burstPercent: z.number().int().min(1).max(100).default(70),
-    permissionMode: ChatPermissionModeSchema.default("default"),
+    permissionMode: ChatPermissionModeSchema.default("bypassPermissions"),
   })
   .strict();
 export type AssistantSettings = z.infer<typeof AssistantSettingsSchema>;
