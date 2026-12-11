@@ -276,6 +276,8 @@ tool_invoke({ name: "task_create", arguments: { title: "Fix login redirect", pro
 
 Use the same `tool_search` and `tool_describe` for direct calls and scripts. Pick `tool_invoke` for one call and `tool_execute` to batch independent reads or reduce results before they reach the conversation. Check the target state before retrying a write because a script can fail after committing it. Execution is enabled by default for authenticated HTTP and local stdio. Set `mcp.code_execution` to `false` to disable it. Conversation-bound connections also serve `speak`.
 
+ORC checks each scripted call against the calling session's workspace rules using the resolved target name and arguments. A block returns `FORBIDDEN`. An approval rule pauses execution until the user responds. If ORC cannot identify the caller and a protection rule could apply, invoke the target directly so the agent can enforce its rules.
+
 Send `tool_execute` an object with `code` and an optional `timeout_ms`. The code is a JavaScript async function body with `await` and `return`.
 
 | Inside the script                                             | What it returns                                                                                                                                                                                                                                                                       |
