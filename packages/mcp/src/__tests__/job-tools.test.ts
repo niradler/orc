@@ -55,7 +55,7 @@ beforeAll(async () => {
   client = new Client({ name: "job-tools-test", version: "1" });
   const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([mcp.connect(serverTransport), client.connect(clientTransport)]);
-  for (const permissionMode of ["default", "bypassPermissions"]) {
+  for (const permissionMode of ["default", "bypassPermissions", "auto", "plan"]) {
     const id = crypto.randomUUID();
     getSqlite()
       .query("INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, ?, ?)")
@@ -233,6 +233,32 @@ test("an ask session cannot create command jobs or agent jobs above its own perm
   expect(updated.isError).toBe(true);
   const after = getSqlite().query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()?.n;
   expect(after).toBe((before ?? 0) + 1);
+});
+
+test("only bypass creates auto jobs, and an omitted permission counts as ask", async () => {
+  const autoCaller = callers.auto as Client;
+  const autoJob = await callAs(autoCaller, "job_create", {
+    name: "auto-from-auto",
+    trigger_type: "manual",
+    action: { type: "agent", prompt: "x", agent: "claude", permissions: "auto" },
+  });
+  expect(autoJob.isError).toBe(true);
+  expect(autoJob.text).toContain(
+    "runs in auto, so it cannot create or change a job that runs with permissions auto",
+  );
+  const edits = await callAs(autoCaller, "job_create", {
+    name: "edits-from-auto",
+    trigger_type: "manual",
+    action: { type: "agent", prompt: "x", agent: "claude", permissions: "accept_edits" },
+  });
+  expect(edits.isError).toBe(false);
+  const implicit = await callAs(callers.plan as Client, "job_create", {
+    name: "implicit-ask",
+    trigger_type: "manual",
+    action: { type: "agent", prompt: "x", agent: "claude" },
+  });
+  expect(implicit.isError).toBe(true);
+  expect(implicit.text).toContain("runs with permissions ask");
 });
 
 test("should refuse a denied tool however it is called", async () => {

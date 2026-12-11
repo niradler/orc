@@ -13,6 +13,7 @@ import {
 } from "@orc/agent-runtime";
 import type { ChatEvent, ChatThread } from "@orc/core/chat";
 import { resetConfig, updateGlobalConfig } from "@orc/core/config";
+import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import type {
   SessionLineage,
   SessionMessage,
@@ -240,6 +241,31 @@ describe("agent session control", () => {
     );
     expect(escalated.status).toBe(403);
     expect(await escalated.text()).toContain("cannot start a session in bypassPermissions");
+    const settings = readProviderSettings();
+    const template = settings.providers.find((item) => item.agent === "claude");
+    if (!template) throw new Error("Missing built-in Claude fixture profile");
+    saveProviderSettings({
+      ...settings,
+      providers: [
+        ...settings.providers,
+        {
+          ...template,
+          id: "claude-bypass",
+          name: "Claude bypass",
+          enabled: true,
+          options: { runtime: "claude-sdk", options: { permissionMode: "bypassPermissions" } },
+        },
+      ],
+    });
+    const viaProvider = await req(
+      app,
+      "POST",
+      "/sessions/live/spawn",
+      { prompt: "child: run free", provider_id: "claude-bypass", request_id: "spawn-3" },
+      as(parent.id),
+    );
+    expect(viaProvider.status).toBe(403);
+    expect(await viaProvider.text()).toContain("agent options approve more than that");
 
     const steered = await (
       await req(

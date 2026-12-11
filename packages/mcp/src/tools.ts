@@ -1,8 +1,4 @@
-import {
-  type AgentPermission,
-  optionsExceedPermissions,
-  permissionModeRank,
-} from "@orc/core/agent-run";
+import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
 import {
   createAgent,
   deleteAgent,
@@ -1885,8 +1881,6 @@ export type DetailedToolResult = {
   data?: Record<string, unknown>;
 };
 
-const permissionLevels = ["read_only", "ask", "accept_edits", "auto", "bypass"] as const;
-
 async function callerPermission(options: ToolOptions): Promise<{ level: number; mode: string }> {
   if (!options.agentSessionId) return { level: 4, mode: "a local MCP client" };
   const id = encodeURIComponent(options.agentSessionId);
@@ -1921,10 +1915,10 @@ function privilegedJob(
   )
     return "sets environment variables";
   if (action?.type !== "agent") return null;
-  const allowed = permissionLevels[Math.max(0, Math.min(level, 3))] as AgentPermission;
-  if (action.permissions && permissionLevels.indexOf(action.permissions) > level)
-    return `runs with permissions ${action.permissions}`;
-  if (optionsExceedPermissions(action.options, level < 0 ? "read_only" : allowed))
+  const permissions = action.permissions ?? "ask";
+  const rank = { read_only: 0, ask: 1, accept_edits: 2, auto: 4 } as const;
+  if (rank[permissions] > level) return `runs with permissions ${permissions}`;
+  if (optionsExceedRank(action.options, level))
     return "has launch options that approve more than that";
   return null;
 }

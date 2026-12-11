@@ -61,7 +61,7 @@ const assistantApprovals = [
     id: "assistant-approve-delete",
     name: "ORC Assistant · Approve deletes",
     description:
-      "Ask before ORC delete or purge tools, and KB delete actions, called directly, through tool_invoke or inside tool_execute.",
+      "Ask before ORC delete or purge tools, called directly, through tool_invoke or named in tool_execute, and KB delete actions called directly or through tool_invoke. In tool_execute scripts the tool name is a text match, which a script can evade (niradler/orc#697).",
     prompt: "Allow this ORC delete?",
     conditions: (prefixes: string[]) => [
       ...orcCalls("\\w+_delete|\\w*purge\\w*", prefixes),
@@ -71,7 +71,8 @@ const assistantApprovals = [
   {
     id: "assistant-approve-channel-send",
     name: "ORC Assistant · Approve channel messages",
-    description: "Ask before channel_send posts to Slack, Telegram or another channel.",
+    description:
+      "Ask before channel_send posts to Slack, Telegram or another channel, called directly, through tool_invoke or named in tool_execute. In tool_execute scripts the tool name is a text match, which a script can evade (niradler/orc#697).",
     prompt: "Allow this channel message?",
     conditions: (prefixes: string[]) => orcCalls("channel_send", prefixes),
   },
@@ -94,7 +95,7 @@ const assistantApprovals = [
     id: "assistant-approve-skill-write",
     name: "ORC Assistant · Approve skill writes",
     description:
-      "Ask before skill writes and agent or agent-package installs or updates, which load for every agent.",
+      "Ask before skill writes and agent or agent-package installs or updates, which load for every agent, called directly, through tool_invoke or named in tool_execute. In tool_execute scripts the tool name is a text match, which a script can evade (niradler/orc#697).",
     prompt: "Allow this skill change?",
     conditions: (prefixes: string[]) => orcCalls(skillWrites, prefixes),
   },

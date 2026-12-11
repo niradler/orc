@@ -345,6 +345,39 @@ test("should map agent permissions into the job session and upgrade stored legac
     expect(lastOptions).toMatchObject(expected);
   }
   expect(
+    getSqlite()
+      .query<{ permission_mode: string }, [string]>(
+        "SELECT g.permission_mode FROM job_runs r JOIN gateway_sessions g ON g.id = r.session_id WHERE r.id = ?",
+      )
+      .get(trigger.run_id)?.permission_mode,
+  ).toBe("plan");
+  for (const mcp of [undefined, "none"] as const) {
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: `ask-mcp-${mcp ?? "unset"}`,
+        trigger_type: "manual",
+        action: {
+          type: "agent",
+          agent: "job-fixture",
+          prompt: "Edit",
+          permissions: "ask",
+          ...(mcp ? { mcp } : {}),
+        },
+      })
+    ).json();
+    const run = await (await req(app, "POST", `/jobs/${job.id}/trigger`)).json();
+    expect((await waitRun(run.run_id)).status).toBe("success");
+    expect(lastOptions).toMatchObject({ orcMcp: false, permissionMode: "default" });
+    expect(lastOptions).not.toHaveProperty("orcMcpMode");
+    expect(
+      getSqlite()
+        .query<{ permission_mode: string }, [string]>(
+          "SELECT g.permission_mode FROM job_runs r JOIN gateway_sessions g ON g.id = r.session_id WHERE r.id = ?",
+        )
+        .get(run.run_id)?.permission_mode,
+    ).toBe("default");
+  }
+  expect(
     (
       await req(app, "POST", "/jobs", {
         name: "bypass-without-auto",

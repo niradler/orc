@@ -774,6 +774,11 @@ export interface paths {
                                 handoffPercent: number;
                                 /** @default 70 */
                                 burstPercent: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                             };
                         };
                     };
@@ -800,6 +805,11 @@ export interface paths {
                         handoffPercent?: number;
                         /** @default 70 */
                         burstPercent?: number;
+                        /**
+                         * @default default
+                         * @enum {string}
+                         */
+                        permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                     };
                 };
             };
@@ -824,6 +834,11 @@ export interface paths {
                                 handoffPercent: number;
                                 /** @default 70 */
                                 burstPercent: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                             };
                         };
                     };
@@ -18375,6 +18390,33 @@ export interface paths {
                                                 value: string;
                                                 ignore_case?: boolean;
                                             };
+                                            and?: {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "equals";
+                                                value: string | number | boolean | null;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "in";
+                                                value: (string | number | boolean | null)[];
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "exists";
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "contains" | "starts_with" | "ends_with";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "regex";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            };
                                             negate?: boolean;
                                         }[];
                                     };
@@ -18496,6 +18538,33 @@ export interface paths {
                                             match: "all" | "any";
                                             conditions: {
                                                 predicate: {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "equals";
+                                                    value: string | number | boolean | null;
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "in";
+                                                    value: (string | number | boolean | null)[];
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "exists";
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "contains" | "starts_with" | "ends_with";
+                                                    value: string;
+                                                    ignore_case?: boolean;
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "regex";
+                                                    value: string;
+                                                    ignore_case?: boolean;
+                                                };
+                                                and?: {
                                                     field: string;
                                                     /** @enum {string} */
                                                     operator: "equals";
@@ -18759,6 +18828,33 @@ export interface paths {
                                             value: string;
                                             ignore_case?: boolean;
                                         };
+                                        and?: {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "equals";
+                                            value: string | number | boolean | null;
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "in";
+                                            value: (string | number | boolean | null)[];
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "exists";
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "contains" | "starts_with" | "ends_with";
+                                            value: string;
+                                            ignore_case?: boolean;
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "regex";
+                                            value: string;
+                                            ignore_case?: boolean;
+                                        };
                                         negate?: boolean;
                                     }[];
                                 };
@@ -18852,6 +18948,33 @@ export interface paths {
                                         match: "all" | "any";
                                         conditions: {
                                             predicate: {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "equals";
+                                                value: string | number | boolean | null;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "in";
+                                                value: (string | number | boolean | null)[];
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "exists";
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "contains" | "starts_with" | "ends_with";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "regex";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            };
+                                            and?: {
                                                 field: string;
                                                 /** @enum {string} */
                                                 operator: "equals";
@@ -19005,6 +19128,33 @@ export interface paths {
                                         match: "all" | "any";
                                         conditions: {
                                             predicate: {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "equals";
+                                                value: string | number | boolean | null;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "in";
+                                                value: (string | number | boolean | null)[];
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "exists";
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "contains" | "starts_with" | "ends_with";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "regex";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            };
+                                            and?: {
                                                 field: string;
                                                 /** @enum {string} */
                                                 operator: "equals";
@@ -32772,6 +32922,8 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                /** @enum {string} */
+                mcp?: "none" | "meta" | "full" | "restricted";
             } | {
                 /** @enum {string} */
                 type: "task";
@@ -32910,6 +33062,8 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                /** @enum {string} */
+                mcp?: "none" | "meta" | "full" | "restricted";
             } | {
                 /** @enum {string} */
                 type: "task";
@@ -33052,6 +33206,8 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                /** @enum {string} */
+                mcp?: "none" | "meta" | "full" | "restricted";
             } | {
                 /** @enum {string} */
                 type: "task";

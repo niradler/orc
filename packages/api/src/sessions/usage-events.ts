@@ -239,7 +239,7 @@ export function writeSessionUsage(
       replaceSessionRows(sqlite, sessionId, agent, events);
       sqlite
         .query(
-          "UPDATE gateway_sessions SET model = ?, permission_mode = coalesce(?, permission_mode), usage_version = ?, usage_synced_at = ? WHERE id = ?",
+          "UPDATE gateway_sessions SET model = ?, permission_mode = CASE WHEN mode = 'job' AND permission_mode IS NOT NULL THEN permission_mode ELSE coalesce(?, permission_mode) END, usage_version = ?, usage_synced_at = ? WHERE id = ?",
         )
         .run(
           model,

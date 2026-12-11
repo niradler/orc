@@ -110,7 +110,7 @@ export function AssistantSettingsForm() {
       <Field
         id="assistant-permission"
         label="Permission mode"
-        help="How the Assistant's agent asks before acting. Say in its profile when you want to be asked; add rules on the Rules page."
+        help="Claude: sets how far the Assistant may raise jobs and workers; its ORC tools are always allowed. Codex: its approval and shell sandbox; Bypass runs an unsandboxed shell."
       >
         <select
           id="assistant-permission"

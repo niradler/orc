@@ -141,6 +141,8 @@ test("permission modes rank the same for chat and Codex sessions", () => {
   expect(permissionModeRank(null)).toBe(1);
   expect(permissionModeRank("on-request/read-only")).toBe(1);
   expect(permissionModeRank("never/workspace-write")).toBe(3);
+  expect(permissionModeRank("never/read-only")).toBe(0);
+  expect(permissionModeRank("on-request/read-only")).toBe(1);
   expect(permissionModeRank("never/danger-full-access")).toBe(4);
   expect(permissionModeRank("bypassPermissions")).toBe(4);
 });

@@ -18,7 +18,7 @@ import {
   sessionRules,
   UNKNOWN_CAPABILITIES,
 } from "@orc/agent-runtime";
-import { permissionModeRank } from "@orc/core/agent-run";
+import { optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import { changes } from "@orc/core/changes";
 import {
@@ -5018,6 +5018,13 @@ async function startChild(
     if (next) agentOptions[effectiveAgent] = next;
     else delete agentOptions[effectiveAgent];
   }
+  const childOptions =
+    agentOptions?.[effectiveAgent] ??
+    providerChatDefaults(providerId, effectiveAgent, true).agentOptions[effectiveAgent];
+  if (optionsExceedRank(childOptions, caller.rank))
+    throw new ForbiddenError(
+      `This session runs in ${caller.mode} and cannot start a session whose agent options approve more than that`,
+    );
   const body: z.infer<typeof requestSchema> = {
     messages: [{ role: "user", content: input.prompt }],
     ...(agent || effort ? { agent: effectiveAgent } : {}),

@@ -45,6 +45,7 @@ export function permissionModeRank(mode: string | null | undefined): number {
   );
   if (known >= 0) return known;
   if (mode?.includes("danger-full-access")) return 4;
+  if (mode?.includes("read-only")) return mode.startsWith("never") ? 0 : 1;
   return mode?.startsWith("never") ? 3 : 1;
 }
 
@@ -69,6 +70,14 @@ export function optionsExceedPermissions(
         ? "accept_edits"
         : null;
   return granted !== null && permissionRank[granted] > permissionRank[permissions];
+}
+
+export function optionsExceedRank(options: ChatAgentOptions | undefined, rank: number): boolean {
+  if (rank >= 4) return false;
+  return optionsExceedPermissions(
+    options,
+    rank >= 2 ? "accept_edits" : rank === 1 ? "ask" : "read_only",
+  );
 }
 
 export function agentRunSessionOptions(
