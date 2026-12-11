@@ -123,13 +123,13 @@ async function mcp(
   return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
 }
 
-test("a routine job's ORC connection reaches only its read and report tools", async () => {
+test("a restricted job's ORC connection reaches only its read and report tools", async () => {
   const call = async (name: string, args: Record<string, unknown>) =>
-    (await mcp("", "tools/call", { name, arguments: args }, "mode=routine")).result as {
+    (await mcp("", "tools/call", { name, arguments: args }, "mode=restricted")).result as {
       isError?: boolean;
       content: { text: string }[];
     };
-  const listed = await mcp("", "tools/list", undefined, "mode=routine");
+  const listed = await mcp("", "tools/list", undefined, "mode=restricted");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
   expect(names).toContain("memory_list");
   expect(names).toContain("audit_list");

@@ -5,6 +5,7 @@ import {
   withAgentRunEffort,
 } from "../agent-run.js";
 import { ChannelRouteSchema } from "../channels.js";
+import { JobActionSchema } from "../job-actions.js";
 
 const bypass = {
   runtime: "claude-sdk" as const,
@@ -123,4 +124,13 @@ test("every launch option that approves more than ask ranks above ask", () => {
   expect(optionsExceedPermissions({ runtime: "acpx", args: ["--deny-all"] }, "read_only")).toBe(
     false,
   );
+});
+
+test("an agent job action picks its ORC MCP with mcp", () => {
+  const action = { type: "agent", prompt: "x", agent: "claude", permissions: "read_only" };
+  for (const mcp of ["meta", "full", "none", "restricted"])
+    expect(JobActionSchema.safeParse({ ...action, mcp }).success).toBe(true);
+  expect(JobActionSchema.safeParse(action).success).toBe(true);
+  expect(JobActionSchema.safeParse({ ...action, mcp: "routine" }).success).toBe(false);
+  expect(JobActionSchema.safeParse({ ...action, orc_tools: true }).success).toBe(false);
 });

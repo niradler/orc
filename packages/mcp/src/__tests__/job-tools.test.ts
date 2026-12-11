@@ -222,7 +222,7 @@ test("an ask session cannot create command jobs or agent jobs above its own perm
       prompt: "x",
       agent: "claude",
       permissions: "read_only",
-      orc_tools: true,
+      mcp: "full",
     },
   });
   expect(created.isError).toBe(false);
@@ -369,7 +369,7 @@ test("a bypass session creates, changes and deletes privileged jobs over MCP", a
           prompt: "x",
           agent: "claude",
           permissions: "ask",
-          orc_tools: true,
+          mcp: "none",
         },
         env_vars: { TOKEN: "x" },
       },
@@ -389,7 +389,7 @@ test("a bypass session creates, changes and deletes privileged jobs over MCP", a
       prompt: "x",
       agent: "claude",
       permissions: "read_only",
-      orc_tools: "routine",
+      mcp: "restricted",
     },
   });
   expect(routine.isError).toBe(false);
@@ -397,5 +397,5 @@ test("a bypass session creates, changes and deletes privileged jobs over MCP", a
     getSqlite()
       .query<{ action: string }, []>("SELECT action FROM jobs WHERE name = 'restricted'")
       .get()?.action,
-  ).toContain('"orc_tools":"routine"');
+  ).toContain('"mcp":"restricted"');
 });

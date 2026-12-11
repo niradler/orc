@@ -90,25 +90,23 @@ export function JobActionFields({
               help="Jobs run unattended: tool requests the permission level does not cover are denied. Read-only limits the agent to reading and searching."
             />
             <div className="grid min-w-0 gap-1 text-sm">
-              <label htmlFor={`${id}-orc-tools`}>ORC tools</label>
+              <label htmlFor={`${id}-mcp`}>ORC tools</label>
               <select
-                id={`${id}-orc-tools`}
-                data-testid="job-agent-orc-tools"
+                id={`${id}-mcp`}
+                data-testid="job-agent-mcp"
                 className="w-full min-h-8 rounded-md border border-control-border bg-background px-3 text-sm"
-                value={String(value.orc_tools ?? false)}
+                value={value.mcp ?? ""}
                 onChange={(event) => {
-                  const { orc_tools: _, ...rest } = value;
-                  const next = event.target.value;
-                  onChange(
-                    next === "false"
-                      ? rest
-                      : { ...rest, orc_tools: next === "routine" ? "routine" : true },
-                  );
+                  const { mcp: _, ...rest } = value;
+                  const mcp = event.target.value as NonNullable<typeof value.mcp> | "";
+                  onChange(mcp ? { ...rest, mcp } : rest);
                 }}
               >
-                <option value="false">None</option>
-                <option value="true">Full ORC tools</option>
-                <option value="routine">Restricted (memory, KB, tasks, notify)</option>
+                <option value="">Default</option>
+                <option value="meta">Meta</option>
+                <option value="full">Full</option>
+                <option value="none">None</option>
+                <option value="restricted">Restricted</option>
               </select>
             </div>
           </div>
