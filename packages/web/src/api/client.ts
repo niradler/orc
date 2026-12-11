@@ -52,7 +52,7 @@ import type {
   KnowledgeBase,
 } from "@orc/core/kb";
 import type { McpServerSettings } from "@orc/core/mcp-prompts";
-import type { Monitor, MonitorCreate } from "@orc/core/monitors";
+import type { Monitor } from "@orc/core/monitors";
 import type {
   NotificationDelivery,
   NotificationFilter,
@@ -1561,9 +1561,7 @@ export const api = {
         { session_id: sessionId },
         { signal },
       ),
-    create: (input: MonitorCreate) => req<{ monitor: Monitor }>("POST", "/monitors", input),
-    control: (id: string, action: "pause" | "resume" | "stop") =>
-      req<{ monitor: Monitor }>("POST", `/monitors/${encodeURIComponent(id)}/${action}`),
+    clear: (id: string) => req<{ cleared: true }>("DELETE", `/monitors/${encodeURIComponent(id)}`),
   },
   sessions: {
     pullStatus: (id: string, url: string, signal?: AbortSignal) =>

@@ -9,44 +9,71 @@ const secondUrl = "https://github.com/demo/shop/pull/31";
 const head = "b".repeat(40);
 const title = "Share checkout validation rules";
 
-async function mockPullWatch(page: Page) {
-  let monitor: Monitor | undefined;
-  const calls: string[] = [];
+async function mockSessionWatches(page: Page) {
   const now = Math.floor(Date.now() / 1000);
-  await page.route("**/api/monitors?*", (route) => {
-    const session = new URL(route.request().url()).searchParams.get("session_id");
-    return route.fulfill({ json: { monitors: monitor?.session_id === session ? [monitor] : [] } });
+  const common = {
+    session_id: HOME.chatA,
+    project_id: null,
+    label: null,
+    checks: 2,
+    delivery: "notify",
+    state: "active",
+    last_check_at: now,
+    last_event: null,
+    next_check_at: now + 60,
+    interval_secs: 60,
+    ttl_secs: 3600,
+    max_checks: 60,
+    last_error: null,
+    created_at: now - 60,
+    expires_at: now + 3540,
+  } as const;
+  const pr: Monitor = {
+    ...common,
+    id: "pr-watch",
+    source: { kind: "github_pr", url, events: ["checks_failed", "review"] },
+  };
+  const monitors: Monitor[] = [
+    {
+      ...common,
+      id: "command-watch",
+      source: { kind: "background_job", job_id: "build-871" },
+      label: "Build storefront",
+    },
+    {
+      ...common,
+      id: "job-watch",
+      source: { kind: "job_run", run_id: "run-25" },
+      label: "Checkout regression tests",
+      state: "paused",
+      delivery: "queue",
+    },
+    pr,
+    { ...pr, id: "old", state: "stopped" },
+    { ...pr, id: "past", state: "expired" },
+    { ...pr, id: "fired", state: "fired" },
+  ];
+  const cleared: string[] = [];
+  let failOnce = true;
+  await page.route("**/api/monitors**", (route) => {
+    const request = route.request();
+    const endpoint = new URL(request.url());
+    if (request.method() === "GET") {
+      const owner = endpoint.searchParams.get("session_id") === HOME.chatA;
+      return route.fulfill({ json: { monitors: owner ? monitors : [] } });
+    }
+    expect(request.method()).toBe("DELETE");
+    const index = monitors.findIndex(({ id }) => endpoint.pathname === `/api/monitors/${id}`);
+    expect(index).toBeGreaterThanOrEqual(0);
+    if (failOnce) {
+      failOnce = false;
+      return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+    }
+    const [watch] = monitors.splice(index, 1);
+    cleared.push(watch.id);
+    return route.fulfill({ json: { cleared: true } });
   });
-  await page.route("**/api/monitors", (route) => {
-    expect(route.request().method()).toBe("POST");
-    const data = route.request().postDataJSON();
-    expect(data).toEqual({
-      session_id: HOME.chatA,
-      source: { kind: "github_pr", url, events: ["checks_failed", "review", "conflict"] },
-      delivery: "notify",
-    });
-    calls.push("create");
-    monitor = {
-      ...data,
-      id: "shop-checks",
-      state: "active",
-      last_check_at: now,
-      last_event: `${url} @ ${head} — failed checks: typecheck`,
-      next_check_at: now + 60,
-      interval_secs: 60,
-    };
-    return route.fulfill({ status: 201, json: { monitor } });
-  });
-  await page.route("**/api/monitors/shop-checks/*", (route) => {
-    expect(route.request().method()).toBe("POST");
-    const action = new URL(route.request().url()).pathname.split("/").pop() ?? "";
-    calls.push(action);
-    if (!monitor) return route.fulfill({ status: 404 });
-    monitor.state = action === "pause" ? "paused" : action === "resume" ? "active" : "stopped";
-    monitor.last_error = action === "resume" ? "GitHub unavailable. Retrying." : null;
-    return route.fulfill({ json: { monitor } });
-  });
-  return calls;
+  return { cleared, pr };
 }
 
 for (const [width, theme] of [
@@ -66,7 +93,7 @@ for (const [width, theme] of [
     });
     expect(settings.ok()).toBe(true);
     const { chats } = await mockSessionHome(page);
-    const calls = await mockPullWatch(page);
+    const { cleared, pr } = await mockSessionWatches(page);
     if (width === 390) chats[0].cwd = "";
     let links = [secondUrl];
     let offline = false;
@@ -191,61 +218,62 @@ for (const [width, theme] of [
       screenshots
         ? inspector.screenshot({ path: `${screenshots}/linked-pr-${width}-${theme}-${name}.png` })
         : Promise.resolve();
+    const watches = inspector.getByTestId("session-inspector-watches");
+    const expand = watches.getByTestId("session-inspector-watches-toggle");
+    const rows = watches.getByTestId("session-watch");
+    const command = rows.filter({ hasText: "Build storefront" });
+    const job = rows.filter({ hasText: "Checkout regression tests" });
+    const pull = rows.filter({ hasText: "demo/platform #31" });
+    const clear = command.getByTestId("session-watch-clear");
+    await expect(expand).toHaveText("Watches3");
+    await expect(command).toBeHidden();
     await capture("overview");
-    const toggle = linked.getByTestId("pull-watch-toggle");
-    await toggle.click();
-    const settingsPanel = linked.getByTestId("pull-watch-settings");
-    const help = settingsPanel.getByTestId("pull-watch-help");
-    const helpText = page.getByTestId("pull-watch-help-content");
+    await expand.click();
+    await expect(rows).toHaveCount(3);
+    await expect(command).toContainText("Command · Build storefront");
+    await expect(command.getByTestId("session-watch-state")).toContainText("Watching · Inbox");
+    await expect(job.getByTestId("session-watch-state")).toContainText("Paused · Queue");
+    await expect(pull).toHaveCount(1);
+    await expect(watches.getByRole("button")).toHaveCount(3);
+    await expect(clear).toHaveAccessibleName("Clear watch for Command · Build storefront");
+    await expect(prs.getByTestId("session-watch")).toHaveCount(0);
     if (width === 390) {
-      await help.click();
-      await expect(helpText).toBeVisible();
-      await help.click();
-      expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    } else {
-      await help.hover();
-      await expect(helpText).toBeVisible();
-      // Radix tracks the pointer's path from the trigger toward the tooltip after pointerleave.
-      await page.mouse.move(0, 0, { steps: 8 });
-      await expect(helpText).toBeHidden();
-      await help.focus();
-      await expect(helpText).toBeVisible();
-      await page.keyboard.press("Escape");
+      for (const target of [expand, clear]) {
+        const box = await target.boundingBox();
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+      }
     }
-    await expect(helpText).toBeHidden();
-    const wake = settingsPanel.getByTestId("pull-watch-wake");
-    await expect(wake).not.toBeChecked();
-    await wake.check();
-    await capture("watch-options");
-    await wake.uncheck();
-    await settingsPanel.getByTestId("pull-watch-closed").uncheck();
-    await settingsPanel.getByTestId("pull-watch-start").click();
-    await expect(toggle).toHaveText("Watching");
-    await expect(prs.getByTestId("pull-watch-toggle")).toHaveCount(1);
+    expect(await inspector.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await capture("watches");
     if (width === 1440 && theme === "dark") {
       await page.goto(`/chat?project=all&chatThread=${HOME.chatB}&inspector=overview`);
-      await expect(toggle).toBeEnabled();
-      await expect(toggle).toHaveText("Watch");
+      await expect(prs.getByTestId("session-linked-pr")).toHaveCount(2);
+      await expect(watches).toHaveCount(0);
       await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
     }
+    pr.last_error = "GitHub unavailable. Retrying.";
     await page.reload();
-    await expect(toggle).toHaveText("Watching");
-    await toggle.click();
-    const event = settingsPanel.getByTestId("pull-watch-event");
-    await expect(event).toHaveText("bbbbbbb · failed checks: typecheck");
-    await expect(event).toHaveAttribute("title", `${url} @ ${head} — failed checks: typecheck`);
-    await capture("watch-running");
-    await settingsPanel.getByTestId("pull-watch-pause").click();
-    await expect(toggle).toHaveText("Paused");
-    await toggle.click();
-    await settingsPanel.getByTestId("pull-watch-resume").click();
-    await expect(linked.getByTestId("pull-watch-warning")).toContainText("GitHub unavailable");
-    await toggle.click();
-    if (width === 390) await capture("watch-warning");
-    expect(await inspector.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await settingsPanel.getByTestId("pull-watch-stop").click();
-    await expect(toggle).toHaveText("Watch");
-    expect(calls).toEqual(["create", "pause", "resume", "stop"]);
+    await expect(expand).toHaveText("Watches3");
+    await expand.click();
+    await expect(pull.getByTestId("session-watch-warning")).toContainText("GitHub unavailable");
+    await clear.click();
+    await expect(command.getByRole("alert")).toContainText("Could not clear watch");
+    await capture("watch-warning");
+    await clear.click();
+    await expect(command).toHaveCount(0);
+    await expect(expand).toHaveText("Watches2");
+    await job.getByTestId("session-watch-clear").click();
+    await expect(expand).toHaveText("Watches1");
+    await pull.getByTestId("session-watch-clear").click();
+    await expect(watches).toHaveCount(0);
+    expect(cleared).toEqual(["command-watch", "job-watch", "pr-watch"]);
+    const refresh = page.waitForResponse((response) => response.url().includes("/api/monitors?"));
+    await page.reload();
+    await refresh;
+    await expect(linked.getByText("Checks failing")).toBeVisible();
+    await expect(watches).toHaveCount(0);
+    await capture("cleared");
     if (width === 390) {
       const count = openPullRequests;
       passing = true;
