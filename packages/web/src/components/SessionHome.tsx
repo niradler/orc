@@ -7,7 +7,7 @@ import {
 import { Maximize2, Minimize2, PanelBottom, PanelRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type LiveSession, type Terminal } from "@/api/client";
+import { ApiError, api, type LiveSession, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { InspectorBrowser } from "@/components/inspector/InspectorBrowser";
 import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHelp";
@@ -177,7 +177,15 @@ export function useSessionLiveLink(home: SessionHomeNav, enabled: boolean) {
           go({ viewId: session.id, terminalId: null, liveId: null }, { replace: true });
           return;
         }
-        openThread(await api.chat.resume(liveId));
+        const thread = await api.chat.resume(liveId).catch((cause: unknown) => {
+          if (cause instanceof ApiError && cause.status === 404) return null;
+          throw cause;
+        });
+        if (!thread) {
+          go({ viewId: session.id, terminalId: null, liveId: null }, { replace: true });
+          return;
+        }
+        openThread(thread);
         go({ terminalId: null, liveId: null }, { replace: true });
       })
       .catch((cause) => {

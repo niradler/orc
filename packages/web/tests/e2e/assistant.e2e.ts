@@ -296,3 +296,20 @@ test("Assistant goes from the side panel to full screen and back on the same thr
   await expect(page.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
   await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
 });
+
+test("A job session link opens its read-only view instead of a resume error", async ({ page }) => {
+  const id = randomUUID();
+  const seeded = spawnSync(
+    "bun",
+    [
+      "-e",
+      `import {getSqlite} from "./packages/db/src/client.ts";getSqlite().run("INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role) VALUES(?,'claude','job','/tmp','Job run','__task-loop__','exited','worker')",[process.argv[1]]);`,
+      id,
+    ],
+    { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+  );
+  expect(seeded.status, seeded.stderr).toBe(0);
+  await page.goto(`/chat?project=all&sessionLive=${id}`);
+  await expect(page.getByTestId("session-view")).toBeVisible();
+  await expect(page.getByText(/Session not found/)).toHaveCount(0);
+});

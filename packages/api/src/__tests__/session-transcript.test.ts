@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { getSqlite } from "@orc/db/client";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -371,6 +372,16 @@ describe("transcript and search routes", () => {
     expect(body.total).toBe(5);
     expect(body.matches).toEqual([1]);
     expect(body.turns[1].blocks[0].text).toContain("needle-abc");
+  });
+
+  test("a job session reads the transcript of its discovered twin", async () => {
+    getSqlite().run(
+      "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,runtime_session_id) VALUES('jobtwn','claude','job','/tmp','Job run','__task-loop__','stopped','worker',?)",
+      [CLAUDE_ID],
+    );
+    const res = await req(app, "GET", "/sessions/live/jobtwn/transcript");
+    expect(res.status).toBe(200);
+    expect((await res.json()).total).toBe(5);
   });
 
   test("a session with no transcript is a 404", async () => {

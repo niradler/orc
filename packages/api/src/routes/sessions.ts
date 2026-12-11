@@ -1479,7 +1479,15 @@ app.openapi(liveTranscriptRoute, async (c) => {
   const { offset, limit, q } = c.req.valid("query");
   const resolved = resolveSessionRef(id);
   if (!resolved) throw new NotFoundError("Session", id);
-  const row = resolved.gateway;
+  const own = resolved.gateway;
+  const row =
+    own && !own.transcript_path && own.runtime_session_id
+      ? (getSqlite()
+          .query<NonNullable<typeof own>, [string, string]>(
+            "SELECT * FROM gateway_sessions WHERE runtime_session_id = ? AND backend = ? AND transcript_path IS NOT NULL LIMIT 1",
+          )
+          .get(own.runtime_session_id, own.backend) ?? own)
+      : own;
   if (row?.transcript_path) {
     const runtime = hostRuntime(execHostFor(row.execution_host ?? null));
     if (await runtime.isFile(row.transcript_path)) {

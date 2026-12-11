@@ -1,6 +1,6 @@
 ---
 name: memory-digest
-description: "Keep one project's memory small and correct: merge duplicates, reconcile corrections, and move settled, oversized or long-unread memories into the project's KB topic doc. Run by the memory digest job; skips when nothing changed."
+description: "Keep one project's memory small and correct: merge duplicates, reconcile corrections, move settled, oversized or long-unread memories into the project's KB topic doc, and turn repeated procedures into skills. Run by the memory digest job; skips when nothing changed."
 ---
 
 # Memory digest
@@ -27,8 +27,9 @@ has `updated_at`, `last_read_at` and `read_count`. Read candidates with `memory_
 - **Corrections:** a later fact contradicts an earlier one. Keep the newer fact,
   `memory_update` with a reason naming what changed.
 - **Promote** a memory when any holds: it is settled (a decision or convention no longer
-  changing), it is oversized (near the content cap, or a procedure), or it is unread for
-  `stale_days` (`last_read_at`, else `updated_at`, older than that).
+  changing), it is oversized (near the content cap), or it is unread for `stale_days`
+  (`last_read_at`, else `updated_at`, older than that).
+- **Procedures:** a reusable how-to seen in two or more memories becomes a skill (step 4).
 
 Never promote `user-profile` or `agent-notes`.
 
@@ -43,10 +44,18 @@ Never promote `user-profile` or `agent-notes`.
 3. `kb_read` again and confirm the line is present.
 4. Only then `memory_delete` with reason `promoted to KB kb:<doc>@<rev>`.
 
-Procedures do not go to the KB: leave them and name them in the summary as skill
-candidates.
+Procedures do not go to the KB.
 
-## 4. Record and report
+## 4. Procedures: skill first, verify, then delete
+
+1. `skill_list` with `q`. If a skill with that name exists, leave it and the memories,
+   and name it in the summary.
+2. `skill_create` with a `name`, the steps as `content` (SKILL.md with frontmatter) and
+   `project` when the procedure is specific to this project, else `scope: "global"`.
+3. `skill_read` it and confirm the steps are present.
+4. Only then `memory_delete` each source memory with reason `promoted to skill <name>`.
+
+## 5. Record and report
 
 Write the marker last. Take `created_at` of the newest entry from `audit_list` with
 `project`, `entity_type: "memory"`, `limit: 1` (it includes this run's own changes).
@@ -54,4 +63,4 @@ Write the marker last. Take `created_at` of the newest entry from `audit_list` w
 `ttl`, with `project`) with content `last_digest_at: <that created_at>`. With no memory
 audit entries at all, write nothing.
 
-Finish with one line: `memory-digest: merged N, corrected N, promoted N, skill candidates N`.
+Finish with one line: `memory-digest: merged N, corrected N, promoted N to KB, N to skills`.
