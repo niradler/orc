@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { useSessionAssociation } from "@/hooks/useSessions";
+import { PullWatch, usePullWatches } from "./PullWatch";
 
 const decisionLabel: Record<NonNullable<LinkedPullStatus["decision"]>, string> = {
   APPROVED: "Approved",
@@ -51,10 +52,12 @@ function PullRow({
   sessionId,
   url,
   home,
+  watches,
 }: {
   sessionId: string;
   url: string;
   home: SessionHomeNav;
+  watches: ReturnType<typeof usePullWatches>;
 }) {
   const status = usePullStatus(sessionId, url);
   const association = useSessionAssociation();
@@ -140,6 +143,11 @@ function PullRow({
             <Unlink size={14} aria-hidden="true" />
           </button>
         </ActionHelp>
+        <PullWatch
+          watches={watches}
+          url={pull.url}
+          closed={data?.state === "closed" || data?.state === "merged"}
+        />
       </div>
     </li>
   );
@@ -147,15 +155,18 @@ function PullRow({
 
 export function InspectorPullRequests({
   sessionId,
+  canWake,
   pulls,
   home,
 }: {
   sessionId: string;
+  canWake: boolean;
   pulls: { url: string }[];
   home: SessionHomeNav;
 }) {
   const [expanded, setExpanded] = useState<boolean>();
   const open = expanded ?? pulls.length > 0;
+  const watches = usePullWatches(sessionId, open && pulls.length > 0, canWake);
   const [adding, setAdding] = useState(false);
   const [url, setUrl] = useState("");
   const [invalid, setInvalid] = useState(false);
@@ -197,10 +208,26 @@ export function InspectorPullRequests({
       </button>
       {open && (
         <div className="pl-6 pr-2">
+          {watches.isError && pulls.length > 0 && (
+            <div className="flex items-center justify-between text-xs text-warning">
+              <span data-testid="pull-watch-unavailable">Watch status unavailable</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="max-sm:min-h-11 pointer-coarse:min-h-11"
+                data-testid="pull-watch-retry"
+                disabled={watches.isFetching}
+                onClick={() => void watches.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           {pulls.length > 0 && (
             <ul>
               {pulls.map(({ url }) => (
-                <PullRow key={url} sessionId={sessionId} url={url} home={home} />
+                <PullRow key={url} sessionId={sessionId} url={url} home={home} watches={watches} />
               ))}
             </ul>
           )}

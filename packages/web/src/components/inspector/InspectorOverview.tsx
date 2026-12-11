@@ -443,6 +443,7 @@ function InspectorArtifacts({
           <InspectorPullRequests
             key={sessionId}
             sessionId={sessionId}
+            canWake={!thread?.assistant}
             pulls={data.github_pulls ?? []}
             home={home}
           />
