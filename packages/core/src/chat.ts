@@ -788,10 +788,39 @@ export const ChatRecoverySchema = z.object({
 });
 export type ChatRecovery = z.infer<typeof ChatRecoverySchema>;
 
+export const ASSISTANT_ID = "assistant";
+export const ASSISTANT_HANDOFF_HEADINGS = [
+  "Goal",
+  "Pending asks",
+  "Tasks in progress",
+  "Decisions",
+  "Constraints",
+  "Exact IDs",
+  "Unverified",
+] as const;
+export const ChatAssistantHandoffSchema = z.object({
+  text: z.string().max(40000),
+  at: z.number().finite().nonnegative(),
+  status: z.enum(["ok", "degraded"]),
+  trigger: z.enum(["idle", "burst", "compact"]),
+  missing: z.array(z.string().max(200)).max(100).default([]),
+});
+export type ChatAssistantHandoff = z.infer<typeof ChatAssistantHandoffSchema>;
+export const ChatAssistantSchema = z.object({
+  id: z.literal(ASSISTANT_ID),
+  launch: z.string().optional(),
+  startedOrder: z.number().int().positive().optional(),
+  previous: z.string().uuid().optional(),
+  startup: z.string().max(200000).optional(),
+  handoff: ChatAssistantHandoffSchema.optional(),
+});
+export type ChatAssistant = z.infer<typeof ChatAssistantSchema>;
+
 export const ChatThreadSchema = z.object({
   id: z.string().uuid(),
   title: z.string(),
   config: ChatSettingsSchema,
+  assistant: ChatAssistantSchema.optional(),
   cwd: z.string(),
   host: z.string().nullable(),
   runtimeId: z.string().nullable(),

@@ -82,6 +82,45 @@ export class ChatStore {
       )
       .all();
   }
+  latestAssistant(): ChatThread | null {
+    const row = this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
+          json_extract(data, '$.assistant.id') = 'assistant' END
+        ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC LIMIT 1`,
+      )
+      .get();
+    return row ? this.get(row.id) : null;
+  }
+  assistantChain(): ChatThread[] {
+    return this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
+          json_extract(data, '$.assistant.id') = 'assistant' END
+        ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC`,
+      )
+      .all()
+      .flatMap((row) => this.get(row.id) ?? []);
+  }
+  saveAssistant(thread: ChatThread, previousId: string | null): ChatThread {
+    return this.db
+      .transaction(() => {
+        const existing = this.latestAssistant();
+        if (existing && existing.id !== previousId) return existing;
+        if (!thread.assistant) throw new Error("Expected an Assistant conversation");
+        const created: ChatThread = {
+          ...thread,
+          assistant: {
+            ...thread.assistant,
+            startedOrder: (existing?.assistant?.startedOrder ?? 0) + 1,
+            ...(existing ? { previous: existing.id } : {}),
+          },
+        };
+        this.save(created);
+        return created;
+      })
+      .immediate();
+  }
   byRuntime(backend: string, host: string | null, runtimeId: string): ChatThread[] {
     return this.db
       .query<{ id: string }, [string, string, string]>(
