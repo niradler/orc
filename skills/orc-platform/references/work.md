@@ -46,7 +46,8 @@ skips independent agent review. `orc-human-review` always requires agent review
 and human signoff even when that flag is false. A human gate is answered through
 its dashboard action or `orc flow resume <task-id> --outcome <declared-outcome>
 --summary <feedback>` after the actual human decision. Workers report
-`flow_report({task, node, outcome, summary})`; they do not impersonate the human.
+`flow_report({task, node, node_run_id, outcome, summary})` with the current
+prompt's execution ID. Never reuse a previous visit's ID or impersonate the human.
 
 For a custom graph, start from the closest effective definition, validate with
 `orc flow validate --file <flow.json>`, then create/attach only as requested.

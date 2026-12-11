@@ -1454,6 +1454,14 @@ export const toolDefinitions = [
       "Pass vars when the flow's routing needs values from you.",
     inputSchema: z.object({
       task: z.string().describe("Task ID you are working on"),
+      node_run_id: z
+        .string()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe(
+          "Execution ID from your current node prompt. Use it to avoid reporting on a later visit.",
+        ),
       outcome: z.string().describe("One of the outcomes your node prompt listed"),
       node: z
         .string()
@@ -4144,12 +4152,14 @@ async function runTool(
     case "flow_report": {
       const {
         task: taskId,
+        node_run_id,
         outcome,
         node,
         summary,
         vars,
       } = args as {
         task: string;
+        node_run_id?: string;
         outcome: string;
         node?: string;
         summary?: string;
@@ -4158,6 +4168,7 @@ async function runTool(
       const { reportNodeOutcome } = await import("@orc/runner/flow-runner");
       const result = await reportNodeOutcome({
         taskId,
+        reporter: { sessionId: options.agentSessionId ?? null, nodeRunId: node_run_id },
         outcome,
         ...(node !== undefined ? { nodeId: node } : {}),
         ...(summary !== undefined ? { summary } : {}),
