@@ -66,7 +66,7 @@ function assistantProvider(settings: AssistantSettings, mock: boolean) {
   return profile;
 }
 
-export function assistantProject(): { id: string; scope: string } {
+export function assistantProject(): { id: string; scope: string; created: boolean } {
   const sqlite = getSqlite();
   const existing = sqlite
     .query<{ id: string; scope: string | null }, [string]>(
@@ -81,7 +81,7 @@ export function assistantProject(): { id: string; scope: string } {
   if (existing) {
     if (!existing.scope)
       sqlite.query("UPDATE projects SET scope = ? WHERE id = ?").run(scope, existing.id);
-    return { id: existing.id, scope };
+    return { id: existing.id, scope, created: false };
   }
   const id = ulid();
   const now = Math.floor(Date.now() / 1000);
@@ -90,7 +90,7 @@ export function assistantProject(): { id: string; scope: string } {
       "INSERT INTO projects (id, name, description, status, scope, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?)",
     )
     .run(id, ASSISTANT_PROJECT, "The ORC Assistant's own project", scope, now, now);
-  return { id, scope };
+  return { id, scope, created: true };
 }
 
 export function assistantInstructions(scope: string): string {
@@ -148,7 +148,7 @@ export function assistantStartup(projectId: string, previousId?: string): string
 }
 
 export function handoffTrigger(
-  usage: { context_tokens?: number; context_window?: number } | undefined,
+  usage: { context_tokens?: number | undefined; context_window?: number | undefined } | undefined,
   settings: Pick<AssistantSettings, "handoffPercent" | "burstPercent">,
   compacted: boolean,
 ): "idle" | "burst" | null {

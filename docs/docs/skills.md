@@ -18,7 +18,7 @@ Agents connected over [MCP](./mcp.md) do not need a local copy: they discover th
 
 ## Entry-point skills
 
-ORC ships two built-in skills. Each keeps its `SKILL.md` short and loads one reference file when needed.
+ORC ships two built-in entry-point skills. Each keeps its `SKILL.md` short and loads one reference file when needed.
 
 Compiled releases keep bundled skills in a directory identified by their content.
 When an upgrade changes that directory, ORC automatically rebuilds its discovery
@@ -29,6 +29,13 @@ and user skills are preserved.
 | --- | --- | --- |
 | `orc-platform` | Operating ORC: CLI/API/MCP, auth and settings, projects, tasks and flows, memory, knowledge bases and digests, sessions and handoff, terminals and chat, jobs, channels and gateway, human requests, agents and packages, Git/GitHub/SSH, rules and hooks, scratchpads | `setup`, `work`, `memory`, `knowledge`, `execution`, `session-archive`, `channels`, `chat-ui`, `web`, `packages`, `rules`, `scratchpads`, `html-kit`; scripts `upload-session.py`, `sync-sessions.py` |
 | `orc-sdlc` | Engineering work on ORC-backed projects: proportional planning, implementation, debugging, validation and review, preserving an assigned flow node's role and outcomes | `planning`, `development`, `review-and-delivery` |
+
+Two more built-in skills serve the ORC Assistant:
+
+| Skill | Use for |
+| --- | --- |
+| `orc-assistant` | The Assistant's operating guide: ORC MCP tools only, repo work through worker sessions, where each kind of learning is stored, routines that report with `session_send` mode `notify`, the handoff headings and recall by `session_search` plus `session_read` |
+| `memory-digest` | One project's memory upkeep, run by a scheduled agent job: merge duplicates, reconcile corrections, move settled, oversized or long-unread memories into the project's `Project knowledge` KB document, then delete them. It skips a run when `audit_list` shows no memory change since the marker pad `memory-digest marker` |
 
 Retired names such as `orc-coder` and `orc-reviewer` still resolve for saved tasks and older flows; they map onto `orc-sdlc` and do not appear in discovery.
 

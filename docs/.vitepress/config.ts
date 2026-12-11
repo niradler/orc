@@ -36,6 +36,7 @@ const sidebar = [
     items: [
       { text: "Usage guide", link: "/docs/usage-guide" },
       { text: "Task flows", link: "/docs/task-flows" },
+      { text: "ORC Assistant", link: "/docs/assistant" },
       { text: "Live sessions", link: "/docs/live-sessions" },
       { text: "Session handoff", link: "/docs/session-handoff" },
       { text: "Terminal workspace", link: "/docs/terminal-workspace" },

@@ -92,7 +92,7 @@ import {
   resolveProjectHost,
 } from "@orc/core/exec-host";
 import { GithubIssueUrlSchema, githubIssueReference } from "@orc/core/github-sync";
-import { userHome } from "@orc/core/home";
+import { orcHome, userHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { notificationTitle } from "@orc/core/notifications";
 import { AgentSetupSchema } from "@orc/core/package-launch";
@@ -141,6 +141,7 @@ import { SkillHistory } from "@orc/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { assistantRulePolicy, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
 import { queuedAnswers } from "../human-request-delivery.js";
@@ -158,6 +159,7 @@ import { parseRemoteTarget, startRemoteChat } from "../remote-hosts.js";
 import { LIVE_CHAT_ID, liveRunFields, settleStaleRun } from "../session-watcher.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
+  ASSISTANT_PROJECT,
   assistantLaunch,
   assistantProject,
   assistantSessionIds,
@@ -206,6 +208,7 @@ import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps, sessionDirDeps } from "../terminals/service.js";
 import { voiceNotice } from "../voice.js";
 import { workspaceLaunch } from "../workspaces/service.js";
+import { jobsRouter } from "./jobs.js";
 
 const logger = createLogger("api:chat");
 
@@ -1055,6 +1058,7 @@ export function currentAssistant(): ChatThread {
   const existing = store().latestAssistant();
   if (existing && !existing.assistant?.handoff) return existing;
   const project = assistantProject();
+  if (project.created) void seedAssistant(project);
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: "Assistant",
@@ -1076,6 +1080,36 @@ export function currentAssistant(): ChatThread {
     changes.publish("sessions");
   }
   return created;
+}
+
+async function seedAssistant(project: { id: string; scope: string }): Promise<void> {
+  try {
+    new RuleStore(getSqlite()).activate(
+      assistantRulePolicy(project.scope, project.id),
+      null,
+      "ORC Assistant approval presets",
+    );
+    for (const job of [
+      { ...memoryDigestJob(project.id, ASSISTANT_PROJECT), working_dir: orcHome() },
+      { ...morningBriefJob(project.id), working_dir: project.scope },
+    ]) {
+      const res = await jobsRouter.request("/jobs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(job),
+      });
+      if (!res.ok)
+        logger.warn("Assistant job seed failed", {
+          job: job.name,
+          status: res.status,
+          body: await res.text(),
+        });
+    }
+  } catch (err) {
+    logger.warn("Assistant seed failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 function claimAssistantNotes(thread: ChatThread): string {

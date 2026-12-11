@@ -393,6 +393,8 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 | `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
+| `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model and handoff thresholds |
+| `POST` | `/chat/assistant/thread` | The current ORC Assistant session, created on first use |
 | `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
 | `POST` | `/chat/stream` | Stream a chat turn |
 | `GET` `POST` | `/terminals` | List / start terminals |

@@ -19,6 +19,75 @@ function commandFilter(pattern: string): EventRule["filter"] {
   };
 }
 
+type Condition = EventRule["filter"]["conditions"][number];
+const orcToolPrefix = "^mcp__[\\w-]*orc[\\w-]*__";
+const nativeArgs = ["input", "input.arguments"];
+const codexArgs = ["input._meta.tool_params", "input._meta.tool_params.arguments"];
+
+function regex(field: string, value: string): Condition {
+  return { predicate: { field, operator: "regex", value } };
+}
+
+function orcCalls(names: string, prefixes: string[]): Condition[] {
+  return [
+    regex("tool", `${orcToolPrefix}(?:${names})$`),
+    ...prefixes
+      .filter((prefix) => !prefix.endsWith("arguments"))
+      .flatMap((prefix) => [
+        regex(`${prefix}.name`, `^(?:${names})$`),
+        regex(`${prefix}.code`, `\\b(?:${names})\\b`),
+      ]),
+  ];
+}
+
+function argEquals(key: string, value: string, prefixes: string[]): Condition[] {
+  return prefixes.map((prefix) => ({
+    predicate: { field: `${prefix}.${key}`, operator: "equals", value },
+  }));
+}
+
+const assistantApprovals = [
+  {
+    id: "assistant-approve-delete",
+    name: "ORC Assistant · Approve deletes",
+    description:
+      "Ask before ORC delete or purge tools, and KB delete actions, called directly, through tool_invoke or inside tool_execute.",
+    prompt: "Allow this ORC delete?",
+    conditions: (prefixes: string[]) => [
+      ...orcCalls("\\w+_delete|\\w*purge\\w*", prefixes),
+      ...argEquals("action", "delete", prefixes),
+    ],
+  },
+  {
+    id: "assistant-approve-channel-send",
+    name: "ORC Assistant · Approve channel messages",
+    description: "Ask before channel_send posts to Slack, Telegram or another channel.",
+    prompt: "Allow this channel message?",
+    conditions: (prefixes: string[]) => orcCalls("channel_send", prefixes),
+  },
+  {
+    id: "assistant-approve-bypass-worker",
+    name: "ORC Assistant · Approve bypassPermissions",
+    description:
+      "Ask before an ORC call sets permission_mode bypassPermissions, such as session_start or session_update.",
+    prompt: "Allow a session with bypassPermissions?",
+    conditions: (prefixes: string[]) => [
+      ...argEquals("permission_mode", "bypassPermissions", prefixes),
+      ...prefixes
+        .filter((prefix) => !prefix.endsWith("arguments"))
+        .map((prefix) => regex(`${prefix}.code`, "bypassPermissions")),
+    ],
+  },
+  {
+    id: "assistant-approve-skill-write",
+    name: "ORC Assistant · Approve skill writes",
+    description: "Ask before skill_create, skill_update, skill_file_write or skill_revert.",
+    prompt: "Allow this skill change?",
+    conditions: (prefixes: string[]) =>
+      orcCalls("skill_create|skill_update|skill_file_write|skill_revert", prefixes),
+  },
+];
+
 function template(value: Omit<RuleTemplate, "rule"> & { rule: unknown }): RuleTemplate {
   return { ...value, rule: EventRuleSchema.parse(value.rule) };
 }
@@ -472,6 +541,49 @@ export const RULE_CATALOG: readonly RuleTemplate[] = [
       },
     },
   }),
+  ...assistantApprovals.map((entry) =>
+    template({
+      id: entry.id,
+      name: entry.name,
+      category: "Protection",
+      description: entry.description,
+      configuration:
+        "Enforced on Claude through its pre-tool hook. Pi sessions report that workspace rules are advisory. Codex uses the Codex approval preset.",
+      rule: {
+        ...base,
+        id: entry.id,
+        reason: entry.prompt,
+        scope: { agents: ["claude", "pi"], events: ["pre_tool"] },
+        filter: { match: "any", conditions: entry.conditions(nativeArgs) },
+        target: { type: "ask_user", kind: "approval", prompt: entry.prompt },
+      },
+    }),
+  ),
+  template({
+    id: "assistant-approve-codex",
+    name: "ORC Assistant · Approve Codex dangerous ORC calls",
+    category: "Protection",
+    description:
+      "Ask before Codex runs ORC deletes, channel_send, bypassPermissions sessions or skill writes.",
+    configuration:
+      "Applies when Codex asks to approve an ORC MCP call, which it does only in default permission mode. Other modes pre-approve ORC tools.",
+    rule: {
+      ...base,
+      id: "assistant-approve-codex",
+      reason: "Allow this ORC call?",
+      scope: { agents: ["codex"], events: ["runtime:permission_request"] },
+      filter: {
+        match: "any",
+        conditions: assistantApprovals.flatMap((entry) => entry.conditions(codexArgs)),
+      },
+      target: { type: "ask_user", kind: "approval", prompt: "Allow this ORC call?" },
+    },
+  }),
+];
+
+export const ASSISTANT_RULE_IDS = [
+  ...assistantApprovals.map((entry) => entry.id),
+  "assistant-approve-codex",
 ];
 
 export function copyRuleTemplate(id: string): EventRule {

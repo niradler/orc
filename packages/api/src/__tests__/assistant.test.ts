@@ -143,6 +143,19 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   const scope = join(orcHome(), "assistant");
   expect(a.cwd).toBe(scope);
   expect(existsSync(join(scope, ".apm", "agents", "assistant.agent.md"))).toBe(true);
+  await Bun.sleep(200);
+  const seeded = getSqlite()
+    .query<{ name: string; enabled: number; working_dir: string }, [string]>(
+      "SELECT name, enabled, working_dir FROM jobs WHERE project_id = ? ORDER BY name",
+    )
+    .all(a.projectId as string);
+  expect(seeded).toEqual([
+    { name: "memory-digest", enabled: 1, working_dir: orcHome() },
+    { name: "morning-brief", enabled: 0, working_dir: scope },
+  ]);
+  expect(
+    getSqlite().query("SELECT workspace FROM rule_heads WHERE workspace = ?").get(scope),
+  ).toBeTruthy();
 
   const projectId = a.projectId as string;
   const memories = new MemoryStore(getSqlite());

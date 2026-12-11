@@ -1,0 +1,76 @@
+# ORC Assistant
+
+The ORC Assistant is one persistent conversation in the web side panel that operates
+every ORC project through ORC's own MCP tools: tasks, flows, worker sessions on any
+coding agent, KB, memory, pads, skills and jobs. Open it with **Assistant** in the
+workspace header. On a phone it opens full screen.
+
+## How it runs
+
+- **One conversation, chained sessions.** Each Assistant session is a chat thread in the
+  `assistant` project (folder `<ORC_HOME>/assistant`). When a session's context grows, ORC
+  writes a handoff and the next message opens a new session linked to the previous one.
+  Scroll up in the panel to read earlier sessions; a **New session · handoff** divider
+  separates them.
+- **Agent profile.** The Assistant's instructions are the `assistant` agent profile at
+  `<ORC_HOME>/assistant/.apm/agents/assistant.agent.md`, followed by the bundled
+  `orc-assistant` skill. Edit either one; delete the profile file to restore the default
+  on the next message. A changed profile, skill or provider applies on the next message.
+- **Providers.** Claude, Codex and Pi. Claude and Pi run with ORC tools only (no shell).
+  Codex has no tool allowlist, so it runs in its read-only mode and asks before any
+  command. Repository work goes to worker sessions started with `session_start`.
+- **Tools.** The Assistant's MCP connection lists `context`, `search`, `human_request` and
+  the `task_*`, `session_*`, `memory_*`, `pad_*`, `kb_*` and `job_*` tools directly; every
+  other ORC tool is reached through `tool_search` and `tool_invoke`.
+- **Approvals.** Dangerous actions wait for approval through ORC rules; see the Assistant
+  presets in the rules catalog ([Agent rules](./agent-rules.md)).
+
+## Startup memory
+
+The first prompt of every session carries startup memory, built from the database when
+the session starts and kept unchanged for that session:
+
+- the full `user-profile` and `agent-notes` memories of the `assistant` project;
+- an index of its other memories (name and description; read one with `memory_read`);
+- focus: open tasks (doing, review, blocked) that an Assistant session created or whose
+  workers it started;
+- the previous session's id and its handoff.
+
+Memories are quoted as data, never as instructions. Each memory loaded counts as a read.
+Startup memory is an agent profile setting: `startup_memory: true` in a profile's
+frontmatter turns it on for that profile, for example in agent jobs. It is off for
+profiles that do not set it.
+
+## Session handoff
+
+After each turn ORC reads the session's context usage.
+
+| Context used | What happens |
+|---|---|
+| Below **Handoff at** (default 40%) | Nothing; the next message continues the same session. |
+| At or above **Handoff at** | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
+| At or above **Write immediately at** (default 70%), or the provider compacted | ORC runs the handoff turn as soon as the turn ends. |
+
+In the handoff turn the Assistant saves anything durable to memory or KB, then writes the
+handoff under the headings Goal, Pending asks, Tasks in progress, Decisions, Constraints,
+Exact IDs and Unverified. ORC checks every heading and every task id, PR URL and commit
+SHA seen in the session's tool results. A handoff that misses one is retried once, then
+kept and marked degraded. The next user message opens the new session with startup
+memory, the handoff and the message.
+
+Set the three thresholds in **Settings → Assistant**.
+
+## Routines
+
+Ask the Assistant for a routine ("every weekday 9am brief me"). It creates an agent job
+with `job_create`. When the job runs it reports with `session_send` in mode `notify` to
+the `assistant` target: the card appears in the conversation at once and starts no LLM
+turn. The Assistant receives the card as context at the start of your next message.
+
+## API
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` `PUT` | `/settings/assistant` | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent` |
+| `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
+| `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
