@@ -316,10 +316,33 @@ test("should map agent permissions into the job session and upgrade stored legac
   expect(lastOptions).toMatchObject({
     autoApprove: false,
     permissionMode: "default",
-    orcMcp: false,
+    orcMcp: true,
     toolAllowlist: ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch"],
   });
+  expect(lastOptions).not.toHaveProperty("orcMcpMode");
   expect(permission).toBe("denied");
+  for (const [mcp, expected] of [
+    ["none", { orcMcp: false }],
+    ["restricted", { orcMcp: true, orcMcpMode: "restricted" }],
+    ["full", { orcMcp: true, orcMcpMode: "full" }],
+  ] as const) {
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: `mcp-${mcp}`,
+        trigger_type: "manual",
+        action: {
+          type: "agent",
+          agent: "job-fixture",
+          prompt: "Look",
+          permissions: "read_only",
+          mcp,
+        },
+      })
+    ).json();
+    const run = await (await req(app, "POST", `/jobs/${job.id}/trigger`)).json();
+    expect((await waitRun(run.run_id)).status).toBe("success");
+    expect(lastOptions).toMatchObject(expected);
+  }
   expect(
     (
       await req(app, "POST", "/jobs", {
