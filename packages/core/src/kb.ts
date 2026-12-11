@@ -70,6 +70,70 @@ export const KbCreateSchema = z
   .strict();
 export type KbCreate = z.input<typeof KbCreateSchema>;
 
+export const KbTaskLessonSchema = z
+  .object({
+    task_id: z.string().min(1).max(100),
+    title: nameSchema.regex(/^[^\r\n]+$/, "Use one line for the lesson title"),
+    lesson: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+export type KbTaskLesson = z.infer<typeof KbTaskLessonSchema>;
+
+export const KbTaskLessonResultSchema = z.object({
+  document_id: z.string(),
+  revision: z.number().int().positive(),
+  created: z.boolean(),
+});
+export type KbTaskLessonResult = z.infer<typeof KbTaskLessonResultSchema>;
+
+export const BrainSettingsSchema = z
+  .object({
+    mode: z.enum(["none", "autonomous"]),
+    kb_id: z.string().min(1).max(100).nullable(),
+  })
+  .strict();
+export type BrainSettings = z.infer<typeof BrainSettingsSchema>;
+export const BrainItemSchema = z.object({
+  task_id: z.string(),
+  review_id: z.string(),
+  title: z.string(),
+  status: z.enum(["pending", "published", "duplicate", "review", "skipped", "stale", "failed"]),
+  reason: z.string(),
+  kb_id: z.string().nullable(),
+  document_id: z.string().nullable(),
+  revision: z.number().int().positive().nullable(),
+});
+export type BrainItem = z.infer<typeof BrainItemSchema>;
+export const BrainStatusSchema = BrainSettingsSchema.extend({
+  last_run: z.number().nullable(),
+  pending: z.number().int().nonnegative(),
+  items: z.array(BrainItemSchema),
+});
+export type BrainStatus = z.infer<typeof BrainStatusSchema>;
+export const BrainAskSchema = z.object({ query: z.string().trim().min(1).max(500) }).strict();
+export const BrainAnswerSchema = z.object({
+  items: z.array(
+    z.object({
+      task_id: z.string(),
+      kb_id: z.string(),
+      document_id: z.string(),
+      revision: z.number().int().positive(),
+      title: z.string(),
+      text: z.string(),
+      citation: z.string(),
+    }),
+  ),
+  insufficient: z.boolean(),
+});
+export type BrainAnswer = z.infer<typeof BrainAnswerSchema>;
+export const BrainLinkSchema = z
+  .object({ task_id: z.string().min(1).max(100), citation: z.string().min(1).max(200) })
+  .strict();
+export const BrainLinkResultSchema = z.object({ comment_id: z.string(), created: z.boolean() });
+export type BrainLinkResult = z.infer<typeof BrainLinkResultSchema>;
+export const BrainCaptureResultSchema = KbTaskLessonResultSchema.extend({ kb_id: z.string() });
+export type BrainCaptureResult = z.infer<typeof BrainCaptureResultSchema>;
+
 export const KbUpdateSchema = z
   .object({
     name: nameSchema.optional(),

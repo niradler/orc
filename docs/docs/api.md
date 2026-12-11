@@ -247,6 +247,20 @@ setup.
 | `GET` | `/memory-transfer/sources` | Native memory folders |
 | `POST` | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files |
 
+### Brain
+
+The [Brain](./brain) routes require a `project_id` query parameter. Keep the project context consistent with the request. Management is for the operator. Agent sessions can ask for evidence. Use the SDK's `brain` methods or the following paths under `/api`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET, PUT | `/brain` | Inspect activity or set `{"mode":"autonomous","kb_id":null}` to enable. Use mode `none` to pause. |
+| POST | `/brain/run` | Check a bounded batch while enabled |
+| POST | `/brain/lessons` | Save a reviewed finding with `task_id`, `title` and `lesson` |
+| POST | `/brain/ask` | Send a `query` and receive items or `insufficient: true` |
+| GET | `/brain/citation` | Pass the exact `citation` as a query parameter to verify and read the pinned revision |
+| POST | `/brain/link` | Add a comment once for a `task_id` and `citation` |
+| POST | `/kb/bases/{id}/task-lessons` | Save a reviewed task lesson to a specified editable project destination |
+
 ### Knowledge bases
 
 | Method | Path | Purpose |

@@ -18,6 +18,11 @@ import type {
   SecretClaimResult,
 } from "@orc/core/human-requests";
 import type {
+  BrainAnswer,
+  BrainCaptureResult,
+  BrainLinkResult,
+  BrainSettings,
+  BrainStatus,
   KbCallSource,
   KbComment,
   KbCommentClose,
@@ -48,6 +53,8 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTaskLesson,
+  KbTaskLessonResult,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
@@ -1149,7 +1156,26 @@ export function createOrcClient(options?: OrcClientOptions) {
       ) => c<{ entries: AuditEntry[] }>("GET", "/audit", undefined, scope),
     },
 
+    brain: {
+      get: (project_id: string) => c<BrainStatus>("GET", "/brain", undefined, { project_id }),
+      update: (project_id: string, settings: BrainSettings) =>
+        c<BrainStatus>("PUT", "/brain", settings, { project_id }),
+      run: (project_id: string) => c<BrainStatus>("POST", "/brain/run", undefined, { project_id }),
+      capture: (project_id: string, input: KbTaskLesson) =>
+        c<BrainCaptureResult>("POST", "/brain/lessons", input, { project_id }),
+      ask: (project_id: string, query: string) =>
+        c<BrainAnswer>("POST", "/brain/ask", { query }, { project_id }),
+      citation: (project_id: string, citation: string) =>
+        c<BrainAnswer["items"][number]>("GET", "/brain/citation", undefined, {
+          project_id,
+          citation,
+        }),
+      link: (project_id: string, task_id: string, citation: string) =>
+        c<BrainLinkResult>("POST", "/brain/link", { task_id, citation }, { project_id }),
+    },
     kb: {
+      saveTaskLesson: (kbId: string, project_id: string, input: KbTaskLesson) =>
+        c<KbTaskLessonResult>("POST", `/kb/bases/${e(kbId)}/task-lessons`, input, { project_id }),
       list: (opts: { scope?: KbScope; project_id?: string } = {}) =>
         c<{ knowledge_bases: KnowledgeBase[] }>("GET", "/kb/bases", undefined, opts),
       get: (id: string) => c<KnowledgeBase>("GET", `/kb/bases/${e(id)}`),

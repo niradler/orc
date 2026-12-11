@@ -103,7 +103,10 @@ type Ranked = {
 };
 
 export class Searcher {
-  constructor(private readonly e: Engine) {}
+  constructor(
+    private readonly e: Engine,
+    private readonly includeLesson?: (documentId: string) => boolean,
+  ) {}
 
   async search(
     raw: KbSearchRequest,
@@ -219,6 +222,10 @@ export class Searcher {
 
     const byId = new Map(chunks.map((c) => [c.id, c]));
     const hits: KbSearchHit[] = [...ranked.values()]
+      .filter(
+        ({ doc }) =>
+          !doc.labels.includes('"task-lesson"') || this.includeLesson?.(doc.id) !== false,
+      )
       .sort((a, b) => b.score - a.score)
       .slice(0, req.limit)
       .map((r) => {

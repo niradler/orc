@@ -6,6 +6,7 @@ import {
   USE_DEFAULT_BACKEND,
   useEffectiveBackend,
 } from "@/components/BackendPicker";
+import { AskBrain, BrainCitation } from "@/components/Brain";
 import { DetailField } from "@/components/DetailField";
 import { ErrorState } from "@/components/ErrorState";
 import { FormDialog } from "@/components/FormDialog";
@@ -19,6 +20,7 @@ import { MarkdownFormField } from "@/components/MarkdownFormField";
 import { PriorityBadge } from "@/components/PriorityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TaskGitLinks } from "@/components/TaskGitLinks";
+import { TaskLessonDialog } from "@/components/TaskLessonDialog";
 import { TaskSessions } from "@/components/TaskSessions";
 import { Button } from "@/components/ui/button";
 import { DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -103,6 +105,7 @@ export function TaskDetailSheet({
   const [linkToTaskId, setLinkToTaskId] = useState("");
   const [linkType, setLinkType] = useState<TaskLinkType>("relates_to");
   const [editing, setEditing] = useState(false);
+  const [lessonTaskId, setLessonTaskId] = useState<string | null>(null);
 
   const handleAddComment = () => {
     if (!taskId || !commentText.trim()) return;
@@ -318,6 +321,9 @@ export function TaskDetailSheet({
                   </div>
                 )}
 
+                {task.project_id && (
+                  <AskBrain key={task.id} taskId={task.id} projectId={task.project_id} />
+                )}
                 <TaskSessions taskId={task.id} />
 
                 <div className="border-t border-surface-highest pt-4 space-y-3">
@@ -460,6 +466,9 @@ export function TaskDetailSheet({
                           <div className="font-body text-sm text-on-surface whitespace-pre-wrap wrap-break-word">
                             {c.content}
                           </div>
+                          {c.author === "Brain" && task.project_id && (
+                            <BrainCitation projectId={task.project_id} comment={c.content} />
+                          )}
                         </div>
                       ))}
                     </div>
@@ -505,6 +514,17 @@ export function TaskDetailSheet({
 
           {task && (
             <SheetFooter>
+              {task.status === "done" && task.required_review && task.project_id && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="task-save-to-brain"
+                  className="max-md:h-11"
+                  onClick={() => setLessonTaskId(task.id)}
+                >
+                  Save to Brain
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -520,6 +540,13 @@ export function TaskDetailSheet({
 
       {task && editing && (
         <EditTaskDialog task={task} open={editing} onClose={() => setEditing(false)} />
+      )}
+      {open && task?.project_id && task.id === lessonTaskId && (
+        <TaskLessonDialog
+          taskId={task.id}
+          projectId={task.project_id}
+          onClose={() => setLessonTaskId(null)}
+        />
       )}
     </>
   );

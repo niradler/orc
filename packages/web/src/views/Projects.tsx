@@ -10,6 +10,7 @@ import { Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Project, ProjectStatus, ProjectSummary, UpdateProjectInput } from "@/api/client";
+import { ProjectBrain } from "@/components/Brain";
 import { BulkActionBar } from "@/components/BulkActionBar";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
@@ -721,6 +722,7 @@ function EditProjectDialog({
                     >
                       Create task in this project
                     </Button>
+                    <ProjectBrain key={project.id} projectId={project.id} />
                     {dirty && (
                       <span className="text-xs text-muted-foreground">
                         Save changes before opening related work.

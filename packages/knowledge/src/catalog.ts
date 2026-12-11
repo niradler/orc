@@ -200,6 +200,32 @@ export class Catalog {
       .get(docId, revision) as RevisionRow | null;
   }
 
+  // Privacy follows provenance, not editable labels, document paths or titles.
+  isBrainDocument(id: string) {
+    return !!this.db.query("SELECT 1 FROM brain_evidence WHERE document_id=?").get(id);
+  }
+
+  brainDocuments() {
+    return new Set(
+      this.db
+        .query<{ document_id: string }, []>(
+          "SELECT document_id FROM brain_evidence WHERE document_id IS NOT NULL",
+        )
+        .all()
+        .map((r) => r.document_id),
+    );
+  }
+
+  originalRevisionByPath(kbId: string, path: string, note: string): RevisionRow | null {
+    return this.db
+      .query<RevisionRow, [string, string, string]>(
+        `SELECT r.* FROM kb_document_revisions r
+         JOIN kb_documents d ON d.id = r.document_id
+         WHERE d.kb_id = ? AND r.revision = 1 AND r.path = ? AND r.note = ? LIMIT 1`,
+      )
+      .get(kbId, path, note);
+  }
+
   projectExists(id: string): boolean {
     return !!this.db.query("SELECT 1 FROM projects WHERE id = ?").get(id);
   }

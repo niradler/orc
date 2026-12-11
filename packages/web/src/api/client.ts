@@ -19,6 +19,11 @@ import type {
   HumanRespondPayload,
 } from "@orc/core/human-requests";
 import type {
+  BrainAnswer,
+  BrainCaptureResult,
+  BrainLinkResult,
+  BrainSettings,
+  BrainStatus,
   KbBulkAction,
   KbBulkResult,
   KbComment,
@@ -48,6 +53,8 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTaskLesson,
+  KbTaskLessonResult,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
@@ -1909,6 +1916,23 @@ export const api = {
       req<{ ok: true }>("POST", "/notifications/read", undefined, { project_id: projectId }),
   },
 
+  brain: {
+    get: (project_id: string) => req<BrainStatus>("GET", "/brain", undefined, { project_id }),
+    update: (project_id: string, settings: BrainSettings) =>
+      req<BrainStatus>("PUT", "/brain", settings, { project_id }),
+    run: (project_id: string) => req<BrainStatus>("POST", "/brain/run", undefined, { project_id }),
+    ask: (project_id: string, query: string) =>
+      req<BrainAnswer>("POST", "/brain/ask", { query }, { project_id }),
+    citation: (project_id: string, citation: string) =>
+      req<BrainAnswer["items"][number]>("GET", "/brain/citation", undefined, {
+        project_id,
+        citation,
+      }),
+    link: (project_id: string, task_id: string, citation: string) =>
+      req<BrainLinkResult>("POST", "/brain/link", { task_id, citation }, { project_id }),
+    capture: (project_id: string, input: KbTaskLesson) =>
+      req<BrainCaptureResult>("POST", "/brain/lessons", input, { project_id }),
+  },
   kb: {
     list: (opts: { scope?: KbScope; project_id?: string } = {}) =>
       req<{ knowledge_bases: KnowledgeBase[] }>("GET", "/kb/bases", undefined, opts),
@@ -1922,6 +1946,10 @@ export const api = {
     documents: (kbId: string) => req<KbDocumentListing>("GET", `/kb/bases/${enc(kbId)}/documents`),
     createDocument: (kbId: string, input: KbDocumentCreate) =>
       req<KbDocument>("POST", `/kb/bases/${enc(kbId)}/documents`, input),
+    captureTaskLesson: (kbId: string, projectId: string, input: KbTaskLesson) =>
+      req<KbTaskLessonResult>("POST", `/kb/bases/${enc(kbId)}/task-lessons`, input, {
+        project_id: projectId,
+      }),
     bulk: (kbId: string, input: KbBulkAction) =>
       req<KbBulkResult>("POST", `/kb/bases/${enc(kbId)}/bulk`, input),
     manageLabel: (kbId: string, input: KbLabelManage) =>

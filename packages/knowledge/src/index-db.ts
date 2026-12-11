@@ -447,14 +447,14 @@ export class IndexDb {
       });
   }
 
-  pendingEmbeddingCount(profile: string): number {
+  pendingEmbeddingCount(profile: string, localOnly: string[] = []): number {
     return (
       this.db
         .query(
           `SELECT count(*) n FROM chunks c LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-           WHERE v.chunk_id IS NULL`,
+           WHERE v.chunk_id IS NULL ${localOnly.length ? "AND c.document_id NOT IN (SELECT value FROM json_each(?))" : ""}`,
         )
-        .get(profile) as { n: number }
+        .get(profile, ...(localOnly.length ? [JSON.stringify(localOnly)] : [])) as { n: number }
     ).n;
   }
 
