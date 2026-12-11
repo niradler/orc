@@ -9,7 +9,7 @@ import {
 } from "@orc/core/usage";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -362,8 +362,7 @@ function ModelRow({
   );
 }
 
-export function UsageSettings() {
-  const queryClient = useQueryClient();
+export function UsageSettings({ active }: { active: boolean }) {
   const [days, setDays] = useState("30");
   const [granularity, setGranularity] = useState<Granularity>("day");
   const [agent, setAgent] = useState("");
@@ -372,7 +371,10 @@ export function UsageSettings() {
   const [expandedModel, setExpandedModel] = useState<string | null>(null);
   const [showAllModels, setShowAllModels] = useState(false);
 
+  // Reports are a snapshot. Live events can invalidate it without fetching again.
   const report = useQuery({
+    enabled: false,
+    retry: false,
     queryKey: ["usage-report", days, granularity, agent, model],
     queryFn: () =>
       api.settings.usageReport({
@@ -381,14 +383,22 @@ export function UsageSettings() {
         ...(agent ? { agent } : {}),
         ...(model ? { model } : {}),
       }),
-    staleTime: 30_000,
   });
   const quotas = useQuery({
-    queryKey: ["usage-quotas"],
-    queryFn: () => api.settings.usageQuotas(),
-    staleTime: 60_000,
-    refetchInterval: 60_000,
+    enabled: false,
+    retry: false,
+    queryKey: ["usage-quotas", "settings-snapshot"],
+    queryFn: () => api.settings.usageQuotas(true),
   });
+  const { refetch: refreshReport } = report;
+  const { refetch: refreshQuotas } = quotas;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Refetch has stable identity across filter keys.
+  useEffect(() => {
+    if (active) void refreshReport({ cancelRefetch: false });
+  }, [active, days, granularity, agent, model, refreshReport]);
+  useEffect(() => {
+    if (active) void refreshQuotas({ cancelRefetch: false });
+  }, [active, refreshQuotas]);
   const busy = report.isFetching || quotas.isFetching;
   const data = report.data;
   const totals = data?.totals;
@@ -445,9 +455,8 @@ export function UsageSettings() {
             Usage
           </h2>
           <HelpPopover label="Token usage" testId="usage-help">
-            Local session tokens, grouped by request time. Estimates are marked; unindexed sessions
-            are excluded. Older requests roll up after 95 days. Account quotas are separate from
-            these totals.
+            Tokens recorded in local sessions, grouped by request time. Older requests roll up after
+            95 days. Refresh loads the latest account quotas and indexed activity.
           </HelpPopover>
         </div>
         <Button
@@ -455,14 +464,8 @@ export function UsageSettings() {
           data-testid="usage-refresh"
           disabled={busy}
           onClick={() => {
-            void Promise.allSettled([
-              report.refetch(),
-              queryClient.fetchQuery({
-                queryKey: ["usage-quotas"],
-                queryFn: () => api.settings.usageQuotas(true),
-                staleTime: 0,
-              }),
-            ]);
+            void refreshReport({ cancelRefetch: false });
+            void refreshQuotas({ cancelRefetch: false });
           }}
         >
           <RefreshCw size={14} aria-hidden="true" />
@@ -613,19 +616,24 @@ export function UsageSettings() {
             />
           </dl>
 
-          {totals.requests === 0 ? (
-            <div className="space-y-2 border-b border-border pb-4">
-              <p className="text-sm text-muted-foreground">
-                No request-level usage in this period yet. New sessions are indexed on the next
-                sync.
-              </p>
-              {data.coverage.unindexed_sessions > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  {count.format(data.coverage.unindexed_sessions)} sessions started in this period
-                  still have only lifetime totals.
-                </p>
-              )}
+          {(data.coverage.unindexed_sessions > 0 || totals.estimated_requests > 0) && (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span>
+                {data.coverage.unindexed_sessions > 0 ? "Partial usage" : "Includes estimates"}
+              </span>
+              <HelpPopover label="Usage data coverage" testId="usage-coverage-help">
+                {data.coverage.unindexed_sessions > 0 &&
+                  `${count.format(data.coverage.unindexed_sessions)} sessions started in this period are awaiting indexing. `}
+                {totals.estimated_requests > 0 &&
+                  "Estimates use the session totals or unsplit usage available from the agent."}
+              </HelpPopover>
             </div>
+          )}
+
+          {totals.requests === 0 ? (
+            <p className="border-b border-border pb-4 text-sm text-muted-foreground">
+              No usage recorded for these filters.
+            </p>
           ) : (
             <>
               <UsageChart points={points} granularity={granularity} />
@@ -777,34 +785,6 @@ export function UsageSettings() {
                   );
                 })}
               </div>
-            )}
-          </section>
-
-          <section
-            aria-labelledby="coverage-title"
-            className="space-y-1.5 border-t border-border pt-4"
-          >
-            <h3 id="coverage-title" className="text-sm font-medium">
-              Coverage
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {count.format(data.coverage.indexed_sessions)} sessions with request-level usage.
-              {data.coverage.unindexed_sessions > 0 &&
-                ` ${count.format(data.coverage.unindexed_sessions)} not indexed yet${
-                  data.coverage.unindexed_tokens > 0
-                    ? ` (${count.format(data.coverage.unindexed_tokens)} lifetime tokens excluded)`
-                    : ""
-                }.`}
-              {data.coverage.unsupported_sessions > 0 &&
-                ` ${count.format(data.coverage.unsupported_sessions)} use agents without per-request usage.`}
-              {data.coverage.unknown_sessions > 0 &&
-                ` ${count.format(data.coverage.unknown_sessions)} have no token count.`}
-            </p>
-            {data.coverage.estimated_sessions > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Estimated: {count.format(data.coverage.estimated_sessions)} Cursor sessions. Gemini
-                messages are estimated too, since only a total is available.
-              </p>
             )}
           </section>
         </>

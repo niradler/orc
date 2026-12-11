@@ -85,7 +85,7 @@ function AccountQuota({ account, stale }: { account: UsageQuota; stale: boolean 
     : [];
   const name = providerNames[account.provider];
   let status = "Unavailable";
-  if (account.status === "available") status = stale ? "Last reading" : "Live";
+  if (account.status === "available") status = stale ? "Last reading" : "Available";
   else if (account.status === "signed_out") status = "Sign in required";
   const columns = ["grid-cols-1", "grid-cols-1", "grid-cols-2"][main.length] ?? "grid-cols-3";
   return (

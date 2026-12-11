@@ -34,7 +34,7 @@ function thread(id: string, title: string, answer: string, updatedAt: number): C
 }
 
 /** Two chats, one Claude agent in an ORC terminal and one Codex session started outside ORC. */
-export async function mockSessionHome(page: Page, now = Date.now()) {
+export async function mockSessionHome(page: Page, now = Date.now(), busyBillingFolder = false) {
   const iso = (ago: number) => new Date(now - ago * 60_000).toISOString();
   const chats = [
     thread(
@@ -90,6 +90,19 @@ export async function mockSessionHome(page: Page, now = Date.now()) {
       last_activity_at: iso(2),
     },
   ];
+  const codex = live[1];
+  if (busyBillingFolder && codex) {
+    const newer = Array.from({ length: 7 }, (_, index) => ({
+      ...codex,
+      id: `billing-session-${index}`,
+      name: `Billing session ${index}`,
+      agent: "claude",
+      status: index < 2 ? "stopped" : "running",
+      waiting_for_human: false,
+      last_activity_at: iso(1),
+    }));
+    live.splice(1, 0, ...newer);
+  }
   const terminal = {
     id: HOME.terminal,
     name: "Claude: cart rounding",

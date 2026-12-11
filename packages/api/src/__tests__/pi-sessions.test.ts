@@ -94,6 +94,50 @@ test("should import native Pi identity, name, usage and transcript while isolati
   }
 });
 
+test("should index an already imported Pi transcript outside the current scan roots", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orc-pi-backfill-"));
+  const transcriptPath = join(root, "registered.jsonl");
+  const timestampDate = new Date(timestamp);
+  try {
+    writeFileSync(
+      transcriptPath,
+      log([
+        header,
+        entry("u", null, { type: "message", message: { role: "user", content: "Count tokens" } }),
+        entry("a", "u", {
+          type: "message",
+          message: { role: "assistant", content: "Counted", usage: { input: 100, output: 23 } },
+        }),
+      ]),
+    );
+    const [record] = await piAdapter(join(root, "empty-scan-root")).list(
+      new Map([
+        [
+          nativeId,
+          {
+            lastActivityMs: timestampDate.getTime(),
+            tokensUsed: null,
+            usageVersion: 0,
+            session: {
+              externalId: nativeId,
+              backend: "pi",
+              title: "Registered session",
+              status: "stopped",
+              createdAt: timestampDate,
+              lastActivityAt: timestampDate,
+              transcriptPath,
+            },
+          },
+        ],
+      ]),
+    );
+    expect(record?.transcriptPath).toBe(transcriptPath);
+    expect(await record?.usage?.()).toMatchObject({ tokens: 123 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("should display the resumed branch and apply context edits without leaking other branches", async () => {
   const content = log([
     header,

@@ -12504,7 +12504,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Totals, agent and model distributions, and time buckets for the period */
+                /** @description Totals, agent and model distributions, time buckets, and coverage for the selected filters */
                 200: {
                     headers: {
                         [name: string]: unknown;

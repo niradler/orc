@@ -451,7 +451,9 @@ Filters narrow the page by period (24 hours, 7, 30 or 90 days, or all time), tim
 bucket, agent and model. The distribution table shows model shares and expands a
 model to its token split and request, session and estimate counts. Clicking an
 agent filters the page to that agent. The default view keeps long lists compact;
-secondary detail opens on demand and the account quota list starts collapsed.
+secondary quota details open on demand. Entering Usage loads account quotas and
+session activity once. Changing a filter loads the matching activity report.
+Click **Refresh** to update both while the page is open.
 
 Gemini records only a per-message total, and Cursor exposes a context estimate
 rather than per-request usage, so those requests are marked estimated. Codex
@@ -475,13 +477,12 @@ cumulative notifications; cache read, cache write and reasoning are counted once
 The model breakdown shows request/session counts, tokens per request and cache-hit
 rates when expanded. Alibaba models recorded by OpenCode retain their provider/model
 identity in this breakdown; subscription quotas cannot supply a model token split.
-The Coverage section reports
-sessions started in the period that have not been indexed yet and excludes their
-lifetime totals from the distribution, rather than mixing the two accounting
-models. A session is not re-indexed when its activity stays inside the second the
-ledger already recorded, and a larger backlog drains in bounded batches. Sessions
-from agents that do not record token usage (for example Cursor Agent chats) are
-reported separately instead of being counted as pending. The global usage report
+**Partial usage** indicates that sessions started in the selected period are
+still awaiting indexing. Those sessions contribute once their usage is available.
+The report marks estimates when the selected data includes them. Pi backfills
+previously registered local transcripts, including those outside configured Pi
+session roots. Sessions without any readable usage do not contribute tokens.
+The global usage report
 does not show billed cost, while per-session analytics estimate USD cost and
 cache savings from built-in model rates plus optional custom overrides configured
 under **Settings → Usage → Model pricing** (`preferences.model_pricing` in
@@ -500,12 +501,11 @@ session-sync path, not on a timer or a page poll.
 
 Account quotas show percentage used and reset times for local Codex and Claude
 accounts on the API host, one card per configured provider. ORC reads the existing
-CLI login from each provider's config directory—`CODEX_HOME/auth.json` (default
-`~/.codex/auth.json`) or `CLAUDE_CONFIG_DIR/.credentials.json` (default
-`~/.claude/.credentials.json`)—and
-requests quota data from the provider over HTTPS. Credentials stay on the server
-and are never returned to the browser. Keychain-only, API-key and SSH-host logins
-are not supported. Missing or expired logins show **Sign in required**, while denied
+CLI login from each provider's config directory and requests quota data over
+HTTPS. Codex uses `CODEX_HOME/auth.json` (default `~/.codex/auth.json`). Claude
+uses `CLAUDE_CONFIG_DIR/.credentials.json` (default `~/.claude/.credentials.json`)
+or its matching macOS Keychain entry. Credentials stay on the server. API-key
+and SSH-host logins are unsupported. Missing or expired logins show **Sign in required**, while denied
 access, service failures and unsupported responses show **Unavailable**.
 Codex model allowances and Claude model-specific weekly limits are shown separately
 from shared account windows. Enabled Claude extra usage appears as its own monthly
