@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { resetConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
-import type { BrainAnswer, BrainStatus } from "@orc/core/kb";
+import type { BrainStatus } from "@orc/core/kb";
 import { createPackage } from "@orc/core/package-service";
 import { closeDb } from "@orc/db/client";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
@@ -37,23 +37,50 @@ afterEach(async () => {
     else process.env[key] = value;
   }
 });
-const route = (suffix = "", id = project) => `/brain${suffix}?project_id=${id}`;
+const route = (suffix = "", id = project) => `/kb/learning${suffix}?project_id=${id}`;
 const configure = (mode = "autonomous", kb_id: string | null = null) =>
   req(app, "PUT", route(), { mode, kb_id });
 const run = async () => (await req(app, "POST", route("/run"))).json<BrainStatus>();
 const status = async () => (await req(app, "GET", route())).json<BrainStatus>();
-const ask = async (query: string, id = project, session?: string) =>
-  (
-    await req(
-      app,
-      "POST",
-      route("/ask", id),
-      { query },
-      session ? { "X-ORC-Session-Id": session, "X-ORC-Project-Id": id } : {},
-    )
-  ).json<BrainAnswer>();
-const link = (task_id: string, citation: string, id = project) =>
-  req(app, "POST", route("/link", id), { task_id, citation });
+async function knowledge(
+  session: string,
+  name: string,
+  args: Record<string, unknown>,
+  projectName = "product",
+) {
+  const raw = await app.request(`/mcp?mode=meta&session=${encodeURIComponent(session)}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: "Bearer test-secret",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "tool_invoke",
+        arguments: { name, arguments: { project: projectName, ...args } },
+      },
+    }),
+  });
+  expect(raw.status).toBe(200);
+  const text = await raw.text();
+  const response = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+  expect(response.error).toBeUndefined();
+  return response.result as { isError?: boolean; content: { text: string }[] };
+}
+const evidence = async (session: string, query: string, projectName = "product") => {
+  const result = await knowledge(
+    session,
+    "kb_evidence",
+    { query, scope: "project", mode: "lexical" },
+    projectName,
+  );
+  expect(result.isError).not.toBe(true);
+  return result.content[0]?.text ?? "";
+};
 async function task(title: string, body = "", project_id = project) {
   return (await (await req(app, "POST", "/tasks", { title, body, project_id })).json())
     .id as string;
@@ -111,52 +138,44 @@ test("two persistent agents retrieve pinned evidence after restart, scoped to th
   const start = performance.now();
   expect((await run()).items.map((i) => i.status)).toEqual(["published", "published", "published"]);
   await (await getKnowledgeService()).jobs.idle();
-  expect((await ask("rollbackprobe")).items[0]?.task_id).toBe(ids[0]);
+  const first = sessions[0] ?? "";
+  expect(await evidence(first, "rollbackprobe")).toContain("rollbackprobe");
   const searchable = performance.now() - start;
   await restart();
   const times: number[] = [];
-  for (const [i, [, marker, lesson, paraphrase]] of cases.entries()) {
+  let citation = "";
+  for (const [i, [markerTitle, marker, lesson, paraphrase]] of cases.entries()) {
     for (const [j, query] of [marker, paraphrase].entries()) {
+      const session = sessions[j] ?? "";
       const t = performance.now();
-      const result = await ask(query, project, sessions[j]);
+      const result = await evidence(session, query);
       times.push(performance.now() - t);
-      expect(result.items[0]).toMatchObject({ task_id: ids[i], text: lesson, revision: 1 });
-      const citation = result.items[0]?.citation ?? "";
-      const doc = await (
-        await req(app, "GET", `/kb/citations/${encodeURIComponent(citation)}?project_id=${project}`)
-      ).json();
-      expect(doc.content).toContain(marker);
-      expect(doc.content).not.toContain("privatecontext");
+      const handle = result.match(/kb:[a-zA-Z0-9_-]+@1#\d+/)?.[0] ?? "";
+      expect(handle).toBeTruthy();
+      if (i === 0) citation = handle;
+      const read = await knowledge(session, "kb_read", { citation: handle });
+      expect(read.isError).not.toBe(true);
+      const doc = read.content[0]?.text;
+      expect(doc).toContain(markerTitle);
+      expect(doc).toContain(lesson);
+      expect(doc).toContain(`/tasks/${ids[i]}?project=${project}`);
+      expect(doc).not.toContain("privatecontext");
     }
   }
-  for (const query of ["privatecontext", "unrelatedtelemetry", "What is the unrelated task for?"])
-    expect(await ask(query)).toEqual({ insufficient: true, items: [] });
-  console.info("Brain lexical fixture, 3 exact and 3 paraphrased top hits, 3 negative controls", {
-    searchableMs: searchable,
-    queryMs: times,
-  });
-  const target = await task("Prepare next release");
-  const foreign = await task("Foreign", "", other);
-  const citation = (await ask("rollbackprobe")).items[0]?.citation ?? "";
-  expect(await ask("rollbackprobe", other)).toEqual({ insufficient: true, items: [] });
-  expect((await link(foreign, citation, other)).status).toBe(403);
-  expect((await link(foreign, citation)).status).toBe(404);
-  expect((await link(target, citation.replace("@1", "@2"))).status).toBe(409);
-  const reopen = (id = project, handle = citation) =>
-    req(app, "GET", `${route("/citation", id)}&citation=${encodeURIComponent(handle)}`);
-  expect((await reopen(other)).status).toBe(403);
-  expect((await reopen(project, citation.replace("@1", "@2"))).status).toBe(409);
-  expect((await reopen(project, citation.replace(/#\d+$/, "#987"))).status).toBe(404);
-  expect(await (await reopen()).json()).toEqual((await ask("rollbackprobe")).items[0]);
-  const first = await (await link(target, citation)).json();
-  expect(first.created).toBe(true);
-  expect(await (await link(target, citation)).json()).toEqual({ ...first, created: false });
+  for (const query of ["privatecontext", "unrelatedtelemetry", "quasar calibration"])
+    expect(await evidence(first, query)).not.toMatch(/kb:.*@/);
+  console.info("Project knowledge MCP retrieval timings (ms)", { searchable, times });
+  expect(await evidence(first, "rollbackprobe", "unrelated")).not.toContain(citation);
+  const read = async (handle = citation, name = "product") =>
+    knowledge(first, "kb_read", { citation: handle }, name);
+  expect((await read(citation, "unrelated")).isError).toBe(true);
+  expect((await read(citation.replace("@1", "@2"))).isError).toBe(true);
+  expect((await read(citation.replace(/#\d+$/, "#987"))).isError).toBe(true);
   expect(
     (await req(app, "PATCH", `/tasks/${ids[0]}`, { body: "Lesson: New unreviewed policy" })).status,
   ).toBe(200);
-  expect((await link(target, citation)).status).toBe(409);
-  expect((await reopen()).status).toBe(409);
-  expect((await ask("rollbackprobe")).insufficient).toBe(true);
+  expect((await read()).isError).toBe(true);
+  expect(await evidence(first, "rollbackprobe")).not.toContain(citation);
   expect((await status()).items.find((i) => i.task_id === ids[0])?.status).toBe("stale");
   for (const status of ["review", "done"])
     expect((await req(app, "PATCH", `/tasks/${ids[0]}`, { status })).status).toBe(200);
@@ -166,7 +185,7 @@ test("two persistent agents retrieve pinned evidence after restart, scoped to th
       .map((i) => i.status)
       .sort(),
   ).toEqual(["published", "stale"]);
-  expect((await reopen()).status).toBe(409);
+  expect((await read()).isError).toBe(true);
 });
 
 test("opt-in backlog is bounded, survives pause and restart, retries revoked access exactly once", async () => {
@@ -220,7 +239,6 @@ test("skip secrets and ambiguous markers, quarantine conflicts, deduplicate and 
   });
   expect(JSON.stringify(items)).not.toContain("syntheticcredentialvalue");
   await (await getKnowledgeService()).jobs.idle();
-  expect((await ask("denoprobe")).items).toEqual([]);
   const standard = await (
     await req(app, "POST", `/kb/evidence?project_id=${project}`, {
       query: "denoprobe",
@@ -270,8 +288,11 @@ test("operator-only explicit capture while paused, scoped read and changed docum
   ).toBe(403);
   expect((await run()).items).toHaveLength(1);
   await (await getKnowledgeService()).jobs.idle();
-  const answer = (await ask("release_probe")).items[0];
-  expect(answer?.text).toBe(body.lesson);
+  const session = (await (await req(app, "POST", "/chat/assistant/thread")).json()).id;
+  const result = await evidence(session, "release_probe");
+  expect(result).toContain(body.lesson);
+  const handle = result.match(/kb:[a-zA-Z0-9_-]+@1#\d+/)?.[0];
+  expect(handle).toBeTruthy();
   expect(
     (
       await req(app, "PATCH", `/kb/documents/${saved.document_id}`, {
@@ -281,6 +302,6 @@ test("operator-only explicit capture while paused, scoped read and changed docum
     ).status,
   ).toBe(200);
   await (await getKnowledgeService()).jobs.idle();
-  expect((await ask("release_probe")).insufficient).toBe(true);
-  expect((await link(task_id, answer?.citation ?? "")).status).toBe(409);
+  expect((await knowledge(session, "kb_read", { citation: handle })).isError).toBe(true);
+  expect(await evidence(session, "release_probe")).not.toContain(body.lesson);
 });

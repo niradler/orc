@@ -110,27 +110,6 @@ export const BrainStatusSchema = BrainSettingsSchema.extend({
   items: z.array(BrainItemSchema),
 });
 export type BrainStatus = z.infer<typeof BrainStatusSchema>;
-export const BrainAskSchema = z.object({ query: z.string().trim().min(1).max(500) }).strict();
-export const BrainAnswerSchema = z.object({
-  items: z.array(
-    z.object({
-      task_id: z.string(),
-      kb_id: z.string(),
-      document_id: z.string(),
-      revision: z.number().int().positive(),
-      title: z.string(),
-      text: z.string(),
-      citation: z.string(),
-    }),
-  ),
-  insufficient: z.boolean(),
-});
-export type BrainAnswer = z.infer<typeof BrainAnswerSchema>;
-export const BrainLinkSchema = z
-  .object({ task_id: z.string().min(1).max(100), citation: z.string().min(1).max(200) })
-  .strict();
-export const BrainLinkResultSchema = z.object({ comment_id: z.string(), created: z.boolean() });
-export type BrainLinkResult = z.infer<typeof BrainLinkResultSchema>;
 export const BrainCaptureResultSchema = KbTaskLessonResultSchema.extend({ kb_id: z.string() });
 export type BrainCaptureResult = z.infer<typeof BrainCaptureResultSchema>;
 

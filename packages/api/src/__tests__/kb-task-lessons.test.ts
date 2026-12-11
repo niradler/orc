@@ -46,7 +46,7 @@ test("a reviewed task publishes one cited lesson that is searchable after restar
     expect((await req(app, "PATCH", `/tasks/${taskId}`, { status })).status).toBe(200);
   };
   const path = (kb = kbId, project = projectId) =>
-    `/kb/bases/${kb}/task-lessons?project_id=${project}`;
+    `/kb/learning/lessons?project_id=${project}&kb_id=${kb}`;
   const lesson = {
     task_id: taskId,
     title: "Check rollback migrations",
@@ -106,6 +106,7 @@ test("a reviewed task publishes one cited lesson that is searchable after restar
 
   expect(await (await capture()).json()).toEqual({
     document_id: docId,
+    kb_id: kbId,
     revision: 1,
     created: false,
   });

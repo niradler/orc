@@ -157,6 +157,7 @@ const actorName = (ctx: KbCallContext) => ctx.actor.name ?? ctx.actor.backend ??
 export type DocumentReadOptions = {
   /** Return only one chunk (from a citation) or one heading's section instead of everything. */
   ordinal?: number;
+  citationRevision?: number;
   heading?: string;
   /** false for UI refreshes that should not count as a read. */
   record?: boolean;
@@ -283,7 +284,7 @@ export class KnowledgeService {
       kick: () => this.jobs.kick(),
     };
     this.jobs = new JobRunner(this.engine);
-    this.searcher = new Searcher(this.engine, (documentId) => this.brain.retrievable(documentId));
+    this.searcher = new Searcher(this.engine);
     this.usage = new Usage(db);
   }
 
@@ -556,7 +557,12 @@ export class KnowledgeService {
     id: string,
     opts: DocumentReadOptions = {},
   ): KbDocumentWithContent {
+    this.brain.requireReadable(ctx, id);
     const doc = this.docOrThrow(id);
+    if (opts.citationRevision !== undefined && doc.revision !== opts.citationRevision)
+      throw new ConflictError(
+        `Citation is for revision ${opts.citationRevision}; the document is now at revision ${doc.revision}. Search again.`,
+      );
     const text = documentText(this.engine, doc);
     let content = text?.markdown ?? "";
     const blocks = text?.blocks ?? [];
@@ -604,12 +610,7 @@ export class KnowledgeService {
 
   /** Resolves a citation handle (kb:<doc>@<rev>#<n>) to its passage; stale revisions are refused. */
   readCitation(ctx: KbCallContext, documentId: string, revision: number, ordinal: number) {
-    const doc = this.docOrThrow(documentId);
-    if (doc.revision !== revision)
-      throw new ConflictError(
-        `Citation is for revision ${revision}; the document is now at revision ${doc.revision}. Search again.`,
-      );
-    return this.getDocument(ctx, documentId, { ordinal });
+    return this.getDocument(ctx, documentId, { ordinal, citationRevision: revision });
   }
 
   revisions(documentId: string): KbRevision[] {
@@ -1189,6 +1190,7 @@ export class KnowledgeService {
 
   /** Lines of a document's text with their numbers, so a long document can be read in parts. */
   readLines(ctx: KbCallContext, id: string, startLine = 1, endLine?: number) {
+    this.brain.requireReadable(ctx, id);
     const doc = this.docOrThrow(id);
     const text = isEditable(doc)
       ? (doc.content ?? "")
@@ -1742,7 +1744,9 @@ export class KnowledgeService {
   // --- Search --------------------------------------------------------------------------------
 
   async search(ctx: KbCallContext, req: KbSearchRequest): Promise<KbSearchResult> {
-    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id);
+    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id, (id) =>
+      this.brain.retrievable(ctx, id),
+    );
     this.usage.record(
       ctx,
       "search_hit",
@@ -1756,7 +1760,9 @@ export class KnowledgeService {
   }
 
   async evidence(ctx: KbCallContext, req: KbEvidenceRequest): Promise<KbEvidencePack> {
-    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id);
+    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id, (id) =>
+      this.brain.retrievable(ctx, id),
+    );
     const kbOf = new Map<string, string>();
     for (const i of pack.items)
       if (!kbOf.has(i.document_id))

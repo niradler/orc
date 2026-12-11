@@ -497,6 +497,22 @@ brains are global KBs every agent can read. The digest asks for a tool whitelist
 (the picker marks those and the run warns). Scratchpads remain a separate object in
 their own tab after Memories; their list and reader grammar is handled separately.
 
+### Reviewed task lessons
+
+Ask Assistant or any project session with knowledge tools, "What did we learn about the migration? Cite the source and check that it still applies." Agents use the existing `kb_evidence`, `kb_search` and `kb_read` tools. Ask the agent to add a citation to a later task as a normal comment. A source edit can invalidate that citation. Check the revision again before reuse.
+
+- **Manual capture**. After required review moves a task from Review to Done, choose **Save to Knowledge** and write a finding. Check the source task link in Knowledge.
+- **Automatic capture**. In the project settings, choose **Enable now** for automatic learning. It starts off. Add exactly one line beginning with `Lesson:` to the task description before review. Only the task title, marked finding and source references are published. The review records a fingerprint. Older reviews without that fingerprint need a manual submission or another review.
+- **Recovery**. Each check processes up to 20 eligible reviews. Pausing preserves published documents and queued reviews. Identical findings are deduplicated. Conflicting findings under the same title need review. Check the original tasks and submit a corrected finding through review.
+
+The default destination is a local project knowledge base without a scheduled digest. Project readers can see published lessons. Lesson indexing skips external embeddings. Retrieval can pass evidence to your configured agent. Keep credentials out of titles and findings. Secret detection has limits.
+
+::: details Project settings and reviewed lessons
+![Enable automatic learning for one project](/screens/project-learning-desktop.png)
+![Save a reviewed finding](/screens/task-lesson-desktop-light.png)
+![Inspect the source from Knowledge on a phone](/screens/project-learning-reader-phone.png)
+:::
+
 ## Scratchpads
 
 Working documents, diagrams and HTML pages that you or an agent create and come back to. Agents use the `pad_*` MCP tools. Share one by copying its link. Under **Knowledge → Scratchpads**.

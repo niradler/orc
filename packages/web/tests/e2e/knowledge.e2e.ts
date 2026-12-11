@@ -61,7 +61,7 @@ for (const phone of [false, true]) {
         await apiPatch(request, `/tasks/${task.id}`, { status: "done" });
         await gotoView(page, "tasks");
         await page.goto(`/tasks/${task.id}?project=${project.id}`);
-        const open = page.getByTestId("task-save-to-brain");
+        const open = page.getByTestId("task-save-to-knowledge");
         if (phone) await open.tap();
         else await open.click();
         const dialog = page.getByTestId("task-lesson-dialog");

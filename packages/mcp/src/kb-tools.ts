@@ -293,11 +293,13 @@ export async function executeKbTool(
   projectIds?: readonly string[],
 ): Promise<string> {
   const svc = await getKnowledgeService();
-  // The connection's projects are defaults: an explicit `scope: "all"` widens
-  // past them, and direct ids are never filtered out.
+  // Keep explicit project selection distinct from an implicit active project.
+  // Private lessons require a matching scope even on direct reads.
   const defaults = projectIds && args.scope !== "all" && args.scope !== "global";
+  const reading = name === "kb_read" || name === "kb_search" || name === "kb_evidence";
+  const active = reading && defaults && !args.project ? null : projectId;
   const ctx = {
-    ...context(projectId, args.session_id as string | undefined),
+    ...context(active, args.session_id as string | undefined),
     ...(defaults ? { project_ids: projectIds } : {}),
   };
   switch (name) {

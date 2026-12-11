@@ -28,7 +28,7 @@ export function TaskLessonDialog({
   const canSave = Boolean(title.trim() && lesson.trim());
   const capture = useMutation({
     mutationFn: () =>
-      api.brain.capture(projectId, {
+      api.learning.capture(projectId, {
         task_id: taskId,
         title,
         lesson,
@@ -47,7 +47,7 @@ export function TaskLessonDialog({
       {(requestClose, closeAfterSave) => (
         <>
           <DialogHeader>
-            <DialogTitle>Save to Brain</DialogTitle>
+            <DialogTitle>Save to Knowledge</DialogTitle>
             <DialogDescription>Searchable in this project. Keep secrets out.</DialogDescription>
           </DialogHeader>
           <form

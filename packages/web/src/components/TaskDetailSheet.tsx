@@ -6,7 +6,6 @@ import {
   USE_DEFAULT_BACKEND,
   useEffectiveBackend,
 } from "@/components/BackendPicker";
-import { AskBrain, BrainCitation } from "@/components/Brain";
 import { DetailField } from "@/components/DetailField";
 import { ErrorState } from "@/components/ErrorState";
 import { FormDialog } from "@/components/FormDialog";
@@ -321,9 +320,6 @@ export function TaskDetailSheet({
                   </div>
                 )}
 
-                {task.project_id && (
-                  <AskBrain key={task.id} taskId={task.id} projectId={task.project_id} />
-                )}
                 <TaskSessions taskId={task.id} />
 
                 <div className="border-t border-surface-highest pt-4 space-y-3">
@@ -466,9 +462,6 @@ export function TaskDetailSheet({
                           <div className="font-body text-sm text-on-surface whitespace-pre-wrap wrap-break-word">
                             {c.content}
                           </div>
-                          {c.author === "Brain" && task.project_id && (
-                            <BrainCitation projectId={task.project_id} comment={c.content} />
-                          )}
                         </div>
                       ))}
                     </div>
@@ -518,11 +511,11 @@ export function TaskDetailSheet({
                 <Button
                   variant="ghost"
                   size="sm"
-                  data-testid="task-save-to-brain"
+                  data-testid="task-save-to-knowledge"
                   className="max-md:h-11"
                   onClick={() => setLessonTaskId(task.id)}
                 >
-                  Save to Brain
+                  Save to Knowledge
                 </Button>
               )}
               <Button

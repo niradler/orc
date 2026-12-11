@@ -517,7 +517,7 @@ describe("jobs", () => {
     expect(svc.status().embedding.pending_chunks).toBe(0);
   });
 
-  test("Brain never submits a lesson or a question to a configured embedding provider", async () => {
+  test("Reviewed lessons stay local with a configured embedding provider and lexical evidence", async () => {
     await svc.stop();
     svc.close();
     const emb = fakeEmbedder();
@@ -528,14 +528,16 @@ describe("jobs", () => {
     );
     withTaskAudit(db, ["task"], () => db.run("UPDATE tasks SET status='done' WHERE id='task'"));
     const ctx = { ...human(), project_id: "proj" };
-    const existing = svc.createKb(ctx, { name: "Brain", project_id: "proj" });
+    const existing = svc.createKb(ctx, { name: "Reviewed lessons", project_id: "proj" });
     const state = svc.brain.configure(ctx, "proj", { mode: "autonomous", kb_id: null });
     expect(state.kb_id).not.toBe(existing.id);
     expect(svc.getKb(state.kb_id ?? "").editable_by).toEqual(["api", "ui"]);
     svc.brain.run("proj");
     await svc.jobs.idle();
-    const answer = await svc.brain.ask(ctx, "proj", "privateprobe");
-    expect(answer.items[0]?.text).toBe("Check privateprobe.");
+    const reader = { ...agent(), project_id: "proj" };
+    const query = { query: "privateprobe", mode: "lexical" as const };
+    const answer = await svc.evidence(reader, query);
+    expect(answer.items[0]?.text).toContain("privateprobe");
     expect(emb.calls).toBe(0);
     const id = answer.items[0]?.document_id ?? "";
     svc.updateDocument(ctx, id, { expected_revision: 1, labels: [] });
@@ -545,6 +547,11 @@ describe("jobs", () => {
     svc = await open(emb);
     await svc.jobs.idle();
     expect(svc.status().embedding.pending_chunks).toBe(0);
+    expect((await svc.evidence(reader, query)).items).toEqual([]);
+    expect((await svc.search(reader, query)).hits).toEqual([]);
+    expect(() => svc.readCitation(reader, id, 2, 0)).toThrow(ConflictError);
+    expect(() => svc.getDocument(reader, id)).toThrow(ConflictError);
+    expect(svc.getDocument(ctx, id).content).toContain("privateprobe");
     expect(emb.calls).toBe(0);
     svc.createDocument(ctx, existing.id, {
       title: "Ordinary",

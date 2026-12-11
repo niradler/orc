@@ -2,11 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import {
-  BrainAnswerSchema,
-  BrainAskSchema,
   BrainCaptureResultSchema,
-  BrainLinkResultSchema,
-  BrainLinkSchema,
   BrainSettingsSchema,
   BrainStatusSchema,
   KB_CALL_SOURCES,
@@ -25,7 +21,6 @@ import {
   KbEvidenceSchema,
   KbLabelManageSchema,
   KbSearchSchema,
-  KbTaskLessonResultSchema,
   KbTaskLessonSchema,
   KbUpdateSchema,
 } from "@orc/core/kb";
@@ -57,9 +52,6 @@ app.use("/kb/bases/:id/assets", (c, next) =>
     maxSize: 10 * 1024 * 1024 + 64 * 1024,
     onError: (c) => tooLarge(c, 10 * 1024 * 1024),
   })(c, next),
-);
-app.use("/kb/bases/:id/task-lessons", (c, next) =>
-  bodyLimit({ maxSize: 16 * 1024, onError: (c) => tooLarge(c, 16 * 1024) })(c, next),
 );
 
 /**
@@ -212,48 +204,20 @@ app.openapi(
     ),
 );
 
-app.openapi(
-  createRoute({
-    method: "post",
-    path: "/kb/bases/{id}/task-lessons",
-    tags,
-    summary: "Save one explicit lesson from a reviewed task outcome",
-    request: {
-      params: idParam,
-      query: z.object({ project_id: z.string().min(1).max(100) }),
-      ...json(KbTaskLessonSchema),
-    },
-    responses: {
-      200: {
-        description: "Published or previously saved task lesson",
-        content: { "application/json": { schema: KbTaskLessonResultSchema } },
-      },
-    },
-  }),
-  async (c) => {
-    const input = c.req.valid("json");
-    const projectId = c.req.valid("query").project_id;
-    const ctx = brainContext(c, projectId);
-    return c.json((await svc()).captureTaskLesson(ctx, c.req.valid("param").id, input));
-  },
-);
-
 const brainQuery = z.object({ project_id: z.string().min(1).max(100) });
 const brainResponse = <T extends z.ZodType>(schema: T) => ({
   200: { description: "Private project learning", content: { "application/json": { schema } } },
 });
-const brainTags = ["Brain"];
-app.use("/brain/*", bodyLimit({ maxSize: 16384 }));
+app.use("/kb/learning/*", bodyLimit({ maxSize: 16384, onError: (c) => tooLarge(c, 16384) }));
 
 function brainContext(c: Context, project: string) {
   const ctx = kbContext(c);
   if (ctx.project_id !== project) throw new ForbiddenError("Project scope does not match");
   if (
     c.req.method !== "GET" &&
-    !c.req.path.endsWith("/ask") &&
     (ctx.source === "mcp" || ctx.actor.session_id || c.req.header("X-ORC-Session") !== undefined)
   )
-    throw new ForbiddenError("Only the operator can manage Brain.");
+    throw new ForbiddenError("Only the operator can manage project learning.");
   if (!getSqlite().query("SELECT id FROM projects WHERE id=? AND status='active'").get(project))
     throw new NotFoundError("Active project", project);
   return ctx;
@@ -262,8 +226,8 @@ function brainContext(c: Context, project: string) {
 app.openapi(
   createRoute({
     method: "get",
-    path: "/brain",
-    tags: brainTags,
+    path: "/kb/learning",
+    tags,
     request: { query: brainQuery },
     responses: brainResponse(BrainStatusSchema),
   }),
@@ -276,8 +240,8 @@ app.openapi(
 app.openapi(
   createRoute({
     method: "put",
-    path: "/brain",
-    tags: brainTags,
+    path: "/kb/learning",
+    tags,
     request: { query: brainQuery, ...json(BrainSettingsSchema) },
     responses: brainResponse(BrainStatusSchema),
   }),
@@ -290,8 +254,8 @@ app.openapi(
 app.openapi(
   createRoute({
     method: "post",
-    path: "/brain/run",
-    tags: brainTags,
+    path: "/kb/learning/run",
+    tags,
     request: { query: brainQuery },
     responses: brainResponse(BrainStatusSchema),
   }),
@@ -306,62 +270,26 @@ app.openapi(
 app.openapi(
   createRoute({
     method: "post",
-    path: "/brain/lessons",
-    tags: brainTags,
-    request: { query: brainQuery, ...json(KbTaskLessonSchema) },
+    path: "/kb/learning/lessons",
+    tags,
+    request: {
+      query: brainQuery.extend({ kb_id: z.string().min(1).max(100).optional() }),
+      ...json(KbTaskLessonSchema),
+    },
     responses: brainResponse(BrainCaptureResultSchema),
   }),
   async (c) => {
     const project = c.req.valid("query").project_id;
     const ctx = brainContext(c, project);
-    return c.json((await svc()).brain.capture(ctx, project, c.req.valid("json")), 200);
-  },
-);
-app.openapi(
-  createRoute({
-    method: "post",
-    path: "/brain/ask",
-    tags: brainTags,
-    request: { query: brainQuery, ...json(BrainAskSchema) },
-    responses: brainResponse(BrainAnswerSchema),
-  }),
-  async (c) => {
-    const project = c.req.valid("query").project_id;
-    const ctx = brainContext(c, project);
-    return c.json(await (await svc()).brain.ask(ctx, project, c.req.valid("json").query), 200);
-  },
-);
-app.openapi(
-  createRoute({
-    method: "get",
-    path: "/brain/citation",
-    tags: brainTags,
-    request: { query: brainQuery.extend({ citation: BrainLinkSchema.shape.citation }) },
-    responses: brainResponse(BrainAnswerSchema.shape.items.element),
-  }),
-  async (c) => {
-    const { project_id: project, citation } = c.req.valid("query");
-    const ctx = brainContext(c, project);
-    return c.json((await svc()).brain.citation(ctx, project, citation), 200);
-  },
-);
-
-app.openapi(
-  createRoute({
-    method: "post",
-    path: "/brain/link",
-    tags: brainTags,
-    request: { query: brainQuery, ...json(BrainLinkSchema) },
-    responses: brainResponse(BrainLinkResultSchema),
-  }),
-  async (c) => {
-    const project = c.req.valid("query").project_id;
-    const ctx = brainContext(c, project);
+    const service = await svc();
+    const { kb_id } = c.req.valid("query");
     const input = c.req.valid("json");
-    return c.json((await svc()).brain.link(ctx, project, input.task_id, input.citation), 200);
+    const saved = kb_id
+      ? { ...service.captureTaskLesson(ctx, kb_id, input), kb_id }
+      : service.brain.capture(ctx, project, input);
+    return c.json(saved, 200);
   },
 );
-
 const UploadFormSchema = z.object({
   file: z.any().openapi({ type: "string", format: "binary" }),
   title: z.string().optional(),
