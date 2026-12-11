@@ -20,13 +20,12 @@ workspace header. On a phone it opens full screen.
   tool allowlist, so it runs in its read-only mode and asks before any command. Pi is not
   offered: it cannot enforce approval rules. Repository work goes to worker sessions started
   with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
-- **Tools.** The Assistant's MCP connection lists `context`, `search`, `human_request`, `project_list` and
-  the `task_*`, `session_*`, `memory_*`, `pad_*`, `kb_*` and `job_*` tools directly; every
-  other ORC tool is reached through `tool_search` and `tool_invoke`. The `shell_*` tools and
-  `tool_execute` are refused, so the approval rules see every call by name. An agent cannot
-  raise a session's permission mode or change its own; a person does that in the session view.
-- **Approvals.** Dangerous actions wait for approval through ORC rules; see the Assistant
-  presets in the rules catalog ([Agent rules](./agent-rules.md)).
+- **Tools.** The Assistant uses ORC's meta tools (`tool_search`, `tool_describe`,
+  `tool_invoke`, and `tool_execute` when `mcp.code_execution` is on), like any session.
+- **Approvals.** None are enabled by default. Say in the Assistant's profile when you want
+  to be asked, or enable the `ORC Assistant ·` presets in the rules catalog
+  ([Agent rules](./agent-rules.md)). An agent cannot raise a session's permission mode
+  above its own.
 
 ## Startup memory
 
@@ -67,9 +66,9 @@ Set the three thresholds in **Settings → Assistant**.
 
 Ask the Assistant for a routine ("every weekday 9am brief me"). It creates an agent job
 with `job_create`, with `permissions: "read_only"` and `orc_tools: true`: the job reads and
-uses ORC tools, and cannot edit files or run commands. Over MCP, `job_create` and
-`job_update` refuse command jobs and agent permissions above `ask`; a person grants those
-on the Jobs page. When the job runs it reports with `session_send` in mode `notify` to
+uses ORC tools, and cannot edit files or run commands. `orc_tools: "routine"` restricts it
+to memory, KB, task and session reads and notify cards. A job cannot get more permission
+than the session that creates it. When the job runs it reports with `session_send` in mode `notify` to
 the `assistant` target: the card appears in the conversation at once and starts no LLM
 turn. The Assistant receives the card as context at the start of your next message.
 

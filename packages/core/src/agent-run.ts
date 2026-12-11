@@ -51,7 +51,10 @@ export function optionsExceedPermissions(
     mode === "bypassPermissions" ||
     mode === "auto" ||
     loosened(/^--(approve-all|permission-policy|policy)\b/) ||
-    (options.runtime === "codex" && loosened(/approval|sandbox|permission/i))
+    (options.runtime === "codex" &&
+      loosened(
+        /approval_policy="?never|danger-full-access|dangerously-bypass|^--full-auto$|^--yolo$/,
+      ))
       ? "auto"
       : mode === "acceptEdits" || loosened(/^--approve-reads\b/)
         ? "accept_edits"

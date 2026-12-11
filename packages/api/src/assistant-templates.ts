@@ -1,17 +1,7 @@
 import type { JobCreateFieldsSchema } from "@orc/core/job-input";
-import { ASSISTANT_RULE_IDS, copyRuleTemplate } from "@orc/core/rule-catalog";
-import { type RulePolicy, RulePolicySchema } from "@orc/core/rule-types";
 import type { z } from "zod";
 
 type JobTemplate = z.input<typeof JobCreateFieldsSchema>;
-
-export function assistantRulePolicy(workspace: string, projectId: string | null): RulePolicy {
-  return RulePolicySchema.parse({
-    workspace,
-    project_id: projectId,
-    rules: ASSISTANT_RULE_IDS.map(copyRuleTemplate),
-  });
-}
 
 export function memoryDigestJob(
   projectId: string,

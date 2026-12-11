@@ -1560,17 +1560,14 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
     throw new NotFoundError("Session", id);
   }
-  if (callerId && body.permission_mode !== undefined && thread) {
+  if (callerId && body.permission_mode) {
     const rank = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"];
-    const current = rank.indexOf(thread.config.permissionMode ?? "default");
-    if (
-      thread.assistant ||
-      callerId === thread.id ||
-      callerId === thread.runtimeId ||
-      rank.indexOf(body.permission_mode ?? "default") > current
-    )
+    const caller = resolveSessionRef(callerId);
+    const own =
+      caller?.thread?.config.permissionMode ?? caller?.gateway?.permission_mode ?? "default";
+    if (rank.indexOf(body.permission_mode) > rank.indexOf(own))
       throw new ForbiddenError(
-        "An agent can only lower another session's permission mode; a person raises it in the session view",
+        `This session runs in ${own} and cannot set ${body.permission_mode}; a person raises it in the session view`,
       );
   }
   if (hasChatConfigPatch && !thread) {

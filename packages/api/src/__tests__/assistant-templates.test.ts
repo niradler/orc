@@ -3,7 +3,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobCreateFieldsSchema } from "@orc/core/job-input";
-import { assistantRulePolicy, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { copyRuleTemplate, RULE_CATALOG } from "@orc/core/rule-catalog";
+import { memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -40,7 +41,13 @@ async function check(backend: string, phase: string, tool: string, input: unknow
 
 test("assistant approval presets ask the user before dangerous ORC calls in every call form", async () => {
   const activated = await req(app, "POST", "/rules/activate", {
-    policy: assistantRulePolicy(root, null),
+    policy: {
+      workspace: root,
+      project_id: null,
+      rules: RULE_CATALOG.filter((entry) => entry.id.startsWith("assistant-approve")).map((entry) =>
+        copyRuleTemplate(entry.id),
+      ),
+    },
     expected_id: null,
     reason: "Assistant approval presets",
   });

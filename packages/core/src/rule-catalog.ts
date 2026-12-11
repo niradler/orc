@@ -628,13 +628,6 @@ export const RULE_CATALOG: readonly RuleTemplate[] = [
   }),
 ];
 
-export const ASSISTANT_RULE_IDS = [
-  ...assistantApprovals.map((entry) => entry.id),
-  "assistant-approve-invoke",
-  "assistant-approve-codex",
-  "assistant-approve-codex-invoke",
-];
-
 export function copyRuleTemplate(id: string): EventRule {
   const selected = RULE_CATALOG.find((entry) => entry.id === id);
   if (!selected) throw new Error("Unknown rule template");

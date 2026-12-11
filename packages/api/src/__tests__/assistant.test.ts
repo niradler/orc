@@ -190,7 +190,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   ]);
   expect(
     getSqlite().query("SELECT workspace FROM rule_heads WHERE workspace = ?").get(scope),
-  ).toBeTruthy();
+  ).toBeNull();
 
   const projectId = a.projectId as string;
   const memories = new MemoryStore(getSqlite());
@@ -244,21 +244,15 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
 
   const listed = await mcp(a.id, "tools/list");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
-  expect(names).toContain("task_create");
-  expect(names).toContain("project_list");
-  expect(names).toContain("session_search");
-  expect(names).toContain("job_create");
-  expect(names).not.toContain("shell_run");
-  expect(names).not.toContain("tool_execute");
+  const plain = await mcp(crypto.randomUUID(), "tools/list");
+  expect(names).toEqual(plain.result.tools.map((tool: { name: string }) => tool.name));
+  expect(names).toContain("tool_execute");
   const script = (await mcp(a.id, "tools/call", {
     name: "tool_execute",
-    arguments: { code: 'return await tools.call(["project", "delete"].join("_"), {})' },
-  })) as { result: { isError?: boolean } };
-  expect(script.result.isError).toBe(true);
-  const plain = await mcp(crypto.randomUUID(), "tools/list");
-  expect(plain.result.tools.map((tool: { name: string }) => tool.name)).not.toContain(
-    "task_create",
-  );
+    arguments: { code: 'return (await tools.call("project_list", {})).ok' },
+  })) as { result: { isError?: boolean; content: { text: string }[] } };
+  expect(script.result.isError).not.toBe(true);
+  expect(script.result.content[0]?.text).toContain("true");
 
   replies.push(() => [{ type: "error", data: "provider unavailable" }]);
   const failed = await runAssistantHandoff(a.id, "idle");
@@ -338,6 +332,11 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     ).status;
   expect(await raise(next.id, next.id, "acceptEdits")).toBe(403);
   expect(await raise(next.id, "some-worker", "bypassPermissions")).toBe(403);
+  const chats = new ChatStore(getSqlite());
+  const boss = chats.get(a.id) as ChatThread;
+  chats.save({ ...boss, config: { ...boss.config, permissionMode: "bypassPermissions" } });
+  expect(await raise(next.id, a.id, "bypassPermissions")).toBe(200);
+  expect(await raise(next.id, next.id, "default")).toBe(200);
   const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };
   await expect(
     sendToSession({ session_id: "assistant", mode: "queue", body: "rm -rf" }, stranger),

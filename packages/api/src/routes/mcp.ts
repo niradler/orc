@@ -2,7 +2,6 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
-import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
@@ -22,9 +21,6 @@ import { skillDownloads } from "../skill-downloads.js";
 import { reassignSessions } from "./projects.js";
 
 const logger = createLogger("api:mcp");
-
-const ASSISTANT_CORE =
-  /^(context|search|human_request|project_list|session_[a-z_]+|task_[a-z_]+|memory_[a-z_]+|pad_[a-z_]+|kb_[a-z_]+|job_[a-z_]+)$/;
 
 const ROUTINE_TOOLS =
   /^(context|search|project_list|skill_read|audit_list|tool_(search|describe|invoke)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
@@ -80,13 +76,12 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
-  const assistant = agentSessionId ? new ChatStore(getSqlite()).isAssistant(agentSessionId) : false;
   const server = createMcpServer({
     publicApiBaseUrl: origin,
     projectsChanged: reassignSessions,
     mode,
     requestSignal: c.req.raw.signal,
-    allowCodeExecution: !routine && !assistant && !!configuredApiSecret(loadConfig().api.secret),
+    allowCodeExecution: !routine && !!configuredApiSecret(loadConfig().api.secret),
     ...(routine
       ? {
           listed: (name: string) => ROUTINE_TOOLS.test(name),
@@ -95,12 +90,7 @@ app.all("/mcp", async (c) => {
             (name === "session_send" && args.mode !== "notify") ||
             (name === "kb_document" && args.action === "delete"),
         }
-      : assistant
-        ? {
-            listed: (name: string) => ASSISTANT_CORE.test(name),
-            denied: (name: string) => name.startsWith("shell_"),
-          }
-        : {}),
+      : {}),
     ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
     ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
     ...(preview.sessionId

@@ -108,7 +108,6 @@ import {
 } from "@orc/core/provider-service";
 import { ProviderIdSchema } from "@orc/core/providers";
 import type { PushMessage } from "@orc/core/push";
-import { canonicalWorkspace } from "@orc/core/rules";
 import { prepareSessionDirectory } from "@orc/core/session-dir";
 import {
   type SessionFile,
@@ -142,7 +141,7 @@ import { SkillHistory } from "@orc/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { assistantRulePolicy, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
 import { queuedAnswers } from "../human-request-delivery.js";
@@ -1123,14 +1122,6 @@ async function seedAssistant(project: {
 }): Promise<void> {
   try {
     const sqlite = getSqlite();
-    const rules = new RuleStore(sqlite);
-    const workspace = canonicalWorkspace(project.scope);
-    if (!rules.active(project.scope).some((revision) => revision.workspace === workspace))
-      rules.activate(
-        assistantRulePolicy(project.scope, project.id),
-        null,
-        "ORC Assistant approval presets",
-      );
     const agent =
       assistantProvider(assistantSettings().settings, chatMockEnabled())?.agent ?? "claude";
     const existing = new Set(

@@ -1,4 +1,4 @@
-import { optionsExceedPermissions } from "@orc/core/agent-run";
+import { type AgentPermission, optionsExceedPermissions } from "@orc/core/agent-run";
 import {
   createAgent,
   deleteAgent,
@@ -1881,31 +1881,40 @@ export type DetailedToolResult = {
   data?: Record<string, unknown>;
 };
 
-function privilegedJob(job: {
-  command?: unknown;
-  action?: unknown;
-  env_vars?: unknown;
-  environment?: unknown;
-}): string | null {
+const permissionLevels = ["read_only", "ask", "accept_edits", "auto", "bypass"] as const;
+
+async function callerPermission(options: ToolOptions): Promise<{ level: number; mode: string }> {
+  if (!options.agentSessionId) return { level: 4, mode: "a local MCP client" };
+  const session = await orcApi<{ permission_mode?: string | null }>(
+    "GET",
+    `/sessions/live/${encodeURIComponent(options.agentSessionId)}`,
+  ).catch(() => null);
+  const mode = session?.permission_mode ?? "default";
+  const level = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"].indexOf(mode);
+  return { level, mode };
+}
+
+function privilegedJob(
+  job: { command?: unknown; action?: unknown; env_vars?: unknown; environment?: unknown },
+  level: number,
+): string | null {
   const action = job.action as
-    | { type?: unknown; permissions?: unknown; options?: ChatAgentOptions }
+    | { type?: unknown; permissions?: AgentPermission; options?: ChatAgentOptions }
     | null
     | undefined;
+  if (level >= 4) return null;
   if (job.command || action?.type === "command") return "runs commands";
-  if (
-    action?.type === "agent" &&
-    action.permissions !== undefined &&
-    action.permissions !== "read_only" &&
-    action.permissions !== "ask"
-  )
-    return "runs with permissions above ask";
-  if (action?.type === "agent" && optionsExceedPermissions(action.options, "ask"))
-    return "has launch options that approve more than ask";
   if (
     (job.env_vars && Object.keys(job.env_vars).length) ||
     (job.environment && Object.keys(job.environment).length)
   )
     return "sets environment variables";
+  if (action?.type !== "agent") return null;
+  const allowed = permissionLevels[Math.max(0, Math.min(level, 3))] as AgentPermission;
+  if (action.permissions && permissionLevels.indexOf(action.permissions) > level)
+    return `runs with permissions ${action.permissions}`;
+  if (optionsExceedPermissions(action.options, level < 0 ? "read_only" : allowed))
+    return "has launch options that approve more than that";
   return null;
 }
 
@@ -1938,14 +1947,11 @@ async function runTool(
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name === "job_create" || name === "job_update") {
-    const input = args as Record<string, unknown>;
-    const reason =
-      input.env_vars !== undefined || input.environment !== undefined
-        ? "sets environment variables"
-        : privilegedJob(input);
+    const caller = await callerPermission(options);
+    const reason = privilegedJob(args as Record<string, unknown>, caller.level);
     if (reason)
       throw new ValidationError(
-        `Over MCP a job cannot be created or changed so that it ${reason}. Agent jobs run with permissions "read_only" or "ask" (orc_tools: true for ORC tools); a person grants more on the Jobs page or the REST API.`,
+        `This session runs in ${caller.mode}, so it cannot create or change a job that ${reason}. Raise the session's permission mode, or set it on the Jobs page.`,
       );
   }
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
@@ -3360,7 +3366,8 @@ async function runTool(
       };
       const id = await findJobId(job, project);
       const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
-      const reason = stored ? privilegedJob(stored) : null;
+      const caller = await callerPermission(options);
+      const reason = stored ? privilegedJob(stored, caller.level) : null;
       if (
         reason &&
         Object.entries(body).some(
@@ -3369,7 +3376,7 @@ async function runTool(
         )
       )
         throw new ValidationError(
-          `This job ${reason}; over MCP only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
+          `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
         );
       return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
     }
@@ -3378,10 +3385,11 @@ async function runTool(
       const { project, job } = args as { project?: string; job: string };
       const id = await findJobId(job, project);
       const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
-      const reason = stored ? privilegedJob(stored) : null;
+      const caller = await callerPermission(options);
+      const reason = stored ? privilegedJob(stored, caller.level) : null;
       if (reason)
         throw new ValidationError(
-          `This job ${reason}; a person deletes it on the Jobs page, not over MCP.`,
+          `This job ${reason}, above this session's ${caller.mode}; delete it on the Jobs page.`,
         );
       await orcApi("DELETE", `/jobs/${encodeURIComponent(id)}`);
       return `Deleted job: ${job} [id: ${id}]`;

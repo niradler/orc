@@ -109,6 +109,12 @@ test("every launch option that approves more than ask ranks above ask", () => {
   expect(
     optionsExceedPermissions({ runtime: "codex", args: ["-c", "model_verbosity=low"] }, "ask"),
   ).toBe(false);
+  expect(
+    optionsExceedPermissions(
+      { runtime: "codex", args: ["-c", "approval_policy=on-request"] },
+      "ask",
+    ),
+  ).toBe(false);
   for (const args of [["--approve-all"], ["--permission-policy", "x"], ["--policy=y"]])
     expect(optionsExceedPermissions({ runtime: "acpx", args }, "ask")).toBe(true);
   expect(optionsExceedPermissions({ runtime: "acpx", args: ["--approve-reads"] }, "ask")).toBe(
