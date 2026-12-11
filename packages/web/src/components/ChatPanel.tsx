@@ -92,6 +92,7 @@ import { ChatWorkspaceControls } from "@/components/ChatWorkspaceControls";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { MobileChatShell } from "@/components/chat-mobile/MobileChatShell";
 import { IssueStartCountdown } from "@/components/IssueStartCountdown";
+import { RequestCard } from "@/components/RequestCard";
 import {
   SessionDrawer,
   SessionHomeToggles,
@@ -1757,6 +1758,18 @@ export function ChatPanel({
                   })
                 }
               />
+            )}
+            {assistant && !permission && !question && threadPendingRequests.length > 0 && (
+              <div
+                className="mx-auto w-full max-w-[calc(var(--chat-width)+3rem)] shrink-0 max-h-[45vh] overflow-y-auto"
+                data-testid="assistant-pending-requests"
+              >
+                {threadPendingRequests
+                  .filter((request) => !isRequestSnoozed(request))
+                  .map((request) => (
+                    <RequestCard key={request.id} request={request} expanded onToggle={() => {}} />
+                  ))}
+              </div>
             )}
             {(permission || question) && (
               <div

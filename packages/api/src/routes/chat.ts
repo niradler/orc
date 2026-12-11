@@ -4910,12 +4910,13 @@ async function startChild(
         ? undefined
         : parent.projectId;
   const source = store().get(parentId);
+  const childAllowlist = source?.assistant ? undefined : source?.toolAllowlist;
   const rawAgent = input.agent ?? composerProfile?.agent ?? parent.agent ?? undefined;
   const agent = rawAgent ? canonicalAgentId(rawAgent) : undefined;
   const effectiveAgent = agent ?? canonicalAgentId(config.preferences.chat?.agent ?? "claude");
   const sameAgent = !!source && effectiveAgent === source.config.agent;
   const backend = chatBackendFor(effectiveAgent);
-  if (source?.toolAllowlist && !backendSupportsToolAllowlist(backend))
+  if (childAllowlist && !backendSupportsToolAllowlist(backend))
     throw new ValidationError(
       "This session has a tool allowlist that this agent cannot enforce; start a Claude or Pi child",
     );
@@ -4961,8 +4962,8 @@ async function startChild(
     notify: input.notify,
     ...(input.request_id ? { requestId: input.request_id } : {}),
   };
-  if (runs.size >= 4) return queueChild(body, input, spawnedBy, source?.toolAllowlist);
-  const run = await openChat(body, [], spawnedBy, source?.toolAllowlist).catch((error) => {
+  if (runs.size >= 4) return queueChild(body, input, spawnedBy, childAllowlist);
+  const run = await openChat(body, [], spawnedBy, childAllowlist).catch((error) => {
     if (error instanceof ConflictError && runs.size >= 4) return null;
     logger.error("Failed to spawn child session", {
       parentId,
@@ -4973,7 +4974,7 @@ async function startChild(
     });
     throw error;
   });
-  if (!run) return queueChild(body, input, spawnedBy, source?.toolAllowlist);
+  if (!run) return queueChild(body, input, spawnedBy, childAllowlist);
   if (input.title) {
     run.thread.title = input.title;
     store().save(run.thread);

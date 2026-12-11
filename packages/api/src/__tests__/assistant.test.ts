@@ -12,10 +12,11 @@ import {
 import { ASSISTANT_HANDOFF_HEADINGS, type ChatThread } from "@orc/core/chat";
 import { orcHome } from "@orc/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
+import { SessionSpawnSchema } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { MemoryStore } from "@orc/db/memories";
-import { drainChatTurns, runAssistantHandoff } from "../routes/chat";
+import { drainChatTurns, runAssistantHandoff, spawnChat } from "../routes/chat";
 import type { createApp } from "../server";
 import { handoffMissing, handoffTrigger } from "../sessions/assistant";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -260,4 +261,12 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     messageId: next.messages[0]?.id ?? "x",
   });
   expect(forked.status).toBe(403);
+
+  expect(new ChatStore(getSqlite()).get(next.id)?.toolAllowlist).toEqual([]);
+  const worker = await spawnChat(
+    next.id,
+    SessionSpawnSchema.parse({ prompt: "Fix the add function", agent: "codex" }),
+  ).catch((error: Error) => error);
+  if (worker instanceof Error) expect(worker.message).not.toContain("tool allowlist");
+  else expect(worker.toolAllowlist ?? null).toBeNull();
 });

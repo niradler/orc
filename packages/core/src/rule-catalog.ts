@@ -33,10 +33,7 @@ function orcCalls(names: string, prefixes: string[]): Condition[] {
     regex("tool", `${orcToolPrefix}(?:${names})$`),
     ...prefixes
       .filter((prefix) => !prefix.endsWith("arguments"))
-      .flatMap((prefix) => [
-        regex(`${prefix}.name`, `^(?:${names})$`),
-        regex(`${prefix}.code`, `\\b(?:${names})\\b`),
-      ]),
+      .map((prefix) => regex(`${prefix}.code`, `\\b(?:${names})\\b`)),
   ];
 }
 
@@ -44,6 +41,19 @@ function argEquals(key: string, value: string, prefixes: string[]): Condition[] 
   return prefixes.map((prefix) => ({
     predicate: { field: `${prefix}.${key}`, operator: "equals", value },
   }));
+}
+
+const assistantInvokeNames =
+  "\\w+_delete|\\w*purge\\w*|channel_send|skill_create|skill_update|skill_file_write|skill_revert";
+
+function invokeFilter(prefix: string): EventRule["filter"] {
+  return {
+    match: "all",
+    conditions: [
+      regex("tool", `${orcToolPrefix}tool_invoke$`),
+      regex(`${prefix}.name`, `^(?:${assistantInvokeNames})$`),
+    ],
+  };
 }
 
 const assistantApprovals = [
@@ -560,6 +570,40 @@ export const RULE_CATALOG: readonly RuleTemplate[] = [
     }),
   ),
   template({
+    id: "assistant-approve-invoke",
+    name: "ORC Assistant · Approve dangerous tool_invoke calls",
+    category: "Protection",
+    description:
+      "Ask before tool_invoke runs an ORC delete or purge, channel_send or a skill write. tool_describe and tool_search stay free.",
+    configuration:
+      "Enforced on Claude through its pre-tool hook. Pi sessions report that workspace rules are advisory.",
+    rule: {
+      ...base,
+      id: "assistant-approve-invoke",
+      reason: "Allow this ORC call?",
+      scope: { agents: ["claude", "pi"], events: ["pre_tool"] },
+      filter: invokeFilter("input"),
+      target: { type: "ask_user", kind: "approval", prompt: "Allow this ORC call?" },
+    },
+  }),
+  template({
+    id: "assistant-approve-codex-invoke",
+    name: "ORC Assistant · Approve Codex dangerous tool_invoke calls",
+    category: "Protection",
+    description:
+      "Ask before Codex's tool_invoke runs an ORC delete or purge, channel_send or a skill write.",
+    configuration:
+      "Applies when Codex asks to approve an ORC MCP call, in default permission mode.",
+    rule: {
+      ...base,
+      id: "assistant-approve-codex-invoke",
+      reason: "Allow this ORC call?",
+      scope: { agents: ["codex"], events: ["runtime:permission_request"] },
+      filter: invokeFilter("input._meta.tool_params"),
+      target: { type: "ask_user", kind: "approval", prompt: "Allow this ORC call?" },
+    },
+  }),
+  template({
     id: "assistant-approve-codex",
     name: "ORC Assistant · Approve Codex dangerous ORC calls",
     category: "Protection",
@@ -583,7 +627,9 @@ export const RULE_CATALOG: readonly RuleTemplate[] = [
 
 export const ASSISTANT_RULE_IDS = [
   ...assistantApprovals.map((entry) => entry.id),
+  "assistant-approve-invoke",
   "assistant-approve-codex",
+  "assistant-approve-codex-invoke",
 ];
 
 export function copyRuleTemplate(id: string): EventRule {

@@ -55,7 +55,10 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
         name: "project_delete",
         arguments: { project: "x" },
       }),
-    ).toEqual(["assistant-approve-delete"]);
+    ).toEqual(["assistant-approve-invoke"]);
+    expect(
+      await check(backend, "pre_tool", "mcp__orc__tool_describe", { name: "project_delete" }),
+    ).toEqual([]);
     expect(await check(backend, "pre_tool", "mcp__orc__task_list", { project: "x" })).toEqual([]);
     expect(
       await check(backend, "pre_tool", "mcp__orc__tool_invoke", {
@@ -96,7 +99,7 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
       name: "skill_update",
       arguments: { name: "orc-sdlc" },
     }),
-  ).toEqual(["assistant-approve-skill-write"]);
+  ).toEqual(["assistant-approve-invoke"]);
 
   expect(
     await check("codex", "runtime:permission_request", "mcp__orc_runtime_abc__tool_invoke", {
@@ -106,7 +109,12 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
         tool_params: { name: "project_delete", arguments: { project: "x" } },
       },
     }),
-  ).toEqual(["assistant-approve-codex"]);
+  ).toEqual(["assistant-approve-codex-invoke"]);
+  expect(
+    await check("codex", "runtime:permission_request", "mcp__orc_runtime_abc__tool_describe", {
+      _meta: { tool_params: { name: "project_delete" } },
+    }),
+  ).toEqual([]);
   expect(
     await check("codex", "runtime:permission_request", "mcp__orc_runtime_abc__session_start", {
       _meta: { tool_params: { prompt: "fix", permission_mode: "bypassPermissions" } },

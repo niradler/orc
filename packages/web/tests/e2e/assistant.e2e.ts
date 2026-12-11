@@ -92,6 +92,51 @@ test("@sanity Assistant opens from the header, replies and persists across reloa
   await page.screenshot({ path: test.info().outputPath("assistant-page-phone.png") });
 });
 
+test("Assistant shows a pending rule approval in the panel and answers it", async ({
+  page,
+  request,
+}) => {
+  const thread = (await (await request.post("/api/chat/assistant/thread", { headers })).json()) as {
+    id: string;
+  };
+  const created = await request.post("/api/human-requests", {
+    headers,
+    data: {
+      origin: {
+        session_id: thread.id,
+        backend: "claude",
+        request_id: randomUUID(),
+        chat_thread_id: thread.id,
+      },
+      kind: "approval",
+      title: "Allow this ORC delete?",
+      prompt: "Allow this ORC delete?",
+      action: {
+        tool: "mcp__orc__project_delete",
+        input: { project: "scratch" },
+        cwd: "/tmp",
+        host: "local",
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const pending = (await created.json()) as { id: string };
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const cards = page.getByTestId("side-chat").getByTestId("assistant-pending-requests");
+  await expect(cards).toContainText("Allow this ORC delete?");
+  await page.screenshot({ path: test.info().outputPath("assistant-approval-desktop.png") });
+  await cards
+    .getByRole("button", { name: /deny|reject/i })
+    .first()
+    .click();
+  await expect(cards).toHaveCount(0);
+  const answered = (await (
+    await request.get(`/api/human-requests/${pending.id}`, { headers })
+  ).json()) as { status: string };
+  expect(answered.status).not.toBe("pending");
+});
+
 test("Assistant follows a handoff into a new session and scrolls back through older ones", async ({
   page,
   request,
