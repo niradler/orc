@@ -459,20 +459,24 @@ function useChatStore(desktopViewport: boolean) {
           stream.controller.abort();
           return;
         }
-        update(key, (tab) => ({
-          thread: event.thread,
-          runId: event.runId,
-          messages: tab.messages.map((message, index) =>
-            index === tab.messages.length - 1 && message.role === "user"
-              ? {
-                  ...message,
-                  attachments: [...event.thread.messages]
-                    .reverse()
-                    .find((entry) => entry.role === "user")?.attachments,
-                }
-              : message,
-          ),
-        }));
+        update(key, (tab) => {
+          const moved = !!tab.thread?.assistant && tab.thread.id !== event.thread.id;
+          return {
+            thread: event.thread,
+            runId: event.runId,
+            ...(moved ? { historyBefore: null } : {}),
+            messages: (moved ? tab.messages.slice(-1) : tab.messages).map((message, index, list) =>
+              index === list.length - 1 && message.role === "user"
+                ? {
+                    ...message,
+                    attachments: [...event.thread.messages]
+                      .reverse()
+                      .find((entry) => entry.role === "user")?.attachments,
+                  }
+                : message,
+            ),
+          };
+        });
       } else if (event.type === "turn") update(key, () => ({ turn: event.turn }));
       else if (event.type === "capabilities")
         update(key, (tab) => ({

@@ -47,9 +47,9 @@ After each turn ORC reads the session's context usage.
 
 | Context used | What happens |
 |---|---|
-| Below **Handoff at** (default 40%) | Nothing; the next message continues the same session. |
-| At or above **Handoff at** | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
-| At or above **Write immediately at** (default 70%), or the provider compacted | ORC runs the handoff turn as soon as the turn ends. |
+| Below **Handoff %** (default 40%) | Nothing; the next message continues the same session. |
+| At or above **Handoff %** | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
+| At or above **Burst %** (default 70%), or the provider compacted | ORC runs the handoff turn as soon as the turn ends. |
 
 In the handoff turn the Assistant saves anything durable to memory or KB, then writes the
 handoff under the headings Goal, Pending asks, Tasks in progress, Decisions, Constraints,

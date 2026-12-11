@@ -1,4 +1,4 @@
-import type { SessionDelivery } from "@orc/core/session-messages";
+import type { SessionDelivery, SessionDeliveryLink } from "@orc/core/session-messages";
 
 /**
  * Notifications and bookmarks stored before the session list moved into the
@@ -30,4 +30,20 @@ export function deliverySessionHref(delivery: SessionDelivery): string | null {
     return `/chat?chatThread=${encodeURIComponent(sessionId)}`;
   }
   return `/chat?sessionLive=${encodeURIComponent(sessionId)}`;
+}
+
+export function deliveryLinkHref(link: SessionDeliveryLink): string {
+  if (link.kind === "pad") return `/knowledge/scratchpads/${encodeURIComponent(link.id)}`;
+  if (link.kind === "task") return `/tasks/${encodeURIComponent(link.id)}`;
+  if (link.kind === "kb")
+    return `/knowledge/base?kb=${encodeURIComponent(link.kb_id)}&document=${encodeURIComponent(link.document_id)}`;
+  return link.url;
+}
+
+export function deliveryLinkLabel(link: SessionDeliveryLink): string {
+  if (link.label) return link.label;
+  if (link.kind === "pad") return "Pad";
+  if (link.kind === "task") return "Task";
+  if (link.kind === "kb") return "KB document";
+  return new URL(link.url).hostname;
 }

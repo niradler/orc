@@ -4043,6 +4043,7 @@ async function beginTurn(
         }
         await Bun.sleep(75);
         thread.runtimeId ??= `mock-${thread.id}`;
+        compacted = input.trim() === "/compact";
         completed = !stopped;
       } else {
         const projectWorkspace =
