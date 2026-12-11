@@ -84,13 +84,13 @@ export function checkNestedTool(
     failed: false,
   };
   const events = [event];
-  if (backend === "codex")
+  if (backend === "claude" || backend === "codex")
     events.push({
       ...event,
       id: crypto.randomUUID(),
       phase: "runtime:permission_request",
       native_event: undefined,
-      input: { ...input, _meta: { tool_params: input } },
+      input: backend === "codex" ? { ...input, _meta: { tool_params: input } } : input,
     });
   const pending: { target: RuleEvent; decision: RuleDecision }[] = [];
   for (const target of events) {

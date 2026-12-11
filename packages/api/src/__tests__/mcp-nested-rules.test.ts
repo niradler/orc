@@ -7,7 +7,7 @@ import { RuleStore } from "@orc/db/rules";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
-test("a nested tool call awaits its target rule and a block prevents dispatch", async () => {
+async function verifyNestedRule(phase: string) {
   const previousBase = process.env.ORC_API_BASE;
   const previousRules = process.env.ORC_RULES_ENABLED;
   const app = setupTestApp();
@@ -35,7 +35,7 @@ test("a nested tool call awaits its target rule and a block prevents dispatch", 
       kind: "event",
       enabled: true,
       reason: "Review fixture pad",
-      scope: { agents: ["claude"], events: ["pre_tool"] },
+      scope: { agents: ["claude"], events: [phase] },
       filter: {
         match: "all",
         conditions: [
@@ -119,4 +119,10 @@ test("a nested tool call awaits its target rule and a block prevents dispatch", 
     else process.env.ORC_RULES_ENABLED = previousRules;
     teardownTestApp();
   }
-}, 10000);
+}
+
+test.each(["pre_tool", "runtime:permission_request"])(
+  "a nested tool call awaits its target %s rule and a block prevents dispatch",
+  verifyNestedRule,
+  10000,
+);
