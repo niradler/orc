@@ -127,7 +127,13 @@ function turnText(turn: TranscriptTurn): string {
 
 async function chunksOf(upload: ArchiveUpload, key: string, version: number) {
   if (version !== 1 && version !== 2) throw new Error("Unsupported passage chunking version");
-  const chunks: { ordinal: number; heading_path: string[]; locator: null; text: string }[] = [];
+  const chunks: {
+    ordinal: number;
+    heading_path: string[];
+    locator: null;
+    text: string;
+    turn_time: string | null;
+  }[] = [];
   for (const file of [...upload.bundle.files].sort((a, b) => a.path.localeCompare(b.path))) {
     const turns = await parseTranscriptContent(
       file.content,
@@ -149,6 +155,10 @@ async function chunksOf(upload: ArchiveUpload, key: string, version: number) {
           heading_path: [`turn:${turn.index}`, turn.role, file.path],
           locator: null,
           text: passage,
+          turn_time:
+            turn.time && Number.isFinite(Date.parse(turn.time))
+              ? new Date(turn.time).toISOString()
+              : null,
         });
     }
   }
@@ -436,6 +446,34 @@ export class SessionArchive {
           this.revision(row.id, row.revision).chunk_version,
         );
         if (this.get(row.id).revision !== row.revision) continue;
+        // Append-only revisions are prefixes of the current transcript. Rewrites can
+        // remove turns, so retain their independently readable historical passages.
+        if (rewritable.has(row.agent)) {
+          const revisions = this.db
+            .query<{ revision: number; chunk_version: number }, [string, number]>(
+              "SELECT revision, chunk_version FROM session_archive_revisions WHERE session_id = ? AND revision < ? AND conflict = 0",
+            )
+            .all(row.id, row.revision);
+          for (const old of revisions) {
+            const documentId = `${row.id}@${old.revision}`;
+            if (
+              this.index.db
+                .query("SELECT 1 FROM chunks WHERE document_id = ? LIMIT 1")
+                .get(documentId)
+            )
+              continue;
+            const upload = this.bundle(row.id, old.revision);
+            this.index.replaceDocument({
+              document_id: documentId,
+              kb_id: row.project_id ?? "unassigned",
+              revision: old.revision,
+              title: upload.title,
+              labels: [row.agent],
+              media_type: "application/x-orc-session-revision",
+              chunks: await chunksOf(upload, documentId, old.chunk_version),
+            });
+          }
+        }
         this.index.replaceDocument({
           document_id: row.id,
           kb_id: row.project_id ?? "unassigned",
@@ -492,13 +530,41 @@ export class SessionArchive {
           : "";
     const args =
       projectIds ?? (req.project_id && req.project_id !== "unassigned" ? [req.project_id] : []);
+    const sessionFilter = req.session ? "AND id = ?" : "";
+    if (req.session) args.push(req.session);
+    const scope = this.db
+      .query<{ project_id: string | null }, string[]>(
+        `SELECT DISTINCT project_id FROM session_archives WHERE 1=1 ${projectFilter} ${sessionFilter}`,
+      )
+      .all(...args)
+      .map((row) => row.project_id ?? "unassigned");
+    const filter = {
+      kb_ids: scope,
+      document_family: req.session,
+      media_types: req.session
+        ? ["application/x-orc-session", "application/x-orc-session-revision"]
+        : ["application/x-orc-session"],
+      after: req.after,
+      before: req.before,
+      ...(req.agent ? { labels: [req.agent] } : {}),
+    };
+    const bounded = !!(req.after || req.before);
     if (!req.q) {
+      const timeFilter = bounded ? "AND id IN (SELECT value FROM json_each(?))" : "";
       const provider = this.provider();
       const rows = this.db
         .query<Row, (string | number)[]>(
-          `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${req.agent ? "AND agent = ?" : ""} ORDER BY updated_at DESC, id LIMIT ? OFFSET ?`,
+          `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${sessionFilter} ${timeFilter} ${req.agent ? "AND agent = ?" : ""} ORDER BY updated_at DESC, id LIMIT ? OFFSET ?`,
         )
-        .all(...args, ...(req.agent ? [req.agent] : []), req.limit + 1, req.offset);
+        .all(
+          ...args,
+          ...(bounded
+            ? [JSON.stringify(this.index.matchingDocuments(filter).map((id) => id.split("@")[0]))]
+            : []),
+          ...(req.agent ? [req.agent] : []),
+          req.limit + 1,
+          req.offset,
+        );
       return {
         sessions: rows.slice(0, req.limit).map((row) => ({ ...dto(row), score: 0, passages: [] })),
         mode: "lexical",
@@ -507,13 +573,6 @@ export class SessionArchive {
         has_more: rows.length > req.limit,
       };
     }
-    const scope = this.db
-      .query<{ project_id: string | null }, string[]>(
-        `SELECT DISTINCT project_id FROM session_archives WHERE 1=1 ${projectFilter}`,
-      )
-      .all(...args)
-      .map((r) => r.project_id ?? "unassigned");
-    const filter = { kb_ids: scope, ...(req.agent ? { labels: [req.agent] } : {}) };
     let degraded: string | undefined;
     let mode: ArchiveSearchResult["mode"] = "lexical";
     const scores = new Map<number, number>();
@@ -564,12 +623,12 @@ export class SessionArchive {
     for (const c of this.index
       .getChunks([...scores.keys()])
       .sort((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0))) {
-      const row = this.get(c.document_id);
-      if (row.revision !== c.revision) continue;
+      const row = this.get(req.session ?? c.document_id);
+      if (c.document_id === row.id && row.revision !== c.revision) continue;
       const hit = grouped.get(row.id) ?? { score: scores.get(c.id) ?? 0, passages: [] };
       if (hit.passages.length < 3)
         hit.passages.push({
-          citation: `session:${row.id}@${row.revision}#${c.ordinal}`,
+          citation: `session:${row.id}@${c.revision}#${c.ordinal}`,
           ordinal: c.ordinal,
           text: c.text,
           snippet: c.text.slice(0, 240),
@@ -582,11 +641,18 @@ export class SessionArchive {
       ? "AND (title LIKE ? ESCAPE '\\' OR json_extract(metadata, '$.cwd') LIKE ? ESCAPE '\\')"
       : "";
     const needle = `%${req.q.replace(/[\\%_]/g, "\\$&")}%`;
-    const rows = this.db
-      .query<Row, (string | number)[]>(
-        `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${req.agent ? "AND agent = ?" : ""} ${titleSql} ORDER BY updated_at DESC, id LIMIT ?`,
-      )
-      .all(...args, ...(req.agent ? [req.agent] : []), ...(req.q ? [needle, needle] : []), count);
+    const rows = bounded
+      ? []
+      : this.db
+          .query<Row, (string | number)[]>(
+            `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${sessionFilter} ${req.agent ? "AND agent = ?" : ""} ${titleSql} ORDER BY updated_at DESC, id LIMIT ?`,
+          )
+          .all(
+            ...args,
+            ...(req.agent ? [req.agent] : []),
+            ...(req.q ? [needle, needle] : []),
+            count,
+          );
     for (const row of rows)
       if (!grouped.has(row.id)) grouped.set(row.id, { score: req.q ? 0.02 : 0, passages: [] });
     const ordered = [...grouped.entries()]

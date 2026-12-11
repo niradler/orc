@@ -38,7 +38,14 @@ export type IndexedChunk = {
   media_type: string;
 };
 
-export type ChunkFilter = { kb_ids: string[]; labels?: string[]; media_types?: string[] };
+export type ChunkFilter = {
+  kb_ids: string[];
+  labels?: string[];
+  media_types?: string[];
+  document_family?: string | undefined;
+  after?: string | undefined;
+  before?: string | undefined;
+};
 export type DocumentIndexInput = {
   document_id: string;
   kb_id: string;
@@ -46,7 +53,7 @@ export type DocumentIndexInput = {
   title: string;
   labels: string[];
   media_type: string;
-  chunks: Chunk[];
+  chunks: (Chunk & { turn_time?: string | null })[];
 };
 
 type ChunkRow = Omit<IndexedChunk, "heading_path" | "locator" | "labels"> & {
@@ -125,7 +132,8 @@ export class IndexDb {
         text TEXT NOT NULL,
         labels TEXT NOT NULL,
         media_type TEXT NOT NULL,
-        input_hash TEXT NOT NULL
+        input_hash TEXT NOT NULL,
+        turn_time TEXT
       );
       CREATE UNIQUE INDEX IF NOT EXISTS chunks_doc_idx ON chunks(document_id, ordinal);
       CREATE INDEX IF NOT EXISTS chunks_kb_idx ON chunks(kb_id);
@@ -153,6 +161,14 @@ export class IndexDb {
 
   static async open(path: string): Promise<IndexDb> {
     const idx = new IndexDb(path);
+    if (!idx.db.query("SELECT 1 FROM pragma_table_info('chunks') WHERE name = 'turn_time'").get()) {
+      idx.db.transaction(() => {
+        idx.db.exec("ALTER TABLE chunks ADD COLUMN turn_time TEXT");
+        idx.db.run("UPDATE chunks SET revision = 0 WHERE media_type = ?", [
+          "application/x-orc-session",
+        ]);
+      })();
+    }
     const { backend, detail } = await loadVectorBackend(idx.db);
     idx.backend = backend;
     idx.backendDetail = detail;
@@ -166,8 +182,8 @@ export class IndexDb {
   /** Replaces a document's chunks atomically; unchanged passages keep their cached embeddings. */
   replaceDocument(doc: DocumentIndexInput) {
     const insert = this.db.query(
-      `INSERT INTO chunks (document_id, kb_id, revision, ordinal, title, heading_path, locator, text, labels, media_type, input_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO chunks (document_id, kb_id, revision, ordinal, title, heading_path, locator, text, labels, media_type, input_hash, turn_time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const fts = this.db.query(
       "INSERT INTO chunks_fts (rowid, title, headings, labels, text) VALUES (?, ?, ?, ?, ?)",
@@ -188,6 +204,7 @@ export class IndexDb {
           JSON.stringify(doc.labels),
           doc.media_type,
           hash,
+          c.turn_time ?? null,
         );
         const id = Number(res.lastInsertRowid);
         fts.run(id, doc.title, c.heading_path.join(" "), doc.labels.join(" "), c.text);
@@ -258,6 +275,20 @@ export class IndexDb {
   private filterSql(f: ChunkFilter, alias: string): { sql: string; params: string[] } {
     const parts = [`${alias}.kb_id IN (${f.kb_ids.map(() => "?").join(",")})`];
     const params = [...f.kb_ids];
+    if (f.document_family) {
+      parts.push(
+        `(${alias}.document_id = ? OR substr(${alias}.document_id, 1, length(?) + 1) = ? || '@')`,
+      );
+      params.push(f.document_family, f.document_family, f.document_family);
+    }
+    if (f.after) {
+      parts.push(`${alias}.turn_time >= ?`);
+      params.push(new Date(f.after).toISOString());
+    }
+    if (f.before) {
+      parts.push(`${alias}.turn_time < ?`);
+      params.push(new Date(f.before).toISOString());
+    }
     if (f.labels?.length) {
       parts.push(
         `EXISTS (SELECT 1 FROM json_each(${alias}.labels) WHERE value IN (${f.labels.map(() => "?").join(",")}))`,
@@ -269,6 +300,17 @@ export class IndexDb {
       params.push(...f.media_types);
     }
     return { sql: parts.join(" AND "), params };
+  }
+
+  matchingDocuments(filter: ChunkFilter): string[] {
+    if (!filter.kb_ids.length) return [];
+    const { sql, params } = this.filterSql(filter, "c");
+    return this.db
+      .query<{ document_id: string }, string[]>(
+        `SELECT DISTINCT document_id FROM chunks c WHERE ${sql}`,
+      )
+      .all(...params)
+      .map((row) => row.document_id);
   }
 
   /** BM25 over title/headings/labels/text; AND first, widened to OR when AND is too narrow. */

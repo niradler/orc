@@ -23689,6 +23689,9 @@ export interface paths {
                     q?: string;
                     project_id?: string;
                     project_ids?: string;
+                    session?: string;
+                    after?: string;
+                    before?: string;
                     agent?: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                     mode?: "auto" | "lexical" | "semantic" | "hybrid";
                     limit?: number;
