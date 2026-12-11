@@ -357,6 +357,7 @@ describe("session retrieval", () => {
           ...Array.from({ length: turns }, (_, n) =>
             JSON.stringify({
               type: "response_item",
+              timestamp: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
               payload: {
                 type: "message",
                 role: n % 2 ? "assistant" : "user",
@@ -381,6 +382,18 @@ describe("session retrieval", () => {
       const all = await svc.search(search("needle", { mode, project_id: "pa", limit: 20 }));
       expect(all.sessions.map((s) => s.id).sort()).toEqual([...ids].sort());
       expect(all.sessions.every((s) => s.passages.length <= 3)).toBe(true);
+      const bounds = {
+        session: ids[0],
+        after: "2026-01-01T00:05:00Z",
+        before: "2026-01-01T00:06:00Z",
+      };
+      const filtered = await svc.search(search("needle", { ...bounds, mode }));
+      expect(filtered.sessions.map((s) => s.id)).toEqual(ids.slice(0, 1));
+      expect(filtered.sessions[0]?.passages.map((p) => p.turn)).toEqual([5]);
+      expect((await svc.search(search("", { ...bounds, session: ids[1] }))).sessions).toEqual([]);
+      expect(
+        (await svc.search(search("Conversation", { ...bounds, session: ids[1] }))).sessions,
+      ).toEqual([]);
       const expanded = await svc.search(search("needle tokens", { mode: "lexical" }));
       expect(expanded.sessions.map((s) => s.id).sort()).toEqual([...ids].sort());
       expect(expanded.sessions.every((s) => s.passages.length <= 3)).toBe(true);
@@ -836,6 +849,12 @@ describe("sessions of every enabled provider", () => {
     expect(
       (await svc.search(search("Jupiter", { agent: "gemini" }))).sessions.map((s) => s.native_id),
     ).toEqual([]);
+    const historical = await svc.search(
+      search("Jupiter", { session: rewritten.session.id, mode: "lexical" }),
+    );
+    expect(historical.sessions[0]?.passages[0]?.citation).toBe(
+      `session:${rewritten.session.id}@1#1`,
+    );
     expect((await svc.search(search("tundra lemmings"))).sessions.map((s) => s.native_id)).toEqual([
       fallback,
     ]);

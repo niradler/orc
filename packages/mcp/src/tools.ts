@@ -2040,6 +2040,9 @@ async function runTool(
           ? { project_ids: options.projectScopes.map((p) => p.id).join(",") }
           : {}),
       ...(input.agent ? { agent: input.agent } : {}),
+      ...(input.session ? { session: input.session } : {}),
+      ...(input.after ? { after: input.after } : {}),
+      ...(input.before ? { before: input.before } : {}),
     });
     return JSON.stringify(await orcApi("GET", `/sessions/archive?${params}`));
   }

@@ -67,6 +67,9 @@ export const ArchiveSearchSchema = z
         return ids.length <= 50 && ids.every((id) => id.length > 0 && id.length <= 100);
       }, "Use 1-50 comma-separated project IDs of 1-100 characters")
       .optional(),
+    session: z.string().trim().min(1).max(200).optional(),
+    after: z.iso.datetime({ offset: true }).optional(),
+    before: z.iso.datetime({ offset: true }).optional(),
     agent: CodingAgentIdSchema.optional(),
     mode: z.enum(["auto", "lexical", "semantic", "hybrid"]).default("auto"),
     limit: z.coerce.number().int().min(1).max(100).default(20),

@@ -1007,6 +1007,9 @@ export function createOrcClient(options?: OrcClientOptions) {
           projects: { id: string; name: string; git_remote_url: string | null }[];
         }>("POST", "/sessions/archive/sync", { projects }),
       archiveSearch: (params: {
+        session?: string;
+        after?: string;
+        before?: string;
         q?: string;
         project_id?: string;
         project_ids?: string;
