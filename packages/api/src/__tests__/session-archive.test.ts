@@ -868,7 +868,7 @@ describe("sessions of every enabled provider", () => {
     expect(stamps().some((key) => key.includes(undecodable))).toBe(false);
   });
 
-  test("scheduled indexing waits for settling files and an earlier trigger replaces a later one", async () => {
+  test("scheduled indexing waits for settling files, an earlier trigger replaces a later one and keeps the shortest settle window", async () => {
     const id = randomUUID();
     const path = join(root, `${id}.jsonl`);
     writeFileSync(path, cursorSession("The canyon echoes thunder"));
@@ -882,6 +882,7 @@ describe("sessions of every enabled provider", () => {
     expect(pass.settling).toBeGreaterThan(0);
     expect(archived()).toBe(false);
     scheduleSessionIndexing(60_000);
+    scheduleSessionIndexing(5);
     scheduleSessionIndexing(20, 600);
     for (let i = 0; i < 40 && !archived(); i++) await Bun.sleep(100);
     expect(archived()).toBe(true);

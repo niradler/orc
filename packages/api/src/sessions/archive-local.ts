@@ -29,6 +29,7 @@ const pending = new Map<string, Promise<ScanResult>>();
 let stamps: { root: string; map: Map<string, string> } | undefined;
 let nextPass: ReturnType<typeof setTimeout> | undefined;
 let nextPassAt = 0;
+let nextSettleMs = 0;
 
 const archiveAgent = (backend: string) =>
   CodingAgentIdSchema.safeParse(agentForSessionBackend(backend)?.id ?? backend).data;
@@ -231,11 +232,13 @@ async function scan(
 }
 
 export function scheduleSessionIndexing(delayMs = 2_000, settleMs = 120_000) {
+  nextSettleMs = nextPass ? Math.min(nextSettleMs, settleMs) : settleMs;
   if (nextPass && nextPassAt <= Date.now() + delayMs) return;
   clearTimeout(nextPass);
   nextPassAt = Date.now() + delayMs;
   nextPass = setTimeout(() => {
     nextPass = undefined;
+    const settleMs = nextSettleMs;
     void indexDiscoveredSessions(undefined, { maxBytes: 16 * 1024 * 1024, settleMs })
       .then((result) => {
         if (result.deferred) scheduleSessionIndexing(delayMs, settleMs);
