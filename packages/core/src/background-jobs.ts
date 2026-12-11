@@ -1,3 +1,4 @@
+import { dlopen, ptr } from "bun:ffi";
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -102,10 +103,9 @@ const POSIX_WRAPPER = [
 ].join("\n");
 
 // Windows runs the command from a batch file so it survives `exit N` in the user
-// command, and the nested cmd opens the log itself: PowerShell never starts under
-// the detached spawn, and a process started by our direct child cannot inherit its
-// stdout handle. Batch cannot format an epoch, so the exit file records 0 and the
-// reader falls back to its mtime.
+// command, and the nested cmd opens the log itself so it need not inherit a
+// redirected stdout handle. Batch cannot format an epoch, so the exit file
+// records 0 and the reader falls back to its mtime.
 const WIN32_RUNNER = [
   "@echo off",
   '"%ComSpec%" /d /s /c ""%~dp0command.cmd" >> "%~dp0output.log" 2>&1"',
@@ -224,23 +224,97 @@ function reconcileRecord(record: BackgroundJobRecord, rootDir?: string): Backgro
   return record;
 }
 
+function windowsEnvironment(env: NodeJS.ProcessEnv): Buffer {
+  const entries = new Map<string, string>();
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (!key || key.includes("\0") || key.includes("=", 1) || value.includes("\0")) {
+      throw new Error("Invalid Windows background job environment.");
+    }
+    entries.set(key.toUpperCase(), `${key}=${value}`);
+  }
+  const block = [...entries.keys()]
+    .sort()
+    .map((key) => entries.get(key))
+    .join("\0");
+  return Buffer.from(block + "\0\0", "utf16le");
+}
+
 function spawnWindowsRunner(
   dir: string,
   command: string,
   cwd: string,
-  env: NodeJS.ProcessEnv,
-): ReturnType<typeof spawn> {
+  environment: Buffer | null,
+): number {
   writeFileSync(join(dir, "command.cmd"), `@echo off\r\n${command}\r\n`, { mode: 0o700 });
   const runner = join(dir, "runner.cmd");
   writeFileSync(runner, `${WIN32_RUNNER}\r\n`, { mode: 0o700 });
-  return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${runner}""`], {
+
+  // DETACHED_PROCESS defeats CREATE_NO_WINDOW, but Bun kills non-detached
+  // children on exit. Launch directly so nested cmd inherits a windowless
+  // console and the runner can outlive the daemon.
+  const CREATE_NO_WINDOW = 0x08000000;
+  const CREATE_UNICODE_ENVIRONMENT = 0x400;
+  const exe =
+    process.env.ComSpec ?? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
+  const application = Buffer.from(exe + "\0", "utf16le");
+  const args = Buffer.from(`"${exe}" /d /s /c ""${runner}""\0`, "utf16le");
+  const directory = Buffer.from(cwd + "\0", "utf16le");
+  // STARTUPINFOW and PROCESS_INFORMATION on 64-bit Windows (x64 and ARM64).
+  const startup = Buffer.alloc(104);
+  startup.writeUInt32LE(startup.length);
+  const info = Buffer.alloc(24);
+  const library = dlopen("kernel32.dll", {
+    CreateProcessW: {
+      args: ["ptr", "ptr", "ptr", "ptr", "i32", "u32", "ptr", "ptr", "ptr", "ptr"],
+      returns: "i32",
+    },
+    CloseHandle: { args: ["u64"], returns: "i32" },
+    GetLastError: { args: [], returns: "u32" },
+  });
+  try {
+    if (
+      !library.symbols.CreateProcessW(
+        ptr(application),
+        ptr(args),
+        null,
+        null,
+        0,
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+        environment ? ptr(environment) : null,
+        ptr(directory),
+        ptr(startup),
+        ptr(info),
+      )
+    ) {
+      throw new Error(
+        `Unable to start background job (Windows error ${library.symbols.GetLastError()})`,
+      );
+    }
+    library.symbols.CloseHandle(info.readBigUInt64LE(0));
+    library.symbols.CloseHandle(info.readBigUInt64LE(8));
+    return info.readUInt32LE(16);
+  } finally {
+    library.close();
+  }
+}
+
+function spawnPosixRunner(
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  outputLog: string,
+  exitFile: string,
+) {
+  const child = spawn("/bin/sh", ["-c", POSIX_WRAPPER, "--", command, outputLog, exitFile], {
     cwd,
     env,
     detached: true,
     stdio: "ignore",
-    windowsHide: true,
-    windowsVerbatimArguments: true,
   });
+  child.on("error", () => {});
+  child.unref();
+  return child.pid;
 }
 
 export function startBackgroundJob(
@@ -265,6 +339,8 @@ export function startBackgroundJob(
       }
     }
   }
+  const env = parsed.env ? { ...process.env, ...parsed.env } : process.env;
+  const environment = process.platform === "win32" && parsed.env ? windowsEnvironment(env) : null;
   const id = ulid();
   const dir = jobDir(id, rootDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -272,21 +348,11 @@ export function startBackgroundJob(
   const exitFile = exitPath(id, rootDir);
   writeFileSync(outputLog, "", { mode: 0o600 });
 
-  const env = parsed.env ? { ...process.env, ...parsed.env } : process.env;
-  const child =
+  const pid =
     process.platform === "win32"
-      ? spawnWindowsRunner(dir, parsed.command, cwd, env)
-      : spawn("/bin/sh", ["-c", POSIX_WRAPPER, "--", parsed.command, outputLog, exitFile], {
-          cwd,
-          env,
-          detached: true,
-          stdio: "ignore",
-        });
-
-  child.on("error", () => {});
-  child.unref();
-
-  const spawned = typeof child.pid === "number" && child.pid > 0;
+      ? spawnWindowsRunner(dir, parsed.command, cwd, environment)
+      : spawnPosixRunner(parsed.command, cwd, env, outputLog, exitFile);
+  const spawned = typeof pid === "number" && pid > 0;
   const now = Date.now();
   const record: BackgroundJobRecord = {
     id,
@@ -296,7 +362,7 @@ export function startBackgroundJob(
     session_id: parsed.session_id ?? null,
     project_id: parsed.project_id ?? null,
     status: spawned ? "running" : "failed",
-    pid: spawned ? (child.pid ?? null) : null,
+    pid: spawned ? (pid ?? null) : null,
     started_at: now,
     finished_at: spawned ? null : now,
     exit_code: spawned ? null : 1,
