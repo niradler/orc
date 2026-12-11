@@ -525,10 +525,12 @@ An agent job runs a prompt on a schedule with its own agent, model and profile:
 }
 ```
 
-`job_create` and `job_update` refuse command jobs and agent permissions above `ask`; create
-those on the Jobs page or the REST API. An agent job with `orc_tools: true` keeps ORC tools
-under `read_only` or `ask`. A stored command job, or an agent job above `ask`, accepts only
-`name`, `cron_expr` and `enabled` over MCP. `job_update` and `job_delete` match the job by id or name inside
+`job_create` and `job_update` refuse command jobs, agent permissions above `ask`, launch
+options that approve more than `ask`, and `env_vars`/`environment`; create those on the Jobs
+page or the REST API. An agent job with `orc_tools: true` connects to ORC in a restricted
+routine mode (memory, KB reads and writes, task and session reads, notify-only
+`session_send`, pads, search). A stored job with any of those privileges accepts only a new
+`name`, `cron_expr` or `enabled: false` over MCP, and `job_delete` refuses it. `job_update` and `job_delete` match the job by id or name inside
 the call's project; a name shared by several jobs needs `project` or the job id. Results
 carry `id`, `name`, `enabled`, `trigger_type`, `cron_expr`, `schedule_timezone`, `next_run_at`,
 `project_id` and `action`. Validation errors, such as an invalid cron expression, come back

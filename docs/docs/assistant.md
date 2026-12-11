@@ -22,7 +22,9 @@ workspace header. On a phone it opens full screen.
   with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
 - **Tools.** The Assistant's MCP connection lists `context`, `search`, `human_request` and
   the `task_*`, `session_*`, `memory_*`, `pad_*`, `kb_*` and `job_*` tools directly; every
-  other ORC tool is reached through `tool_search` and `tool_invoke`.
+  other ORC tool is reached through `tool_search` and `tool_invoke`. The `shell_*` tools and
+  `tool_execute` are refused, so the approval rules see every call by name. An agent cannot
+  raise a session's permission mode or change its own; a person does that in the session view.
 - **Approvals.** Dangerous actions wait for approval through ORC rules; see the Assistant
   presets in the rules catalog ([Agent rules](./agent-rules.md)).
 
