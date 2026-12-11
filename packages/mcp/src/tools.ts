@@ -2287,11 +2287,14 @@ async function runTool(
   if (isKbTool(name)) {
     const input = args as Record<string, unknown>;
     const project = typeof input.project === "string" ? input.project : undefined;
+    const projectId = resolveProjectId(project)?.id ?? null;
+    const access = bound ? new AgentProjectAccess(getSqlite(), bound) : undefined;
+    access?.require(projectId);
     return executeKbTool(
       name,
       input,
-      resolveProjectId(project)?.id ?? null,
-      options.projectScopes?.map((p) => p.id),
+      projectId,
+      options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
     );
   }
   if (name === "speak") {
@@ -3934,12 +3937,14 @@ async function runTool(
       const lim = limit ?? 10;
       const parts: string[] = [];
       if (!resources || resources.includes("knowledge")) {
+        const access = projectAccess();
+        access.require(resolved?.id);
         try {
           const kbLines = await kbSearchLines(
             query,
             resolved?.id ?? null,
             Math.ceil(lim / 2),
-            scopeIds,
+            scopeIds?.filter((id) => access.allows(id)),
           );
           if (kbLines.length > 0) parts.push("## Knowledge", ...kbLines);
         } catch (error) {

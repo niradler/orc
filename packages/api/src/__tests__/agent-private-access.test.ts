@@ -111,6 +111,9 @@ test("a peer delivery grant does not grant access to private notes or transcript
     expect(listed).toContain("public-note");
     expect(listed).not.toContain("private-note");
     for (const [name, args] of [
+      ["kb_search", { project, query: "migration" }],
+      ["kb_evidence", { project, query: "migration", session_id: owner.id }],
+      ["search", { project, resources: ["knowledge"], query: "migration" }],
       ["memory_list", { project }],
       ["memory_read", note],
       ["memory_history", note],
