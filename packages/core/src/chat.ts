@@ -149,6 +149,7 @@ export const AssistantSettingsSchema = z
     idleSeconds: z.number().int().min(5).max(86400).default(300),
     handoffPercent: z.number().int().min(1).max(100).default(40),
     burstPercent: z.number().int().min(1).max(100).default(70),
+    handoffTokens: z.number().int().min(10000).max(10_000_000).default(80000),
     permissionMode: ChatPermissionModeSchema.default("default"),
   })
   .strict();

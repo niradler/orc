@@ -156,15 +156,21 @@ export function assistantStartup(projectId: string, previousId?: string): string
 
 export function handoffTrigger(
   usage: { context_tokens?: number | undefined; context_window?: number | undefined } | undefined,
-  settings: Pick<AssistantSettings, "handoffPercent" | "burstPercent">,
+  settings: Pick<AssistantSettings, "handoffPercent" | "burstPercent" | "handoffTokens">,
   compacted: boolean,
-): "idle" | "burst" | null {
-  const percent =
-    usage?.context_tokens && usage.context_window
-      ? (100 * usage.context_tokens) / usage.context_window
-      : 0;
-  if (compacted || percent >= settings.burstPercent) return "burst";
-  return percent >= settings.handoffPercent ? "idle" : null;
+): "idle" | "burst" | "compact" | null {
+  if (compacted) return "compact";
+  const tokens = usage?.context_tokens ?? 0;
+  const percent = tokens && usage?.context_window ? (100 * tokens) / usage.context_window : 0;
+  if (percent >= settings.burstPercent || tokens >= 2 * settings.handoffTokens) return "burst";
+  return percent >= settings.handoffPercent || tokens >= settings.handoffTokens ? "idle" : null;
+}
+
+export function handoffBody(text: string): string {
+  const starts = ASSISTANT_HANDOFF_HEADINGS.map(
+    (heading) => new RegExp(`^##\\s+${heading}\\s*$`, "im").exec(text)?.index,
+  ).filter((index): index is number => index !== undefined);
+  return starts.length ? text.slice(Math.min(...starts)) : text;
 }
 
 export const HANDOFF_PROMPT = [

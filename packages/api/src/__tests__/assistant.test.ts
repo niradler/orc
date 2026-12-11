@@ -24,6 +24,7 @@ import {
   assistantLaunch,
   handoffEvidence,
   handoffMissing,
+  handoffBody,
   handoffTrigger,
 } from "../sessions/assistant";
 import { sendToSession } from "../sessions/control";
@@ -174,13 +175,29 @@ test("handoff evidence ignores ids that only appear in ORC tool schemas", () => 
 });
 
 test("handoff triggers follow the configured thresholds", () => {
-  const settings = { handoffPercent: 40, burstPercent: 70 };
+  const settings = { handoffPercent: 40, burstPercent: 70, handoffTokens: 80_000 };
   expect(handoffTrigger({ context_tokens: 39, context_window: 100 }, settings, false)).toBeNull();
   expect(handoffTrigger({ context_tokens: 40, context_window: 100 }, settings, false)).toBe("idle");
   expect(handoffTrigger({ context_tokens: 70, context_window: 100 }, settings, false)).toBe(
     "burst",
   );
-  expect(handoffTrigger(undefined, settings, true)).toBe("burst");
+  expect(handoffTrigger(undefined, settings, true)).toBe("compact");
+  expect(
+    handoffTrigger({ context_tokens: 85_000, context_window: 1_000_000 }, settings, false),
+  ).toBe("idle");
+  expect(handoffTrigger({ context_tokens: 85_000, context_window: 200_000 }, settings, false)).toBe(
+    "idle",
+  );
+  expect(
+    handoffTrigger({ context_tokens: 165_000, context_window: 1_000_000 }, settings, false),
+  ).toBe("burst");
+  expect(
+    handoffTrigger({ context_tokens: 79_000, context_window: 1_000_000 }, settings, false),
+  ).toBeNull();
+  expect(handoffBody("Saving durable findings first. Memories saved.\n\n## Goal\nShip it")).toBe(
+    "## Goal\nShip it",
+  );
+  expect(handoffBody("no headings")).toBe("no headings");
   expect(handoffTrigger(undefined, settings, false)).toBeNull();
   expect(handoffMissing(handoffText(PR), [PR, SHA])).toEqual([SHA]);
   expect(handoffMissing("## Goal\nx", [])).toContain("heading Exact IDs");

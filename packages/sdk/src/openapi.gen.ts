@@ -774,6 +774,8 @@ export interface paths {
                                 handoffPercent: number;
                                 /** @default 70 */
                                 burstPercent: number;
+                                /** @default 80000 */
+                                handoffTokens: number;
                                 /**
                                  * @default default
                                  * @enum {string}
@@ -805,6 +807,8 @@ export interface paths {
                         handoffPercent?: number;
                         /** @default 70 */
                         burstPercent?: number;
+                        /** @default 80000 */
+                        handoffTokens?: number;
                         /**
                          * @default default
                          * @enum {string}
@@ -834,6 +838,8 @@ export interface paths {
                                 handoffPercent: number;
                                 /** @default 70 */
                                 burstPercent: number;
+                                /** @default 80000 */
+                                handoffTokens: number;
                                 /**
                                  * @default default
                                  * @enum {string}

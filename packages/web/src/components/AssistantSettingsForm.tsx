@@ -63,8 +63,10 @@ export function AssistantSettingsForm() {
     ) ?? [];
   const providerMissing =
     settings.providerId && !choices.some((profile) => profile.id === settings.providerId);
-  const number = (key: "idleSeconds" | "handoffPercent" | "burstPercent", value: string) =>
-    setDraft({ ...settings, [key]: Number(value) });
+  const number = (
+    key: "idleSeconds" | "handoffPercent" | "burstPercent" | "handoffTokens",
+    value: string,
+  ) => setDraft({ ...settings, [key]: Number(value) });
   return (
     <form
       data-testid="assistant-settings"
@@ -191,6 +193,22 @@ export function AssistantSettingsForm() {
             required
             value={settings.burstPercent}
             onChange={(event) => number("burstPercent", event.target.value)}
+          />
+        </Field>
+        <Field
+          id="assistant-handoff-tokens"
+          label="Handoff tokens"
+          help="Hands off at this many context tokens if reached before Handoff %. Burst at twice this."
+        >
+          <Input
+            id="assistant-handoff-tokens"
+            data-testid="assistant-handoff-tokens"
+            type="number"
+            min={10000}
+            step={1000}
+            required
+            value={settings.handoffTokens}
+            onChange={(event) => number("handoffTokens", event.target.value)}
           />
         </Field>
       </div>

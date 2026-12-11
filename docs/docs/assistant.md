@@ -52,9 +52,9 @@ After each turn ORC reads the session's context usage.
 
 | Context used | What happens |
 |---|---|
-| Below **Handoff %** (default 40%) | Nothing; the next message continues the same session. |
-| At or above **Handoff %** | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
-| At or above **Burst %** (default 70%), or the provider compacted | ORC runs the handoff turn as soon as the turn ends. |
+| Below **Handoff %** (default 40%) and **Handoff tokens** (default 80,000) | Nothing; the next message continues the same session. |
+| At or above **Handoff %** or **Handoff tokens**, whichever comes first | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
+| At or above **Burst %** (default 70%) or twice **Handoff tokens**, or the provider compacted | ORC runs the handoff turn as soon as the turn ends. |
 
 In the handoff turn the Assistant saves anything durable to memory or KB, then writes the
 handoff under the headings Goal, Pending asks, Tasks in progress, Decisions, Constraints,
@@ -79,6 +79,6 @@ turn. The Assistant receives the card as context at the start of your next messa
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` `PUT` | `/settings/assistant` | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent` |
+| `GET` `PUT` | `/settings/assistant` | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
 | `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
 | `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |

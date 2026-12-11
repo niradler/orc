@@ -160,6 +160,23 @@ test("should reject an agent action missing its prompt before reaching the job s
   expect(result.text).toContain("prompt");
 });
 
+test("job_create and job_update reject an unknown agent and name the valid ids", async () => {
+  const created = await call("job_create", {
+    name: "profile-as-agent",
+    trigger_type: "manual",
+    action: { type: "agent", agent: "assistant", prompt: "Brief me" },
+  });
+  expect(created.isError).toBe(true);
+  expect(created.text).toContain('Unknown agent "assistant"');
+  expect(created.text).toContain("claude, codex");
+  const updated = await call("job_update", {
+    job: "anything",
+    action: { type: "agent", agent: "assistant", prompt: "Brief me" },
+  });
+  expect(updated.isError).toBe(true);
+  expect(updated.text).toContain('Unknown agent "assistant"');
+});
+
 test("should address jobs only within the named project and report unknown jobs", async () => {
   const other = JSON.parse(
     (

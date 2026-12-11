@@ -171,6 +171,7 @@ import {
   handoffBriefing,
   handoffEvidence,
   handoffMissing,
+  handoffBody,
   handoffTrigger,
   saveAssistantSettings,
 } from "../sessions/assistant.js";
@@ -614,7 +615,7 @@ function armAssistantHandoff(
   const expiry = cache?.expiresNoEarlierThan;
   const lead = idleCompactionPolicy(loadConfig().idle_compaction, thread).lead_seconds * 1000;
   const delay =
-    trigger === "burst"
+    trigger !== "idle"
       ? 0
       : expiry !== undefined
         ? Math.max(0, Math.min(idleMs, expiry - lead - Date.now()))
@@ -666,7 +667,7 @@ export async function runAssistantHandoff(
     const saved = store().get(threadId);
     if (!saved?.assistant) break;
     const reply = saved.messages.at(-1);
-    const text = reply?.role === "assistant" ? reply.content.trim() : "";
+    const text = reply?.role === "assistant" ? handoffBody(reply.content.trim()) : "";
     if (!text) break;
     const missing = handoffMissing(text, evidence);
     saved.assistant.handoff = {
@@ -1980,7 +1981,7 @@ type Continuation = {
 
 function buildContinuation(
   messages: ChatMessage[],
-  kind: "switch" | "fork" | "recovery" = "switch",
+  kind: "switch" | "fork" | "recovery" | "relaunch" = "switch",
 ): Continuation {
   const entries = messages
     .map(continuationEntry)
@@ -2030,9 +2031,11 @@ function buildContinuation(
   const intro =
     kind === "fork"
       ? "[ORC fork] This chat was forked from another ORC conversation. It starts without the previous native session. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked."
-      : kind === "recovery"
-        ? "[ORC recovery] This conversation could not resume its previous agent session, so it continues on a fresh one. The history below is the conversation so far. Continue the same work, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked. Before repeating an external side effect (a push, a filed issue, a sent message), check whether it already happened."
-        : "[ORC account switch] This chat moved to another provider account, so the previous native session is unavailable. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked.";
+      : kind === "relaunch"
+        ? "[ORC Assistant relaunch] The Assistant's profile, skill or settings changed, so it continues on a fresh session. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked."
+        : kind === "recovery"
+          ? "[ORC recovery] This conversation could not resume its previous agent session, so it continues on a fresh one. The history below is the conversation so far. Continue the same work, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked. Before repeating an external side effect (a push, a filed issue, a sent message), check whether it already happened."
+          : "[ORC account switch] This chat moved to another provider account, so the previous native session is unavailable. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked.";
   const prompt = [
     intro,
     "",
@@ -2053,7 +2056,7 @@ function buildContinuation(
 
 function continuationPrompt(
   messages: ChatMessage[],
-  kind: "switch" | "fork" | "recovery" = "switch",
+  kind: "switch" | "fork" | "recovery" | "relaunch" = "switch",
 ): string | undefined {
   return buildContinuation(messages, kind).prompt;
 }
@@ -3677,7 +3680,7 @@ async function beginTurn(
       if (setup.idleCompaction || setup.handoff || input.trim() === "/compact")
         throw new ConflictError("Send a message to apply the updated Assistant settings first.");
       if (thread.runtimeId) {
-        setup.continuation = [continuationPrompt(thread.messages), setup.continuation]
+        setup.continuation = [continuationPrompt(thread.messages, "relaunch"), setup.continuation]
           .filter(Boolean)
           .join("\n\n");
         thread.runtimeId = null;

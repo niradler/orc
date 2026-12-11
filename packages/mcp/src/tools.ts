@@ -15,6 +15,7 @@ import {
   stopBackgroundJob,
 } from "@orc/core/background-jobs";
 import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
+import { CODING_AGENT_IDS } from "@orc/core/coding-agents";
 import type { ChatAgentOptions } from "@orc/core/chat-options";
 import { AGENT_ID_PATTERN, CODING_AGENTS } from "@orc/core/coding-agents";
 import { clearSetupDismissal, loadConfig, resolveApiBase } from "@orc/core/config";
@@ -1952,6 +1953,11 @@ async function runTool(
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name === "job_create" || name === "job_update") {
+    const agent = (args as { action?: { type?: string; agent?: unknown } }).action?.agent;
+    if (agent !== undefined && !(CODING_AGENT_IDS as readonly unknown[]).includes(agent))
+      throw new ValidationError(
+        `Unknown agent "${String(agent)}". Use one of: ${CODING_AGENT_IDS.join(", ")}.`,
+      );
     const caller = await callerPermission(options);
     const reason = privilegedJob(args as Record<string, unknown>, caller.level);
     if (reason)
