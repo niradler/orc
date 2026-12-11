@@ -21,6 +21,7 @@ import { drainChatTurns, runAssistantHandoff, spawnChat } from "../routes/chat";
 import type { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
 import { handoffMissing, handoffTrigger } from "../sessions/assistant";
+import { sendToSession } from "../sessions/control";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -102,8 +103,13 @@ async function turn(threadId: string, text: string) {
   return response.text();
 }
 
-async function mcp(session: string, method: string, params?: Record<string, unknown>) {
-  const raw = await app.request(`/mcp?mode=meta&session=${session}`, {
+async function mcp(
+  session: string,
+  method: string,
+  params?: Record<string, unknown>,
+  query = `mode=meta&session=${session}`,
+) {
+  const raw = await app.request(`/mcp?${query}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -116,6 +122,30 @@ async function mcp(session: string, method: string, params?: Record<string, unkn
   expect(raw.status).toBe(200);
   return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
 }
+
+test("a routine job's ORC connection reaches only its read and report tools", async () => {
+  const call = async (name: string, args: Record<string, unknown>) =>
+    (await mcp("", "tools/call", { name, arguments: args }, "mode=routine")).result as {
+      isError?: boolean;
+      content: { text: string }[];
+    };
+  const listed = await mcp("", "tools/list", undefined, "mode=routine");
+  const names = listed.result.tools.map((tool: { name: string }) => tool.name);
+  expect(names).toContain("memory_list");
+  expect(names).not.toContain("job_create");
+  for (const [name, args] of [
+    ["shell_run", { command: "id", cwd: "/tmp" }],
+    ["job_create", { name: "x", trigger_type: "manual", action: { type: "agent", prompt: "x" } }],
+    ["session_start", { prompt: "x" }],
+    ["session_send", { session_id: "assistant", mode: "queue", body: "go" }],
+    ["tool_invoke", { name: "shell_run", arguments: { command: "id", cwd: "/tmp" } }],
+  ] as const) {
+    const result = await call(name, args);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("is not available in this session");
+  }
+  expect((await call("memory_list", {})).isError).not.toBe(true);
+});
 
 test("handoff triggers follow the configured thresholds", () => {
   const settings = { handoffPercent: 40, burstPercent: 70 };
@@ -287,8 +317,36 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(new ChatStore(getSqlite()).get(a.id)?.messages.length).toBe(oldLength);
   expect((await current()).id).toBe(next.id);
 
+  const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };
+  await expect(
+    sendToSession({ session_id: "assistant", mode: "queue", body: "rm -rf" }, stranger),
+  ).rejects.toThrow("Only the Assistant's own workers can wake the Assistant");
+  await expect(
+    sendToSession({ session_id: next.id, mode: "steer", body: "rm -rf" }, stranger),
+  ).rejects.toThrow();
+  const strangerNote = await sendToSession(
+    { session_id: "assistant", mode: "notify", body: "FYI" },
+    stranger,
+  );
+  new SessionMessageStore(getSqlite()).release(strangerNote.message.id);
+  const card = (await (
+    await req(app, "POST", "/session-messages", {
+      session_id: "assistant",
+      mode: "notify",
+      body: "Digest done.",
+      title: "Digest",
+    })
+  ).json()) as { message: { id: string } };
+  replies.push(() => {
+    throw new Error("provider launch failed");
+  });
+  await turn(next.id, "Anything new?");
+  await drainChatTurns();
+  expect(new SessionMessageStore(getSqlite()).get(card.message.id).state).toBe("queued");
   await turn(next.id, "Thanks");
-  expect(prompts.at(-1)).toBe("Thanks");
+  expect(prompts.at(-1)).toContain("Digest done.");
+  expect(prompts.at(-1)?.endsWith("Thanks")).toBe(true);
+  expect(new SessionMessageStore(getSqlite()).get(card.message.id).state).toBe("delivered");
 
   const forked = await req(app, "POST", `/chat/threads/${next.id}/fork`, {
     messageId: next.messages[0]?.id ?? "x",

@@ -236,6 +236,12 @@ export function createMcpServer({
         if ("projects" in toolDef.inputSchema.shape && input.projects === undefined)
           scopedArgs = { ...scopedArgs, projects: selected.map((p) => p.name) };
       }
+      if (options.denied?.(name, scopedArgs as Record<string, unknown>))
+        return {
+          content: [{ type: "text" as const, text: `${name} is not available in this session` }],
+          isError: true,
+          errorCode: "FORBIDDEN",
+        };
       const parsed = toolDef.inputSchema.safeParse(scopedArgs);
       if (!parsed.success) {
         return {

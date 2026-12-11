@@ -620,10 +620,10 @@ function armAssistantHandoff(
       : expiry !== undefined
         ? Math.max(0, Math.min(idleMs, expiry - lead - Date.now()))
         : idleMs;
-  const updatedAt = thread.updatedAt;
+  const messageCount = thread.messages.length;
   const timer = setTimeout(() => {
     assistantHandoffTimers.delete(thread.id);
-    void runAssistantHandoff(thread.id, trigger, updatedAt).catch((error) =>
+    void runAssistantHandoff(thread.id, trigger, messageCount).catch((error) =>
       logger.warn("Assistant handoff stopped", {
         threadId: thread.id,
         reason: error instanceof Error ? error.message : String(error),
@@ -644,7 +644,7 @@ export function rearmAssistantHandoff(): void {
 export async function runAssistantHandoff(
   threadId: string,
   trigger: "idle" | "burst" | "compact",
-  updatedAt?: number,
+  messageCount?: number,
   retried = false,
 ): Promise<ChatThread["assistant"] | undefined> {
   const initial = store().get(threadId);
@@ -653,7 +653,7 @@ export async function runAssistantHandoff(
     initial.assistant.handoff ||
     threadRun(threadId) ||
     store().latestAssistant()?.id !== threadId ||
-    (updatedAt !== undefined && initial.updatedAt !== updatedAt)
+    (messageCount !== undefined && initial.messages.length !== messageCount)
   )
     return initial?.assistant;
   const evidence = handoffEvidence(initial.messages);
@@ -3612,18 +3612,15 @@ async function openChat(
   if (!thread.assistant && body.agentOptions !== undefined)
     thread.config.agentOptions = body.agentOptions;
   const notes = input !== "/compact" ? claimChatNotes(thread) : { text: "", ids: [] };
-  if (notes.text)
-    continuation = [
-      continuation,
-      notes.text,
-      "End of delivered messages. Everything after this line is the user's own message.",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+
   const started = beginTurn(thread, input, {
     context: body.context,
     messageId: body.clientMessageId,
     continuation,
+    notes: notes.text
+      ? `${notes.text}\n\nEnd of delivered messages. Everything after this line is the user's own message.`
+      : undefined,
+    onSent: (sent) => settleNotes(notes.ids, sent),
     recoveryNotice: transcriptHandoffNow,
     prepare: async () => {
       if (!body.threadId && body.workspace?.worktree) {
@@ -3646,16 +3643,10 @@ async function openChat(
         files: uploads,
       });
     },
-  }).then(
-    (turn) => {
-      settleNotes(notes.ids, true);
-      return turn;
-    },
-    (error: unknown) => {
-      settleNotes(notes.ids, false);
-      throw error;
-    },
-  );
+  }).catch((error: unknown) => {
+    settleNotes(notes.ids, false);
+    throw error;
+  });
   const { run } = await started;
   return run;
 }
@@ -3671,6 +3662,8 @@ type TurnSetup = {
   prepare?: () => Promise<SessionFile[]>;
   idleCompaction?: IdleCompactionAttempt;
   handoff?: boolean;
+  notes?: string | undefined;
+  onSent?: ((sent: boolean) => void) | undefined;
 };
 
 async function beginTurn(
@@ -4343,10 +4336,9 @@ async function beginTurn(
           : null;
         if (recoveryNote) delete thread.lostBackgroundWork;
         const withRecovery = recoveryNote ? `${recoveryNote}\n\n${message}` : message;
+        const prefix = [setup.continuation, setup.notes].filter(Boolean).join("\n\n");
         const sent =
-          setup.continuation && input.trim() !== "/compact"
-            ? `${setup.continuation}\n\n${withRecovery}`
-            : withRecovery;
+          prefix && input.trim() !== "/compact" ? `${prefix}\n\n${withRecovery}` : withRecovery;
         commandTurn = AGENT_COMMAND_PATTERN.test(turn.trim());
         thread.capabilities = run.session.capabilities ??
           backend.capabilities ?? { ...UNKNOWN_CAPABILITIES };
@@ -4363,6 +4355,8 @@ async function beginTurn(
             run.idleCompactionPending = false;
           }
           await run.session?.send(promptToSend);
+          setup.onSent?.(true);
+          delete setup.onSent;
           let outputBytes = 0;
           for await (const event of run.session?.events() ?? []) {
             if (held && event.type !== "text") await settleHeld();
@@ -4855,6 +4849,7 @@ async function beginTurn(
     }
   };
   void execute();
+  done.catch(() => {}).finally(() => setup.onSent?.(false));
   return { run, done };
 }
 

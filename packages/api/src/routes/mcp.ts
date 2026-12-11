@@ -26,6 +26,9 @@ const logger = createLogger("api:mcp");
 const ASSISTANT_CORE =
   /^(context|search|human_request|session_[a-z_]+|task_[a-z_]+|memory_[a-z_]+|pad_[a-z_]+|kb_[a-z_]+|job_[a-z_]+)$/;
 
+const ROUTINE_TOOLS =
+  /^(context|search|project_list|skill_read|tool_(search|describe|invoke|execute)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
+
 const app = new Hono();
 
 // Defense-in-depth: the MCP HTTP endpoint exposes the full MCP tool surface
@@ -40,8 +43,11 @@ app.use("/mcp", (c, next) => bearerAuth(loadConfig().api.secret)(c, next));
 // SDK docs for stateless HTTP MCP.
 app.all("/mcp", async (c) => {
   let mode: McpMode;
+  let routine = false;
   try {
-    mode = parseMcpMode(c.req.query("mode") ?? loadConfig().mcp.default_mode);
+    const requested = c.req.query("mode") ?? loadConfig().mcp.default_mode;
+    routine = requested === "routine";
+    mode = routine ? "meta" : parseMcpMode(requested);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid mode" }, 400);
   }
@@ -81,12 +87,18 @@ app.all("/mcp", async (c) => {
     mode,
     requestSignal: c.req.raw.signal,
     allowCodeExecution: !!configuredApiSecret(loadConfig().api.secret),
-    ...(assistant
+    ...(routine
       ? {
-          listed: (name: string) => ASSISTANT_CORE.test(name),
-          denied: (name: string) => name.startsWith("shell_"),
+          listed: (name: string) => ROUTINE_TOOLS.test(name),
+          denied: (name: string, args: Record<string, unknown>) =>
+            !ROUTINE_TOOLS.test(name) || (name === "session_send" && args.mode !== "notify"),
         }
-      : {}),
+      : assistant
+        ? {
+            listed: (name: string) => ASSISTANT_CORE.test(name),
+            denied: (name: string) => name.startsWith("shell_"),
+          }
+        : {}),
     ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
     ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
     ...(preview.sessionId

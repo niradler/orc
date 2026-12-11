@@ -113,6 +113,19 @@ export async function sendToSession(
   let target = mails.target(input.session_id);
   let chat = target.status === "chat";
   if (mode !== "queue" && !notify) requireAncestor(sender, target.id);
+  if (!notify && sender.kind === "session") {
+    const chats = new ChatStore(getSqlite());
+    if (chats.isAssistant(target.id)) {
+      const assistant = new Set(chats.assistantIds());
+      const lineage = sender.session_id
+        ? [sender.session_id, ...spawnChain(sender.session_id)]
+        : [];
+      if (!lineage.some((id) => assistant.has(id)))
+        throw new ForbiddenError(
+          "Only the Assistant's own workers can wake the Assistant; send mode notify instead",
+        );
+    }
+  }
   let effectiveInput = input;
   if (!chat && target.status === "stopped" && nativeChatAgent(target.backend)) {
     const adopted = await chatControl()

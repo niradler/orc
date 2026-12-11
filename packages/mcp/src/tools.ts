@@ -1588,7 +1588,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
-  denied?: (name: string) => boolean;
+  denied?: (name: string, args: Record<string, unknown>) => boolean;
   previewScope?: PreviewScope;
   /** Connection default projects: autofill and list defaults, never a permission boundary. */
   projectScopes?: readonly McpProject[];
@@ -1922,7 +1922,8 @@ async function runTool(
   options: ToolOptions = {},
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
-  if (options.denied?.(name)) throw new ValidationError(`${name} is not available in this session`);
+  if (options.denied?.(name, args as Record<string, unknown>))
+    throw new ValidationError(`${name} is not available in this session`);
   if (name === "job_create" || name === "job_update") assertAgentJobOnly(args);
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
     if (options.projectScopes && options.projectScopes.length === 0)
