@@ -51,9 +51,11 @@ KB (`kb_list`). Create it with the three headings when missing; edit it with
 ## Routines
 
 "Every weekday 9am brief me" becomes `job_create`: an `agent` job with `profile:
-"assistant"`, `permissions: "auto"`, a cron schedule, a prompt and a model chosen for the
-task. Never `read_only`: it removes ORC tools, so the job cannot call `session_send` and
-reports nothing. Reuse an existing job with `job_update` when one fits. The prompt tells
+"assistant"`, `permissions: "read_only"`, `orc_tools: true`, a cron schedule, a prompt and
+a model chosen for the task. That job reads and reports through ORC tools; it cannot edit
+files, run commands or start sessions, and MCP refuses anything above `ask`. A job that
+needs more is created by the user on the Jobs page. Reuse an existing job with
+`job_update` when one fits; `job_list` shows its current action before you change it. The prompt tells
 the job to report with `session_send` `mode: "notify"` to `session_id: "assistant"`, with
 `title`, `summary` and `body`, and to store output by kind:
 
