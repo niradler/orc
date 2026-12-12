@@ -1893,9 +1893,18 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     const beforeFollowup = calls.length;
     deliver({ id: 10, thread: 17, text: "/orc summarize the latest update" });
     for (let wait = 0; wait < 100; wait++) {
-      if ([...comments.values()].some(({ body }) => body.includes("issuecomment-10"))) break;
+      // The initial working preview already includes the original comment URL.
+      if (
+        [...comments.values()].some(
+          ({ body }) => body.includes("issuecomment-10") && body.includes("GitHub route reply"),
+        )
+      )
+        break;
       await Bun.sleep(10);
     }
+    expect(
+      [...comments.values()].find(({ body }) => body.includes("issuecomment-10"))?.body,
+    ).toContain("GitHub route reply");
     expect(calls.slice(beforeFollowup).map(({ resume }) => resume)).toEqual([true]);
     expect(calls.at(-1)?.sent).toContain("issuecomment-10");
     expect(calls.at(-1)?.sent).not.toContain("Original GitHub description");
