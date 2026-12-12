@@ -4,6 +4,7 @@ import type { ChatThread } from "@orc/core/chat";
 import { loadConfig, resetConfig } from "@orc/core/config";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { MemoryStore } from "@orc/db/memories";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -71,6 +72,11 @@ test("a peer delivery grant does not grant access to private notes or transcript
     const tool = (session: string | undefined, name: string, args: Record<string, unknown>) =>
       req(app, "POST", "/mcp/tool", { name, args }, session ? { "X-ORC-Session": session } : {});
     const note = { name: "private-note", project };
+    const inventory = await (await tool(peer.id, "agent_list", {})).text();
+    expect(inventory).toContain("agent:north");
+    expect(inventory).toContain("agent:south");
+    expect(inventory).not.toContain("allowedPeers");
+    expect(inventory).not.toContain("private-note");
     const builtin = await (await req(app, "POST", "/chat/assistant/thread")).json<ChatThread>();
     const builtinStatus = { session_id: builtin.id };
     expect((await tool(peer.id, "session_status", builtinStatus)).status).toBe(403);
@@ -108,7 +114,10 @@ test("a peer delivery grant does not grant access to private notes or transcript
       await (await tool(peer.id, "memory_read", { name: "public-note", project: "shared" })).text(),
     ).toContain("shared-content");
     const listed = await (await tool(peer.id, "memory_list", {})).text();
-    expect(listed).toContain("public-note");
+    expect(listed).not.toContain("public-note");
+    const sharedList = await (await tool(peer.id, "memory_list", { project: "shared" })).text();
+    expect(sharedList).toContain("public-note");
+    expect(sharedList).not.toContain("private-note");
     expect(listed).not.toContain("private-note");
     for (const [name, args] of [
       ["kb_search", { project, query: "migration" }],
@@ -175,6 +184,50 @@ test("a peer delivery grant does not grant access to private notes or transcript
       status: "todo",
     });
 
+    const startFlow = async (project_id: string, name: string) => {
+      const definition = { name, entry: "done", nodes: { done: { kind: "terminal" } }, edges: [] };
+      const draft = await req(app, "POST", "/factory/drafts", { project_id, definition });
+      expect(draft.status).toBe(200);
+      const { id: draft_id } = await draft.json<{ id: string }>();
+      const saved = await req(app, "POST", `/factory/drafts/${draft_id}/save`, {});
+      expect(saved.status).toBe(200);
+      const { id: flow_id } = await saved.json<{ id: string }>();
+      const run = await req(app, "POST", "/factory/runs", { project_id, flow_id, key: name });
+      expect(run.status).toBe(200);
+      const { id: run_id } = await run.json<{ id: string }>();
+      return { draft_id, flow_id, run_id };
+    };
+    const { draft_id, flow_id, run_id } = await startFlow(projectId, "private-review");
+    const publicFlow = await startFlow(shared.id, "shared-review");
+    for (const name of ["flow_catalog", "flow_runs"]) {
+      const list = await (await tool(peer.id, name, {})).text();
+      expect(list, name).toContain("shared-review");
+      expect(list, name).not.toContain("private-review");
+      expect((await tool(peer.id, name, { project })).status, name).toBe(403);
+      expect(await (await tool(owner.id, name, { project })).text()).toContain("private-review");
+    }
+    // Give this caller permission to control flows, but no private project ownership.
+    chats.save({ ...peer, config: { ...peer.config, permissionMode: "bypassPermissions" } });
+    expect((await tool(peer.id, "flow_save", { draft_id: publicFlow.draft_id })).status).toBe(200);
+    for (const [name, args] of [
+      ["flow_draft", { draft_id }],
+      ["flow_simulate", { draft_id, outcomes: {} }],
+      ["flow_save", { draft_id }],
+      ["flow_preview", { project: "shared", copy_from: flow_id, definition: { name: "copy" } }],
+      ["flow_runs", { flow_id }],
+      ["flow_runs", { task_id: hidden.id }],
+      ["flow_run", { project, flow_id, key: "unauthorized" }],
+      ["flow_inspect", { run_id }],
+      ["flow_cancel", { run_id }],
+      ["flow_signal", { project, flow_id, key: "event", correlation: "one", event: "ready" }],
+    ] as const) {
+      expect((await tool(peer.id, name, args)).status, name).toBe(403);
+    }
+    expect((await tool(peer.id, "flow_inspect", { run_id: publicFlow.run_id })).status).toBe(200);
+    for (const session of [owner.id, "child-native", undefined]) {
+      expect((await tool(session, "flow_draft", { draft_id })).status).toBe(200);
+      expect((await tool(session, "flow_inspect", { run_id })).status).toBe(200);
+    }
     const batch = async (session?: string) => {
       const response = await app.request(`/mcp?mode=meta${session ? `&session=${session}` : ""}`, {
         method: "POST",
@@ -194,6 +247,7 @@ test("a peer delivery grant does not grant access to private notes or transcript
 await tools.call("memory_read", ${JSON.stringify(note)}),
 await tools.call("task_get", {ids:[${JSON.stringify(hidden.id)}]}),
 await tools.call("session_status", {session_id:${JSON.stringify(owner.id)}}),
+await tools.call("flow_inspect", {run_id:${JSON.stringify(run_id)}}),
 await tools.call("memory_read", {project:"shared",name:"public-note"})
 ];`,
             },
@@ -208,17 +262,124 @@ await tools.call("memory_read", {project:"shared",name:"public-note"})
     expect(denied).not.toContain("private-content");
     expect(denied).not.toContain("Orchid Private");
     expect(denied).not.toContain("private-reply");
+    expect(denied).not.toContain("private-review");
     expect(denied).toContain("shared-content");
     for (const session of [owner.id, undefined]) {
       const ok = await batch(session);
       expect(ok).toContain("private-content");
       expect(ok).toContain("Orchid Private");
       expect(ok).toContain("private-reply");
+      expect(ok).toContain("not callable from tool_execute");
     }
   } finally {
     server.stop(true);
     if (previousBase === undefined) delete process.env.ORC_API_BASE;
     else process.env.ORC_API_BASE = previousBase;
     teardownTestApp();
+  }
+}, 15000);
+
+test("Assistant saves and runs only the Flow action approved for the live turn", async () => {
+  const previousBase = process.env.ORC_API_BASE;
+  const app = setupTestApp();
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+  process.env.ORC_API_BASE = server.url.origin;
+  resetConfig();
+  try {
+    const chats = new ChatStore(getSqlite());
+    const approvals = new HumanRequestStore(getSqlite());
+    const thread = await (await req(app, "POST", "/chat/assistant/thread")).json<ChatThread>();
+    const live = {
+      ...thread,
+      turn: { runId: crypto.randomUUID(), status: "running" as const, startedAt: Date.now() },
+    };
+    chats.save(live);
+    const project = "flow-check";
+    const { id: project_id } = await (await req(app, "POST", "/projects", { name: project })).json<{
+      id: string;
+    }>();
+    const definition = {
+      name: "simple",
+      entry: "done",
+      nodes: { done: { kind: "terminal" } },
+      edges: [],
+    };
+    const draft = await (
+      await req(app, "POST", "/factory/drafts", { project_id, definition })
+    ).json<{ id: string; flow_id: string }>();
+    const tool = (name: string, args: Record<string, unknown>, id = thread.id) =>
+      req(app, "POST", "/mcp/tool", { name, args }, { "X-ORC-Session": id });
+    const answer = async (
+      name: string,
+      args: Record<string, unknown>,
+      approved: boolean,
+      before?: () => Promise<void>,
+    ) => {
+      let finished = false;
+      const call = tool(name, args).finally(() => {
+        finished = true;
+      });
+      for (let i = 0; i < 100 && !finished; i++) {
+        const pending = approvals
+          .list()
+          .find((r) => r.status === "pending" && r.input.origin.session_id === thread.id);
+        if (pending) {
+          expect(pending.input.action?.tool).toBe(name);
+          expect(pending.input.project_id).toBe(project_id);
+          await before?.();
+          approvals.respond(pending.id, pending.version, { kind: "approval", approved });
+          return (await call).status;
+        }
+        await Bun.sleep(20);
+      }
+      throw Error(`Expected approval, got ${(await call).status}`);
+    };
+    const save = { draft_id: draft.id };
+    const run = { project, flow_id: draft.flow_id, key: "run-1" };
+    const worker = {
+      ...live,
+      id: crypto.randomUUID(),
+      assistant: undefined,
+      spawnedBy: { sessionId: thread.id, at: 1, notify: false },
+    };
+    chats.save(worker);
+    const denied = await tool("flow_save", save, worker.id);
+    expect(denied.status, await denied.text()).toBe(403);
+    expect(await answer("flow_save", save, false)).toBe(403);
+    expect((await req(app, "GET", `/factory/flows/${draft.flow_id}`)).status).toBe(404);
+    expect(await answer("flow_save", save, true)).toBe(200);
+    expect(await answer("flow_run", run, false)).toBe(403);
+    expect(
+      getSqlite().query("SELECT id FROM factory_runs WHERE flow_id=?").get(draft.flow_id),
+    ).toBeNull();
+    expect(
+      await answer("flow_run", run, true, async () => {
+        const next = await (
+          await req(app, "POST", "/factory/drafts", {
+            project_id,
+            definition: { ...definition, description: "changed" },
+            flow_id: draft.flow_id,
+            revision: 1,
+          })
+        ).json<{ id: string }>();
+        expect((await req(app, "POST", `/factory/drafts/${next.id}/save`, {})).status).toBe(200);
+      }),
+    ).toBe(409);
+    expect(await answer("flow_run", run, true)).toBe(200);
+    expect(await answer("flow_run", run, true)).toBe(200);
+    expect(
+      getSqlite().query("SELECT id FROM factory_runs WHERE flow_id=?").all(draft.flow_id),
+    ).toHaveLength(1);
+    expect(
+      await answer("flow_run", { ...run, key: "stopped" }, true, async () => {
+        chats.save({ ...live, turn: { ...live.turn, status: "stopped" } });
+      }),
+    ).toBe(403);
+  } finally {
+    server.stop(true);
+    if (previousBase === undefined) delete process.env.ORC_API_BASE;
+    else process.env.ORC_API_BASE = previousBase;
+    teardownTestApp();
+    resetConfig();
   }
 }, 15000);

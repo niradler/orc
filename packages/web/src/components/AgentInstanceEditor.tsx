@@ -36,7 +36,7 @@ export function AgentInstanceEditor({
   const [original] = useState<AgentDefinition>(
     () =>
       previous ??
-      template ?? {
+      (template ? { ...template, routines: [] } : undefined) ?? {
         version: 1,
         id: "",
         profile,
@@ -93,8 +93,8 @@ export function AgentInstanceEditor({
                     <div className="flex items-center gap-1">
                       <Label htmlFor="instance-id">Instance ID</Label>
                       <HelpPopover label="Instance ID" testId="instance-id-help">
-                        This permanent ID names a separate conversation, private notes and routines.
-                        Use agent: followed by this ID to address it.
+                        This permanent ID keeps a separate conversation and private notes. Use
+                        agent: followed by this ID to address it.
                       </HelpPopover>
                     </div>
                     <Input
@@ -114,31 +114,6 @@ export function AgentInstanceEditor({
                     )}
                   </div>
                 )}
-                <fieldset>
-                  <legend className="flex items-center gap-1 text-sm font-medium">
-                    Routine presets
-                    <HelpPopover label="Routine presets" testId="instance-routines-help">
-                      Selected routines are set up once. Change schedules and pause existing
-                      routines in Jobs. Clearing a preset leaves existing jobs unchanged.
-                    </HelpPopover>
-                  </legend>
-                  {(["morning-brief", "memory-digest"] as const).map((routine) => (
-                    <label
-                      key={routine}
-                      className="flex min-h-11 items-center gap-2 text-sm md:min-h-8"
-                    >
-                      <input
-                        type="checkbox"
-                        data-testid={`instance-${routine}`}
-                        checked={draft.routines.includes(routine)}
-                        onChange={() =>
-                          setDraft({ ...draft, routines: toggle(draft.routines, routine) })
-                        }
-                      />
-                      {routine === "morning-brief" ? "Morning brief" : "Memory digest"}
-                    </label>
-                  ))}
-                </fieldset>
                 <details>
                   <summary className="cursor-pointer py-2 text-sm font-medium">
                     Approval presets · {draft.rules.length}

@@ -110,7 +110,7 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
 test("persistent Assistant profiles reject linked APM directories before writing", () => {
   for (const id of ["linked-apm", "linked-agents"]) {
     saveDefinition(AgentDefinitionSchema.parse({ id, profile: BUILTIN_PROFILE }));
-    const home = join(orcHome(), "assistants", id);
+    const home = join(orcHome(), "persistents", id);
     const outside = join(orcHome(), "elsewhere", id);
     mkdirSync(outside, { recursive: true });
     const apm = join(home, ".apm");

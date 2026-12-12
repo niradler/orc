@@ -16,6 +16,7 @@ import {
 } from "@orc/db/schema";
 import { withTx } from "@orc/db/tx";
 import { executeJob } from "@orc/runner/executor";
+import { dispatchFlowTarget } from "@orc/runner/factory-jobs";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
@@ -480,6 +481,12 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
           (action !== null && subscription.actions.includes(action))),
     );
     const accepted = targets.length > 0;
+    if (
+      targets.some(({ job }) => job.action?.type === "flow") &&
+      (!externalId?.trim() || externalId.length > 256)
+    ) {
+      throw new ValidationError("A flow webhook requires a delivery ID of 1 to 256 characters");
+    }
     const now = new Date();
     const delivery = {
       id: ulid(),
@@ -496,6 +503,7 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
       updated_at: now,
     };
     const executions = targets.map((target) => ({ ...target, runId: ulid() }));
+    const deferred = executions.filter(({ job }) => job.action?.type !== "flow");
     const runIds = executions.map((target) => target.runId);
     try {
       withTx((tx) => {
@@ -514,10 +522,19 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
           tx.insert(webhook_delivery_runs)
             .values({ delivery_id: delivery.id, job_id: target.job.id, job_run_id: runId })
             .run();
+          if (target.job.action?.type === "flow") {
+            const key = createHash("sha256")
+              .update(JSON.stringify([hook.id, delivery.delivery_key, target.job.id]))
+              .digest("hex");
+            dispatchFlowTarget(target.job, runId, { payload, key: `webhook:${key}` });
+          }
         }
         if (accepted)
           tx.update(webhook_deliveries)
-            .set({ job_run_id: runIds[0] })
+            .set({
+              job_run_id: runIds[0],
+              ...(deferred.length ? {} : { status: "success" as const }),
+            })
             .where(eq(webhook_deliveries.id, delivery.id))
             .run();
       });
@@ -527,56 +544,57 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
       throw error;
     }
     if (!accepted) return c.json({ accepted: false, delivery_id: delivery.id }, 202);
-    void Promise.allSettled(
-      executions.map((target) =>
-        executeJob({
-          jobId: target.job.id,
-          runId: target.runId,
-          triggerBy: `webhook:${hook.id}`,
-          input: {
-            stdin: text,
-            env: {
-              ORC_WEBHOOK_ID: hook.id,
-              ORC_WEBHOOK_DELIVERY_ID: delivery.id,
-              ORC_WEBHOOK_PROVIDER: hook.provider,
-              ORC_WEBHOOK_EVENT: event,
-              ORC_WEBHOOK_ACTION: action ?? "",
-              ORC_WEBHOOK_REPOSITORY: repository ?? "",
+    if (deferred.length)
+      void Promise.allSettled(
+        deferred.map((target) =>
+          executeJob({
+            jobId: target.job.id,
+            runId: target.runId,
+            triggerBy: `webhook:${hook.id}`,
+            input: {
+              stdin: text,
+              env: {
+                ORC_WEBHOOK_ID: hook.id,
+                ORC_WEBHOOK_DELIVERY_ID: delivery.id,
+                ORC_WEBHOOK_PROVIDER: hook.provider,
+                ORC_WEBHOOK_EVENT: event,
+                ORC_WEBHOOK_ACTION: action ?? "",
+                ORC_WEBHOOK_REPOSITORY: repository ?? "",
+              },
             },
-          },
-        }),
-      ),
-    )
-      .then(async (results) => {
-        const runs = getSqlite()
-          .query<{ status: string; error_msg: string | null }, [string]>(
-            "SELECT r.status,r.error_msg FROM job_runs r JOIN webhook_delivery_runs d ON d.job_run_id=r.id WHERE d.delivery_id=?",
-          )
-          .all(delivery.id);
-        const failed =
-          results.some((result) => result.status === "rejected") ||
-          runs.some((run) => run.status !== "success");
-        await getDb()
-          .update(webhook_deliveries)
-          .set({
-            status: failed ? "failed" : "success",
-            error: failed
-              ? runs
-                  .map((run) => run.error_msg)
-                  .filter(Boolean)
-                  .join("; ")
-                  .slice(0, 2000) || "One or more jobs failed"
-              : null,
-            updated_at: new Date(),
-          })
-          .where(eq(webhook_deliveries.id, delivery.id));
-      })
-      .catch((error) =>
-        logger.error("Could not finish webhook delivery", {
-          error: String(error),
-          delivery_id: delivery.id,
-        }),
-      );
+          }),
+        ),
+      )
+        .then(async (results) => {
+          const runs = getSqlite()
+            .query<{ status: string; error_msg: string | null }, [string]>(
+              "SELECT r.status,r.error_msg FROM job_runs r JOIN webhook_delivery_runs d ON d.job_run_id=r.id WHERE d.delivery_id=?",
+            )
+            .all(delivery.id);
+          const failed =
+            results.some((result) => result.status === "rejected") ||
+            runs.some((run) => run.status !== "success");
+          await getDb()
+            .update(webhook_deliveries)
+            .set({
+              status: failed ? "failed" : "success",
+              error: failed
+                ? runs
+                    .map((run) => run.error_msg)
+                    .filter(Boolean)
+                    .join("; ")
+                    .slice(0, 2000) || "One or more jobs failed"
+                : null,
+              updated_at: new Date(),
+            })
+            .where(eq(webhook_deliveries.id, delivery.id));
+        })
+        .catch((error) =>
+          logger.error("Could not finish webhook delivery", {
+            error: String(error),
+            delivery_id: delivery.id,
+          }),
+        );
     return c.json(
       { accepted: true, delivery_id: delivery.id, run_id: runIds[0], run_ids: runIds },
       202,

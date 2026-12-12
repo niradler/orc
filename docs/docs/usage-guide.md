@@ -104,7 +104,7 @@ Each task's flow handles review. Use `orc-review-only` for reviewing an existing
 For a managed task, the worker reports its declared outcome and the flow routes review:
 
 ```
-flow_report({ task: "...", outcome: "submitted", summary: "Implemented auth; acceptance checks passed." })
+flow_report({ task: "...", node_run_id: "...", outcome: "submitted", summary: "Implemented auth and passed acceptance checks." })
 ```
 
 Use `task_update` status transitions only for the agreed manual lifecycle outside a flow.

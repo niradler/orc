@@ -92,6 +92,7 @@ export function workspaceSection(pathname: string) {
 
 /** Header-reachable pages that are not sidebar destinations (like chat). */
 const STANDALONE_PAGES = [
+  { id: "flow-run", label: "Flow run", path: "/flows/runs" },
   { id: "notifications", label: "Notifications", path: "/notifications" },
 ] as const;
 

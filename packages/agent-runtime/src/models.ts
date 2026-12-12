@@ -724,7 +724,7 @@ export async function readAgentCatalog(
     child.kill();
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
-    // On Windows the catalog process keeps its working directory locked until exit.
-    if (process.platform === "win32" && host.kind === "local") await child.proc.exited;
+    // Windows keeps the local working directory locked until process exit.
+    if (host.kind === "local" && process.platform === "win32") await child.proc.exited;
   }
 }

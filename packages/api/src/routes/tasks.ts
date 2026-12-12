@@ -499,7 +499,7 @@ app.openapi(createRoute_, async (c) => {
 
   const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
   if (!task) throw new Error("Expected task to exist after write");
-  import("@orc/runner/task-loop")
+  import("@orc/runner/flow-pickup")
     .then((m) => m.triggerTaskCheck())
     .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
   return c.json(toDto(task, 0), 201);
@@ -700,7 +700,7 @@ app.openapi(batchCreateRoute, async (c) => {
     if (linkRows.length) tx.insert(task_links).values(linkRows).run();
   }, db);
 
-  import("@orc/runner/task-loop")
+  import("@orc/runner/flow-pickup")
     .then((m) => m.triggerTaskCheck())
     .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
   return c.json({ created: items.length, mapping }, 201);

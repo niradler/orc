@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import type { Monitor } from "@orc/core/monitors";
+import { expect, type Page, test } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -7,6 +8,75 @@ const url = `https://github.com/${repo}/pull/31`;
 const secondUrl = "https://github.com/demo/shop/pull/31";
 const head = "b".repeat(40);
 const title = "Share checkout validation rules";
+
+async function mockSessionWatches(page: Page) {
+  const now = Math.floor(Date.now() / 1000);
+  const common = {
+    session_id: HOME.chatA,
+    project_id: null,
+    label: null,
+    checks: 2,
+    delivery: "notify",
+    state: "active",
+    last_check_at: now,
+    last_event: null,
+    next_check_at: now + 60,
+    interval_secs: 60,
+    timeout_secs: 3600,
+
+    last_error: null,
+    created_at: now - 60,
+    expires_at: now + 3540,
+  } as const;
+  const pr: Monitor = {
+    ...common,
+    id: "pr-watch",
+    source: { kind: "github_pr", url, events: ["checks_failed", "review"] },
+  };
+  const monitors: Monitor[] = [
+    {
+      ...common,
+      id: "command-watch",
+      source: { kind: "command", job_id: "build-871" },
+      label: "Build storefront",
+    },
+    {
+      ...common,
+      id: "job-watch",
+      source: { kind: "job_run", run_id: "run-25" },
+      label: "Checkout regression tests",
+
+      delivery: "queue",
+    },
+    pr,
+
+    { ...pr, id: "past", state: "expired" },
+    { ...pr, id: "fired", state: "fired" },
+  ];
+  const cleared: string[] = [];
+  let failOnce = true;
+  await page.route("**/api/monitors**", (route) => {
+    const request = route.request();
+    const endpoint = new URL(request.url());
+    if (request.method() === "GET") {
+      const owner = endpoint.searchParams.get("session_id") === HOME.chatA;
+      return route.fulfill({ json: { monitors: owner ? monitors : [] } });
+    }
+    expect(request.method()).toBe("POST");
+    const index = monitors.findIndex(({ id }) => endpoint.pathname === `/api/monitors/${id}/stop`);
+    expect(index).toBeGreaterThanOrEqual(0);
+    if (failOnce) {
+      failOnce = false;
+      return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+    }
+    const watch = monitors[index];
+    watch.state = "stopped";
+    watch.last_error = null;
+    cleared.push(watch.id);
+    return route.fulfill({ json: { monitor: watch } });
+  });
+  return { cleared, pr };
+}
 
 for (const [width, theme] of [
   [1440, "dark"],
@@ -25,13 +95,14 @@ for (const [width, theme] of [
     });
     expect(settings.ok()).toBe(true);
     const { chats } = await mockSessionHome(page);
+    const { cleared, pr } = await mockSessionWatches(page);
     if (width === 390) chats[0].cwd = "";
     let links = [secondUrl];
     let offline = false;
     let openPullRequests = 0;
     let passing = false;
     const session = `**/api/sessions/live/${HOME.chatA}`;
-    await page.route(`${session}/artifacts`, (route) =>
+    await page.route("**/api/sessions/live/*/artifacts", (route) =>
       route.fulfill({
         json: {
           github_pulls: links.map((url) => ({ url })),
@@ -50,7 +121,7 @@ for (const [width, theme] of [
         association.action === "detach" ? links.filter((link) => link !== url) : [...links, url];
       return route.fulfill({ json: { id: HOME.chatA } });
     });
-    await page.route(`${session}/pull-status?*`, (route) => {
+    await page.route("**/api/sessions/live/*/pull-status?*", (route) => {
       const linkedUrl = new URL(route.request().url()).searchParams.get("url");
       if (linkedUrl === url) openPullRequests++;
       expect([url, secondUrl]).toContain(linkedUrl);
@@ -149,7 +220,64 @@ for (const [width, theme] of [
       screenshots
         ? inspector.screenshot({ path: `${screenshots}/linked-pr-${width}-${theme}-${name}.png` })
         : Promise.resolve();
+    const watches = inspector.getByTestId("session-inspector-watches");
+    const expand = watches.getByTestId("session-inspector-watches-toggle");
+    const rows = watches.getByTestId("session-watch");
+    const command = rows.filter({ hasText: "Build storefront" });
+    const job = rows.filter({ hasText: "Checkout regression tests" });
+    const pull = rows.filter({ hasText: "demo/platform #31" });
+    const clear = command.getByTestId("session-monitor-stop");
+    await expect(expand).toHaveText("Monitors3");
+    await expect(command).toBeHidden();
     await capture("overview");
+    await expand.click();
+    await expect(rows).toHaveCount(3);
+    await expect(command).toContainText("Command · Build storefront");
+    await expect(command.getByTestId("session-watch-state")).toContainText("Running · Inbox");
+    await expect(job.getByTestId("session-watch-state")).toContainText("Watching · Queue");
+    await expect(pull).toHaveCount(1);
+    await expect(watches.getByRole("button")).toHaveCount(3);
+    await expect(clear).toHaveAccessibleName("Stop monitor for Command · Build storefront");
+    await expect(prs.getByTestId("session-watch")).toHaveCount(0);
+    if (width === 390) {
+      for (const target of [expand, clear]) {
+        const box = await target.boundingBox();
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+      }
+    }
+    expect(await inspector.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await capture("watches");
+    if (width === 1440 && theme === "dark") {
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatB}&inspector=overview`);
+      await expect(prs.getByTestId("session-linked-pr")).toHaveCount(2);
+      await expect(watches).toHaveCount(0);
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    }
+    pr.last_error = "GitHub unavailable. Retrying.";
+    await page.reload();
+    await expect(expand).toHaveText("Monitors3");
+    await expand.click();
+    await expect(pull.getByTestId("session-watch-warning")).toContainText("GitHub unavailable");
+    await clear.click();
+    await expect(command.getByRole("alert")).toContainText("Could not stop monitor");
+    await capture("watch-warning");
+    await clear.click();
+    await expect(command).toContainText("Stopped");
+    await expect(expand).toHaveText("Monitors3");
+    await job.getByTestId("session-monitor-stop").click();
+    await expect(expand).toHaveText("Monitors3");
+    await pull.getByTestId("session-monitor-stop").click();
+    await expect(expand).toHaveText("Monitors3");
+    expect(cleared).toEqual(["command-watch", "job-watch", "pr-watch"]);
+    const refresh = page.waitForResponse((response) => response.url().includes("/api/monitors?"));
+    await page.reload();
+    await refresh;
+    await expect(linked.getByText("Checks failing")).toBeVisible();
+    await expect(expand).toHaveText("Monitors3");
+    await expand.click();
+    await expect(rows.filter({ hasText: "Stopped" })).toHaveCount(3);
+    await capture("stopped");
     if (width === 390) {
       const count = openPullRequests;
       passing = true;

@@ -42,7 +42,7 @@ async function resolveBackend(
     if (preflight.ok) {
       return { backend: claudeBackend, resolvedOpts: opts };
     }
-    if (sessionExecHost(opts).kind === "ssh") {
+    if (opts.requireSelectedBackend || sessionExecHost(opts).kind === "ssh") {
       throw new Error(preflight.error ?? "Claude SDK preflight failed");
     }
     logger.warn("Claude SDK preflight failed, falling back to ACPX", {

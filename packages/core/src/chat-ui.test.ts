@@ -45,6 +45,19 @@ const single = (type: string, props: unknown) =>
   parse({ root: "a", elements: { a: { type, props } } });
 
 describe("parseChatUiSpec", () => {
+  test("FlowPreview binds to exactly one stored draft or run", () => {
+    expect(single("FlowPreview", { draftId: "d1" }).ok).toBe(true);
+    expect(single("FlowPreview", { runId: "r1" }).ok).toBe(true);
+    for (const props of [
+      {},
+      { draftId: "d1", runId: "r1" },
+      { draftId: "../d1" },
+      { runId: "r1", definition: {} },
+    ])
+      expect(single("FlowPreview", props).ok).toBe(false);
+    expect(chatUiCatalogText("lean")).toContain("FlowPreview {");
+  });
+
   test("should reject malformed elements, cycles, missing children and executable watchers", () => {
     for (const element of [
       null,

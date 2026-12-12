@@ -117,7 +117,9 @@ export function requireAgentWake(instanceId: string, sender: SessionMessageSende
     return;
   }
   throw new ForbiddenError(
-    "Only the Assistant's own workers can wake the Assistant unless explicitly allowed as peers; send mode notify instead",
+    instanceId === ASSISTANT_ID
+      ? "Only the Assistant's own workers can wake the Assistant unless explicitly allowed as peers. Use notify for a message without a wake."
+      : `Only its own workers and explicitly allowed peers can wake agent "${instanceId}". Use notify for a message without a wake.`,
   );
 }
 

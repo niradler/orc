@@ -10,8 +10,9 @@ import { DetailField } from "@/components/DetailField";
 import { ErrorState } from "@/components/ErrorState";
 import { FormDialog } from "@/components/FormDialog";
 import { FlowPicker, USE_DEFAULT_FLOW, useEffectiveFlow } from "@/components/flow/FlowPicker";
-import { FlowRunPanel, FlowSectionHeading } from "@/components/flow/FlowRunPanel";
+import { FlowSectionHeading } from "@/components/flow/FlowRunPanel";
 import { GoalPanel } from "@/components/flow/GoalPanel";
+import { TaskFactoryRuns } from "@/components/flow/TaskFactoryRuns";
 import { GithubIssueSessions } from "@/components/GithubIssueSessions";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Markdown } from "@/components/Markdown";
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useTaskFactoryRuns } from "@/hooks/useFlows";
 import { useProjects } from "@/hooks/useProjects";
 import {
   useAddTaskComment,
@@ -149,6 +151,10 @@ export function TaskDetailSheet({
   }, [links]);
 
   const effectiveFlow = useEffectiveFlow(task ?? {});
+  const factory = useTaskFactoryRuns(open ? (task?.id ?? null) : null);
+  const activeFlows = factory.data?.runs
+    ?.filter((run) => run.status === "running")
+    .map((run) => run.definition.name);
   const effectiveBackend = useEffectiveBackend(task ?? {});
 
   const projectName = useMemo(() => {
@@ -270,7 +276,9 @@ export function TaskDetailSheet({
                     )}
                   </DetailField>
                   <DetailField label="Flow">
-                    <span data-testid="task-flow-name">{effectiveFlow.label}</span>
+                    <span data-testid="task-flow-name">
+                      {activeFlows?.length ? activeFlows.join(", ") : effectiveFlow.label}
+                    </span>
                   </DetailField>
                   <DetailField label="Required Review">
                     {task.required_review ? "Yes" : "No"}
@@ -325,7 +333,12 @@ export function TaskDetailSheet({
                 <div className="border-t border-surface-highest pt-4 space-y-3">
                   <GoalPanel taskId={task.id} taskStatus={task.status} />
                   <FlowSectionHeading />
-                  <FlowRunPanel taskId={task.id} />
+                  <TaskFactoryRuns
+                    key={task.id}
+                    taskId={task.id}
+                    projectId={task.project_id}
+                    query={factory}
+                  />
                 </div>
 
                 <div className="border-t border-surface-highest pt-4 space-y-3">

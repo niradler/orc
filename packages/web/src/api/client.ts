@@ -12,6 +12,7 @@ import type { ChatHistoryPage, ChatMessage, ChatModels, ChatThread } from "@orc/
 import type { ChatAnalytics } from "@orc/core/chat-analytics";
 import type { TerminalLaunchOptions } from "@orc/core/chat-options";
 import type { PreviewFile, PreviewRequest } from "@orc/core/desktop-preview";
+import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orc/core/factory";
 import type { GithubSyncState } from "@orc/core/github-sync";
 import type {
   HumanRequest,
@@ -57,6 +58,7 @@ import type {
   KnowledgeBase,
 } from "@orc/core/kb";
 import type { McpServerSettings } from "@orc/core/mcp-prompts";
+import type { Monitor } from "@orc/core/monitors";
 import type {
   NotificationDelivery,
   NotificationFilter,
@@ -1364,6 +1366,39 @@ export const api = {
     status: () => req<SetupStatus>("GET", "/setup"),
   },
 
+  factory: {
+    draft: (id: string) => req<FactoryDraft>("GET", `/factory/drafts/${encodeURIComponent(id)}`),
+    save: (id: string) =>
+      req<{ id: string; revision: number }>(
+        "POST",
+        `/factory/drafts/${encodeURIComponent(id)}/save`,
+        {},
+      ),
+    simulate: (id: string, outcomes: Record<string, string[]>) =>
+      req<{ path: string[]; status: string; reason: string | null }>(
+        "POST",
+        `/factory/drafts/${encodeURIComponent(id)}/simulate`,
+        { outcomes },
+      ),
+    flows: (project_id: string) =>
+      req<{ flows: FactoryFlow[] }>("GET", "/factory/flows", undefined, { project_id }),
+    taskRuns: (task_id: string) =>
+      req<{ runs: FactoryRun[] }>("GET", "/factory/runs", undefined, { task_id }),
+    run: (id: string) => req<FactoryRun>("GET", `/factory/runs/${encodeURIComponent(id)}`),
+    cancel: (id: string) =>
+      req<FactoryRun>("POST", `/factory/runs/${encodeURIComponent(id)}/cancel`, {}),
+    start: (input: {
+      flow_id: string;
+      revision: number;
+      project_id: string;
+      task_id: string;
+      key: string;
+      budget?: { tokens?: number; seconds?: number };
+    }) => req<FactoryRun>("POST", "/factory/runs", input),
+    answer: (id: string, input: { step_id: string; outcome: string; summary?: string }) =>
+      req<FactoryRun>("POST", `/factory/runs/${encodeURIComponent(id)}/answer`, input),
+  },
+
   flows: {
     list: (params?: { q?: string; source?: FlowSource }) =>
       req<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
@@ -1568,6 +1603,18 @@ export const api = {
     listComments: (id: string) => req<{ comments: Comment[] }>("GET", `/projects/${id}/comments`),
   },
 
+  monitors: {
+    list: (sessionId: string, signal?: AbortSignal) =>
+      req<{ monitors: Monitor[] }>(
+        "GET",
+        "/monitors",
+        undefined,
+        { session_id: sessionId },
+        { signal },
+      ),
+    stop: (id: string) =>
+      req<{ monitor: Monitor }>("POST", `/monitors/${encodeURIComponent(id)}/stop`),
+  },
   sessions: {
     pullStatus: (id: string, url: string, signal?: AbortSignal) =>
       req<LinkedPullStatus>(

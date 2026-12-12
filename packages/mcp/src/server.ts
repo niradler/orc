@@ -39,6 +39,7 @@ import {
   agentSessionFromEnv,
   executeToolDetailed,
   type ProjectDefaultPolicy,
+  privateProjectDefault,
   type ToolName,
   type ToolOptions,
   toolDefinitions,
@@ -185,7 +186,11 @@ export function createMcpServer({
       const explicit = input.project !== undefined || input.project_id !== undefined;
       const policy = toolDef.projectDefault;
       if (!explicit && selected.length === 1 && policy !== false && (policy?.(input) ?? true)) {
-        if (hasProject) scopedArgs = { ...input, project: selected[0]?.name };
+        if (hasProject)
+          scopedArgs = {
+            ...input,
+            project: privateProjectDefault(toolDef.name, options) ?? selected[0]?.name,
+          };
         else if (hasProjectId) scopedArgs = { ...input, project_id: selected[0]?.id };
       }
       if ("projects" in toolDef.inputSchema.shape && input.projects === undefined)
@@ -197,7 +202,8 @@ export function createMcpServer({
   async function callToolInternal(
     name: string,
     args: unknown,
-    scripted = false,
+    scripted: boolean,
+    signal: AbortSignal,
   ): Promise<CallToolOutcome> {
     logger.debug(
       `Tool call: ${name}`,
@@ -265,6 +271,7 @@ export function createMcpServer({
       if (isSpecTool(name)) return await executeSpecTool(name, parsed.data);
 
       const detailed = await executeToolDetailed(name as ToolName, parsed.data, {
+        signal,
         ...options,
         ...(selected ? { projectScopes: selected } : {}),
       });
@@ -289,10 +296,6 @@ export function createMcpServer({
     }
   }
 
-  async function callTool(name: string, args: unknown, scripted = false): Promise<ToolResult> {
-    return stripOutcomeMeta(await callToolInternal(name, args, scripted));
-  }
-
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     if (selectedMode === "full") return { tools: listing(await servedTools()) };
     const surface = [...metaToolListing(), ...(codeEnabled ? [codeToolListing] : [])];
@@ -313,13 +316,15 @@ export function createMcpServer({
     elicit?: ElicitFn | undefined,
   ): Promise<ToolResult> {
     const { name, arguments: args } = request.params;
+    const callTool = async (tool: string, input: unknown): Promise<ToolResult> =>
+      stripOutcomeMeta(await callToolInternal(tool, input, false, signal));
     if (name === codeToolListing.name) {
       if (codeEnabled) {
         return runCodeMode(
           await servedTools(),
           args,
           signal,
-          (tool, input) => callToolInternal(tool, input, true),
+          (tool, input) => callToolInternal(tool, input, true, signal),
           elicit,
           (name, input) => {
             const tool = exposedTools.find((entry) => entry.name === name);

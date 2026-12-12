@@ -93,6 +93,7 @@ the side chat's current conversation into the Chat page.
 - **Inspector**: the panel button in the header opens one panel with **Overview**, **Changes** and **Files** on desktop and phone. Overview shows the host, folder, branch, changed files, linked task and the branch's pull request with its state, CI state and GitHub link; a checkout on a detached HEAD says so instead of reporting missing GitHub authentication. When a terminal is running in that folder, **Changes** combines the working-tree review (staging and commit) with the branch's PR review (diff, comments and an **Open on GitHub** link) behind Local / PR modes, and **Files** browses and edits the checkout. In the Electron desktop app the same panel adds a desktop-only **Browser** tab. On a phone the inspector is a full page. Expand **Scratchpads** or **Tasks** in Overview to open records associated with the session. Expand **GitHub issues** and paste an issue URL to attach it to the session. Select the issue to see its current title and state, open its ORC task when available, or detach it. **Pull requests** accepts multiple GitHub PR URLs, including PRs in other repositories. Linked PRs show state (including draft), branch, head, checks and review decision. Open and draft PRs refresh every five seconds while their rows are visible in the inspector. Closing the inspector or the PR section, switching sessions, or hiding the app tab stops refreshes. Use **Review pull request** to read the diff and discussion or post a comment from ORC, even when the session has no checkout. The external link opens the PR on GitHub. Use **Refresh status** to retry and **Detach pull request** to remove the session link. Links survive reloads and restarts. ORC uses GitHub CLI authentication from the session's execution host first, then the configured GitHub token. If GitHub access is unavailable, ORC keeps the link visible and labels any cached status as last known. **Images** collects previews and image attachments from the loaded conversation. Select an image to open the shared viewer for a larger view, download, navigation, or **Copy image path** when a file path is available. The viewer displays the filename and supplied path. Use **Zoom in/out** (25-400%), **Actual size**, or **Fit to window**; scroll to inspect a zoomed image. Keyboard shortcuts are `+`/`-` for zoom, `0` for fit, left/right arrows to navigate while fitted, and Escape to close. Images supplied only as bytes show **No file path supplied**.
 - **Terminal drawer**: the terminal button in the header opens a shell in the session's folder below the conversation. Its header names the terminal, its live state and the folder/host. **Expand** gives the terminal the conversation's space and **Close** hides it, leaving the shell running. On a touch screen, swipe inside the terminal to scroll; a tap still opens the keyboard, and a swipe does not.
 - **Continue in terminal**: when the response has finished and the session is idle, **Continue in terminal** in the session actions menu resumes that origin session in its native agent. This works for every native chat agent (Claude Code, Codex, Gemini CLI, OpenCode and Pi), including sessions you have hidden from the session list. The terminal opens as the chat view's main pane, leaving the conversation mounted behind it; the back arrow returns to the chat without losing the terminal or your draft. An already running terminal for that session is reused instead of started twice; if it has exited, a new one resumes the session. A link to an exited or deleted terminal says it is no longer running and the back arrow still returns to the chat.
+- **Monitors** in Inspector → Overview shows active work and recent stops or interruptions. Expand it to see delivery and status. **Stop monitor** terminates an owned command and its children. For linked PRs and existing jobs, it only stops updates. After restart, verify the status before asking the agent to run a new command.
 - Drag a splitter, or focus it and use the arrow keys, to resize the list, inspector or drawer. Double-click to reset. The width is remembered.
 - **Tool calls and plans**: a finished turn folds its tool calls and pre-tool narration into one summary line with duration, tool count, files changed with their added and removed lines, a command count when nothing changed, and failures. Expand the line to read each call: reads and searches stay one line, edits and writes show compact diffs, and commands show the command with its output tail. MCP, browser, todo, plan and question calls have their own view, and a tool ORC does not recognise keeps its raw input and result. Embedded tool images appear inline while tool calls are collapsed. They load lazily and stay within size limits. Select an image to open its viewer. External image URLs are left as links. A file path opens in the inspector's file preview, and a Git command's branch, changed files and pull request link appear only when its output contains them.
   Inside the expanded turn, **All**, **Changes**, **Commands** and **Failed** narrow the tool calls, and **Hide successful** leaves only running or failed ones; the choice is remembered for the next turn. Thinking, plans and status messages stay visible under every filter, and the collapsed summary always counts every failure. Agents that publish a checklist (ACP agents, Codex, Claude and OpenCode todos) show it as a plan card with each step's status — pending, in progress, completed or failed — in a bounded, scrollable list; the steps come from the agent, and providers that publish no plan show none. A turn's assistant message records the model that produced it when the session has one selected.
@@ -228,6 +229,21 @@ talks about: the latest request's input tokens and the share served from the
 provider's cache, with the same explanation. A session that records no usage yet
 says so; the figures are left out rather than shown as zero.
 
+### Review a flow in chat
+
+Tell the Assistant which project to use, what starts the work, who performs each step
+and where each outcome should go. For example, ask “Draft a release review for Checkout.
+Send change requests back to the developer. After approval, run our verification job.”
+
+The **FlowPreview** component loads the saved draft by ID. Select a step to inspect
+its settings and routes. Narrow panels show the same routes in a list. Check the
+project, revision, limits, changes and validation errors. Ask the Assistant for
+revisions in the same conversation.
+
+Use **Simulate** to choose outcomes and trace a path, including repeated visits.
+**Restart** lets you try a different branch. Simulation skips external actions.
+**Save flow** stores the reviewed version without starting a run or enabling a trigger.
+
 ## Activity
 
 ![Activity](/screens/dashboard.png)
@@ -253,6 +269,20 @@ Open a task to see its body, status, comments, linked sessions and Git links, an
 **Edit task → View flow** shows the nodes and edges of the task's [flow](./task-flows.md), including loops back for review:
 
 ![Task flow](/screens/task-flow.png)
+
+For a task in a project with saved flows, open **Run a saved flow** and choose one.
+Review the time in seconds and token limit before confirming. Changes apply only to
+this run. Leaving tokens blank keeps the flow's default.
+
+Open a linked run from the task or Assistant preview to follow active steps, active
+time and tokens. The time budget pauses while all remaining work awaits human input.
+Select a step to inspect visits, activity, recovery notes, evidence and links to
+sessions, child runs or script jobs. From a flow request in the notification inbox,
+choose **Open run** to inspect the specific visit.
+For human approvals, choose an outcome, optionally add feedback and confirm. If an
+external action was interrupted, check what actually happened before recording its
+result and verification notes. **Cancel run** also cancels active child runs.
+External actions may still finish.
 
 ## Session history and viewer
 
@@ -568,12 +598,22 @@ Agents can load the component list, copy-paste skeleton and chart guidance with
 
 ![Jobs](/screens/jobs.png)
 
-Scheduled and on-demand automation. A job runs a shell command, an agent or creates a task, triggered manually, by cron, by a file watch, once, or by a webhook. Each job keeps its run history with logs and linked agent sessions.
+Scheduled and on-demand automation. A job runs a shell command or agent, creates a task, or drives a saved flow. Each job keeps its run history with logs and linked agent sessions.
+
+Under **Destination**, select a project, choose **Run a saved flow** and pick a flow
+from that project. For a webhook, leave **Event** blank to start a new run. To resume
+a waiting run, enter its event name and a **Correlation path** such as
+`deployment.id` that identifies the run from the signed payload.
 
 The job editor uses **Trigger**, **Destination** and **Settings** tabs. Choose Manual,
-Webhook or Schedule; schedules offer time/day controls and **Advanced cron**, with an
+Webhook, Schedule or Automatic task pickup. Schedules offer time/day controls and **Advanced cron**, with an
 explicit timezone. Existing watch, one-shot and bridge-message jobs keep their trigger.
-New jobs stay disabled until you enable them; a disabled job can still run manually.
+New jobs stay disabled until you enable them. **Automatic task pickup** assigns a
+saved flow to eligible auto-start work tasks in one project. Explicit flow choices
+and review-only tasks keep their own routes. Disabling the pickup job pauses
+automatic pickup in that project. Task pickup jobs have no **Run** button.
+The system job `orc-flow-pickup` checks for eligible work. Edit its schedule
+or disable it to pause automatic pickup across projects.
 
 Destination selects the project, working directory and execution host (local or a
 configured SSH host). Commands offer sh, bash, zsh, fish, PowerShell and cmd presets,
@@ -644,7 +684,7 @@ notification center from the chat, like the system shade.
 On all screens, the bell in the workspace header shows an unread count, including
 while the chat is open. New notifications never open the panel automatically. Tap the bell to read or
 dismiss them. History remains until dismissed or expired (30 days by default).
-Configure notification and audit retention in Settings → Notifications → Automatic cleanup.
+Configure notification, audit and [monitor retention](./configuration.md#notification-audit-and-history-retention) in Settings → Notifications → Automatic cleanup.
 See [Notifications](./notifications.md) and [Human requests](./human-requests.md).
 
 **Settings → Notifications → Sound** controls the browser chime, volume and
