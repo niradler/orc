@@ -130,6 +130,55 @@ describe("MCP HTTP endpoint mode", () => {
     return (payload.result.tools as { name: string }[]).map((t) => t.name);
   };
 
+  test("tool selection narrows full, restricted and session listings", async () => {
+    const filter = "&include=task_list,task_get&exclude=task_get";
+    expect(await listNames(`?mode=full${filter}`)).toEqual(["task_list"]);
+    expect(await listNames(`?mode=restricted${filter}`)).toEqual([
+      "tool_search",
+      "tool_describe",
+      "tool_invoke",
+      "task_list",
+    ]);
+    expect(await listNames("?mode=meta&session=thread-1&exclude=speak")).not.toContain("speak");
+    expect(await listNames("?mode=full&exclude=task_list")).not.toContain("task_list");
+    expect(await listNames("?mode=full")).toContain("task_list");
+  });
+
+  test("meta discovery, scripts and direct calls share the selected tools", async () => {
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const response = await rpc("?mode=meta&include=task_list,project_list&exclude=project_list", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      });
+      const text = await response.text();
+      return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)).result;
+    };
+    const overview = (await call("tool_search")).content[0].text;
+    expect(overview).toContain("task_list");
+    expect(overview).not.toContain("project_list");
+    expect((await call("tool_describe", { name: "project_list" })).isError).toBe(true);
+    expect((await call("tool_invoke", { name: "task_list" })).isError).not.toBe(true);
+    expect((await call("tool_invoke", { name: "project_list" })).isError).toBe(true);
+    expect((await call("project_list")).isError).toBe(true);
+    const script = await call("tool_execute", {
+      code: 'return [(await tools.search("task")).tools.map(t=>t.name), (await tools.call("project_list")).ok];',
+    });
+    expect(script.structuredContent.result).toEqual([["task_list"], false]);
+  });
+
+  test("invalid selection does not silently expose all tools", async () => {
+    for (const query of [
+      "?include=",
+      "?exclude=task_list,",
+      "?include=task_list&include=context",
+      "?exclude=typo",
+    ]) {
+      expect((await rpc(query, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(400);
+    }
+  });
+
   test("?mode=meta lists only the meta tools", async () => {
     expect(await listNames("?mode=meta")).toEqual([
       "tool_search",
