@@ -16,6 +16,7 @@ export {
 } from "./models.js";
 export { type BackendProbe, probeBackend, probeBackends } from "./probe.js";
 export {
+  backendSupportsIsolation,
   backendSupportsToolAllowlist,
   createBackend,
   hasBackend,

@@ -3,6 +3,7 @@ import { AcpSession } from "../acp.js";
 import { ClaudeSession } from "../claude.js";
 import { CodexAppSession } from "../codex-app.js";
 import {
+  backendSupportsIsolation,
   backendSupportsToolAllowlist,
   createBackend,
   listRegisteredBackends,
@@ -22,6 +23,16 @@ describe("backend registry", () => {
     expect(backends).toContain("codex-cli");
     expect(backends).toContain("cursor");
     expect(backends).toContain("opencode");
+  });
+
+  it("gates channel isolation per backend", async () => {
+    expect(backendSupportsIsolation("claude", "channel")).toBe(true);
+    expect(backendSupportsIsolation("codex", "channel")).toBe(false);
+    expect(backendSupportsIsolation("opencode", "channel")).toBe(false);
+    for (const name of ["codex-cli", "opencode"])
+      await expect(
+        createBackend(name).startSession({ cwd: process.cwd(), isolation: "channel" }),
+      ).rejects.toThrow(`${name} cannot run isolated channel conversations`);
   });
 
   it("creates a claude backend", () => {

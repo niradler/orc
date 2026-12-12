@@ -16,7 +16,7 @@ export function safePath(parent: string, part: string) {
   return path;
 }
 
-const persistentRoot = () => safePath(orcHome(), "persistents");
+export const persistentRoot = () => safePath(orcHome(), "persistents");
 
 export function agentFolder(id: string) {
   if (!AgentInstanceIdSchema.safeParse(id).success)

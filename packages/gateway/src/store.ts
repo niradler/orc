@@ -165,7 +165,7 @@ export async function getActiveGatewaySession(chatKey: string) {
     const current = await db.query.gateway_sessions.findFirst({
       where: eq(gateway_sessions.id, chat.session_id),
     });
-    if (current) return current;
+    if (current?.chat_id === chatKey) return current;
   }
   return db.query.gateway_sessions.findFirst({
     where: eq(gateway_sessions.chat_id, chatKey),

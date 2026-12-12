@@ -8,6 +8,7 @@ import { sessionMessageBackend } from "@orc/core/session-messages";
 import type { GatewayMode } from "@orc/core/types";
 import { getSqlite } from "@orc/db/client";
 import { SessionMessageStore } from "@orc/db/session-messages";
+import { projectTasks, recallChannel } from "./channel-recall.js";
 import {
   createGatewaySession,
   getActiveGatewaySession,
@@ -20,7 +21,7 @@ import {
 } from "./store.js";
 import type { DirectCommandResult } from "./types.js";
 
-export function channelControls(): NonNullable<DirectCommandResult["buttons"]> {
+export function channelControls(assistant = false): NonNullable<DirectCommandResult["buttons"]> {
   return [
     [
       { label: "New session", value: "/session_new" },
@@ -28,8 +29,12 @@ export function channelControls(): NonNullable<DirectCommandResult["buttons"]> {
     ],
     [
       { label: "Projects", value: "/projects" },
-      { label: "Agent", value: "/agent" },
-      { label: "Model", value: "/model" },
+      ...(assistant
+        ? [{ label: "Tasks", value: "/tasks" }]
+        : [
+            { label: "Agent", value: "/agent" },
+            { label: "Model", value: "/model" },
+          ]),
     ],
     [
       { label: "Status", value: "/status" },
@@ -65,6 +70,7 @@ export type ChannelConversation = {
   defaultAgent: string;
   defaultModel?: string | undefined;
   allowedProjects: string[];
+  assistant?: { id: string; history: boolean; tasks: boolean } | undefined;
 };
 export function channelHelp(connection: ChannelConnection): string {
   return [
@@ -111,7 +117,44 @@ export async function channelDirectCommand(
   const command = channelCommand(input.text);
   if (!command) return null;
   const active = await getActiveGatewaySession(input.chatKey);
-  const current = active?.project_id === input.projectId ? active : null;
+  const current =
+    active?.project_id === input.projectId && active.chat_id === input.chatKey ? active : null;
+  if (input.assistant) {
+    const buttons = channelControls(true);
+    if (["agent", "model", "send"].includes(command.name))
+      return {
+        text: "This route uses the configured Assistant. Agent changes and session forwarding are unavailable.",
+        buttons,
+      };
+    if (command.name === "tasks")
+      return {
+        text: input.assistant.tasks
+          ? projectTasks(input.projectId, command.args)
+          : "Task lookup requires an explicit project grant.",
+        buttons,
+      };
+    if (command.name === "search") {
+      if (!command.args) return { text: "Use /search <terms> in the current conversation." };
+      return {
+        text:
+          input.assistant.history && current
+            ? recallChannel(input, current.id, command.args, true)
+            : "No conversation history is available.",
+        buttons,
+      };
+    }
+    if (command.name === "status") {
+      const project = getSqlite()
+        .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=?")
+        .get(input.projectId);
+      return {
+        text: `Assistant: ${input.assistant.id}\nProject: ${project?.name ?? input.projectId}\nSession: ${current?.status ?? "new conversation"}\nUse /search <terms> in this conversation or /tasks [filter] for an explicitly granted project.`,
+        buttons,
+      };
+    }
+    if (!input.assistant.history && ["session", "sessions"].includes(command.name))
+      return { text: "Each message starts a new conversation." };
+  }
   const agent = input.mode.replace(/^agent:/, "");
   const pageMatch = command.args.match(/^page (\d{1,6})$/);
   const page = Number(pageMatch?.[1] ?? 0);
@@ -162,9 +205,9 @@ export async function channelDirectCommand(
     );
     await setActiveGatewaySession(input.chatKey, previous?.id ?? null);
     return {
-      text: `Project: ${selected.name}\nAgent working folder: ${selected.scope}\n${previous ? "Resuming this project's conversation." : "The next message starts a conversation in this project."}`,
+      text: `Project: ${selected.name}\n${input.assistant ? "" : `Agent working folder: ${selected.scope}\n`}${previous ? "Resuming this project's conversation." : "The next message starts a conversation in this project."}`,
       projectId: selected.id,
-      buttons: channelControls(),
+      buttons: channelControls(!!input.assistant),
     };
   }
   if (command.name === "agent") {
@@ -346,7 +389,7 @@ export async function channelDirectCommand(
       });
       return {
         text: `Created and activated ${agent} session ${session.id}.`,
-        buttons: channelControls(),
+        buttons: channelControls(!!input.assistant),
       };
     }
     if (operation === "switch") {
@@ -359,7 +402,7 @@ export async function channelDirectCommand(
       await updateChatMode(input.chatKey, `agent:${selected.backend}`);
       return {
         text: `Active session: ${selected.id} · ${selected.backend} · ${selected.model ?? "default model"}`,
-        buttons: channelControls(),
+        buttons: channelControls(!!input.assistant),
       };
     }
     if (operation === "stop") {

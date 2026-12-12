@@ -17,6 +17,7 @@ import {
   readAgent,
   renderAgentInstructions,
 } from "@orc/core/agent-service";
+import { BUILTIN_PROFILE } from "@orc/core/assistant-runtime";
 import type { AssistantSettings } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import { ConflictError, ValidationError } from "@orc/core/errors";
@@ -25,7 +26,7 @@ import { ASSISTANT_PROFILE_TEMPLATE } from "./builtin-assistant.js";
 
 export { agentDefinition, agentDefinitionIds, safePath } from "@orc/core/agent-instance-files";
 
-export const BUILTIN_PROFILE = "orc-assistant/assistant";
+export { BUILTIN_PROFILE };
 export function requireProfile(profile: string, scope: string): AgentFull {
   if (profile === BUILTIN_PROFILE) {
     const path = "orc-assistant/.apm/agents/assistant.agent.md";
