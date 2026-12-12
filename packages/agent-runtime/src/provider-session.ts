@@ -5,7 +5,20 @@ import {
 } from "@orc/core/provider-service";
 import { sessionExecHost } from "./execution-host.js";
 import { openCodeCompactionConfig } from "./opencode-config.js";
-import type { AgentEvent, AgentSession, SessionOpts } from "./types.js";
+import {
+  type AgentEvent,
+  type AgentSession,
+  NativeSessionUnavailableError,
+  type SessionOpts,
+} from "./types.js";
+
+/** Preserve the retry signal without retaining the provider's original message or cause. */
+export function redactedProviderError(error: unknown, redact: (text: string) => string) {
+  const message = redact(error instanceof Error ? error.message : String(error));
+  return error instanceof NativeSessionUnavailableError
+    ? new NativeSessionUnavailableError(message)
+    : new Error(message);
+}
 
 export function providerSessionOptions<T extends Partial<SessionOpts>>(
   backend: string,
@@ -149,7 +162,7 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
       try {
         return await method.apply(session, args);
       } catch (error) {
-        throw new Error(redact(error instanceof Error ? error.message : String(error)));
+        throw redactedProviderError(error, redact);
       }
     };
   const wrapped: AgentSession = {
@@ -211,7 +224,7 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
           } else yield redactProviderEvent(event, redact);
         }
       } catch (error) {
-        throw new Error(redact(error instanceof Error ? error.message : String(error)));
+        throw redactedProviderError(error, redact);
       }
       const tail = text?.flush();
       if (tail) yield { type: "text", data: tail };

@@ -163,6 +163,8 @@ export class ChannelStore {
           .get(c.id);
         if ((row?.revision ?? 0) !== c.revision)
           throw new ConflictError("Connection changed elsewhere. Reload before saving.");
+        // One-time controls were issued against the old route, audience and credentials.
+        this.db.query("UPDATE channel_actions SET used=1 WHERE connection=? AND used=0").run(c.id);
         this.db
           .query(
             `INSERT INTO channels VALUES (?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,enabled=excluded.enabled,config=excluded.config,credentials=excluded.credentials,revision=channels.revision+1,updated_at=excluded.updated_at`,

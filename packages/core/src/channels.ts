@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
+import { AgentInstanceIdSchema } from "./chat.js";
 import { agentEffortValues } from "./chat-options.js";
 import { NotificationFilterSchema } from "./notifications.js";
 
@@ -241,6 +242,15 @@ export const ChannelRouteSchema = z
       z.object({ type: z.literal("ignore") }).strict(),
       z
         .object({
+          type: z.literal("assistant"),
+          instance_id: AgentInstanceIdSchema.default("assistant"),
+          project_id: z.string().trim().min(1).max(100),
+          permissions: z.enum(["ask", "read_only"]).default("read_only"),
+          session: z.enum(ChannelSessionPolicies).default("continue"),
+        })
+        .strict(),
+      z
+        .object({
           type: z.literal("agent"),
           ...AgentRunSchema.shape,
           project_id: z.string().min(1).max(100),
@@ -479,7 +489,7 @@ export type ChannelRetryView = z.infer<typeof ChannelRetryViewSchema>;
 
 export type ChannelInbound = {
   origin?: { url: string };
-  retry?: { route_id: string; target_id: string; project_id: string };
+  retry?: { route_id: string; target_id: string; project_id: string; revision: number };
   attachments?: {
     fileId: string;
     name: string;

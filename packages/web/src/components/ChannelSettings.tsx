@@ -1,3 +1,4 @@
+import type { AgentDefinition } from "@orc/core/agent-instances";
 import {
   CHANNEL_ANY,
   ChannelCommandsSchema,
@@ -33,7 +34,7 @@ import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useEnabledAgents } from "@/hooks/useAgents";
+import { useEnabledAgents, useProviders } from "@/hooks/useAgents";
 import { useBackends } from "@/hooks/useBackends";
 import { useJobs } from "@/hooks/useJobs";
 
@@ -48,12 +49,148 @@ const sessionLabels = {
   thread: "New session per thread",
   message: "New session per message",
 } as const;
-type Project = { id: string; name: string };
+type Project = { id: string; name: string; scope?: string | null };
+type AssistantReply = Extract<ChannelRoute["action"], { type: "assistant" }>;
+type Reply = Extract<ChannelRoute["action"], { type: "assistant" | "agent" }>;
+
+function assistantReply(project_id: string, instance_id = "assistant"): AssistantReply {
+  return {
+    type: "assistant",
+    instance_id,
+    project_id,
+    permissions: "read_only",
+    session: "continue",
+  };
+}
+function assistantName(id: string) {
+  return id === "assistant" ? "ORC Assistant" : `Agent · ${id}`;
+}
+function targetValue(action: Reply) {
+  return action.type === "assistant" ? `assistant:${action.instance_id}` : action.agent;
+}
+function changeTarget(current: Reply, target: string): Reply {
+  if (target === targetValue(current)) return current;
+  const { project_id, session } = current;
+  if (target.startsWith("assistant:"))
+    return {
+      ...assistantReply(project_id, target.slice("assistant:".length)),
+      session,
+      permissions: current.permissions === "read_only" ? "read_only" : "ask",
+    };
+  return {
+    type: "agent",
+    agent: target,
+    project_id,
+    session,
+    permissions: current.permissions === "read_only" ? "read_only" : "ask",
+  };
+}
+function AssistantOptions({
+  instances,
+  selected,
+}: {
+  instances: AgentDefinition[];
+  selected: ChannelRoute["action"];
+}) {
+  const ids = new Set(["assistant", ...instances.map((i) => i.id)]);
+  return (
+    <>
+      {Array.from(ids, (id) => (
+        <option key={id} value={`assistant:${id}`}>
+          {id === "assistant" ? "Use ORC Assistant" : assistantName(id)}
+        </option>
+      ))}
+      {selected.type === "assistant" && !ids.has(selected.instance_id) && (
+        <option disabled value={targetValue(selected)}>
+          {selected.instance_id} (unavailable)
+        </option>
+      )}
+    </>
+  );
+}
+
+function AssistantAccess({
+  project,
+  action,
+  onChange,
+  instances,
+  testId,
+}: {
+  project?: Project;
+  action: AssistantReply;
+  onChange: (action: AssistantReply) => void;
+  instances: AgentDefinition[];
+  testId: string;
+}) {
+  const providers = useProviders();
+  const instance = instances.find((item) => item.id === action.instance_id);
+  const choices = providers.data?.providers.filter((p) => p.enabled && p.agent === "claude");
+  const supported = choices?.some(
+    (p) => !instance?.settings.providerId || p.id === instance.settings.providerId,
+  );
+  return (
+    <div className="grid gap-2 sm:grid-cols-2 sm:items-end">
+      <Field
+        label="Permission limit"
+        help={
+          <HelpPopover label="Permission limit" testId={`${testId}-permissions-help`}>
+            Both limits currently allow conversation only. The Assistant cannot run local tools,
+            launch workers or approve changes from this channel. Use private chat for actions.
+          </HelpPopover>
+        }
+      >
+        <select
+          className={control}
+          value={action.permissions}
+          data-testid={`${testId}-permissions`}
+          onChange={(event) =>
+            onChange({
+              ...action,
+              permissions: event.target.value as AssistantReply["permissions"],
+            })
+          }
+        >
+          <option value="ask">Ask for approval</option>
+          <option value="read_only">Read only</option>
+        </select>
+      </Field>
+      <div className="flex min-w-0 items-center gap-1 text-sm">
+        <span className="min-w-0 break-words text-muted-foreground">
+          {action.session === "message" ? "No conversation history" : "Separate channel history"}
+        </span>
+        <HelpPopover label="Conversation context" testId={`${testId}-context-help`}>
+          Private agent chats stay separate. Individually approved senders can use /status and, with
+          an explicit recipient project grant, /tasks.{" "}
+          {action.session === "message"
+            ? "Per-message sessions disable history and /search."
+            : "Use /search with keywords to find messages ORC recorded in this project conversation. Results can be incomplete."}
+        </HelpPopover>
+      </div>
+      {project && !project.scope && (
+        <p role="status" className="text-sm text-muted-foreground sm:col-span-2">
+          Set a project folder before enabling agent replies.
+        </p>
+      )}
+      {!instance && (
+        <p role="alert" className="text-sm text-error sm:col-span-2">
+          Choose an available persistent agent.
+        </p>
+      )}
+      {providers.isSuccess && instance && !supported && (
+        <p role="alert" className="text-sm text-error sm:col-span-2">
+          Channel replies require an enabled Claude provider for this agent.
+        </p>
+      )}
+    </div>
+  );
+}
 function routeActionLabel(route: Pick<ChannelRoute, "action">, projects: Project[]): string {
   const action = route.action;
   if (action.type === "ignore") return "Ignore silently · no agent starts";
   if (action.type === "job") return `Run job ${action.job_id} · reply with its output`;
   const project = projects.find((project) => project.id === action.project_id);
+  if (action.type === "assistant")
+    return `${assistantName(action.instance_id)} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]} · ${action.permissions === "read_only" ? "Read only" : "Approval required · conversation only"}`;
   return `${action.profile ? `Profile: ${action.profile} · ` : ""}Agent: ${action.agent} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]}${action.permissions !== "ask" ? ` · ${permissionLabels[action.permissions]}` : ""}${action.model ? ` · Model: ${action.model}` : ""}`;
 }
 
@@ -300,12 +437,14 @@ function TargetEditor({
 }
 
 function RouteEditor({
+  instances,
   value,
   projects,
   onSave,
   onCancel,
 }: {
   value: ChannelRoute;
+  instances: AgentDefinition[];
   projects: Project[];
   onSave: (v: ChannelRoute) => void;
   onCancel: () => void;
@@ -349,7 +488,9 @@ function RouteEditor({
             aria-label="Route action"
             data-testid="channel-route-action"
             className={control}
-            value={route.action.type}
+            value={
+              route.action.type === "assistant" ? targetValue(route.action) : route.action.type
+            }
             onChange={(e) =>
               setRoute({
                 ...route,
@@ -358,17 +499,17 @@ function RouteEditor({
                     ? { type: "ignore" }
                     : e.target.value === "job"
                       ? { type: "job", job_id: jobs.data?.[0]?.id ?? "" }
-                      : {
-                          type: "agent",
-                          agent: "default",
-                          project_id: projects[0]?.id ?? "",
-                          session: "continue",
-                          permissions: "ask",
-                        },
+                      : changeTarget(
+                          route.action.type === "agent" || route.action.type === "assistant"
+                            ? route.action
+                            : assistantReply(projects[0]?.id ?? ""),
+                          e.target.value === "agent" ? "default" : e.target.value,
+                        ),
               })
             }
           >
-            <option value="agent">Invoke agent</option>
+            <AssistantOptions instances={instances} selected={route.action} />
+            <option value="agent">Chat Settings or custom agent</option>
             <option value="job">Run job</option>
             <option value="ignore">Ignore silently</option>
           </select>
@@ -392,7 +533,7 @@ function RouteEditor({
             </select>
           </Field>
         )}
-        {route.action.type === "agent" && (
+        {(route.action.type === "agent" || route.action.type === "assistant") && (
           <>
             <Field label="Project">
               <select
@@ -400,7 +541,7 @@ function RouteEditor({
                 className={control}
                 value={route.action.project_id}
                 onChange={(e) => {
-                  if (route.action.type === "agent")
+                  if (route.action.type === "agent" || route.action.type === "assistant")
                     setRoute({ ...route, action: { ...route.action, project_id: e.target.value } });
                 }}
               >
@@ -418,7 +559,7 @@ function RouteEditor({
                 className={control}
                 value={route.action.session}
                 onChange={(e) => {
-                  if (route.action.type === "agent")
+                  if (route.action.type === "agent" || route.action.type === "assistant")
                     setRoute({
                       ...route,
                       action: {
@@ -438,6 +579,17 @@ function RouteEditor({
           </>
         )}
       </div>
+      {route.action.type === "assistant" && (
+        <AssistantAccess
+          testId="channel-route"
+          project={projects.find(
+            (p) => route.action.type === "assistant" && p.id === route.action.project_id,
+          )}
+          instances={instances}
+          action={route.action}
+          onChange={(action) => setRoute({ ...route, action })}
+        />
+      )}
       {route.action.type === "agent" && (
         <details>
           <summary
@@ -463,7 +615,13 @@ function RouteEditor({
         <Button
           type="button"
           data-testid="channel-route-apply"
-          disabled={!conditionValid}
+          disabled={
+            !conditionValid ||
+            (route.action.type === "assistant" &&
+              !instances.some(
+                (i) => route.action.type === "assistant" && i.id === route.action.instance_id,
+              ))
+          }
           onClick={() => {
             try {
               const parsed = ChannelRouteSchema.safeParse(route);
@@ -497,6 +655,7 @@ function RouteEditor({
 }
 
 function ConnectionEditor({
+  instances,
   draft,
   connected,
   provider,
@@ -506,6 +665,7 @@ function ConnectionEditor({
   onClose,
 }: {
   draft: ChannelConnection;
+  instances: AgentDefinition[];
   connected: boolean;
   provider: ChannelProviderInfo;
   projects: Project[];
@@ -519,8 +679,12 @@ function ConnectionEditor({
   );
   const [rule, setRule] = useState<ChannelRoute | null>(null);
   const [replyTarget, setReplyTarget] = useState<string | null>(null);
-  const [replyProject, setReplyProject] = useState(projects[0]?.id ?? "");
-  const [replyAgent, setReplyAgent] = useState("default");
+  const [reply, setReply] = useState<Reply>(() => assistantReply(""));
+  const recipient = draft.targets.find((t) => t.id === replyTarget);
+  const replyProjects = projects.filter(
+    (p) => !recipient?.project_ids.length || recipient.project_ids.includes(p.id),
+  );
+  const existingReply = draft.routes.find((route) => route.id === `replies-${replyTarget}`);
   const { data: backends } = useBackends();
   const enabled = useEnabledAgents();
   const replyAgents = Array.from(
@@ -528,10 +692,10 @@ function ConnectionEditor({
       "default",
       ...enabled,
       ...(backends?.backends.map((backend) => backend.name) ?? []),
-      replyAgent,
+      ...(reply.type === "agent" ? [reply.agent] : []),
     ]),
   );
-  const [replyModel, setReplyModel] = useState("");
+
   const [shortcut, setShortcut] = useState<{
     original: string | null;
     command: string;
@@ -618,6 +782,7 @@ function ConnectionEditor({
   const ruleEditor = rule && (
     <RouteEditor
       key={rule.id}
+      instances={instances}
       value={rule}
       projects={projects}
       onCancel={() => setRule(null)}
@@ -1034,16 +1199,33 @@ function ConnectionEditor({
                   </span>
                 </div>
                 <div className="flex gap-1">
-                  <Button
-                    variant="ghost"
-                    data-testid={`channel-enable-replies-${t.id}`}
-                    onClick={() => {
-                      setReplyTarget(t.id);
-                      setReplyProject(t.project_ids[0] ?? projects[0]?.id ?? "");
-                    }}
-                  >
-                    Set up agent replies
-                  </Button>
+                  {t.chat_id === CHANNEL_ANY ? (
+                    <span className="self-center text-xs text-muted-foreground">
+                      Use Routing for any-chat recipients.
+                    </span>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      data-testid={`channel-enable-replies-${t.id}`}
+                      onClick={() => {
+                        setReplyTarget(t.id);
+                        const current = draft.routes.find(
+                          (r) => r.id === `replies-${t.id}`,
+                        )?.action;
+                        const projectId =
+                          projects.find(
+                            (p) => !t.project_ids.length || t.project_ids.includes(p.id),
+                          )?.id ?? "";
+                        setReply(
+                          current?.type === "agent" || current?.type === "assistant"
+                            ? current
+                            : assistantReply(projectId),
+                        );
+                      }}
+                    >
+                      Set up agent replies
+                    </Button>
+                  )}
                   <Button variant="ghost" onClick={() => setTarget({ original: t.id, value: t })}>
                     Edit {t.id}
                   </Button>
@@ -1116,12 +1298,12 @@ function ConnectionEditor({
                 >
                   <select
                     className={control}
-                    value={replyProject}
-                    onChange={(e) => setReplyProject(e.target.value)}
+                    value={reply.project_id}
+                    onChange={(e) => setReply({ ...reply, project_id: e.target.value })}
                     data-testid="channel-replies-project"
                   >
                     <option value="">Choose project</option>
-                    {projects.map((p) => (
+                    {replyProjects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -1131,10 +1313,11 @@ function ConnectionEditor({
                 <Field label="Reply agent">
                   <select
                     className={control}
-                    value={replyAgent}
-                    onChange={(e) => setReplyAgent(e.target.value)}
+                    value={targetValue(reply)}
+                    onChange={(e) => setReply(changeTarget(reply, e.target.value))}
                     data-testid="channel-replies-agent"
                   >
+                    <AssistantOptions instances={instances} selected={reply} />
                     {replyAgents.map((agent) => (
                       <option key={agent} value={agent}>
                         {agent === "default" ? "Default (Chat Settings)" : agent}
@@ -1143,21 +1326,51 @@ function ConnectionEditor({
                   </select>
                 </Field>
               </div>
-              <Field label="Reply model (optional)">
-                <Input
-                  data-testid="channel-replies-model"
-                  value={replyModel}
-                  onChange={(e) => setReplyModel(e.target.value)}
-                  placeholder="Use the agent default"
+              {reply.type === "assistant" ? (
+                <AssistantAccess
+                  testId="channel-replies"
+                  project={replyProjects.find((p) => p.id === reply.project_id)}
+                  instances={instances}
+                  action={reply}
+                  onChange={setReply}
                 />
-              </Field>
+              ) : (
+                <Field label="Reply model (optional)">
+                  <Input
+                    data-testid="channel-replies-model"
+                    value={reply.model ?? ""}
+                    onChange={(e) => setReply({ ...reply, model: e.target.value || undefined })}
+                    placeholder="Use the agent default"
+                  />
+                </Field>
+              )}
+              {!replyProjects.length && (
+                <p role="alert" className="text-sm text-error">
+                  No eligible projects. Check recipient restrictions.
+                </p>
+              )}
+              {existingReply &&
+                existingReply.action.type !== "assistant" &&
+                existingReply.action.type !== "agent" && (
+                  <p role="alert" className="text-sm text-error">
+                    This recipient has a custom rule. Edit it in Routing.
+                  </p>
+                )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   data-testid="channel-replies-apply"
-                  disabled={!replyProject || !replyAgent.trim()}
+                  disabled={
+                    !replyProjects.some((p) => p.id === reply.project_id) ||
+                    (reply.type === "assistant" &&
+                      !instances.some((i) => i.id === reply.instance_id)) ||
+                    !!(
+                      existingReply &&
+                      existingReply.action.type !== "assistant" &&
+                      existingReply.action.type !== "agent"
+                    )
+                  }
                   onClick={() =>
                     void run(async () => {
-                      const recipient = draft.targets.find((t) => t.id === replyTarget);
                       if (!recipient?.user_ids.length)
                         throw new Error("Pair this recipient or add approved sender IDs first.");
                       const rule = ChannelRouteSchema.parse({
@@ -1176,12 +1389,8 @@ function ConnectionEditor({
                               : []),
                           ],
                         },
-                        action: {
-                          type: "agent",
-                          agent: replyAgent.trim(),
-                          project_id: replyProject,
-                          ...(replyModel.trim() ? { model: replyModel.trim() } : {}),
-                        },
+                        ...(existingReply ?? {}),
+                        action: reply,
                       });
                       update({
                         ...draft,
@@ -1189,22 +1398,23 @@ function ConnectionEditor({
                           t.id === recipient.id
                             ? {
                                 ...t,
-                                inbound: true,
-                                outbound: true,
-                                attention: true,
-                                project_ids: t.project_ids.length
-                                  ? [...new Set([...t.project_ids, replyProject])]
-                                  : [],
+                                inbound: existingReply ? t.inbound : true,
+                                outbound: existingReply ? t.outbound : true,
+                                attention: existingReply
+                                  ? t.attention
+                                  : !github &&
+                                    t.chat_id !== CHANNEL_ANY &&
+                                    !t.user_ids.includes(CHANNEL_ANY),
                               }
                             : t,
                         ),
-                        routes: [
-                          ...draft.routes.filter(
-                            (r) => r.id !== rule.id && !isChannelCatchAll(r.condition),
-                          ),
-                          rule,
-                          ...draft.routes.filter((r) => isChannelCatchAll(r.condition)),
-                        ],
+                        routes: existingReply
+                          ? draft.routes.map((r) => (r.id === rule.id ? rule : r))
+                          : [
+                              ...draft.routes.filter((r) => !isChannelCatchAll(r.condition)),
+                              rule,
+                              ...draft.routes.filter((r) => isChannelCatchAll(r.condition)),
+                            ],
                       });
                       setReplyTarget(null);
                       return "Agent replies configured. Save the connection to activate them.";
@@ -1214,9 +1424,8 @@ function ConnectionEditor({
                   Apply agent replies
                 </Button>
                 <HelpPopover label="Agent reply routing" testId="channel-replies-help">
-                  The reply project is the default; “default” follows Chat Settings. /projects,
-                  /agent and /model change this conversation within recipient permissions. Apply,
-                  then save the connection.
+                  Earlier matching rules take priority. ORC Assistant uses its current settings.
+                  Default follows Chat Settings. Apply, then save the connection.
                 </HelpPopover>
                 <Button variant="ghost" onClick={() => setReplyTarget(null)}>
                   Cancel
@@ -1348,13 +1557,7 @@ function ConnectionEditor({
                 enabled: true,
                 condition:
                   draft.provider === "github" ? githubRouteCondition : defaultRouteCondition,
-                action: {
-                  type: "agent",
-                  agent: "default",
-                  project_id: projects[0]?.id ?? "",
-                  session: "continue",
-                  permissions: "ask",
-                },
+                action: assistantReply(projects[0]?.id ?? ""),
               })
             }
           >
@@ -1591,6 +1794,16 @@ export function ChannelSettings({ active }: { active: boolean }) {
     queryFn: () => api.projects.listAll(),
     enabled: active,
   });
+  const inventory = useQuery({
+    queryKey: ["agent-instances"],
+    queryFn: api.agentInstances.list,
+    enabled: active,
+  });
+  const privateFolders = new Set(Object.values(inventory.data?.folders ?? {}));
+  const channelProjects =
+    projects.data?.projects.filter(
+      (project) => !project.scope || !privateFolders.has(project.scope),
+    ) ?? [];
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ChannelConnection>>({});
   const [provider, setProvider] = useState<ChannelProviderId>("telegram");
@@ -1675,9 +1888,13 @@ export function ChannelSettings({ active }: { active: boolean }) {
         </div>
       </div>
       <ChannelNotificationSettings active={active} />
-      {(error || channels.error || providers.error) && (
+      {(error || channels.error || providers.error || projects.error || inventory.error) && (
         <p role="alert" className="break-words text-sm text-error">
-          {error || channels.error?.message || providers.error?.message}
+          {error ||
+            channels.error?.message ||
+            providers.error?.message ||
+            projects.error?.message ||
+            inventory.error?.message}
         </p>
       )}
       {pending ? (
@@ -1746,7 +1963,8 @@ export function ChannelSettings({ active }: { active: boolean }) {
                   provider={
                     providers.data.find((p) => p.id === draft.provider) as ChannelProviderInfo
                   }
-                  projects={projects.data?.projects ?? []}
+                  projects={channelProjects}
+                  instances={inventory.data?.instances ?? []}
                   update={(value) => {
                     if (value.revision > 0 && value.id !== editorId) {
                       setDrafts((prev) => {
