@@ -1,5 +1,22 @@
 # REST API
 
+## Saved flows
+
+All endpoints use the authenticated `/api/factory` prefix. See
+[saved flows](./task-flows.md#saved-flows-in-assistant) for behavior.
+
+| Method and path | Operation |
+| --- | --- |
+| `GET /flows`, `GET /flows/{id}` | Browse by optional `project_id` or read a revision. |
+| `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors. |
+| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs. |
+| `POST /drafts/{id}/save` | Save the reviewed draft. Preview again after a revision conflict. |
+| `POST /runs` | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
+| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. |
+| `POST /runs/{id}/answer` | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`. |
+| `POST /runs/{id}/cancel` | Cancel an active run and its children. |
+| `POST /events` | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`. |
+
 ## Proxy settings
 
 Authenticated `GET /api/settings/port-proxy` reads proxy settings;
@@ -293,6 +310,27 @@ setup.
 | `GET` `PUT` `DELETE` | `/agent-packages/{name}` | Read / update / delete |
 | `POST` | `/agent-packages/{name}/export` | Export a package |
 
+### Session monitors
+
+Authenticated routes under `/api` use the owner session. A session-bound caller may also manage descendants.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/monitors` | Start a command or observe a linked PR or job. Returns `{monitor}` (201). |
+| GET | `/monitors?session_id=ID` | Owner and up to 100 monitors, active first |
+| GET | `/monitors/{id}` | Monitor, elapsed seconds and optional command status, exit code, log path and bounded tail |
+| POST | `/monitors/{id}/stop` | Stop the monitor, cancel pending messages and terminate its owned command |
+
+```json
+{"session_id":"owner","source":{"kind":"command","command":"bun run build","label":"Build"},"timeout_secs":1800}
+```
+
+For [MCP examples](./mcp.md#session-monitors), move `type` to `source.kind` and put command, PR or job fields inside `source`. Keep `timeout_secs`, optional `delivery` and optional external polling `interval_secs` at the top level. Timeouts range from one second to 30 days. External polling defaults to 60 seconds with a minimum of 30. Each session can run 10 monitors, each project 50. Independent monitors may follow the same source.
+
+PR events include `checks_failed`, `review`, `conflict` and `closed`. The first sample records existing CI failures without waking the agent. Closure or merge ends observation even on the first sample and sends an update if subscribed. Sampling covers up to 100 check contexts and 100 recent review threads.
+
+[Monitor settings](./configuration.md#notification-audit-and-history-retention) default to seven days of finished history, 100 settled events per monitor and 10 MB of rotating output per new command. The log tail spans both files. Pending deliveries and unconfirmed stops are preserved. Avoid secrets in commands and output. Existing detached jobs remain accessible for inspection and stop under `/background-jobs`. New launches must use `/monitors`. Restart interrupts active monitors without replay. A `stop_failed` state means termination is unconfirmed. Verify the process before retrying.
+
 ### Jobs, webhooks and channels
 
 | Method | Path | Purpose |
@@ -315,6 +353,37 @@ setup.
 | `GET` `PUT` | `/channels/notification-policy` | Read/save global forwarding opt-in and ORC link origin |
 | `POST` | `/channels/notification-preview` | Test draft type/category/severity/outcome/project filters without sending |
 | `GET` | `/channels/notification-deliveries` | Recent delivery status and safe errors; `limit` 1–100 |
+
+A Job with `action: {"type":"flow","flow_id":"…"}` starts a saved flow in the
+Job's project. Its result includes `flow_run_id`. Job success confirms dispatch.
+Use `GET /factory/runs/{id}` to check the steps and final result.
+
+Use `trigger_type: "task"` with a Flow action for a project's default automatic
+work pickup. Each project can have one such Job. Set `enabled: true` to use it
+when [automatic pickup](./configuration.md#agent_loop) is enabled. The Job
+receives its task from the scheduler. Use the system Job for a manual pickup
+check. Disable the project Job to pause pickup without reverting to a different flow.
+
+Signed webhooks that target flows require a delivery ID (GitHub's
+`X-GitHub-Delivery`, or `X-Orc-Delivery` or `Idempotency-Key` for generic hooks).
+Provide a stable ID of 1–256 characters on retries. The Job passes the signed
+JSON object as untrusted `webhook` data. Add `"correlation":"deployment.id"` to
+the action to match on a nested string or integer. A second webhook Job with
+the same flow ID and correlation path plus `"event":"deployed"` signals that
+flow's event wait. The signal Job returns `accepted: false` when no active run
+matches. Matched deliveries and their flow dispatches commit together.
+The combined run input is limited to 64 KiB.
+
+Within a flow, a `job` node references a script Job in the same project by
+`job_id`. Its `inputs` object becomes JSON on stdin. A value like
+`{"var":"webhook.deployment.id"}` reads from the run. ORC never substitutes
+these values in shell commands. A node named `collect` publishes
+`collect_job_run_id`, `collect_exit` and up to 16,000 characters of redacted
+`collect_output`. The Job keeps its configured shell, environment, timeout,
+host and directory overrides. Inherited directories use the flow workspace.
+A `notify` node sends `message` to `channel` formatted as `connection/target`
+and records the channel receipt. Unknown or partial delivery requires
+reconciliation before proceeding.
 
 Jobs accept optional `settings` and `environment` in create/update requests.
 `settings` is replaced as a whole when supplied: `host` is an SSH alias, `null`

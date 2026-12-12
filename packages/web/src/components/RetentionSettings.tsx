@@ -1,3 +1,4 @@
+import { monitorDefaults, monitorPreferenceFields } from "@orc/core/monitors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/api/client";
@@ -6,6 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+const monitorFields = [
+  ["monitor_retention_days", "History (days)"],
+  ["monitor_event_limit", "Events"],
+  ["monitor_log_limit_mb", "Log (MB)"],
+] as const;
+
 export function RetentionSettings() {
   const client = useQueryClient();
   const preferences = useQuery({ queryKey: ["workspace-preferences"], queryFn: api.settings.get });
@@ -13,6 +20,11 @@ export function RetentionSettings() {
   const [audit, setAudit] = useState<string | null>(null);
   const [jobHistory, setJobHistory] = useState<string | null>(null);
   const [requests, setRequests] = useState<string | null>(null);
+  const [monitorDraft, setMonitorDraft] = useState<
+    Partial<Record<keyof typeof monitorDefaults, string>>
+  >({});
+  const monitorValue = (key: keyof typeof monitorDefaults) =>
+    monitorDraft[key] ?? String(preferences.data?.[key] ?? monitorDefaults[key]);
   const [sizeLimit, setSizeLimit] = useState<string | null>(null);
   const [sizeAction, setSizeAction] = useState<"warn" | "prune" | null>(null);
   const notificationDays =
@@ -29,6 +41,9 @@ export function RetentionSettings() {
         audit_retention_days: Number(auditDays),
         job_history_retention_days: Number(jobHistoryDays),
         request_retention_days: Number(requestDays),
+        monitor_retention_days: Number(monitorValue("monitor_retention_days")),
+        monitor_event_limit: Number(monitorValue("monitor_event_limit")),
+        monitor_log_limit_mb: Number(monitorValue("monitor_log_limit_mb")),
         database_size_limit_mb: Number(sizeLimitMb),
         database_size_action: sizeActionValue,
       }),
@@ -38,20 +53,23 @@ export function RetentionSettings() {
     },
   });
   return (
-    <section className="space-y-3" aria-labelledby="retention-title">
+    <section
+      data-testid="retention-section"
+      className="space-y-3"
+      aria-labelledby="retention-title"
+    >
       <div className="flex items-center gap-1">
         <h3 id="retention-title" className="text-sm font-medium">
           Automatic cleanup
         </h3>
         <HelpPopover label="automatic cleanup" testId="retention-help">
-          Notifications expire even when unresolved; their requests are kept. Audit uses its own
-          expiry. Job history: finished jobs, flows and stopped bridge sessions. Request history:
-          answered questions, approvals and MCP tasks. Over the size limit ORC warns or prunes
-          terminal history; pads, tasks, knowledge and memories are never deleted.
+          Notifications expire even when unresolved. Requests include answered questions, approvals
+          and MCP tasks. Job history includes finished jobs, flows and stopped bridge sessions.
+          Size-based pruning affects terminal history only.
         </HelpPopover>
       </div>
       <form
-        className="flex flex-wrap items-end gap-3"
+        className="grid grid-cols-2 items-end gap-3 md:grid-cols-3 max-w-2xl"
         onSubmit={(event) => {
           event.preventDefault();
           save.mutate();
@@ -72,7 +90,7 @@ export function RetentionSettings() {
               setNotifications(event.target.value);
               save.reset();
             }}
-            className="w-32"
+            className="w-full min-w-0 max-md:min-h-11 max-md:text-base"
           />
         </div>
         <div className="space-y-2">
@@ -90,11 +108,11 @@ export function RetentionSettings() {
               setAudit(event.target.value);
               save.reset();
             }}
-            className="w-32"
+            className="w-full min-w-0 max-md:min-h-11 max-md:text-base"
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="job-history-retention-days">Job &amp; flow history (days)</Label>
+          <Label htmlFor="job-history-retention-days">Jobs &amp; flows (days)</Label>
           <Input
             id="job-history-retention-days"
             data-testid="job-history-retention-days"
@@ -108,11 +126,11 @@ export function RetentionSettings() {
               setJobHistory(event.target.value);
               save.reset();
             }}
-            className="w-32"
+            className="w-full min-w-0 max-md:min-h-11 max-md:text-base"
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="request-retention-days">Questions, approvals &amp; MCP (days)</Label>
+          <Label htmlFor="request-retention-days">Requests (days)</Label>
           <Input
             id="request-retention-days"
             data-testid="request-retention-days"
@@ -126,11 +144,11 @@ export function RetentionSettings() {
               setRequests(event.target.value);
               save.reset();
             }}
-            className="w-32"
+            className="w-full min-w-0 max-md:min-h-11 max-md:text-base"
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="database-size-limit-mb">Database size limit (MB)</Label>
+          <Label htmlFor="database-size-limit-mb">Database limit (MB)</Label>
           <Input
             id="database-size-limit-mb"
             data-testid="database-size-limit-mb"
@@ -144,7 +162,7 @@ export function RetentionSettings() {
               setSizeLimit(event.target.value);
               save.reset();
             }}
-            className="w-32"
+            className="w-full min-w-0 max-md:min-h-11 max-md:text-base"
           />
         </div>
         <div className="space-y-2">
@@ -157,15 +175,51 @@ export function RetentionSettings() {
               setSizeAction(event.target.value === "prune" ? "prune" : "warn");
               save.reset();
             }}
-            className="block min-h-8 w-44 rounded-md border border-control-border bg-background px-2"
+            className="block min-h-8 max-md:min-h-11 max-md:text-base w-full min-w-0 rounded-md border border-control-border bg-background px-2"
           >
             <option value="warn">Warn only</option>
             <option value="prune">Prune terminal history</option>
           </select>
         </div>
+        <fieldset className="col-span-full min-w-0">
+          <legend className="flex items-center gap-1 text-sm font-medium mb-2">
+            Monitors
+            <HelpPopover label="monitor cleanup" testId="monitor-retention-help">
+              Hourly cleanup keeps pending deliveries and unconfirmed stops. Each monitor keeps the
+              selected number of settled events. New commands split their log budget between the
+              current and previous files.
+            </HelpPopover>
+          </legend>
+          <div className="grid grid-cols-3 items-end gap-3">
+            {monitorFields.map(([key, label]) => {
+              const id = key.replace(/_/g, "-");
+              return (
+                <div key={key} className="space-y-2">
+                  <Label htmlFor={id}>{label}</Label>
+                  <Input
+                    id={id}
+                    data-testid={id}
+                    type="number"
+                    min={1}
+                    max={monitorPreferenceFields[key].unwrap().maxValue ?? undefined}
+                    step={1}
+                    required
+                    className="w-full min-w-0 max-md:min-h-11 max-md:text-base"
+                    value={monitorValue(key)}
+                    onChange={(event) => {
+                      setMonitorDraft({ ...monitorDraft, [key]: event.target.value });
+                      save.reset();
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </fieldset>
         <Button
           type="submit"
           data-testid="retention-save"
+          className="col-span-full justify-self-start max-md:min-h-11"
           disabled={preferences.isPending || !!preferences.error || save.isPending}
         >
           {save.isPending ? "Saving…" : "Save retention"}

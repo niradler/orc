@@ -128,7 +128,14 @@ export type TaskLinkType =
   | "clones"
   | "subtask_of"
   | "parent_of";
-export type JobTriggerType = "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+export type JobTriggerType =
+  | "one-shot"
+  | "cron"
+  | "watch"
+  | "webhook"
+  | "task"
+  | "manual"
+  | "bridge-msg";
 export type JobStatus = "pending" | "running" | "success" | "failed" | "cancelled" | "skipped";
 export type JobOverlap = "skip" | "queue" | "kill";
 

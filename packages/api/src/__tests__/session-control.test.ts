@@ -25,6 +25,7 @@ import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { deliverIdleAnswers } from "../human-request-delivery";
+import { checkMonitors } from "../monitors";
 import type { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
 import { chatControl } from "../sessions/turns";
@@ -240,6 +241,54 @@ describe("agent session control", () => {
     turn.release();
     (await turnFor("inventory-parent:")).release();
   });
+
+  test("a managed build wakes its busy owner once only after the current turn finishes", async () => {
+    const owner = await startParent("working while building", repo, {
+      permissionMode: "bypassPermissions",
+    });
+    const current = await turnFor("working while building");
+    const result = await req(
+      app,
+      "POST",
+      "/monitors",
+      {
+        session_id: owner.id,
+        source: { kind: "command", command: "echo build-complete", cwd: repo },
+        timeout_secs: 60,
+        delivery: "queue",
+      },
+      as(owner.id),
+    );
+    expect(result.status).toBe(201);
+    const { monitor } = await result.json();
+    const job = { id: monitor.source.job_id };
+    await until(
+      async () =>
+        (await (await req(app, "GET", `/monitors/${monitor.id}`)).json()).command.status ===
+        "completed",
+      "detached build completed",
+    );
+    await checkMonitors();
+    await deliverIdleSessionMessages();
+    const marker = `Monitor ${monitor.id} reported`;
+    expect(turns.filter((turn) => turn.prompt.includes(marker))).toHaveLength(0);
+    expect(current.steers).toHaveLength(0);
+    expect((await inbox(owner.id)).find((row) => row.body.includes(marker))?.state).toBe("queued");
+    current.release();
+    await until(() => !chatControl().running(owner.id), "owner idle");
+    const delivering = deliverIdleSessionMessages();
+    const wake = await turnFor(marker);
+    expect(wake.prompt).toContain(`Command ${job.id} completed (exit 0)`);
+    wake.release();
+    await delivering;
+    await checkMonitors();
+    await deliverIdleSessionMessages();
+    expect(turns.filter((turn) => turn.prompt.includes(marker))).toHaveLength(1);
+    expect((await inbox(owner.id)).find((row) => row.body.includes(marker))?.state).toBe(
+      "delivered",
+    );
+  });
+
   test("should spawn a child in the parent's folder, steer it, and push its result back into the busy parent", async () => {
     const parent = await startParent("parent: coordinate the work", repo);
     const parentTurn = await turnFor("parent: coordinate");

@@ -3,6 +3,22 @@ name: orc-sdlc
 description: "Assess and execute engineering work on ORC-backed projects: choose proportional planning, implementation, debugging, validation and review. Preserve an assigned flow's role and outcomes. Excludes product setup and administration."
 ---
 
+## Software factories and verification
+
+When designing a repeatable delivery process, read the orc-platform saved flows
+reference. Start with an observable acceptance check and record a baseline in
+the isolated checkout. Keep the test independent of the implementer. Route a
+failed check back to the same builder with the output and a visit limit. Have
+a separate reviewer examine the exact candidate, test results and diff.
+
+Record a revision or content digest. Verify it again after human approval,
+immediately before handoff. A changed candidate needs another review. Use a
+stable publication key and inspect existing receipts after interruption.
+Distinguish a draft PR, a merge and a deployment. Only perform the actions
+authorized for this project. Verify the delivered revision again with the same
+contract or a correlated post-deploy measurement. Report evidence and missing
+data explicitly. Keep issue closure separate from flow completion.
+
 # Choose the process that completes the task
 
 Read repository instructions and the current handoff. Check the installed `spec`

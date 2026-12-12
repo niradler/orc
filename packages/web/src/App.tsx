@@ -64,6 +64,7 @@ const IntegrationCallback = lazy(() => import("@/views/IntegrationCallback"));
 const Skills = lazy(() => import("@/views/Skills"));
 
 const Tasks = lazy(() => import("@/views/Tasks"));
+const FlowRun = lazy(() => import("@/views/FlowRun"));
 
 const Notifications = lazy(() => import("@/views/Notifications"));
 
@@ -497,6 +498,7 @@ function AppShell({
                     <Route path="/notifications" element={<Notifications />} />
                     <Route path="/tasks" element={<Tasks projectId={projectId} />} />
                     <Route path="/tasks/:taskId" element={<Tasks projectId={projectId} />} />
+                    <Route path="/flows/runs/:runId" element={<FlowRun />} />
                     <Route path="/terminals" element={<Terminals />} />
                     <Route path="/terminals/:terminalId" element={<Terminals />} />
                     <Route path="/jobs" element={<Jobs projectId={projectId} />} />

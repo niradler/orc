@@ -378,9 +378,7 @@ a stuck one:
   turns while idle so process-local background work is not torn down between turns.
   If a daemon restart or unexpected provider exit kills in-flight background work,
   the session reports `interrupted` (with `interruption_reason`) and notifies the
-  agent on the next turn so it never assumes lost jobs succeeded. For long commands
-  that must survive a full ORC daemon restart, use the detached `shell_run` /
-  `shell_status` / `shell_stop` MCP tools (or `/api/background-jobs`).
+  agent on the next turn so it never assumes lost jobs succeeded. Use [Monitors](./mcp.md#session-monitors) for managed commands. Restart interrupts them.
 - Observed runtime model names (including custom `ANTHROPIC_BASE_URL` /
   `ANTHROPIC_MODEL` endpoints) are tracked separately from configured aliases in
   `runtimeModel` / `runtime_model` and shown across chat headers, session settings,

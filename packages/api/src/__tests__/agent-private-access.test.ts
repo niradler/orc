@@ -71,6 +71,11 @@ test("a peer delivery grant does not grant access to private notes or transcript
     const tool = (session: string | undefined, name: string, args: Record<string, unknown>) =>
       req(app, "POST", "/mcp/tool", { name, args }, session ? { "X-ORC-Session": session } : {});
     const note = { name: "private-note", project };
+    const inventory = await (await tool(peer.id, "agent_list", {})).text();
+    expect(inventory).toContain("agent:north");
+    expect(inventory).toContain("agent:south");
+    expect(inventory).not.toContain("allowedPeers");
+    expect(inventory).not.toContain("private-note");
     const builtin = await (await req(app, "POST", "/chat/assistant/thread")).json<ChatThread>();
     const builtinStatus = { session_id: builtin.id };
     expect((await tool(peer.id, "session_status", builtinStatus)).status).toBe(403);
@@ -172,6 +177,50 @@ test("a peer delivery grant does not grant access to private notes or transcript
       status: "todo",
     });
 
+    const startFlow = async (project_id: string, name: string) => {
+      const definition = { name, entry: "done", nodes: { done: { kind: "terminal" } }, edges: [] };
+      const draft = await req(app, "POST", "/factory/drafts", { project_id, definition });
+      expect(draft.status).toBe(200);
+      const { id: draft_id } = await draft.json<{ id: string }>();
+      const saved = await req(app, "POST", `/factory/drafts/${draft_id}/save`, {});
+      expect(saved.status).toBe(200);
+      const { id: flow_id } = await saved.json<{ id: string }>();
+      const run = await req(app, "POST", "/factory/runs", { project_id, flow_id, key: name });
+      expect(run.status).toBe(200);
+      const { id: run_id } = await run.json<{ id: string }>();
+      return { draft_id, flow_id, run_id };
+    };
+    const { draft_id, flow_id, run_id } = await startFlow(projectId, "private-review");
+    const publicFlow = await startFlow(shared.id, "shared-review");
+    for (const name of ["flow_catalog", "flow_runs"]) {
+      const list = await (await tool(peer.id, name, {})).text();
+      expect(list, name).toContain("shared-review");
+      expect(list, name).not.toContain("private-review");
+      expect((await tool(peer.id, name, { project })).status, name).toBe(403);
+      expect(await (await tool(owner.id, name, { project })).text()).toContain("private-review");
+    }
+    // Give this caller permission to control flows, but no private project ownership.
+    chats.save({ ...peer, config: { ...peer.config, permissionMode: "bypassPermissions" } });
+    expect((await tool(peer.id, "flow_save", { draft_id: publicFlow.draft_id })).status).toBe(200);
+    for (const [name, args] of [
+      ["flow_draft", { draft_id }],
+      ["flow_simulate", { draft_id, outcomes: {} }],
+      ["flow_save", { draft_id }],
+      ["flow_preview", { project: "shared", copy_from: flow_id, definition: { name: "copy" } }],
+      ["flow_runs", { flow_id }],
+      ["flow_runs", { task_id: hidden.id }],
+      ["flow_run", { project, flow_id, key: "unauthorized" }],
+      ["flow_inspect", { run_id }],
+      ["flow_cancel", { run_id }],
+      ["flow_signal", { project, flow_id, key: "event", correlation: "one", event: "ready" }],
+    ] as const) {
+      expect((await tool(peer.id, name, args)).status, name).toBe(403);
+    }
+    expect((await tool(peer.id, "flow_inspect", { run_id: publicFlow.run_id })).status).toBe(200);
+    for (const session of [owner.id, "child-native", undefined]) {
+      expect((await tool(session, "flow_draft", { draft_id })).status).toBe(200);
+      expect((await tool(session, "flow_inspect", { run_id })).status).toBe(200);
+    }
     const batch = async (session?: string) => {
       const response = await app.request(`/mcp?mode=meta${session ? `&session=${session}` : ""}`, {
         method: "POST",
@@ -191,6 +240,7 @@ test("a peer delivery grant does not grant access to private notes or transcript
 await tools.call("memory_read", ${JSON.stringify(note)}),
 await tools.call("task_get", {ids:[${JSON.stringify(hidden.id)}]}),
 await tools.call("session_status", {session_id:${JSON.stringify(owner.id)}}),
+await tools.call("flow_inspect", {run_id:${JSON.stringify(run_id)}}),
 await tools.call("memory_read", {project:"shared",name:"public-note"})
 ];`,
             },
@@ -205,12 +255,14 @@ await tools.call("memory_read", {project:"shared",name:"public-note"})
     expect(denied).not.toContain("private-content");
     expect(denied).not.toContain("Orchid Private");
     expect(denied).not.toContain("private-reply");
+    expect(denied).not.toContain("private-review");
     expect(denied).toContain("shared-content");
     for (const session of [owner.id, undefined]) {
       const ok = await batch(session);
       expect(ok).toContain("private-content");
       expect(ok).toContain("Orchid Private");
       expect(ok).toContain("private-reply");
+      expect(ok).toContain("not callable from tool_execute");
     }
   } finally {
     server.stop(true);

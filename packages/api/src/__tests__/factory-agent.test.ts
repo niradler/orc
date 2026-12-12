@@ -1,0 +1,445 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AgentEvent,
+  type AgentSession,
+  createBackend,
+  registerBackend,
+  type SessionOpts,
+} from "@orc/agent-runtime";
+import { loadConfig } from "@orc/core/config";
+import type { FactoryContext, FactoryRun } from "@orc/core/factory";
+import { FlowNodeSchema } from "@orc/core/flow";
+import { createPackage } from "@orc/core/package-service";
+import { getDb, getSqlite } from "@orc/db/client";
+import { projects, tasks } from "@orc/db/schema";
+import { executeTool } from "@orc/mcp/tools";
+import {
+  executeFactoryAgent,
+  freezeFactoryAgent,
+  readFactoryReport,
+  validateFactoryAgent,
+} from "@orc/runner/factory-agent";
+import { drainFactory } from "@orc/runner/factory-dispatch";
+import { bootstrapAssistant } from "../sessions/agent-definitions.js";
+import { assistantSettings, saveAssistantSettings } from "../sessions/assistant.js";
+import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+
+const backend = "factory-fixture";
+const node = FlowNodeSchema.parse({
+  kind: "agent",
+  backend,
+  outcomes: ["ok", "blocked"],
+  prompt: "Inspect this change",
+});
+const calls: { prompt: string; id: string; native: string | undefined; cwd: string }[] = [];
+let app: ReturnType<typeof setupTestApp>;
+let scope: string;
+let handler: (id: string) => Promise<void>;
+let tokens = 0;
+let outcome: "completed" | "interrupted" = "completed";
+
+function session(opts: SessionOpts, native?: string): AgentSession {
+  const id = opts.orcPreviewSessionId ?? "";
+  return {
+    id,
+    async send(prompt) {
+      calls.push({ prompt, id, native, cwd: opts.cwd });
+    },
+    respondPermission() {},
+    async close() {},
+    alive() {
+      return true;
+    },
+    async *events(): AsyncGenerator<AgentEvent> {
+      await handler(id);
+      yield {
+        type: "result",
+        data: {
+          runtimeSessionId: native ?? `native-${id}`,
+          usage: { input: 3, output: 2 },
+          outcome,
+        },
+      };
+    },
+  };
+}
+
+const originalPackagesDir = process.env.ORC_PACKAGES_DIR;
+beforeAll(() => {
+  app = setupTestApp();
+  scope = mkdtempSync(join(tmpdir(), "orc-factory-agent-"));
+  process.env.ORC_PACKAGES_DIR = join(scope, "packages");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: scope, stdio: "pipe", timeout: 10000, windowsHide: true });
+  git("init");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
+  getDb().insert(projects).values({ id: "prj", name: "Factory", scope }).run();
+  getSqlite()
+    .query(
+      "INSERT INTO factory_flows(id,project_id,revision,definition,name,updated_at) VALUES('f','prj',1,'{}','demo',0)",
+    )
+    .run();
+  registerBackend(backend, () => ({
+    name: backend,
+    async startSession(opts) {
+      return session(opts);
+    },
+    async resumeSession(native, opts) {
+      return session(opts, native);
+    },
+    async preflight() {
+      return { ok: true };
+    },
+    async stop() {},
+  }));
+});
+afterAll(() => {
+  if (originalPackagesDir === undefined) delete process.env.ORC_PACKAGES_DIR;
+  else process.env.ORC_PACKAGES_DIR = originalPackagesDir;
+  teardownTestApp();
+  if (scope) rmSync(scope, { recursive: true, force: true });
+});
+
+async function post(path: string, body: unknown) {
+  const response = await req(app, "POST", `/factory/${path}`, body);
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+async function drive(name: string, limit = 200, isolation = "shared", reset?: boolean) {
+  calls.length = 0;
+  const definition = {
+    name,
+    entry: "build",
+    isolation,
+    limits: { reset_on_revisit: reset },
+    nodes: {
+      build: {
+        ...node,
+        outcomes: ["ready"],
+        reset_on_revisit: reset === undefined ? undefined : !reset,
+      },
+      review: { ...node, outcomes: ["revise", "accepted"] },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "build", to: "review", when: { outcome: "ready" } },
+      { from: "review", to: "build", when: { outcome: "revise" } },
+      { from: "review", to: "done", when: { outcome: "accepted" } },
+    ],
+  };
+  const draft = await post("drafts", { project_id: "prj", definition });
+  expect(draft.errors).toEqual([]);
+  const flow = await post(`drafts/${draft.id}/save`, {});
+  const run = await post("runs", {
+    project_id: "prj",
+    flow_id: flow.id,
+    key: name,
+    budget: { tokens: limit },
+    task_id: name === "loop" ? "assignment" : undefined,
+  });
+  for (let i = 0; i < 200; i++) {
+    await drainFactory();
+    const state = await (await req(app, "GET", `/factory/runs/${run.id}`)).json<FactoryRun>();
+    if (state.status !== "running") return state;
+    await Bun.sleep(10);
+  }
+  throw new Error("Worker did not settle");
+}
+
+test("API worktree loop isolates roles, resumes each native identity, and forwards evidence", async () => {
+  getDb()
+    .insert(tasks)
+    .values({
+      id: "assignment",
+      project_id: "prj",
+      title: "Regressions",
+      body: "Test payment retries",
+      status: "todo",
+    })
+    .run();
+  handler = async (id) => {
+    const step = getSqlite()
+      .query<{ run_id: string; node_run_id: string }, [string]>(
+        "SELECT run_id,id AS node_run_id FROM factory_steps WHERE session_id=?",
+      )
+      .get(id);
+    const verdict = {
+      ...step,
+      outcome: ["ready", "revise", "ready", "accepted"][calls.length - 1],
+      evidence: ["failed-check.log"],
+    };
+    if (calls.length === 3)
+      expect(
+        await executeTool("flow_report", verdict, { agentSessionId: calls[0]?.id ?? null }),
+      ).toStartWith("Error:");
+    const response = await app.request(`/mcp?mode=meta&preview_session=${id}&project=Factory`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${process.env.ORC_API_SECRET}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "tool_invoke", arguments: { name: "flow_report", arguments: verdict } },
+      }),
+    });
+    expect(await response.text()).toContain("Saved your verdict");
+  };
+  const run = await drive("loop", 200, "worktree");
+  expect(run.reason).toBeNull();
+  expect(run.status).toBe("completed");
+  expect(run.tokens).toBe(20);
+  expect(calls.map((c) => c.native)).toEqual([
+    undefined,
+    undefined,
+    `native-${calls[0]?.id}`,
+    `native-${calls[1]?.id}`,
+  ]);
+  expect(new Set(calls.map((c) => c.cwd)).size).toBe(1);
+  expect(calls[0]?.cwd).toContain(`factory-${run.id}`);
+  expect(calls[0]?.prompt).toContain("Test payment retries");
+  expect(calls[2]?.prompt).toContain("failed-check.log");
+  expect(run.definition.limits.reset_on_revisit).toBe(false);
+  for (const reset of [true, false]) {
+    const next = await drive(`revisit-${String(reset)}`, 200, "shared", reset);
+    expect(next.status).toBe("completed");
+    expect(calls[2]?.native).toBe(reset ? `native-${calls[0]?.id}` : undefined);
+    expect(calls[3]?.native).toBe(reset ? undefined : `native-${calls[1]?.id}`);
+  }
+}, 15000);
+
+test("API fails closed on missing reports, interrupted providers, and exhausted tokens", async () => {
+  handler = async () => {};
+  const missing = await drive("noreport");
+  expect(missing.status).toBe("halted");
+  expect(missing.reason).toContain("Missing flow_report");
+  expect(missing.tokens).toBe(10);
+  const spent = await drive("spent", 5);
+  expect(spent.status).toBe("halted");
+  expect(spent.reason).toContain("token_budget");
+  expect(spent.tokens).toBe(5);
+  expect(calls.length).toBe(1);
+  outcome = "interrupted";
+  const failed = await drive("failed");
+  expect(failed.status).toBe("halted");
+  expect(failed.reason).toContain("interrupted");
+  expect(failed.tokens).toBe(5);
+  outcome = "completed";
+});
+
+function assignment(run: string, attempt = 1): FactoryContext {
+  const db = getSqlite();
+  const step = `${run}-${attempt}`;
+  if (attempt === 1)
+    db.query(`INSERT INTO factory_runs(id,project_id,flow_id,revision,definition,frozen,state,status,root_id,origin,correlation,cwd,started_at)
+   VALUES(?,'prj','f',1,?,'{}','{}','running',?,?,'',?,0)`).run(
+      run,
+      JSON.stringify({ nodes: { work: node } }),
+      run,
+      run,
+      process.cwd(),
+    );
+  db.query(
+    "INSERT INTO factory_steps(id,run_id,node_id,kind,attempt,status) VALUES(?,?,'work','agent',?,'running')",
+  ).run(step, run, attempt);
+  calls.length = 0;
+  tokens = 0;
+  outcome = "completed";
+  return {
+    run_id: run,
+    step_id: step,
+    node_id: "work",
+    node: freezeFactoryAgent(node, "prj"),
+    project_id: "prj",
+    task_id: null,
+    cwd: process.cwd(),
+    attempt,
+    history: [],
+    vars: { revision: "abc123" },
+    signal: new AbortController().signal,
+    token_limit: 200,
+    bindSession(id) {
+      db.query("UPDATE factory_steps SET session_id=? WHERE id=?").run(id, step);
+    },
+    usage(count) {
+      tokens += count;
+    },
+  };
+}
+
+function report(ctx: FactoryContext, id: string, outcome = "ok") {
+  return executeTool(
+    "flow_report",
+    {
+      run_id: ctx.run_id,
+      node_run_id: ctx.step_id,
+      outcome,
+      summary: "examined",
+      evidence: ["proof"],
+    },
+    { agentSessionId: id },
+  );
+}
+
+test("a visit accepts exactly one declared verdict from its assigned session, then resumes in a fresh binding", async () => {
+  const ctx = assignment("twice");
+  handler = async (id) => {
+    expect(await report(ctx, "unrelated")).toStartWith("Error:");
+    expect(await report(ctx, id, "other")).toStartWith("Error:");
+    expect(await report(ctx, id)).toStartWith("Saved");
+    expect(await report(ctx, id)).toStartWith("Saved");
+    expect(await report(ctx, id, "blocked")).toStartWith("Error:");
+  };
+  const result = await executeFactoryAgent(ctx);
+  expect(readFactoryReport(ctx.step_id)).toEqual(result);
+  expect(result.evidence).toEqual(["proof"]);
+  expect(calls[0]?.prompt).toContain("abc123");
+  const first = calls[0]?.id ?? "";
+  expect(tokens).toBe(5);
+  expect(await report(ctx, first)).toStartWith("Error:");
+  const next = assignment("twice", 2);
+  handler = async (id) => {
+    expect(await report(next, first)).toStartWith("Error:");
+    expect(await report(next, id)).toStartWith("Saved");
+  };
+  await executeFactoryAgent(next);
+  expect(calls[0]?.native).toBe(`native-${first}`);
+  expect(calls[0]?.id).not.toBe(first);
+});
+
+test("missing report triggers one reminder only and charges each turn", async () => {
+  const ctx = assignment("recover");
+  handler = async (id) => {
+    if (calls.length === 2) expect(await report(ctx, id)).toStartWith("Saved");
+  };
+  await executeFactoryAgent(ctx);
+  expect(calls[1]?.prompt).toContain("Recovery reminder");
+  expect(tokens).toBe(10);
+  const missing = assignment("missing");
+  handler = async () => {};
+  await expect(executeFactoryAgent(missing)).rejects.toThrow("Missing flow_report");
+  expect(calls.length).toBe(2);
+});
+
+test("worker interruption is charged and a depleted budget blocks recovery", async () => {
+  const ctx = assignment("interrupted");
+  handler = async () => {};
+  outcome = "interrupted";
+  await expect(executeFactoryAgent(ctx)).rejects.toThrow("interrupted");
+  expect(tokens).toBe(5);
+  const low = assignment("low");
+  low.token_limit = 5;
+  await expect(executeFactoryAgent(low)).rejects.toThrow("Token budget");
+  expect(calls.length).toBe(1);
+});
+
+test("profile and frozen reference drift fail before launch", () => {
+  expect(validateFactoryAgent({ ...node, agent: "no-such-factory-profile" }, "prj")).toHaveLength(
+    1,
+  );
+  expect(validateFactoryAgent({ ...node, reference_hash: "changed" }, "prj")).toHaveLength(1);
+});
+
+test("APM profile and package instructions are supplied by the ORC session factory", async () => {
+  createPackage("factory-role", "name: factory-role\nversion: '1.0.0'\n", [
+    {
+      path: ".apm/agents/review.agent.md",
+      content: "---\ndescription: Review\n---\nScrutinize retries.",
+    },
+    {
+      path: ".apm/instructions/review.instructions.md",
+      content: "---\ndescription: Evidence\n---\nRequire a receipt.",
+    },
+  ]);
+  const ctx = assignment("packaged");
+  ctx.node = freezeFactoryAgent({ ...node, agent: "factory-role/review" }, "prj");
+  handler = async (id) => {
+    expect(await report(ctx, id)).toStartWith("Saved");
+  };
+  await executeFactoryAgent(ctx);
+  expect(calls[0]?.prompt).toContain("Scrutinize retries.");
+  expect(calls[0]?.prompt).toContain("Require a receipt.");
+});
+
+test("isolated Assistant classifies and diagnoses idle workers without MCP, approvals, or main chat", async () => {
+  const original = createBackend("claude");
+  const cfg = loadConfig().agent_loop;
+  const idle = cfg.session_idle_timeout_minutes;
+  const sessions: SessionOpts[] = [];
+  let release: () => void = () => {};
+  registerBackend("claude", () => ({
+    ...original,
+    async preflight() {
+      return { ok: true };
+    },
+    async resumeSession() {
+      throw new Error("Unexpected conversation resume");
+    },
+    async startSession(opts) {
+      sessions.push(opts);
+      return {
+        ...session(opts),
+        async *events(): AsyncGenerator<AgentEvent> {
+          yield {
+            type: "text",
+            data:
+              sessions.length === 1
+                ? '{"outcome":"blocked","summary":"Needs clarification"}'
+                : "Check the pending operation",
+          };
+          yield { type: "result", data: { usage: { total_tokens: 7 } } };
+        },
+      };
+    },
+  }));
+  try {
+    bootstrapAssistant();
+    saveAssistantSettings({ ...assistantSettings().settings, model: "current-router-model" });
+    const route = assignment("classify");
+    route.node = freezeFactoryAgent(
+      { kind: "agent", agent: "$assistant", outcomes: ["ok", "blocked"] },
+      "prj",
+    );
+    expect((await executeFactoryAgent(route)).outcome).toBe("blocked");
+    expect(tokens).toBe(7);
+    const ctx = assignment("stalled");
+    cfg.session_idle_timeout_minutes = 0.001;
+    handler = async () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    await expect(executeFactoryAgent(ctx)).rejects.toThrow("Check the pending operation");
+    expect(tokens).toBe(7);
+    expect(sessions).toHaveLength(2);
+    for (const opts of sessions) {
+      expect(opts.model).toBe("current-router-model");
+      expect(opts.orcMcp).toBe(false);
+      expect(opts.autoApprove).toBe(false);
+      expect(opts.toolAllowlist).toEqual([]);
+      expect(opts.orcPreviewSessionId).toBeUndefined();
+      expect(opts.attentionContext).toBeUndefined();
+    }
+    expect(readFactoryReport(ctx.step_id)).toBeNull();
+  } finally {
+    release();
+    cfg.session_idle_timeout_minutes = idle;
+    registerBackend("claude", () => original);
+  }
+});

@@ -10,6 +10,7 @@ import { SessionUsageCard } from "./SessionUsageCard";
 
 // Recharts only loads when an answer actually charts something.
 const Chart = lazy(() => import("./Chart"));
+const FlowPreview = lazy(() => import("@/components/flow/FlowPreview"));
 const Sparkline = lazy(() => import("./Chart").then((module) => ({ default: module.Sparkline })));
 const ChartFallback = () => <div className="h-56 w-full" aria-hidden="true" />;
 // Same caption line plus 2rem plot as the real sparkline, so lazy loading does not shift the answer.
@@ -84,6 +85,11 @@ const components: Components<typeof chatUiCatalog> = {
   Callout: ({ props }) => <Callout tone={props.tone} text={props.text} title={props.title} />,
   Html: ({ props }) => <HtmlBlock html={props.html} title={props.title} height={props.height} />,
   SessionUsage: ({ props }) => <SessionUsageCard sessionId={props.sessionId} />,
+  FlowPreview: ({ props }) => (
+    <Suspense fallback={<ChartFallback />}>
+      <FlowPreview key={props.draftId ?? props.runId} {...props} />
+    </Suspense>
+  ),
 };
 
 // Actions are dispatched through JSONUIProvider handlers (see ChatUiRenderer), which need

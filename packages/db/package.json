@@ -6,6 +6,7 @@
   "exports": {
     "./notification-deliveries": "./src/notification-deliveries.ts",
     "./notifications": "./src/notifications.ts",
+    "./monitors": "./src/monitors.ts",
     "./notification-producers": "./src/notification-producers.ts",
     "./channels": "./src/channels.ts",
     "./human-requests": "./src/human-requests.ts",

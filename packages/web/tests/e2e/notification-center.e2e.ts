@@ -418,6 +418,9 @@ test("notification and audit retention save in Settings with defaults and an aud
       notification_retention_days: 30,
       audit_retention_days: 90,
       job_history_retention_days: 90,
+      monitor_retention_days: 7,
+      monitor_event_limit: 100,
+      monitor_log_limit_mb: 10,
       request_retention_days: 7,
       database_size_limit_mb: 500,
       database_size_action: "warn",
@@ -431,6 +434,12 @@ test("notification and audit retention save in Settings with defaults and an aud
   await expect(page.getByTestId("request-retention-days")).toHaveValue("7");
   await expect(page.getByTestId("database-size-limit-mb")).toHaveValue("500");
   await expect(page.getByTestId("database-size-action")).toHaveValue("warn");
+  await expect(page.getByTestId("monitor-retention-days")).toHaveValue("7");
+  await expect(page.getByTestId("monitor-event-limit")).toHaveValue("100");
+  await expect(page.getByTestId("monitor-log-limit-mb")).toHaveValue("10");
+  await page.getByTestId("monitor-retention-days").fill("3");
+  await page.getByTestId("monitor-event-limit").fill("50");
+  await page.getByTestId("monitor-log-limit-mb").fill("5");
   await page.getByTestId("notification-retention-days").fill("2");
   await page.getByTestId("audit-retention-days").fill("7");
   await page.getByTestId("job-history-retention-days").fill("120");
@@ -444,6 +453,9 @@ test("notification and audit retention save in Settings with defaults and an aud
   await expect(page.getByTestId("audit-retention-days")).toHaveValue("7");
   await expect(page.getByTestId("job-history-retention-days")).toHaveValue("120");
   await expect(page.getByTestId("request-retention-days")).toHaveValue("3");
+  await expect(page.getByTestId("monitor-retention-days")).toHaveValue("3");
+  await expect(page.getByTestId("monitor-event-limit")).toHaveValue("50");
+  await expect(page.getByTestId("monitor-log-limit-mb")).toHaveValue("5");
   await expect(page.getByTestId("database-size-limit-mb")).toHaveValue("700");
   await expect(page.getByTestId("database-size-action")).toHaveValue("prune");
   const audit = await apiGet<{ entries: { action: string }[] }>(
@@ -457,9 +469,57 @@ test("notification and audit retention save in Settings with defaults and an aud
       notification_retention_days: 30,
       audit_retention_days: 90,
       job_history_retention_days: 90,
+      monitor_retention_days: 7,
+      monitor_event_limit: 100,
+      monitor_log_limit_mb: 10,
       request_retention_days: 7,
       database_size_limit_mb: 500,
       database_size_action: "warn",
     },
   });
 });
+
+for (const width of [1440, 390]) {
+  test(`monitor retention controls and help at ${width}px`, async ({ browser, request }) => {
+    const phone = width === 390;
+    const theme = phone ? "dark" : "light";
+    const context = await browser.newContext({
+      viewport: { width, height: phone ? 844 : 900 },
+      hasTouch: phone,
+      isMobile: phone,
+      reducedMotion: "reduce",
+    });
+    try {
+      const preview = await context.newPage();
+      await request.patch(`${API_BASE}/settings`, { headers: AUTH_HEADERS, data: { theme } });
+      await preview.addInitScript((t) => localStorage.setItem("orc_theme", t), theme);
+      await gotoView(preview, "settings");
+      await preview.goto("/settings?settingsSection=notifications");
+      const section = preview.getByTestId("retention-section");
+      const help = section.getByTestId("monitor-retention-help");
+      const info = preview.getByTestId("monitor-retention-help-content").first();
+      await expect(section.getByTestId("retention-save")).toBeEnabled();
+      await section.scrollIntoViewIfNeeded();
+      expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const dir = process.env.ORC_SCREENSHOT_DIR;
+      if (dir) await section.screenshot({ path: `${dir}/monitor-settings-${width}.png` });
+      if (phone) {
+        expect((await help.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        await help.tap();
+      } else {
+        await help.hover();
+        await expect(info).toBeVisible();
+        await section.getByTestId("monitor-event-limit").hover();
+        await section.getByTestId("monitor-log-limit-mb").hover();
+        await expect(info).toBeHidden();
+        await help.focus();
+      }
+      await expect(info).toBeVisible();
+      if (phone) await section.getByTestId("monitor-event-limit").tap();
+      else await preview.keyboard.press("Escape");
+      await expect(info).toBeHidden();
+    } finally {
+      await context.close();
+    }
+  });
+}

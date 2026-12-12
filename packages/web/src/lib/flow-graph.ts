@@ -17,9 +17,20 @@
 
 import type { FlowNodeRun, FlowRun } from "@/api/client";
 
-export type FlowNodeKind = "agent" | "gate" | "human" | "terminal" | "command";
-
-const NODE_KINDS: FlowNodeKind[] = ["agent", "gate", "human", "terminal", "command"];
+const NODE_KINDS = [
+  "agent",
+  "gate",
+  "human",
+  "terminal",
+  "command",
+  "timer",
+  "event",
+  "task",
+  "subflow",
+  "notify",
+  "job",
+] as const;
+export type FlowNodeKind = (typeof NODE_KINDS)[number];
 
 export type FlowJoin = {
   mode: "all" | "any";
@@ -55,6 +66,7 @@ export type FlowGraphEdge = {
 };
 
 export type FlowLimits = {
+  max_tokens?: number;
   max_node_executions?: number;
   execution_timeout_secs?: number;
   max_parallel?: number;
@@ -153,7 +165,7 @@ export function toFlowDefinition(raw: unknown): FlowGraphDefinition | null {
   }
   if (nodes.length === 0) return null;
 
-  const nodeById: Record<string, FlowGraphNode> = {};
+  const nodeById: Record<string, FlowGraphNode> = Object.create(null);
   for (const node of nodes) nodeById[node.id] = node;
 
   const edges: FlowGraphEdge[] = [];
@@ -177,6 +189,7 @@ export function toFlowDefinition(raw: unknown): FlowGraphDefinition | null {
 
   const rawLimits = isRecord(raw.limits) ? raw.limits : {};
   const limits: FlowLimits = definedOnly({
+    max_tokens: num(rawLimits.max_tokens),
     max_node_executions: num(rawLimits.max_node_executions),
     execution_timeout_secs: num(rawLimits.execution_timeout_secs),
     max_parallel: num(rawLimits.max_parallel),
@@ -311,12 +324,11 @@ export function edgeLabel(edge: FlowGraphEdge): string {
 
 export const NODE_W = 168;
 export const NODE_H = 56;
-const H_GAP = 84;
+const H_GAP = 132;
 const V_GAP = 26;
 const PAD_X = 16;
 const PAD_TOP = 16;
-/** Room under the graph for loopback edges to travel right-to-left. */
-const BACK_LANE = 42;
+const ROUTE_HEIGHT = 23;
 /** Room above the graph for self-loops. */
 const SELF_LANE = 38;
 
@@ -483,8 +495,27 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
   let tallest = 1;
   for (const list of byLayer.values()) tallest = Math.max(tallest, list.length);
   const hasSelfLoop = def.edges.some((e) => kinds.get(e) === "self");
-  const hasBackEdge = def.edges.some((e) => kinds.get(e) === "back");
-  const topPad = PAD_TOP + (hasSelfLoop ? SELF_LANE : 0);
+  // Routes which skip columns need a clear path around intervening steps.
+  // Reuse lanes where their horizontal spans don't overlap.
+  const laneByEdge = new Map<FlowGraphEdge, number>();
+  const above: Set<number>[] = [];
+  const below: Set<number>[] = [];
+  for (const edge of def.edges) {
+    const start = layers.get(edge.from) ?? 0;
+    const end = layers.get(edge.to) ?? 0;
+    const back = kinds.get(edge) === "back";
+    if (!back && end - start < 2) continue;
+    const lanes = back ? below : above;
+    const span = Array.from(
+      { length: Math.abs(end - start) + 1 },
+      (_, i) => Math.min(start, end) + i,
+    );
+    let lane = lanes.findIndex((used) => span.every((col) => !used.has(col)));
+    if (lane < 0) lane = lanes.push(new Set()) - 1;
+    for (const col of span) lanes[lane].add(col);
+    laneByEdge.set(edge, lane);
+  }
+  const topPad = PAD_TOP + (hasSelfLoop ? SELF_LANE : 0) + above.length * ROUTE_HEIGHT;
 
   const placed = new Map<string, LaidOutNode>();
   const nodes: LaidOutNode[] = [];
@@ -509,8 +540,7 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
   const layerCount = byLayer.size;
   const width = PAD_X * 2 + layerCount * NODE_W + Math.max(0, layerCount - 1) * H_GAP;
   const bodyHeight = topPad + tallest * NODE_H + Math.max(0, tallest - 1) * V_GAP;
-  const height = bodyHeight + (hasBackEdge ? BACK_LANE : 0) + PAD_TOP;
-  const backLaneY = bodyHeight + BACK_LANE * 0.6;
+  const height = bodyHeight + below.length * ROUTE_HEIGHT + PAD_TOP;
 
   const edges: LaidOutEdge[] = def.edges.map((edge, index) => {
     const kind = kinds.get(edge) ?? "forward";
@@ -537,12 +567,16 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
       };
     }
 
-    if (kind === "back") {
-      const sx = from.x + NODE_W / 2;
-      const sy = from.y + NODE_H;
-      const tx = to.x + NODE_W / 2;
-      const ty = to.y + NODE_H;
-      const path = `M ${sx} ${sy} C ${sx} ${backLaneY}, ${tx} ${backLaneY}, ${tx} ${ty}`;
+    const lane = laneByEdge.get(edge);
+    if (lane !== undefined) {
+      const back = kind === "back";
+      const sx = back ? from.x : from.x + NODE_W;
+      const tx = back ? to.x + NODE_W : to.x;
+      const sy = from.y + NODE_H / 2 + (back ? 12 : -12);
+      const ty = to.y + NODE_H / 2 + (back ? 12 : -12);
+      const y = back ? bodyHeight + (lane + 1) * ROUTE_HEIGHT : PAD_TOP + lane * ROUTE_HEIGHT;
+      const dx = (back ? -1 : 1) * (16 + (lane % 4) * 5);
+      const path = `M ${sx} ${sy} q ${dx} 0 ${dx} ${back ? 10 : -10} V ${y} H ${tx - dx} V ${ty + (back ? 10 : -10)} Q ${tx - dx} ${ty} ${tx} ${ty}`;
       return {
         ...edge,
         kind,
@@ -550,7 +584,7 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
         index,
         path,
         labelX: (sx + tx) / 2,
-        labelY: backLaneY - 4,
+        labelY: y - 4,
       };
     }
 

@@ -10,6 +10,7 @@ import {
   createBackend,
   registerBackend,
 } from "@orc/agent-runtime";
+import { startBackgroundJob } from "@orc/core/background-jobs";
 import { ChatThreadSchema } from "@orc/core/chat";
 import type { SessionStatus } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
@@ -433,18 +434,13 @@ describe("session stability (#565, #566, #567)", () => {
     }
   });
 
-  test("#566: /api/background-jobs starts, inspects, logs, and stops detached shell jobs", async () => {
+  test("#566: /api/background-jobs rejects new launches but inspects, logs, and stops legacy shell jobs", async () => {
     const command =
       process.platform === "win32"
         ? 'echo "detached-ok" & ping -n 21 127.0.0.1 >nul'
         : 'echo "detached-ok"; sleep 20';
-    const startRes = await req("POST", "/background-jobs", {
-      command,
-      cwd: workDir,
-      label: "api detached test",
-    });
-    expect(startRes.status).toBe(201);
-    const created = (await startRes.json()) as { id: string; status: string };
+    expect((await req("POST", "/background-jobs", { command, cwd: workDir })).status).toBe(404);
+    const created = startBackgroundJob({ command, cwd: workDir, label: "legacy job" });
     expect(created.status).toBe("running");
 
     try {

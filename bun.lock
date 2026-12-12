@@ -241,6 +241,7 @@
       "version": "0.1.77",
       "dependencies": {
         "@orc/agent-runtime": "workspace:*",
+        "@orc/channels": "workspace:*",
         "@orc/core": "workspace:*",
         "@orc/db": "workspace:*",
         "@orc/task-service": "workspace:*",

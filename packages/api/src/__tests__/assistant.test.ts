@@ -175,11 +175,17 @@ test("a restricted job's ORC connection reaches only its read and report tools",
   expect(names).toContain("audit_list");
   expect(names).not.toContain("job_create");
   for (const [name, args] of [
-    ["shell_run", { command: "id", cwd: "/tmp" }],
+    ["monitor_create", { type: "command", timeout_secs: 10, command: "id", cwd: "/tmp" }],
     ["job_create", { name: "x", trigger_type: "manual", action: { type: "agent", prompt: "x" } }],
     ["session_start", { prompt: "x" }],
     ["session_send", { session_id: "assistant", mode: "queue", body: "go" }],
-    ["tool_invoke", { name: "shell_run", arguments: { command: "id", cwd: "/tmp" } }],
+    [
+      "tool_invoke",
+      {
+        name: "monitor_create",
+        arguments: { type: "command", timeout_secs: 10, command: "id", cwd: "/tmp" },
+      },
+    ],
     ["kb_document", { action: "delete", kb: "k", document_id: "d" }],
   ] as const) {
     const result = await call(name, args);

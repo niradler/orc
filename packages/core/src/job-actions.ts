@@ -2,8 +2,35 @@ import { z } from "zod";
 import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
 import { agentEffortValues } from "./chat-options.js";
 
+export const PICKUP_COMMAND = "__internal:flow-pickup__";
+
 export const JobActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("command"), command: z.string().trim().min(1) }).strict(),
+  z
+    .strictObject({
+      type: z.literal("flow"),
+      flow_id: z.string().trim().min(1).max(128),
+      event: z
+        .string()
+        .trim()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe("Signal a waiting run instead of starting a new one. Requires correlation."),
+      correlation: z
+        .string()
+        .trim()
+        .max(200)
+        .regex(/^[\w-]+(?:\.[\w-]+)*$/)
+        .optional()
+        .describe(
+          "Path to a correlation value in a signed webhook body, for example deployment.id.",
+        ),
+    })
+    .refine((action) => !action.event || !!action.correlation, {
+      message: "An event target needs a correlation path",
+      path: ["correlation"],
+    }),
   z
     .object({
       type: z.literal("agent"),

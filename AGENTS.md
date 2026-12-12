@@ -40,7 +40,7 @@ extra agents, production changes, publication, or imply hook enforcement.
   imports reach a changed file, typecheck of those packages one at a time, and the `@sanity`
   browser flows (the critical paths in `packages/web/tests/e2e/sanity.e2e.ts`). Use
   `bun run ci:changed` while iterating (no browser), `bun run ci:pr --plan` to see what will
-  run and why, and `bun --cwd packages/<name> test ./path/to.test.ts` for one file.
+  run and why, and `bun test --cwd packages/<name> ./path/to.test.ts` for one file.
   `ci:pr` on the touched packages is the merge gate. `ci:full` (every unit plus the full
   browser suite) is a pre-release tool only; never run it for a merge. Root manifests,
   `bun.lock`, `patches/`, CI scripts, `.github/` and `.githooks/`

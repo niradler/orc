@@ -16,6 +16,26 @@ export function useFlow(name: string | null) {
   });
 }
 
+export function useSavedFlows(projectId: string) {
+  return useQuery({
+    queryKey: ["factory-flows", projectId],
+    queryFn: () => api.factory.flows(projectId),
+    enabled: !!projectId,
+    retry: false,
+  });
+}
+
+export function useTaskFactoryRuns(taskId: string | null) {
+  return useQuery({
+    queryKey: ["task-factory-runs", taskId],
+    queryFn: () => api.factory.taskRuns(taskId as string),
+    enabled: Boolean(taskId),
+    refetchInterval: ({ state }) =>
+      state.data?.runs?.some((run) => run.status === "running") ? 4000 : 15000,
+    retry: false,
+  });
+}
+
 export function useTaskFlow(taskId: string | null) {
   return useQuery({
     queryKey: ["task-flow", taskId],
