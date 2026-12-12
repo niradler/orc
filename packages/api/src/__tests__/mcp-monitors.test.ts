@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { listBackgroundJobs } from "@orc/core/background-jobs";
+import { commandLogRoot, listBackgroundJobs } from "@orc/core/background-jobs";
 import type { Monitor } from "@orc/core/monitors";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { SessionMessageStore } from "@orc/db/session-messages";
-import { checkMonitors } from "../monitors.js";
+import { checkMonitors, interruptMonitors } from "../monitors.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -32,7 +32,7 @@ beforeEach(() => {
         agent: "opencode",
         model: "",
         models: [],
-        permissionMode: "default",
+        permissionMode: "bypassPermissions",
         sendWhileRunning: "queue",
         autoApprove: false,
         mcp: "orc",
@@ -50,7 +50,8 @@ beforeEach(() => {
     return app.request(path.pathname + path.search, init);
   }) as typeof fetch;
 });
-afterEach(() => {
+afterEach(async () => {
+  await interruptMonitors();
   globalThis.fetch = originalFetch;
   teardownTestApp();
 });
@@ -85,172 +86,141 @@ async function run<T>(name: string, args: object) {
   return JSON.parse(text) as T;
 }
 
-async function watch(source: object) {
-  const { monitor } = await run<{ monitor: Monitor }>("monitor_create", { source });
-  expect(monitor).toMatchObject({
-    session_id: owner,
-    project_id: "p1",
-    source,
-    state: "active",
-    delivery: "notify",
-  });
-  const { id } = monitor;
-  expect(await run("monitor_get", { id })).toMatchObject({ monitor: { id, state: "active" } });
-  expect(await run("monitor_list", {})).toMatchObject({ monitors: [{ id }] });
-  for (const [name, args] of [
-    ["monitor_create", { session_id: owner, source }],
-    ["monitor_list", { session_id: owner }],
-    ["monitor_get", { id }],
-    ["monitor_stop", { id }],
-  ] as const) {
-    const denial = await invoke(other, name, args);
-    expect(denial.isError).toBe(true);
-    expect(denial.content[0]?.text).toContain("owner or an ancestor");
-  }
-  expect(await run("monitor_get", { id })).toMatchObject({ monitor: { id, state: "active" } });
-  expect(await run("monitor_stop", { id })).toMatchObject({ monitor: { id, state: "stopped" } });
-  expect(await run("monitor_get", { id })).toMatchObject({ monitor: { id, state: "stopped" } });
-}
-
 test("a bound agent discovers watches and links a PR through MCP before managing its watch", async () => {
   const search = await call(owner, "tool_search", { query: "monitor" });
-  for (const name of ["monitor_create", "monitor_get", "monitor_list", "monitor_stop"]) {
+  for (const name of ["monitor_create", "monitor_status", "monitor_stop"]) {
     expect(search.content[0]?.text).toContain(name);
   }
   const target = { kind: "github_pr", url: "https://github.com/sample/repo/pull/123" };
-  expect((await invoke(owner, "monitor_create", { source: target })).isError).toBe(true);
+  expect(
+    (
+      await invoke(owner, "monitor_create", {
+        type: "github_pr",
+        url: target.url,
+        timeout_secs: 90,
+      })
+    ).isError,
+  ).toBe(true);
   expect(await run("session_associate", { target })).toMatchObject({ action: "attach", target });
   expect(
-    (await invoke(owner, "monitor_create", { source: target, interval_secs: 10 })).isError,
+    (
+      await invoke(owner, "monitor_create", {
+        type: "github_pr",
+        url: target.url,
+        timeout_secs: 90,
+        interval_secs: 10,
+      })
+    ).isError,
   ).toBe(true);
   expect(
     (await invoke(other, "session_associate", { session_id: owner, action: "detach", target }))
       .isError,
   ).toBe(true);
-  await watch(target);
+  const { monitor } = await run<{ monitor: Monitor }>("monitor_create", {
+    type: "github_pr",
+    url: target.url,
+    timeout_secs: 90,
+  });
+  expect(await run("monitor_status", {})).toMatchObject({ monitors: [{ id: monitor.id }] });
+  for (const name of ["monitor_stop", "monitor_status"])
+    expect((await invoke(other, name, { id: monitor.id })).isError).toBe(true);
+  expect(await run("monitor_stop", { id: monitor.id })).toMatchObject({
+    monitor: { state: "stopped" },
+  });
 });
 
-function shellInput() {
-  const cwd = process.env.ORC_HOME;
-  if (!cwd) throw new Error("Missing test home");
-  return { cwd, command: "echo build-complete", label: "Build fixture" };
-}
-
-async function finished(id: string) {
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    const status = await run<{ status: string }>("shell_status", { job_id: id, logs: false });
-    if (status.status !== "running" || Date.now() > deadline) return status;
-    await Bun.sleep(25);
-  }
-}
-
-test("a bound agent watches a real detached build through MCP and another session cannot adopt it", async () => {
-  const { cwd, command, label } = shellInput();
-  const job = await run<{ id: string }>("shell_run", { command, cwd, label });
-  const source = { kind: "background_job", job_id: job.id };
-  let id: string;
-  try {
-    expect(job).toMatchObject({ session_id: owner, project_id: "p1", label });
-    expect(job).not.toHaveProperty("monitor");
-    expect(
-      (await invoke(owner, "monitor_create", { source: { ...source, command } })).isError,
-    ).toBe(true);
-    await watch(source);
-    expect((await invoke(other, "monitor_create", { source })).isError).toBe(true);
-    const { monitor } = await run<{ monitor: Monitor }>("monitor_create", { source });
-    id = monitor.id;
-    expect(monitor.state).toBe("active");
-  } finally {
-    expect(await finished(job.id)).toMatchObject({ status: "completed", exit_code: 0, label });
-  }
-  await checkMonitors();
-  await checkMonitors();
-  const summary = `Command ${job.id} completed (exit 0)`;
-  expect(await run("monitor_get", { id })).toMatchObject({
-    monitor: { id, label, state: "fired", last_event: summary },
+async function launch(command: string, options: object = {}) {
+  const { monitor } = await run<{ monitor: Monitor }>("monitor_create", {
+    type: "command",
+    command,
+    timeout_secs: 20,
+    ...options,
   });
-  expect(getSqlite().query("SELECT body FROM notifications WHERE source_id=?").all(id)).toEqual([
-    { body: summary },
-  ]);
-}, 10000);
-
-for (const exit of [0, 1]) {
-  test(`shell_run queue delivers exit ${exit} once for a normal bound agent`, async () => {
-    const input = shellInput();
-    const job = await run<{ id: string; monitor: Monitor }>("shell_run", {
-      ...input,
-      command: `echo fixture-result-${exit} && exit ${exit}`,
-      monitor: "queue",
-    });
-    const status = exit === 0 ? "completed" : "failed";
-    expect(await finished(job.id)).toMatchObject({ status, exit_code: exit });
-    const output = { job_id: job.id, logs: true, tail_lines: 5 };
-    const details = await run<{ log_tail: string }>("shell_status", output);
-    expect(details).toMatchObject({ status, exit_code: exit });
-    expect(details.log_tail).toContain(`fixture-result-${exit}`);
-    const unrelated = await invoke(other, "shell_status", output);
-    expect(JSON.parse(unrelated.content[0]?.text ?? "{}").log_tail).toContain(
-      `fixture-result-${exit}`,
-    );
-    expect(job.monitor).toMatchObject({
-      state: "active",
-      label: input.label,
-      session_id: owner,
-      delivery: "queue",
-      interval_secs: 10,
-      max_checks: 8641,
-      source: { kind: "background_job", job_id: job.id },
-    });
-    await checkMonitors();
-    await checkMonitors();
-    expect(listBackgroundJobs()).toHaveLength(1);
-    const messages = new SessionMessageStore(getSqlite()).list(owner);
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.body).toStartWith(`Command ${job.id} ${status} (exit ${exit})`);
-    expect(messages[0]?.body).toContain(`shell_status with job_id ${job.id}`);
-    expect(messages[0]?.body).not.toContain("fixture-result-");
-    expect(await run("monitor_get", { id: job.monitor.id })).toMatchObject({
-      monitor: { state: "fired" },
-    });
-  }, 10000);
+  return monitor.id;
+}
+type Details = {
+  monitor: Monitor;
+  command: { status: string; log_tail: string; exit_code: number | null };
+};
+async function inspect(id: string) {
+  return run<Details>("monitor_status", { id });
+}
+async function until(id: string, condition: (d: Details) => boolean) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    const d = await inspect(id);
+    if (condition(d)) return d;
+    await Bun.sleep(50);
+  }
+  throw new Error("Monitor did not reach expected state: " + (await inspect(id)).monitor.state);
 }
 
-test("monitored launch rejects missing owners and Assistant queue delivery before execution, then allows notify", async () => {
-  const input = { ...shellInput(), monitor: "queue" };
-  expect((await invoke(crypto.randomUUID(), "shell_run", input)).isError).toBe(true);
-  const db = getSqlite();
-  const chats = new ChatStore(db);
+for (const exit of [0, 1])
+  test(`monitor_create queues exit ${exit} once and scopes logs to owner`, async () => {
+    const id = await launch(`echo fixture-${exit} && exit ${exit}`);
+    const details = await until(id, (d) => d.command.status !== "running");
+    expect(details.command.exit_code).toBe(exit);
+    expect(details.command.log_tail).toContain(`fixture-${exit}`);
+    expect((await invoke(other, "monitor_status", { id })).isError).toBe(true);
+    await checkMonitors();
+    await checkMonitors();
+    expect((await inspect(id)).monitor.state).toBe("fired");
+    const queued = new SessionMessageStore(getSqlite()).queued(owner);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.body).toContain(`exit ${exit}`);
+  }, 15000);
+
+const slow =
+  process.platform === "win32" ? "echo ready & ping -n 25 127.0.0.1 >nul" : "echo ready; sleep 25";
+test("independent stop and restart terminate owned trees and retain logs", async () => {
+  const first = await launch(slow, { match: ["ready"] });
+  const second = await launch(slow);
+  await until(first, (d) => d.command.log_tail.includes("ready"));
+  await checkMonitors();
+  expect((await inspect(first)).monitor.last_event).toContain("matched");
+  await run("monitor_stop", { id: first });
+  expect((await inspect(first)).monitor.state).toBe("stopped");
+  expect((await inspect(second)).command.status).toBe("running");
+  await interruptMonitors();
+  expect((await inspect(second)).monitor.state).toBe("interrupted");
+  expect((await inspect(second)).command.status).not.toBe("running");
+  expect((await inspect(first)).command.log_tail).toContain("ready");
+  expect(new SessionMessageStore(getSqlite()).queued(owner)).toHaveLength(0);
+}, 15000);
+test("timeout ends execution without a scheduler tick", async () => {
+  const id = await launch(slow, { timeout_secs: 2 });
+  expect((await until(id, (d) => d.monitor.state === "expired")).command.status).not.toBe(
+    "running",
+  );
+  await checkMonitors();
+  expect(new SessionMessageStore(getSqlite()).queued(owner)).toHaveLength(1);
+}, 12000);
+test("invalid launch, missing timeout, unrelated session and Assistant queue fail before execution", async () => {
+  const input = { type: "command", command: "echo test", timeout_secs: 10 };
+  expect(
+    (await invoke(owner, "monitor_create", { type: "command", command: input.command })).isError,
+  ).toBe(true);
+  expect((await invoke(other, "monitor_create", { ...input, session_id: owner })).isError).toBe(
+    true,
+  );
+  const chats = new ChatStore(getSqlite());
   const main = chats.get(owner);
   if (!main) throw new Error("Missing test thread");
+  chats.save({ ...main, config: { ...main.config, permissionMode: "default" } });
+  expect((await invoke(owner, "monitor_create", input)).isError).toBe(true);
   chats.save({ ...main, assistant: { id: "assistant" } });
-  const denial = await invoke(owner, "shell_run", input);
-  expect(denial.isError).toBe(true);
-  expect(denial.content[0]?.text).toContain("Use notify");
-  expect(listBackgroundJobs()).toHaveLength(0);
-  const job = await run<{ id: string; monitor: Monitor }>("shell_run", {
-    ...input,
-    monitor: "notify",
-  });
-  expect(await finished(job.id)).toMatchObject({ status: "completed" });
-  await checkMonitors();
-  expect(new SessionMessageStore(db).list(owner)).toHaveLength(0);
-  expect(
-    db.query("SELECT body FROM notifications WHERE source_id=?").all(job.monitor.id),
-  ).toHaveLength(1);
-}, 10000);
-
-test("a rejected watch registration returns the launched job and never retries the command", async () => {
-  getSqlite().exec(
-    "CREATE TEMP TRIGGER reject_watch BEFORE INSERT ON monitors BEGIN SELECT RAISE(ABORT,'unavailable'); END",
+  expect((await invoke(owner, "monitor_create", { ...input, delivery: "queue" })).isError).toBe(
+    true,
   );
-  const job = await run<{ id: string; monitor_error: string }>("shell_run", {
-    ...shellInput(),
-    monitor: "notify",
-  });
-  expect(await finished(job.id)).toMatchObject({ status: "completed" });
-  expect(job).toMatchObject({ monitor: null });
-  expect(job.monitor_error).toContain(`Job ${job.id} started. Do not rerun`);
-  expect(job.monitor_error).not.toContain("unavailable");
-  expect(listBackgroundJobs()).toHaveLength(1);
-}, 10000);
+  expect(listBackgroundJobs({}, commandLogRoot())).toHaveLength(0);
+  const id = await launch(input.command);
+  expect((await inspect(id)).monitor.delivery).toBe("notify");
+});
+
+test("a command completed before its deadline wins even before the first poll", async () => {
+  const id = await launch("echo done", { timeout_secs: 2 });
+  const result = await until(id, (d) => d.monitor.state !== "active");
+  expect(result.monitor.state).toBe("fired");
+  await checkMonitors();
+  expect(new SessionMessageStore(getSqlite()).queued(owner)[0]?.body).toContain("completed");
+}, 12000);

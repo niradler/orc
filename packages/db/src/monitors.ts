@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { ConflictError, NotFoundError, TooManyRequestsError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
-import { type Monitor, type MonitorCreateSchema, MonitorSchema } from "@orc/core/monitors";
-import type { z } from "zod";
+import { type Monitor, MonitorSchema } from "@orc/core/monitors";
+
 import { AuditLog } from "./audit.js";
 import { SessionMessageStore } from "./session-messages.js";
 
@@ -20,8 +20,7 @@ export function installMonitors(db: Database): void {
     CREATE INDEX IF NOT EXISTS monitors_due ON monitors(state,next_check_at);
     CREATE INDEX IF NOT EXISTS monitors_session ON monitors(session_id,created_at);
     CREATE INDEX IF NOT EXISTS monitors_project ON monitors(project_id,state);
-    CREATE UNIQUE INDEX IF NOT EXISTS monitors_live_source ON monitors(session_id,source_id)
-      WHERE state IN ('active','paused');
+
     CREATE TABLE IF NOT EXISTS monitor_events (
       id TEXT PRIMARY KEY, monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
       summary TEXT NOT NULL, attention INTEGER NOT NULL, wake INTEGER NOT NULL,
@@ -29,14 +28,19 @@ export function installMonitors(db: Database): void {
       attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
       wake_failed INTEGER NOT NULL DEFAULT 0
     );
+    CREATE INDEX IF NOT EXISTS monitor_events_by_monitor ON monitor_events(monitor_id,created_at);
     CREATE INDEX IF NOT EXISTS monitor_events_pending ON monitor_events(created_at)
       WHERE receipt IS NULL;
     CREATE INDEX IF NOT EXISTS monitor_events_receipts ON monitor_events(receipt)
       WHERE receipt GLOB 'session:*';
   `);
+
   if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='label'").get())
     db.exec("ALTER TABLE monitors ADD COLUMN label TEXT");
   db.exec("UPDATE monitors SET delivery='queue' WHERE delivery='wake'");
+  db.exec(`UPDATE monitors SET state='interrupted',next_check_at=NULL WHERE state='paused';
+    UPDATE monitors SET state='interrupted',next_check_at=NULL,source=json_set(source,'$.kind','command'),
+    last_error='Legacy detached job. Check its status separately.' WHERE json_extract(source,'$.kind')='background_job'`);
   const columns = db.query<{ name: string }, []>("PRAGMA table_info(monitor_events)").all();
   for (const name of ["attempts", "retry_at", "wake_failed"]) {
     if (!columns.some((column) => column.name === name))
@@ -45,6 +49,8 @@ export function installMonitors(db: Database): void {
 }
 
 type Row = Omit<Monitor, "source"> & {
+  ttl_secs: number;
+  max_checks: number;
   source: string;
   source_id: string;
   failures: number;
@@ -54,8 +60,8 @@ type Row = Omit<Monitor, "source"> & {
 };
 
 function view(row: Row): Monitor {
-  const { source_id, failures, baseline, lease, lease_until, ...rest } = row;
-  return MonitorSchema.parse({ ...rest, source: JSON.parse(row.source) });
+  const { ttl_secs, max_checks, source_id, failures, baseline, lease, lease_until, ...rest } = row;
+  return MonitorSchema.parse({ ...rest, timeout_secs: ttl_secs, source: JSON.parse(row.source) });
 }
 
 export type Observation = {
@@ -98,14 +104,14 @@ export class MonitorStore {
   list(session: string, liveId: string | null = null) {
     return this.db
       .query<Row, [string, string | null]>(
-        "SELECT * FROM monitors WHERE session_id IN (?,?) ORDER BY state IN ('active','paused') DESC, created_at DESC, rowid DESC LIMIT 100",
+        "SELECT * FROM monitors WHERE session_id IN (?,?) ORDER BY state IN ('active','stop_failed') DESC, created_at DESC, rowid DESC LIMIT 100",
       )
       .all(session, liveId)
       .map(view);
   }
 
   create(
-    input: z.output<typeof MonitorCreateSchema>,
+    input: Pick<Monitor, "source" | "session_id" | "delivery" | "interval_secs" | "timeout_secs">,
     project: string | null,
     actor: string,
     liveId: string | null = null,
@@ -113,29 +119,15 @@ export class MonitorStore {
   ) {
     return this.db
       .transaction(() => {
-        const key =
-          input.source.kind === "github_pr"
-            ? input.source.url
-            : input.source.kind === "job_run"
-              ? `job:${input.source.run_id}`
-              : `background:${input.source.job_id}`;
-        if (
-          this.db
-            .query(
-              "SELECT 1 FROM monitors WHERE session_id IN (?,?) AND source_id=? AND state IN ('active','paused')",
-            )
-            .get(input.session_id, liveId, key)
-        ) {
-          throw new ConflictError("This session already watches that source");
-        }
+        const key = input.source.kind;
         const counts = this.db
           .query<{ session: number; project: number }, [string, string | null, string | null]>(
-            "SELECT count(*) FILTER (WHERE session_id IN (?,?)) AS session,count(*) FILTER (WHERE project_id IS ?) AS project FROM monitors WHERE state IN ('active','paused')",
+            "SELECT count(*) FILTER (WHERE session_id IN (?,?)) AS session,count(*) FILTER (WHERE project_id IS ?) AS project FROM monitors WHERE state IN ('active','stop_failed')",
           )
           .get(input.session_id, liveId, project);
         if (counts && counts.session >= 10)
           throw new TooManyRequestsError("Maximum 10 monitors per session");
-        if (counts && counts.project >= 50)
+        if (project !== null && counts && counts.project >= 50)
           throw new TooManyRequestsError("Maximum 50 monitors per project");
         const id = ulid(),
           now = this.now();
@@ -146,14 +138,14 @@ export class MonitorStore {
             id,
             input.session_id,
             project,
-            key,
+            key + ":" + id,
             JSON.stringify(input.source),
             input.delivery,
             input.interval_secs,
-            input.ttl_secs,
-            input.max_checks,
+            input.timeout_secs,
+            0,
             now,
-            now + input.ttl_secs,
+            now + input.timeout_secs,
             now,
             label?.slice(0, 200) ?? null,
           );
@@ -170,27 +162,73 @@ export class MonitorStore {
       .immediate();
   }
 
-  control(id: string, action: "pause" | "resume" | "stop", actor: string) {
+  prune(retire: (jobId: string) => boolean) {
+    const rows = this.db
+      .query<
+        Row,
+        [number]
+      >(`SELECT * FROM monitors WHERE state IN ('stopped','expired','fired','failed','interrupted')
+     AND coalesce(last_check_at,created_at)<? AND NOT EXISTS(SELECT 1 FROM monitor_events WHERE monitor_id=monitors.id AND (receipt IS NULL OR receipt GLOB 'session:*')) LIMIT 100`)
+      .all(this.now() - 7 * 86400);
+    for (const row of rows) {
+      const source = view(row).source;
+      if (source.kind === "command" && !retire(source.job_id)) continue;
+      this.db.query("DELETE FROM monitors WHERE id=?").run(row.id);
+    }
+  }
+
+  active() {
+    return this.db
+      .query<Row, []>("SELECT * FROM monitors WHERE state IN ('active','stop_failed')")
+      .all()
+      .map(view);
+  }
+
+  completeCommand(id: string, observation: Observation) {
     return this.db
       .transaction(() => {
         const row = this.row(id);
-        const state = action === "pause" ? "paused" : action === "resume" ? "active" : "stopped";
-        if (row.state === state) return view(row);
-        if (row.state !== "active" && row.state !== "paused")
-          throw new ConflictError("Monitor has already finished");
-        const now = this.now();
-        if (state === "active" && row.expires_at <= now)
-          throw new ConflictError("Monitor has expired");
+        if (row.state !== "active" || view(row).source.kind !== "command" || !observation.terminal)
+          return view(row);
         this.db
           .query(
-            `UPDATE monitors SET state=?,next_check_at=?,lease=NULL,lease_until=NULL,failures=0,last_error=NULL WHERE id=?`,
+            "UPDATE monitors SET state='fired',checks=checks+1,last_check_at=?,next_check_at=NULL,lease=NULL,lease_until=NULL,last_event=? WHERE id=?",
           )
-          .run(state, state === "active" ? now : null, id);
+          .run(this.now(), observation.event?.summary ?? null, id);
+        if (observation.event)
+          this.emit(row, observation.event.summary, observation.event.attention, true);
+        return this.get(id);
+      })
+      .immediate();
+  }
+
+  stop(
+    id: string,
+    actor: string,
+    state: "stopped" | "interrupted" | "stop_failed" | "expired" | "failed" = "stopped",
+    error: string | null = null,
+  ) {
+    return this.db
+      .transaction(() => {
+        const row = this.row(id);
+        if (row.state !== "active" && row.state !== "stop_failed") return view(row);
+        this.db
+          .query(
+            "UPDATE monitors SET state=?,last_error=?,last_check_at=?,next_check_at=NULL,lease=NULL,lease_until=NULL WHERE id=?",
+          )
+          .run(state, error, this.now(), id);
         this.db
           .query(
             "UPDATE monitor_events SET receipt='cancelled' WHERE monitor_id=? AND receipt IS NULL",
           )
           .run(id);
+        const messages = new SessionMessageStore(this.db);
+        const queued = this.db
+          .query<{ id: string }, [string]>(
+            "SELECT m.id FROM monitor_events e JOIN session_messages m ON e.receipt='session:' || m.id WHERE e.monitor_id=? AND m.state='queued'",
+          )
+          .all(id);
+        for (const message of queued) messages.cancel(message.id);
         new AuditLog(this.db).record({
           actor,
           action: `monitor.${state}`,
@@ -198,32 +236,15 @@ export class MonitorStore {
           session_id: row.session_id,
           subject_ids: [id],
         });
+        const source = view(row).source;
+        if (
+          state === "expired" &&
+          (source.kind !== "command" || !source.events || source.events.includes("timeout"))
+        )
+          this.emit(row, "Monitor expired", true, source.kind === "command");
+        if (state === "stop_failed")
+          this.emit(row, "Could not confirm command termination", true, false);
         return this.get(id);
-      })
-      .immediate();
-  }
-
-  clear(id: string, actor: string) {
-    this.db
-      .transaction(() => {
-        const row = this.row(id);
-        const messages = new SessionMessageStore(this.db);
-        const queued = this.db
-          .query<{ id: string }, [string]>(
-            `SELECT m.id FROM monitor_events e JOIN session_messages m ON e.receipt='session:' || m.id
-         WHERE e.monitor_id=? AND m.state='queued'`,
-          )
-          .all(id);
-        for (const message of queued) messages.cancel(message.id);
-        // Events cascade. Already delivered notifications and the source stay intact.
-        this.db.query("DELETE FROM monitors WHERE id=?").run(id);
-        new AuditLog(this.db).record({
-          actor,
-          action: "monitor.cleared",
-          project_id: row.project_id,
-          session_id: row.session_id,
-          subject_ids: [id],
-        });
       })
       .immediate();
   }
@@ -249,15 +270,10 @@ export class MonitorStore {
       .transaction(() => {
         for (const row of this.db
           .query<Row, [number, number]>(
-            "SELECT * FROM monitors WHERE state IN ('active','paused') AND expires_at<=? LIMIT ?",
+            "SELECT * FROM monitors WHERE state='active' AND expires_at<=? AND source_id NOT LIKE 'command:%' LIMIT ?",
           )
           .all(now, limit)) {
-          this.db
-            .query(
-              "UPDATE monitors SET state='expired',lease=NULL,lease_until=NULL,next_check_at=NULL WHERE id=?",
-            )
-            .run(row.id);
-          this.emit(row, "Monitor expired", false, false);
+          this.stop(row.id, "timeout", "expired");
         }
         const due = this.db
           .query<Row, [number, number, number, number]>(
@@ -280,18 +296,12 @@ export class MonitorStore {
       .transaction(() => {
         const now = this.now(),
           row = this.find(id);
-        // A stop, pause, expiry, or newer check invalidates any response in flight.
+        // A stop, expiry, or newer check invalidates any response in flight.
         if (row?.state !== "active" || row.lease !== lease || row.expires_at <= now) return;
         const observation = "error" in result ? null : result;
         const failures = observation ? 0 : row.failures + 1;
         const event = observation?.event;
-        const state = observation?.terminal
-          ? "fired"
-          : row.checks + 1 >= row.max_checks
-            ? "expired"
-            : failures >= 3
-              ? "paused"
-              : "active";
+        const state = observation?.terminal ? "fired" : failures >= 3 ? "failed" : "active";
         const next =
           state === "active" ? now + Math.min(86400, row.interval_secs * 2 ** failures) : null;
         this.db
@@ -308,15 +318,8 @@ export class MonitorStore {
             id,
           );
         if (event) this.emit(row, event.summary, event.attention, true);
-        else if (state === "paused")
-          this.emit(
-            row,
-            "Monitor paused after three errors. Check the source and resume.",
-            true,
-            false,
-          );
-        else if (state === "expired")
-          this.emit(row, "Monitor reached its check limit", false, false);
+        else if (state === "failed")
+          this.emit(row, "Monitor stopped after three errors. Check the source.", true, false);
       })
       .immediate();
   }
@@ -367,7 +370,11 @@ export class MonitorStore {
             // A check can commit just before shutdown. The queue handoff must
             // independently honor the deadline, even before the next expiry sweep.
             const expired =
-              current.wake && (monitor.expires_at <= now || monitor.state === "paused");
+              current.wake &&
+              ((monitor.expires_at <= now &&
+                monitor.state !== "expired" &&
+                monitor.state !== "fired") ||
+                monitor.state === "failed");
             const receipt = expired ? "expired" : send(monitor, current);
             this.db
               .query("UPDATE monitor_events SET receipt=?,handed_off_at=? WHERE id=?")
@@ -412,8 +419,7 @@ export class MonitorStore {
           this.db
             .query(
               `UPDATE monitors SET last_error='Monitor delivery failed after retries',
-                state=CASE WHEN state='active' THEN 'paused' ELSE state END,
-                next_check_at=NULL,lease=NULL,lease_until=NULL WHERE id=?`,
+                state=CASE WHEN state='active' AND source_id NOT LIKE 'command:%' THEN 'failed' ELSE state END,next_check_at=CASE WHEN source_id LIKE 'command:%' THEN next_check_at ELSE NULL END WHERE id=?`,
             )
             .run(event.monitor_id);
         }

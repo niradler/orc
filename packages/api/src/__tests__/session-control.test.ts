@@ -203,34 +203,29 @@ describe("agent session control", () => {
       if (turns.length === before) break;
     }
   });
-  test("a detached build wakes its busy owner once only after the current turn finishes", async () => {
-    const owner = await startParent("working while building", repo);
+  test("a managed build wakes its busy owner once only after the current turn finishes", async () => {
+    const owner = await startParent("working while building", repo, {
+      permissionMode: "bypassPermissions",
+    });
     const current = await turnFor("working while building");
-    const started = await req(
-      app,
-      "POST",
-      "/background-jobs",
-      { cwd: repo, command: "echo build-complete" },
-      as(owner.id),
-    );
-    expect(started.status).toBe(201);
-    const job = await started.json();
     const result = await req(
       app,
       "POST",
       "/monitors",
       {
         session_id: owner.id,
-        source: { kind: "background_job", job_id: job.id },
+        source: { kind: "command", command: "echo build-complete", cwd: repo },
+        timeout_secs: 60,
         delivery: "queue",
       },
       as(owner.id),
     );
     expect(result.status).toBe(201);
     const { monitor } = await result.json();
+    const job = { id: monitor.source.job_id };
     await until(
       async () =>
-        (await (await req(app, "GET", `/background-jobs/${job.id}?logs=false`)).json()).status ===
+        (await (await req(app, "GET", `/monitors/${monitor.id}`)).json()).command.status ===
         "completed",
       "detached build completed",
     );

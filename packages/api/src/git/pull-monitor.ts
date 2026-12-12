@@ -135,11 +135,11 @@ export async function observePull(
   const details: string[] = [];
   const names = failing.slice(0, 3).map((c) => bounded("name" in c ? c.name : c.context, token));
   const ciSummary = names.length ? `failed checks: ${names.join(", ")}` : "CI failed";
-  if (previous) {
+  if (terminal || previous) {
     if (terminal) {
       if (source.events.includes("closed"))
         details.push(data.state === "MERGED" ? "merged" : "closed");
-    } else {
+    } else if (previous) {
       if (
         source.events.includes("checks_failed") &&
         failed &&

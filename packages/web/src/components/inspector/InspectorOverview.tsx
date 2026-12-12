@@ -150,8 +150,8 @@ function InspectorWatches({ sessionId }: { sessionId: string }) {
   if (!watches.length) return null;
   return (
     <div className="px-3 pt-2">
-      <ArtifactSection label="Watches" kind="watches" count={watches.length}>
-        {isError && <p className="pl-6 text-xs text-warning">Showing last known watches.</p>}
+      <ArtifactSection label="Monitors" kind="watches" count={watches.length}>
+        {isError && <p className="pl-6 text-xs text-warning">Showing last known monitors.</p>}
         <ul className="pl-6 pr-2">
           {watches.map((watch) => (
             <WatchRow key={watch.id} watch={watch} sessionId={sessionId} />

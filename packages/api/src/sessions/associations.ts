@@ -50,9 +50,9 @@ export function updateSessionAssociation(
             if (
               monitor.source.kind === "github_pr" &&
               monitor.source.url === targetId &&
-              (monitor.state === "active" || monitor.state === "paused")
+              monitor.state === "active"
             )
-              monitors.control(monitor.id, "stop", "session detach");
+              monitors.stop(monitor.id, "session detach");
           }
         }
         db.delete(session_meta).where(matchingAssociation).run();

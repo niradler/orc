@@ -133,9 +133,10 @@ void reconcileSessionProjects().catch((error) =>
 const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
+const stopMonitorScheduler = await startMonitorScheduler();
 const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
-const stopMonitorScheduler = startMonitorScheduler();
+
 const stopNotificationMaintenance = startNotificationMaintenance();
 const channels = startChannelRuntime().catch(() => {
   logger.error("Channels failed to start; inspect Channels in Settings");
@@ -164,6 +165,7 @@ async function shutdown(signal: string, exitCode = 0) {
   // already durable, so the requested code is always the honest one.
   const forceExit = setTimeout(() => process.exit(exitCode), 10000);
   forceExit.unref();
+  await stopMonitorScheduler();
   await drainChatTurns().catch((error) => logger.error("Chat turn drain failed", error));
   stopSessionWatcher();
   clearInterval(proxyMaintenance);
@@ -171,7 +173,7 @@ async function shutdown(signal: string, exitCode = 0) {
   stopAttentionPush();
   stopJobPush();
   stopHumanRequestDelivery();
-  await stopMonitorScheduler();
+
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
   await stopGithubIssueSync();

@@ -5,10 +5,16 @@ import { getSqlite } from "@orc/db/client";
 import { MonitorStore } from "@orc/db/monitors";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
-import { createMonitor, monitorOwner, monitorOwnerInfo } from "../monitors.js";
+import {
+  createMonitor,
+  inspectMonitor,
+  monitorOwner,
+  monitorOwnerInfo,
+  stopMonitor,
+} from "../monitors.js";
 
 const app = createRouter();
-app.use("/monitors", bodyLimit({ maxSize: 8192 }));
+app.use("/monitors", bodyLimit({ maxSize: 98304 }));
 const id = z.string().trim().min(1).max(200);
 const params = z.object({ id });
 const response = {
@@ -21,14 +27,17 @@ app.openapi(
     method: "post",
     path: "/monitors",
     tags: ["Monitors"],
-    summary: "Watch a linked pull request or existing job",
+    summary: "Start a managed command or monitor a linked PR or job",
     request: {
       body: { required: true, content: { "application/json": { schema: MonitorCreateSchema } } },
     },
     responses: { 201: response },
   }),
-  (c) =>
-    c.json({ monitor: createMonitor(c.req.valid("json"), c.req.header("X-ORC-Session")) }, 201),
+  async (c) =>
+    c.json(
+      { monitor: await createMonitor(c.req.valid("json"), c.req.header("X-ORC-Session")) },
+      201,
+    ),
 );
 
 app.openapi(
@@ -36,7 +45,7 @@ app.openapi(
     method: "get",
     path: "/monitors",
     tags: ["Monitors"],
-    summary: "List a session's watches",
+    summary: "List a session's monitors",
     request: { query: z.object({ session_id: id }) },
     responses: {
       200: {
@@ -81,56 +90,52 @@ app.openapi(
     tags: ["Monitors"],
     summary: "Inspect a monitor",
     request: { params },
-    responses: { 200: response },
-  }),
-  (c) => {
-    const { id } = c.req.valid("param");
-    return c.json({ monitor: authorizedStore(id, c.req.header("X-ORC-Session")).get(id) }, 200);
-  },
-);
-
-app.openapi(
-  createRoute({
-    method: "delete",
-    path: "/monitors/{id}",
-    tags: ["Monitors"],
-    summary: "Clear a watch and its pending notifications without stopping its source",
-    request: { params },
     responses: {
       200: {
-        description: "Watch cleared",
-        content: { "application/json": { schema: z.object({ cleared: z.literal(true) }) } },
+        description: "Monitor and optional command output",
+        content: {
+          "application/json": {
+            schema: z.object({
+              monitor: MonitorSchema,
+              elapsed_secs: z.number(),
+              command: z
+                .object({
+                  status: z.string().optional(),
+                  exit_code: z.number().nullable().optional(),
+                  log_path: z.string().optional(),
+                  log_tail: z.string(),
+                  log_truncated: z.boolean(),
+                  log_size_bytes: z.number(),
+                })
+                .optional(),
+            }),
+          },
+        },
       },
     },
   }),
   (c) => {
     const { id } = c.req.valid("param");
-    const caller = c.req.header("X-ORC-Session");
-    authorizedStore(id, caller).clear(id, caller ?? "user");
-    changes.publish("session-messages");
-    return c.json({ cleared: true as const }, 200);
+    const store = authorizedStore(id, c.req.header("X-ORC-Session"));
+    return c.json(inspectMonitor(store.get(id)), 200);
   },
 );
-
-for (const action of ["pause", "resume", "stop"] as const) {
-  app.openapi(
-    createRoute({
-      method: "post",
-      path: `/monitors/{id}/${action}`,
-      tags: ["Monitors"],
-      summary: `Monitor control: ${action}`,
-      request: { params },
-      responses: { 200: response },
-    }),
-    (c) => {
-      const { id } = c.req.valid("param");
-      const caller = c.req.header("X-ORC-Session");
-      return c.json(
-        { monitor: authorizedStore(id, caller).control(id, action, caller ?? "user") },
-        200,
-      );
-    },
-  );
-}
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/monitors/{id}/stop",
+    tags: ["Monitors"],
+    summary: "Stop a monitor and any command it owns",
+    request: { params },
+    responses: { 200: response },
+  }),
+  async (c) => {
+    const { id } = c.req.valid("param");
+    const caller = c.req.header("X-ORC-Session");
+    const monitor = await stopMonitor(authorizedStore(id, caller), id, caller ?? "user");
+    changes.publish("session-messages");
+    return c.json({ monitor }, 200);
+  },
+);
 
 export { app as monitorsRouter };

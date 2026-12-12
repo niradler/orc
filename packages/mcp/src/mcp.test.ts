@@ -599,101 +599,17 @@ describe("MCP tool schemas", () => {
     expect(schema?.properties).toHaveProperty("limit");
     expect(schema?.required ?? []).not.toContain("limit");
   });
-});
-
-// Commands run through the host shell (sh on POSIX, cmd on Windows).
-const detachedEcho = (text: string): string =>
-  process.platform === "win32"
-    ? `echo "${text}" & ping -n 21 127.0.0.1 >nul`
-    : `echo "${text}"; sleep 20`;
-
-describe("MCP detached shell tools", () => {
-  test("shell_run starts detached command, shell_status reads output, shell_list lists it, and shell_stop stops it", async () => {
-    const started = JSON.parse(
-      await executeTool("shell_run", {
-        command: detachedEcho("mcp-shell-ok"),
-        cwd: process.cwd(),
-        label: "mcp-shell-test",
-      }),
-    ) as { id: string; status: string };
-    expect(started.status).toBe("running");
-    try {
-      let statusBody: { status: string; log_tail?: string } = { status: "running" };
-      for (let i = 0; i < 40; i++) {
-        statusBody = JSON.parse(
-          await executeTool("shell_status", { job_id: started.id, logs: true, tail_lines: 20 }),
-        ) as { status: string; log_tail?: string };
-        if (statusBody.log_tail?.includes("mcp-shell-ok")) break;
-        await Bun.sleep(25);
-      }
-      expect(statusBody.log_tail).toContain("mcp-shell-ok");
-
-      const listed = JSON.parse(await executeTool("shell_list", { limit: 20 })) as {
-        jobs: { id: string }[];
-      };
-      expect(listed.jobs.some((j) => j.id === started.id)).toBe(true);
-
-      const stopped = JSON.parse(await executeTool("shell_stop", { job_id: started.id })) as {
-        status: string;
-      };
-      expect(stopped.status).toBe("stopped");
-    } finally {
-      await executeTool("shell_stop", { job_id: started.id }).catch(() => undefined);
-    }
-  });
-
-  test("shell_* tools default to the connection projects without blocking others", async () => {
-    const db = getSqlite();
-    const now = Math.floor(Date.now() / 1000);
-    db.query(
-      "INSERT OR IGNORE INTO projects (id, name, description, status, created_at, updated_at) VALUES (?, ?, '', 'active', ?, ?)",
-    ).run("proj-shell-a", "shell-proj-a", now, now);
-    db.query(
-      "INSERT OR IGNORE INTO projects (id, name, description, status, created_at, updated_at) VALUES (?, ?, '', 'active', ?, ?)",
-    ).run("proj-shell-b", "shell-proj-b", now, now);
-
-    const scopeA = { projectScopes: [{ id: "proj-shell-a", name: "shell-proj-a" }] };
-    const scopeB = { projectScopes: [{ id: "proj-shell-b", name: "shell-proj-b" }] };
-
-    const jobA = JSON.parse(
-      await executeTool(
-        "shell_run",
-        { command: detachedEcho("secret-a"), cwd: process.cwd(), label: "job-a" },
-        scopeA,
-      ),
-    ) as { id: string; project_id: string | null };
-    expect(jobA.project_id).toBe("proj-shell-a");
-
-    let jobBId: string | undefined;
-    try {
-      const jobB = JSON.parse(
-        await executeTool(
-          "shell_run",
-          { command: "echo nope", cwd: process.cwd(), project: "shell-proj-b" },
-          scopeA,
-        ),
-      ) as { id: string; project_id: string | null };
-      jobBId = jobB.id;
-      expect(jobB.project_id).toBe("proj-shell-b");
-
-      // Direct ids are reachable from any connection; only list defaults filter.
-      expect(JSON.parse(await executeTool("shell_status", { job_id: jobA.id }, scopeB)).id).toBe(
-        jobA.id,
-      );
-
-      const listB = JSON.parse(await executeTool("shell_list", { limit: 50 }, scopeB)) as {
-        jobs: { id: string }[];
-      };
-      expect(listB.jobs.some((j) => j.id === jobA.id)).toBe(false);
-
-      const listA = JSON.parse(await executeTool("shell_list", { limit: 50 }, scopeA)) as {
-        jobs: { id: string }[];
-      };
-      expect(listA.jobs.some((j) => j.id === jobA.id)).toBe(true);
-    } finally {
-      await executeTool("shell_stop", { job_id: jobA.id }, scopeA).catch(() => undefined);
-      if (jobBId)
-        await executeTool("shell_stop", { job_id: jobBId }, scopeA).catch(() => undefined);
-    }
+  test("managed monitors replace all detached shell tools and require a timeout", () => {
+    const tools = advertised();
+    expect(tools.filter((t) => t.name.startsWith("shell_"))).toHaveLength(0);
+    expect(
+      tools
+        .filter((t) => t.name.startsWith("monitor_"))
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(["monitor_create", "monitor_status", "monitor_stop"]);
+    expect(tools.find((t) => t.name === "monitor_create")?.schema.required).toEqual(
+      expect.arrayContaining(["type", "timeout_secs"]),
+    );
   });
 });

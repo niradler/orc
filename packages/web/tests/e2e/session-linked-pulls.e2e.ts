@@ -22,8 +22,8 @@ async function mockSessionWatches(page: Page) {
     last_event: null,
     next_check_at: now + 60,
     interval_secs: 60,
-    ttl_secs: 3600,
-    max_checks: 60,
+    timeout_secs: 3600,
+
     last_error: null,
     created_at: now - 60,
     expires_at: now + 3540,
@@ -37,7 +37,7 @@ async function mockSessionWatches(page: Page) {
     {
       ...common,
       id: "command-watch",
-      source: { kind: "background_job", job_id: "build-871" },
+      source: { kind: "command", job_id: "build-871" },
       label: "Build storefront",
     },
     {
@@ -45,11 +45,11 @@ async function mockSessionWatches(page: Page) {
       id: "job-watch",
       source: { kind: "job_run", run_id: "run-25" },
       label: "Checkout regression tests",
-      state: "paused",
+
       delivery: "queue",
     },
     pr,
-    { ...pr, id: "old", state: "stopped" },
+
     { ...pr, id: "past", state: "expired" },
     { ...pr, id: "fired", state: "fired" },
   ];
@@ -62,16 +62,18 @@ async function mockSessionWatches(page: Page) {
       const owner = endpoint.searchParams.get("session_id") === HOME.chatA;
       return route.fulfill({ json: { monitors: owner ? monitors : [] } });
     }
-    expect(request.method()).toBe("DELETE");
-    const index = monitors.findIndex(({ id }) => endpoint.pathname === `/api/monitors/${id}`);
+    expect(request.method()).toBe("POST");
+    const index = monitors.findIndex(({ id }) => endpoint.pathname === `/api/monitors/${id}/stop`);
     expect(index).toBeGreaterThanOrEqual(0);
     if (failOnce) {
       failOnce = false;
       return route.fulfill({ status: 503, json: { error: "Unavailable" } });
     }
-    const [watch] = monitors.splice(index, 1);
+    const watch = monitors[index];
+    watch.state = "stopped";
+    watch.last_error = null;
     cleared.push(watch.id);
-    return route.fulfill({ json: { cleared: true } });
+    return route.fulfill({ json: { monitor: watch } });
   });
   return { cleared, pr };
 }
@@ -224,18 +226,18 @@ for (const [width, theme] of [
     const command = rows.filter({ hasText: "Build storefront" });
     const job = rows.filter({ hasText: "Checkout regression tests" });
     const pull = rows.filter({ hasText: "demo/platform #31" });
-    const clear = command.getByTestId("session-watch-clear");
-    await expect(expand).toHaveText("Watches3");
+    const clear = command.getByTestId("session-monitor-stop");
+    await expect(expand).toHaveText("Monitors3");
     await expect(command).toBeHidden();
     await capture("overview");
     await expand.click();
     await expect(rows).toHaveCount(3);
     await expect(command).toContainText("Command · Build storefront");
-    await expect(command.getByTestId("session-watch-state")).toContainText("Watching · Inbox");
-    await expect(job.getByTestId("session-watch-state")).toContainText("Paused · Queue");
+    await expect(command.getByTestId("session-watch-state")).toContainText("Running · Inbox");
+    await expect(job.getByTestId("session-watch-state")).toContainText("Watching · Queue");
     await expect(pull).toHaveCount(1);
     await expect(watches.getByRole("button")).toHaveCount(3);
-    await expect(clear).toHaveAccessibleName("Clear watch for Command · Build storefront");
+    await expect(clear).toHaveAccessibleName("Stop monitor for Command · Build storefront");
     await expect(prs.getByTestId("session-watch")).toHaveCount(0);
     if (width === 390) {
       for (const target of [expand, clear]) {
@@ -254,26 +256,28 @@ for (const [width, theme] of [
     }
     pr.last_error = "GitHub unavailable. Retrying.";
     await page.reload();
-    await expect(expand).toHaveText("Watches3");
+    await expect(expand).toHaveText("Monitors3");
     await expand.click();
     await expect(pull.getByTestId("session-watch-warning")).toContainText("GitHub unavailable");
     await clear.click();
-    await expect(command.getByRole("alert")).toContainText("Could not clear watch");
+    await expect(command.getByRole("alert")).toContainText("Could not stop monitor");
     await capture("watch-warning");
     await clear.click();
-    await expect(command).toHaveCount(0);
-    await expect(expand).toHaveText("Watches2");
-    await job.getByTestId("session-watch-clear").click();
-    await expect(expand).toHaveText("Watches1");
-    await pull.getByTestId("session-watch-clear").click();
-    await expect(watches).toHaveCount(0);
+    await expect(command).toContainText("Stopped");
+    await expect(expand).toHaveText("Monitors3");
+    await job.getByTestId("session-monitor-stop").click();
+    await expect(expand).toHaveText("Monitors3");
+    await pull.getByTestId("session-monitor-stop").click();
+    await expect(expand).toHaveText("Monitors3");
     expect(cleared).toEqual(["command-watch", "job-watch", "pr-watch"]);
     const refresh = page.waitForResponse((response) => response.url().includes("/api/monitors?"));
     await page.reload();
     await refresh;
     await expect(linked.getByText("Checks failing")).toBeVisible();
-    await expect(watches).toHaveCount(0);
-    await capture("cleared");
+    await expect(expand).toHaveText("Monitors3");
+    await expand.click();
+    await expect(rows.filter({ hasText: "Stopped" })).toHaveCount(3);
+    await capture("stopped");
     if (width === 390) {
       const count = openPullRequests;
       passing = true;

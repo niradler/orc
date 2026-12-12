@@ -1561,7 +1561,8 @@ export const api = {
         { session_id: sessionId },
         { signal },
       ),
-    clear: (id: string) => req<{ cleared: true }>("DELETE", `/monitors/${encodeURIComponent(id)}`),
+    stop: (id: string) =>
+      req<{ monitor: Monitor }>("POST", `/monitors/${encodeURIComponent(id)}/stop`),
   },
   sessions: {
     pullStatus: (id: string, url: string, signal?: AbortSignal) =>

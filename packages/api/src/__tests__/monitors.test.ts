@@ -97,7 +97,12 @@ function github(): GithubDeps {
 }
 
 async function create(overrides: Record<string, unknown> = {}) {
-  const res = await req(app, "POST", "/monitors", { session_id: "owner", source, ...overrides });
+  const res = await req(app, "POST", "/monitors", {
+    session_id: "owner",
+    timeout_secs: 86400,
+    source,
+    ...overrides,
+  });
   if (res.status !== 201) throw new Error(`create: ${res.status} ${await res.text()}`);
   const { monitor } = await res.json<{ monitor: Monitor }>();
   now = Math.max(now, monitor.created_at);
@@ -123,12 +128,12 @@ const renew = () => {
 
 test("authentication, session scope, PR link and job project boundaries", async () => {
   expect((await app.request("/api/monitors?session_id=owner")).status).toBe(401);
-  const owner = { session_id: "owner", source };
+  const owner = { session_id: "owner", timeout_secs: 86400, source };
   for (const patch of [
     { interval_secs: 29 },
-    { ttl_secs: 2592001 },
+    { timeout_secs: 2592001 },
     { max_checks: 0 },
-    { source: { kind: "command", command: "echo hidden" } },
+    { source: { kind: "command", command: "" } },
     { source: { ...source, url: "https://github.com@127.0.0.1/org/repo/pull/42" } },
     { source: { ...source, url: "https://github.com.example.org/org/repo/pull/42" } },
     { source: { ...source, events: ["review", "review"] } },
@@ -139,9 +144,10 @@ test("authentication, session scope, PR link and job project boundaries", async 
     403,
   );
   expect((await req(app, "POST", "/monitors", { ...owner, session_id: "other" })).status).toBe(404);
-  expect((await req(app, "POST", "/monitors", { session_id: "other", source: job })).status).toBe(
-    404,
-  );
+  expect(
+    (await req(app, "POST", "/monitors", { session_id: "other", timeout_secs: 60, source: job }))
+      .status,
+  ).toBe(404);
   const monitor = await create({
     session_id: "native-a",
     source: { ...source, url: `${url}?ignored=never-save` },
@@ -152,13 +158,13 @@ test("authentication, session scope, PR link and job project boundaries", async 
     source: { url },
     delivery: "notify",
   });
-  expect((await req(app, "POST", "/monitors", owner)).status).toBe(409);
+  expect((await req(app, "POST", "/monitors", owner)).status).toBe(201);
   const lookup = await req(app, "GET", "/monitors?session_id=native-a", undefined, {
     "X-ORC-Session": "owner",
   });
-  expect((await lookup.json()).monitors).toHaveLength(1);
+  expect((await lookup.json()).monitors).toHaveLength(2);
   const path = `/monitors/${monitor.id}`;
-  for (const action of ["pause", "resume", "stop"]) {
+  for (const action of ["stop"]) {
     expect(
       (await req(app, "POST", `${path}/${action}`, {}, { "X-ORC-Session": "other" })).status,
     ).toBe(403);
@@ -166,13 +172,11 @@ test("authentication, session scope, PR link and job project boundaries", async 
   expect((await req(app, "GET", path, undefined, { "X-ORC-Session": "other" })).status).toBe(403);
 });
 
-test("clear cancels only this watch's queued wakes, fences late checks and keeps its source", async () => {
+test("stop cancels only this watch's queued wakes, fences late checks and keeps its source", async () => {
   const m = await create({ delivery: "queue" });
-  const path = `/monitors/${m.id}`;
-  expect((await app.request(`/api${path}`, { method: "DELETE" })).status).toBe(401);
-  expect((await req(app, "DELETE", path, undefined, { "X-ORC-Session": "other" })).status).toBe(
-    403,
-  );
+  const path = `/monitors/${m.id}/stop`;
+  expect((await app.request(`/api${path}`, { method: "POST" })).status).toBe(401);
+  expect((await req(app, "POST", path, undefined, { "X-ORC-Session": "other" })).status).toBe(403);
   await tick();
   failed = true;
   await renew();
@@ -181,16 +185,16 @@ test("clear cancels only this watch's queued wakes, fences late checks and keeps
   now += 60;
   const claim = store.claim(1)[0];
   if (!claim) throw new Error("missing claim");
-  expect((await req(app, "DELETE", path)).status).toBe(200);
+  expect((await req(app, "POST", path)).status).toBe(200);
   expect(messages.queued("owner")).toHaveLength(0);
-  expect((await req(app, "GET", path)).status).toBe(404);
+  expect(store.get(m.id).state).toBe("stopped");
   store.settle(m.id, claim.lease, { error: "late" });
-  expect(events()).toHaveLength(0);
-  expect(store.list("owner")).toHaveLength(0);
+  expect(events()).toHaveLength(1);
+  expect(store.list("owner")).toHaveLength(1);
   expect((await create()).id).not.toBe(m.id);
 });
 
-test("clearing a paused job watch preserves the running job and owner", async () => {
+test("stopping a job monitor preserves the running job and owner", async () => {
   const m = await create({ source: job });
   expect(m.label).toBe("job");
   const listing = await req(app, "GET", "/monitors?session_id=owner");
@@ -199,8 +203,8 @@ test("clearing a paused job watch preserves the running job and owner", async ()
     project_id: "p1",
     can_queue: true,
   });
-  store.control(m.id, "pause", "user");
-  expect((await req(app, "DELETE", `/monitors/${m.id}`)).status).toBe(200);
+
+  expect((await req(app, "POST", `/monitors/${m.id}/stop`)).status).toBe(200);
   expect(getSqlite().query("SELECT status FROM job_runs WHERE id='build'").get()).toEqual({
     status: "running",
   });
@@ -241,7 +245,7 @@ test("initial failure is visible without waking the owner, distinct PR transitio
   expect(events()[2]?.summary).toContain("merged");
 });
 
-test("stop and pause invalidate older in-flight claims, missed checks coalesce and expired leases recover", async () => {
+test("stop invalidates older in-flight claims, missed checks coalesce and expired leases recover", async () => {
   const m = await create();
   const [first] = store.claim(1);
   expect(store.claim(1)).toHaveLength(0);
@@ -256,17 +260,11 @@ test("stop and pause invalidate older in-flight claims, missed checks coalesce a
   store.settle(m.id, first.lease, result);
   expect(store.get(m.id).checks).toBe(0);
   const path = `/monitors/${m.id}`;
-  const pause = await req(app, "POST", `${path}/pause`);
-  expect((await pause.json()).monitor.state).toBe("paused");
-  await req(app, "POST", `${path}/resume`);
-  store.settle(m.id, next.lease, result);
-  const [late] = store.claim(1);
-  if (!late) throw new Error("Expected claim after resume");
   await req(app, "POST", `${path}/stop`);
-  store.settle(m.id, late.lease, result);
+  store.settle(m.id, next.lease, result);
   expect(events()).toHaveLength(0);
   expect(store.get(m.id).state).toBe("stopped");
-  expect((await req(app, "POST", `${path}/resume`)).status).toBe(409);
+  expect((await req(app, "POST", `${path}/resume`)).status).toBe(404);
 });
 
 test("job completion by run id shares one inbox notification with the normal job producer", async () => {
@@ -286,7 +284,7 @@ test("job completion by run id shares one inbox notification with the normal job
 });
 
 test("a wake stranded across expiry never interrupts the owner after restart", async () => {
-  const m = await create({ delivery: "queue", ttl_secs: 30 });
+  const m = await create({ delivery: "queue", timeout_secs: 30 });
   const [pending] = store.claim(1);
   if (!pending) throw new Error("Missing lease");
   store.settle(m.id, pending.lease, {
@@ -298,7 +296,7 @@ test("a wake stranded across expiry never interrupts the owner after restart", a
   store = new MonitorStore(getSqlite(), () => now);
   await tick();
   await tick();
-  expect(events()[0]?.receipt).toBe("expired");
+  expect(events()[0]?.receipt).toBe("cancelled");
   expect(new SessionMessageStore(getSqlite()).list("owner")).toHaveLength(0);
   expect(inbox().map((item) => item.body)).toEqual(["Monitor expired"]);
 });
@@ -329,7 +327,7 @@ test("failed wake delivery is separate from the normal job completion notice", a
   ).toEqual({ level: "needs-you" });
 });
 
-test("a failed wake enqueue falls back after three attempts and pauses on exhausted inbox retries", async () => {
+test("a failed wake enqueue falls back after three attempts and fails on exhausted inbox retries", async () => {
   const m = await create({ delivery: "queue", interval_secs: 600 });
   await tick();
   const db = getSqlite();
@@ -354,7 +352,7 @@ test("a failed wake enqueue falls back after three attempts and pauses on exhaus
     await tick();
   }
   expect(store.get(m.id)).toMatchObject({
-    state: "paused",
+    state: "failed",
     next_check_at: null,
     last_error: "Monitor delivery failed after retries",
   });
@@ -455,7 +453,7 @@ test("unsupported wake target and later failed delivery fall back to the inbox o
   );
 });
 
-test("repeated source errors back off and pause without recording credentials", async () => {
+test("repeated source errors back off and fail without recording credentials", async () => {
   const m = await create();
   const bad = () =>
     checkMonitors({
@@ -470,7 +468,7 @@ test("repeated source errors back off and pause without recording credentials", 
   await bad();
   now += 240;
   await bad();
-  expect(store.get(m.id)).toMatchObject({ state: "paused", checks: 3 });
+  expect(store.get(m.id)).toMatchObject({ state: "failed", checks: 3 });
   expect(JSON.stringify(inbox())).not.toContain("private error");
   expect(inbox()).toHaveLength(1);
 });
@@ -486,20 +484,21 @@ test("bound MCP calls reach the same owner, reject an unrelated session and hono
     const call = (name: string, args: object, sender = "native-a") =>
       req(app, "POST", "/mcp/tool", { name, args }, { "X-ORC-Session": sender });
     expect(
-      (await req(app, "POST", "/mcp/tool", { name: "monitor_create", args: { source } })).status,
+      (
+        await req(app, "POST", "/mcp/tool", {
+          name: "monitor_create",
+          args: { type: "github_pr", url, timeout_secs: 3600 },
+        })
+      ).status,
     ).toBe(403);
-    const created = await call("monitor_create", { source });
+    const created = await call("monitor_create", { type: "github_pr", url, timeout_secs: 3600 });
     expect(created.status).toBe(200);
     const { monitor } = JSON.parse((await created.json()).result);
     expect(monitor.session_id).toBe("owner");
-    expect((await call("monitor_get", { id: monitor.id }, "native-b")).status).toBe(403);
-    const listing = await call("monitor_list", {});
+    expect((await call("monitor_status", { id: monitor.id }, "native-b")).status).toBe(403);
+    const listing = await call("monitor_status", {});
     expect(JSON.parse((await listing.json()).result).monitors).toHaveLength(1);
-    for (const [name, state] of [
-      ["monitor_pause", "paused"],
-      ["monitor_resume", "active"],
-      ["monitor_stop", "stopped"],
-    ] as const) {
+    for (const [name, state] of [["monitor_stop", "stopped"]] as const) {
       const response = await call(name, { id: monitor.id });
       expect(JSON.parse((await response.json()).result).monitor.state).toBe(state);
     }
@@ -525,16 +524,10 @@ test("PR detach stops the matching active watch and discards an outstanding chec
   expect(events()).toHaveLength(0);
 });
 
-test("ttl and max_checks persist and a session cannot accumulate unbounded watches", async () => {
-  const defaults = await create();
-  expect(defaults.interval_secs * (defaults.max_checks - 1)).toBeGreaterThanOrEqual(
-    defaults.ttl_secs,
-  );
-  await req(app, "POST", `/monitors/${defaults.id}/stop`);
-  const m = await create({ ttl_secs: 30 });
-  const build = await create({ source: job, max_checks: 1 });
+test("timeout persists and a session cannot accumulate unbounded monitors", async () => {
+  const m = await create({ timeout_secs: 30 });
+  expect(m.expires_at - m.created_at).toBe(30);
   await tick();
-  expect(store.get(build.id).state).toBe("expired");
   now += 30;
   await tick();
   expect(store.get(m.id).state).toBe("expired");
@@ -545,5 +538,66 @@ test("ttl and max_checks persist and a session cannot accumulate unbounded watch
       .run(run_id);
     await create({ source: { kind: "job_run", run_id } });
   }
-  expect((await req(app, "POST", "/monitors", { session_id: "owner", source })).status).toBe(429);
+  expect(
+    (await req(app, "POST", "/monitors", { session_id: "owner", timeout_secs: 86400, source }))
+      .status,
+  ).toBe(429);
+});
+
+test("first poll observes a merge and independent subscriptions each fire", async () => {
+  await create();
+  await create();
+  state = "MERGED";
+  await tick();
+  expect(events()).toHaveLength(2);
+  expect(events()[0]?.summary).toContain("merged");
+});
+
+test("a stalled GitHub request does not delay other deliveries or later checks", async () => {
+  const pull = await create();
+  const build = await create({ source: job });
+  getSqlite().run("UPDATE job_runs SET status='success',exit_code=0 WHERE id='build'");
+  let release = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const deps = github();
+  const running = checkMonitors({
+    store,
+    pullDeps: () => ({
+      ...deps,
+      fetch: (async (input, init) => {
+        await blocked;
+        return deps.fetch(input, init);
+      }) as typeof fetch,
+    }),
+  });
+  try {
+    await Bun.sleep(0);
+    expect(store.get(pull.id).checks).toBe(0);
+    expect(store.get(build.id).state).toBe("fired");
+    expect(inbox()).toHaveLength(1);
+    const second = await create({ source: job });
+    await tick();
+    expect(store.get(second.id).state).toBe("fired");
+  } finally {
+    release();
+    await running;
+  }
+  expect(store.get(pull.id).checks).toBe(1);
+});
+
+test("projectless sessions have independent capacity and stale history retires safely", async () => {
+  const source = { kind: "job_run" as const, run_id: "test" };
+  const input = { source, timeout_secs: 30, interval_secs: 30, delivery: "notify" as const };
+  for (let i = 0; i < 51; i++)
+    store.create({ ...input, session_id: "unbound-" + Math.floor(i / 10) }, null, "user");
+  expect(store.active()).toHaveLength(51);
+  const old = store.active()[0];
+  if (!old) throw new Error("missing monitor");
+  store.stop(old.id, "user");
+  now += 8 * 86400;
+  store.prune(() => true);
+  expect(store.list(old.session_id)).toHaveLength(9);
+  expect(store.active()).toHaveLength(50);
 });

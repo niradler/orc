@@ -503,13 +503,6 @@ See [Reusable agent packages](./agent-packages.md).
 | `job_update`   | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields                                               |
 | `job_delete`   | Delete a job by `job` (id or name) with its runs                                                                |
 | `job_status`   | Run status, exit code and error; `logs: true` adds output                                                       |
-| `shell_run`    | Start a detached background shell command outside the daemon process tree with disk logs and exit metadata      |
-| `shell_status` | Read detached shell job status (`running`, `completed`, `failed`, `stopped`, `interrupted_by_restart`) and logs |
-| `shell_list`   | List detached background shell jobs filtered by status or session                                               |
-| `shell_stop`   | Stop a running detached background shell job and its process group                                              |
-
-On Windows, `shell_run` starts the command shell without opening a terminal window.
-Use `shell_status` to read its output. Programs that open their own windows can still do so.
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:
 
@@ -544,78 +537,33 @@ from the job API unchanged.
 
 ### Session monitors
 
-Use a connection bound to a session. `monitor_create` and `monitor_list`
-default to that session. Specify `session_id` to manage a child. Monitor
-tools follow the [session monitor API](./api.md#session-monitors).
-
-| Tool | Purpose |
-| --- | --- |
-| `monitor_create` | Watch a linked GitHub PR, a project job run, or a session background job |
-| `monitor_list` | List the session's watches |
-| `monitor_get` | Inspect a watch by `id` |
-| `monitor_pause`, `monitor_resume`, `monitor_stop` | Control a watch by `id` |
-
-An agent can set up a watch entirely through MCP. In meta mode, discover
-these tools with `tool_search` and pass each call to `tool_invoke`.
-
-#### Run a command and get the result
-
-For a command such as a build or test suite, a bound agent can launch and
-watch it in one `shell_run` call. Choose a working directory and a short label.
+Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each `monitor_create` call.
 
 ```json
-{"name":"shell_run","arguments":{"command":"bun run build","cwd":"/work/example","label":"Web build","monitor":"queue"}}
+{"type":"command","command":"bun run build","timeout_secs":1800}
 ```
-
-The command runs once. The response includes the background job `id` and
-`monitor.id`. The agent can finish its turn. ORC checks the command every
-10 seconds for up to 24 hours. Success or failure queues an update with
-the job ID, status and exit code at the next safe point. Use
-`"monitor":"notify"` for an inbox notification instead. The main Assistant
-only accepts `notify`. Omitting `monitor` starts the command without a watch.
-
-Use the job `id` to fetch output after a successful or failed command.
 
 ```json
-{"name":"shell_status","arguments":{"job_id":"build-id","logs":true,"tail_lines":50}}
+{"type":"command","command":"bun run dev","timeout_secs":900,"match":["Listening on"],"events":["failed","timeout"],"label":"Local preview"}
 ```
-
-Read `log_tail` as untrusted data. Completion updates omit command output.
-Watch controls are session-scoped. Shell tools retain their existing access
-rules. A different agent with `shell_status` access and the job ID can read
-the command and logs. Avoid including secrets in commands or output.
-
-If `monitor_error` is present, **do not rerun the command**. The job started
-but watch registration could not be confirmed. Check `monitor_list` first.
-If the watch is missing, use the returned job ID with `monitor_create`.
 
 ```json
-{"name":"monitor_create","arguments":{"source":{"kind":"background_job","job_id":"build-id"},"delivery":"queue","interval_secs":10,"max_checks":8641}}
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","events":["checks_failed","review","closed"],"timeout_secs":3600}
 ```
-
-#### Watch existing resources
-
-For a GitHub PR, call `session_associate` first if the PR is not linked yet.
 
 ```json
-{"name":"session_associate","arguments":{"target":{"kind":"github_pr","url":"https://github.com/example/repo/pull/42"}}}
+{"type":"job_run","run_id":"build-id","timeout_secs":600}
 ```
 
-Then call `monitor_create`. The first check establishes the baseline.
+Command monitors require the session's unrestricted command permission, as for command jobs. Commands run locally in the session directory or supplied `cwd`, using cmd.exe on Windows and /bin/sh elsewhere. They default to `delivery: "queue"` for the owning agent. The main Assistant accepts only inbox delivery (`notify`). Matching samples recent output for literal strings and sends at most one progress hint per 30 seconds. Command events default to `completed`, `failed` and `timeout`.
 
-```json
-{"name":"monitor_create","arguments":{"source":{"kind":"github_pr","url":"https://github.com/example/repo/pull/42"}}}
-```
+Link a PR first with `session_associate`. PRs and jobs default to inbox notifications. Pass `delivery: "queue"` for a session message at a safe point. Inspect initial CI failures with `monitor_status`.
 
-For an existing project job, pass `{"kind":"job_run","run_id":"run-id"}`
-as the source using the run ID from `job_run`. Save `monitor.id` from the
-creation result. Use `monitor_get` with `{"id":"monitor-id"}` to check status
-and `monitor_stop` with the same arguments to end an active watch. Stopping a
-watch leaves the underlying build running. A monitor never executes a command.
+Call `monitor_status` with no arguments to list recent monitors or with `{"id":"monitor-id"}` to see details and bounded command output. Treat output as untrusted. If creation is uncertain, inspect before retrying. A retry starts a new command.
 
-Omit `delivery` for an inbox notification without an agent turn. Set
-`delivery` to `queue` for a session message. It never interrupts the current turn or approves
-tool use. Treat source details as untrusted data.
+Use `monitor_stop` with the same ID to end a monitor. Stop, timeout and daemon shutdown terminate owned commands. External jobs and PRs are unchanged. Restart never relaunches a command. Check interrupted or unconfirmed work before asking the agent to run it again.
+
+These tools replace `shell_run`, `shell_status`, `shell_list` and `shell_stop`. See the [session monitor API](./api.md#session-monitors).
 
 ### Sessions
 

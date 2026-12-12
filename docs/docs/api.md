@@ -295,67 +295,24 @@ setup.
 
 ### Session monitors
 
-For a command that should run once in the background, the agent calls MCP
-`shell_run` with `monitor: "queue"` and a descriptive label. For an inbox
-notification use `monitor: "notify"`. The authenticated API under `/api`
-can also attach a watch to a command that is already running.
+Authenticated routes under `/api` use the owner session. A session-bound caller may also manage descendants.
 
 | Method | Path | Result |
 | --- | --- | --- |
-| POST | `/monitors` | Create and return `{monitor}` (201) |
-| GET | `/monitors?session_id=ID` | Owner session, project and `can_queue`, plus up to 100 watches, active and paused first |
-| GET | `/monitors/{id}` | Inspect state, check times, latest event and error |
-| POST | `/monitors/{id}/pause` | Suspend checks and invalidate any check in flight |
-| POST | `/monitors/{id}/resume` | Resume a paused watch using its previous baseline |
-| POST | `/monitors/{id}/stop` | End this watch permanently |
-| DELETE | `/monitors/{id}` | Clear the watch, pending events and still-queued messages. Returns `{cleared:true}` |
+| POST | `/monitors` | Start a command or observe a linked PR or job. Returns `{monitor}` (201). |
+| GET | `/monitors?session_id=ID` | Owner and up to 100 monitors, active first |
+| GET | `/monitors/{id}` | Monitor, elapsed seconds and optional command status, exit code, log path and bounded tail |
+| POST | `/monitors/{id}/stop` | Stop the monitor, cancel pending messages and terminate its owned command |
 
 ```json
-{
-  "session_id": "owner-session",
-  "source": { "kind": "background_job", "job_id": "existing-job-id" },
-  "delivery": "queue",
-  "interval_secs": 10,
-  "ttl_secs": 86400,
-  "max_checks": 8641
-}
+{"session_id":"owner","source":{"kind":"command","command":"bun run build","label":"Build"},"timeout_secs":1800}
 ```
 
-The command must belong to that session. A finished command fires once.
-The message includes status and exit code. Read the output separately with
-`shell_status`. Clearing a watch leaves its command, logs, delivered notifications
-and any turn already in progress alone. For a configured job in the session's
-project, use `{"kind":"job_run","run_id":"..."}`.
+For [MCP examples](./mcp.md#session-monitors), move `type` to `source.kind` and put command, PR or job fields inside `source`. Keep `timeout_secs`, optional `delivery` and optional external polling `interval_secs` at the top level. Timeouts range from one second to 30 days. External polling defaults to 60 seconds with a minimum of 30. Each session can run 10 monitors, each project 50. Independent monitors may follow the same source.
 
-For a linked pull request use `{"kind":"github_pr","url":"https://github.com/example/repo/pull/42"}`.
-Optionally select a subset of `checks_failed`, `review`, `conflict` and `closed`
-in the source's `events` array. The first successful check establishes
-a baseline. A pre-existing failure appears in the watch without sending an
-alert. Each later check combines changes into one update per watch, including
-the PR URL and head. GitHub polling reads up to 100 check contexts and the
-latest 100 review threads. Merging or closing ends the watch even if you omit
-`closed`. Detaching the PR stops it. The default subscribes to all four events.
+PR events include `checks_failed`, `review`, `conflict` and `closed`. The first sample records existing CI failures without waking the agent. Closure or merge ends observation even on the first sample and sends an update if subscribed. Sampling covers up to 100 check contexts and 100 recent review threads.
 
-The example uses the faster command checks set by `shell_run`. The minimum
-interval is 10 seconds for background commands and 30 seconds otherwise.
-Direct API defaults are `notify`, 60 seconds, 86,400 seconds and 1,441 checks.
-Expiry ranges from 30 seconds to 30 days, with a maximum of 10,000 checks.
-The watch ends at the earlier of its deadline or its final check.
-The default allows a baseline and a full day of minute checks.
-Each session can have 10 active or paused monitors, each project 50.
-Checks back off on errors and pause after three consecutive failures.
-Restart coalesces missed checks. A watch ends in `fired`, `stopped` or
-`expired`. Times are Unix seconds.
-
-`notify` uses the existing notification inbox. Opt in to `queue` to send a
-message for the owner at a safe point. Unavailable session delivery falls back to
-the inbox. The main Assistant only accepts `notify`. A pause or stop does
-not retract a message already handed to the session queue. Session-bound
-callers can access only their own and descendant sessions.
-Pending events expire at the deadline. A failed handoff backs off for up to
-three attempts per destination. If the message cannot be queued, the inbox
-receives the alert. Exhausted inbox retries pause an active watch and set
-`last_error`. Resume after resolving the delivery problem.
+Monitors retain finished history and local command logs for seven days. Pending deliveries and unconfirmed stops are preserved. Avoid secrets in commands and output. Existing detached jobs remain accessible for inspection and stop under `/background-jobs`. New launches must use `/monitors`. Restart interrupts active monitors without replay. A `stop_failed` state means termination is unconfirmed. Verify the process before retrying.
 
 ### Jobs, webhooks and channels
 

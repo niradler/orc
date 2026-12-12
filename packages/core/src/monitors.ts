@@ -4,7 +4,7 @@ import { GithubPullUrlSchema } from "./github-sync.js";
 const id = z.string().trim().min(1).max(200);
 const events = ["checks_failed", "review", "conflict", "closed"] as const;
 
-export const MonitorSourceSchema = z.discriminatedUnion("kind", [
+const external = [
   z.strictObject({
     kind: z.literal("github_pr"),
     url: GithubPullUrlSchema,
@@ -16,52 +16,61 @@ export const MonitorSourceSchema = z.discriminatedUnion("kind", [
       .default([...events]),
   }),
   z.strictObject({ kind: z.literal("job_run"), run_id: id }),
-  z.strictObject({
-    kind: z.literal("background_job"),
-    job_id: z.string().regex(/^[0-9A-Za-z_-]{4,64}$/),
-  }),
-]);
+] as const;
 
+export const commandOptions = {
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(16000)
+    .refine((value) => !value.includes("\0")),
+  cwd: z.string().trim().min(1).max(4096).optional(),
+  label: z.string().trim().min(1).max(200).optional(),
+  match: z.array(z.string().min(1).max(128)).min(1).max(16).optional(),
+  events: z
+    .array(z.enum(["completed", "failed", "timeout"]))
+    .min(1)
+    .max(3)
+    .optional(),
+};
+const command = z.strictObject({ kind: z.literal("command"), ...commandOptions });
+const storedCommand = command
+  .omit({ command: true, cwd: true, label: true })
+  .extend({ job_id: z.string().regex(/^[0-9a-z]{4,64}$/) });
+export const MonitorSourceSchema = z.discriminatedUnion("kind", [...external, storedCommand]);
 export const MonitorCreateFields = z.strictObject({
   session_id: id,
-  source: MonitorSourceSchema,
-  delivery: z.enum(["notify", "queue"]).default("notify"),
-  interval_secs: z
+  timeout_secs: z
     .number()
     .int()
-    .min(10)
-    .max(86_400)
-    .default(60)
-    .describe(
-      "Minimum 10 seconds for background commands, 30 seconds for GitHub and project jobs.",
-    ),
-  ttl_secs: z
-    .number()
-    .int()
-    .min(30)
-    .max(30 * 86_400)
-    .default(86_400),
-  max_checks: z.number().int().min(1).max(10_000).default(1_441),
+    .min(1)
+    .max(30 * 86400),
+  delivery: z.enum(["notify", "queue"]).optional(),
+  interval_secs: z.number().int().min(30).max(86400).optional(),
 });
-
-export function monitorIntervalAllowed({
-  source,
-  interval_secs,
-}: Pick<z.output<typeof MonitorCreateFields>, "source" | "interval_secs">) {
-  return source.kind === "background_job" || interval_secs >= 30;
-}
-
-export const MonitorCreateSchema = MonitorCreateFields.refine(monitorIntervalAllowed, {
+export const MonitorCreateSchema = MonitorCreateFields.extend({
+  source: z.discriminatedUnion("kind", [...external, command]),
+}).refine((x) => x.source.kind !== "command" || x.interval_secs === undefined, {
+  message: "Commands are managed automatically",
   path: ["interval_secs"],
-  message: "Use at least 30 seconds for project jobs and GitHub",
 });
+
+export const monitorInputs = {
+  command: command.omit({ kind: true }),
+  github_pr: external[0].omit({ kind: true }),
+  job_run: external[1].omit({ kind: true }),
+};
 
 const timestamp = z.number().int().nonnegative();
 export const MonitorSchema = MonitorCreateFields.extend({
+  source: MonitorSourceSchema,
+  delivery: z.enum(["notify", "queue"]),
+  interval_secs: z.number().int().positive(),
   id,
   label: z.string().max(200).nullable(),
   project_id: id.nullable(),
-  state: z.enum(["active", "paused", "fired", "stopped", "expired"]),
+  state: z.enum(["active", "failed", "interrupted", "stop_failed", "fired", "stopped", "expired"]),
   checks: z.number().int().nonnegative(),
   last_error: z.string().nullable(),
   last_event: z.string().nullable(),
@@ -71,6 +80,6 @@ export const MonitorSchema = MonitorCreateFields.extend({
   created_at: timestamp,
 });
 
-export type MonitorCreate = z.input<typeof MonitorCreateSchema>;
+export type MonitorCreate = z.output<typeof MonitorCreateSchema>;
 export type Monitor = z.infer<typeof MonitorSchema>;
 export type MonitorSource = Monitor["source"];

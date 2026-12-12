@@ -290,17 +290,17 @@ test("should refuse a denied tool however it is called", async () => {
   const denied = createMcpServer({
     mode: "full",
     projects: ["jobs-one"],
-    denied: (name) => name.startsWith("shell_"),
+    denied: (name) => name.startsWith("monitor_"),
   });
   const guarded = new Client({ name: "denied-test", version: "1" });
   const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([denied.connect(serverTransport), guarded.connect(clientTransport)]);
   const result = (await guarded.callTool({
-    name: "shell_run",
-    arguments: { command: "id", cwd: home },
+    name: "monitor_create",
+    arguments: { type: "command", timeout_secs: 30, command: "id", cwd: home },
   })) as ToolText;
   expect(result.isError).toBe(true);
-  expect(result.content[0]?.text).toContain("shell_run is not available in this session");
+  expect(result.content[0]?.text).toContain("monitor_create is not available in this session");
   await guarded.close();
 });
 
