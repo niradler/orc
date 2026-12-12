@@ -31,7 +31,7 @@ function resolveToolAllowlist(name: string, opts: SessionOpts, supported: boolea
 }
 
 function requireIsolation(name: string, opts: SessionOpts, backend: AgentBackend): void {
-  if (opts.isolation && !backend.capabilities?.isolation?.includes(opts.isolation))
+  if (opts.isolation && !backend.isolation?.includes(opts.isolation))
     throw new Error(`${name} cannot run isolated ${opts.isolation} conversations`);
 }
 
@@ -182,7 +182,7 @@ export function backendSupportsIsolation(
 ): boolean {
   const factory = registry.get(chatBackendFor(agent) as AgentBackendName);
   try {
-    return !!factory?.().capabilities?.isolation?.includes(isolation);
+    return !!factory?.().isolation?.includes(isolation);
   } catch {
     return false;
   }

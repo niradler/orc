@@ -257,6 +257,8 @@ export type BackendDescription = {
 
 export interface AgentBackend {
   readonly name: AgentBackendName;
+  /** Enforcement belongs to the live backend, never to a saved chat's capabilities. */
+  readonly isolation?: readonly NonNullable<SessionOpts["isolation"]>[];
   readonly capabilities?: AgentCapabilities | undefined;
   readonly profileCapabilities?: { model: boolean; toolAllowlist: boolean };
   startSession(opts: SessionOpts): Promise<AgentSession>;

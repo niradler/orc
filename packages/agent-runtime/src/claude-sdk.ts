@@ -1754,6 +1754,7 @@ async function sshPreflight(
 function createClaudeSDKBackend(): AgentBackend {
   return {
     name: "claude",
+    isolation: ["team"],
     capabilities: CLAUDE_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: true },
 
