@@ -41,6 +41,7 @@ verify the returned hash/size without loading the script body into context.
 | Recall, create, correct or undo short facts | [Memory](references/memory.md) |
 | KB intake/search/edit, parsers, embeddings, README/Markdown and living Learnings digests | [Knowledge and documentation](references/knowledge.md) |
 | Scratchpads: plans/docs with mermaid, Excalidraw diagrams, interactive HTML pages with or without ORC access | [Scratchpads](references/scratchpads.md); native-looking pages with the [ORC HTML kit](references/html-kit.md) |
+| Saved flows, previews, simulation, triggers and recovery | [Saved flows](references/factory.md) |
 | Run a command in the background, monitor completion, read logs, watch jobs or CI | [Command monitoring](references/work.md#command-monitoring) |
 | Projects, tasks/flows, jobs, gateway, status, tags and audit | [Work and operations](references/work.md) |
 | Channel setup, Telegram/Slack, inbound agent routing, outbound API/MCP, Markdown/native payloads | [Channels](references/channels.md) |

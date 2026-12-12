@@ -6,10 +6,19 @@
   "exports": {
     ".": "./src/index.ts",
     "./executor": "./src/executor.ts",
+    "./factory-jobs": "./src/factory-jobs.ts",
+    "./factory-effects": "./src/factory-effects.ts",
     "./scheduler": "./src/scheduler.ts",
     "./watcher": "./src/watcher.ts",
-    "./task-loop": "./src/task-loop.ts",
+    "./task-loop": "./src/flow-pickup.ts",
+    "./flow-pickup": "./src/flow-pickup.ts",
+    "./flow-supervisor": "./src/flow-supervisor.ts",
     "./flow-runner": "./src/flow-runner.ts",
+    "./factory-agent": "./src/factory-agent.ts",
+    "./factory": "./src/factory.ts",
+    "./factory-dispatch": "./src/factory-dispatch.ts",
+    "./factory-catalog": "./src/factory-catalog.ts",
+    "./factory-ledger": "./src/factory-ledger.ts",
     "./goal-service": "./src/goal-service.ts"
   },
   "scripts": {
@@ -20,6 +29,7 @@
   },
   "dependencies": {
     "@orc/agent-runtime": "workspace:*",
+    "@orc/channels": "workspace:*",
     "@orc/core": "workspace:*",
     "@orc/db": "workspace:*",
     "@orc/task-service": "workspace:*",

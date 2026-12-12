@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { backendSupportsToolAllowlist, chatBackendFor, hasBackend } from "@orc/agent-runtime";
+import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
+import { AssistantSettingsSchema } from "@orc/core/chat";
+import { loadConfig } from "@orc/core/config";
+import type { FlowNode } from "@orc/core/flow";
+import { orcHome } from "@orc/core/home";
+import { packageRevision, readPackage } from "@orc/core/package-service";
+import { providerForAgent, readProviderSettings } from "@orc/core/provider-service";
+import { renderSkillInstructions } from "@orc/core/skill-service";
+import { getSqlite } from "@orc/db/client";
+import { SkillHistory } from "@orc/db/skill-history";
+
+export function resolveFactoryAgent(node: FlowNode, projectId: string, workspace?: string) {
+  const db = getSqlite();
+  const project = db
+    .query<{ scope: string | null; name: string }, [string]>(
+      "SELECT scope,name FROM projects WHERE id=?",
+    )
+    .get(projectId);
+  if (!project) throw new Error("Unknown agent project");
+  const cwd = workspace ?? project.scope ?? process.cwd();
+  const config = loadConfig();
+  const assistant = node.agent === "$assistant";
+  const settings = AssistantSettingsSchema.parse(config.assistant ?? {});
+  const providers = readProviderSettings().providers.filter(
+    (p) => p.enabled && ["claude", "codex"].includes(p.agent),
+  );
+  const selected = assistant
+    ? settings.providerId
+      ? providers.find((p) => p.id === settings.providerId)
+      : (providers.find((p) => p.agent === "claude") ?? providers[0])
+    : undefined;
+  if (assistant && !selected) throw new Error("Configure an enabled Assistant provider");
+  const candidate = selected
+    ? chatBackendFor(selected.agent)
+    : (node.backend ?? config.agent_loop.default_backend);
+  const backend =
+    candidate === "codex" && !config.agent_loop.acp_commands?.codex ? "codex-cli" : candidate;
+  if (!hasBackend(backend) && !config.agent_loop.acp_commands?.[backend])
+    throw new Error(`Unknown worker backend ${backend}`);
+  const provider = providerForAgent(selected?.agent ?? backend.replace(/-cli$/, ""), selected?.id);
+  const profile = node.agent && !assistant ? readAgent(node.agent, cwd) : null;
+  if (node.agent && !assistant && !profile)
+    throw new Error(`Agent profile ${node.agent} is unavailable`);
+  if ((assistant || profile?.fields.tools) && !backendSupportsToolAllowlist(backend))
+    throw new Error(`Backend ${backend} cannot enforce the tool allowlist`);
+  let revision = "";
+  if (profile?.source === "package") {
+    const pkg = readPackage(profile.id.split("/")[0] ?? "");
+    if (pkg?.format !== "apm" || pkg.warnings.length)
+      throw new Error(`Check APM package readiness for ${profile.id}`);
+    const deps = pkg.manifest.dependencies as { apm?: unknown[] } | undefined;
+    if (deps?.apm?.length) {
+      // The ORC package installer records local package paths in the workspace manifest.
+      const path = join(cwd, "apm.yml");
+      const manifest = existsSync(path)
+        ? (Bun.YAML.parse(readFileSync(path, "utf8")) as { dependencies?: { apm?: unknown[] } })
+        : null;
+      const installed = manifest?.dependencies?.apm;
+      if (
+        !Array.isArray(installed) ||
+        !installed.some(
+          (value) => typeof value === "string" && resolve(cwd, value) === resolve(pkg.path),
+        ) ||
+        !existsSync(join(cwd, "apm_modules"))
+      )
+        throw new Error(`Install APM dependencies for ${profile.id} in the project workspace`);
+    }
+    revision = packageRevision(pkg);
+  }
+  const skill = node.skill ? new SkillHistory(db).read(node.skill, projectId) : null;
+  if (node.skill && !skill) throw new Error(`Missing skill ${node.skill}`);
+  const assistantScope = assistant
+    ? (db
+        .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id=?")
+        .get(config.assistant_state?.project_id ?? "")?.scope ?? join(orcHome(), "assistant"))
+    : undefined;
+  const assistantProfile = assistantScope ? readAgent("assistant", assistantScope) : null;
+  const instructions = [
+    assistantProfile ? renderAgentInstructions(assistantProfile) : "",
+    skill && "metadata" in skill ? renderSkillInstructions(skill) : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const model =
+    (node.model ?? profile?.fields.model ?? (assistant ? settings.model : "")) ||
+    provider?.model ||
+    undefined;
+  const autoApprove = !assistant && config.agent_loop.worker_auto_approve;
+  const hash = createHash("sha256")
+    .update(
+      JSON.stringify([
+        backend,
+        model,
+        provider?.id,
+        provider?.executable,
+        autoApprove,
+        profile?.raw,
+        revision,
+        instructions,
+      ]),
+    )
+    .digest("hex");
+  if (node.reference_hash && node.reference_hash !== hash)
+    throw new Error("Agent configuration changed since preview. Review the flow again.");
+  return {
+    backend,
+    model,
+    hash,
+    instructions,
+    assistant,
+    project: project.name,
+    providerId: provider?.id,
+    autoApprove,
+  };
+}

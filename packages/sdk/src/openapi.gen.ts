@@ -20718,6 +20718,740 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/factory/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse saved project flows */
+        get: {
+            parameters: {
+                query?: {
+                    project_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            flows: {
+                                id: string;
+                                project_id: string;
+                                revision: number;
+                                definition: {
+                                    [key: string]: unknown;
+                                };
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/flows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect saved definition */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review a new definition, revision or project copy */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        project_id: string;
+                        definition: {
+                            [key: string]: unknown;
+                        };
+                        flow_id?: string;
+                        revision?: number;
+                        copy_from?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            errors: string[];
+                            changes: string[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Load review and current capabilities */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            errors: string[];
+                            changes: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts/{id}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit exactly the reviewed draft without triggering it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            revision: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts/{id}/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trace outcomes without dispatching workers */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        outcomes: {
+                            [key: string]: string[];
+                        };
+                        input?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            status: string;
+                            path: string[];
+                            reason: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List runs with their linked tasks and steps */
+        get: {
+            parameters: {
+                query?: {
+                    project_id?: string;
+                    task_id?: string;
+                    flow_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            runs: {
+                                id: string;
+                                project_id: string;
+                                revision: number;
+                                definition: {
+                                    [key: string]: unknown;
+                                };
+                                flow_id: string;
+                                status: string;
+                                task_id: string | null;
+                                task_ids: string[];
+                                parent_id: string | null;
+                                reason: string | null;
+                                tokens: number;
+                                steps: {
+                                    id: string;
+                                    node_id: string;
+                                    status: string;
+                                    attempt: number;
+                                    session_id: string | null;
+                                    activity_at: number | null;
+                                    phase: string | null;
+                                    diagnostic: string | null;
+                                    child_id: string | null;
+                                    job_run_id: string | null;
+                                    due: number | null;
+                                    task_id: string | null;
+                                    tokens: number;
+                                    summary: string | null;
+                                    reason: string | null;
+                                    outcome: string | null;
+                                    evidence: string[];
+                                    started_at: number | null;
+                                    ended_at: number | null;
+                                }[];
+                                elapsed_secs: number;
+                                started_at: number;
+                                ended_at: number | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Start a frozen run using an idempotency key */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        flow_id: string;
+                        project_id: string;
+                        key: string;
+                        input?: {
+                            [key: string]: unknown;
+                        };
+                        task_id?: string;
+                        budget?: {
+                            seconds?: number;
+                            tokens?: number;
+                        };
+                        revision?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read run and step history */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer a human gate or reconcile an interrupted action */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        step_id: string;
+                        outcome: string;
+                        summary?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel the run and its active child flows */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit an authenticated correlated delivery */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        project_id: string;
+                        flow_id: string;
+                        event: string;
+                        correlation: string;
+                        key: string;
+                        payload?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accepted: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/goals": {
         parameters: {
             query?: never;
@@ -20772,14 +21506,14 @@ export interface paths {
                         /**
                          * @default {
                          *       "iterations": 30,
-                         *       "hours": 6
+                         *       "hours": 1
                          *     }
                          */
                         budget?: {
                             /** @default 30 */
                             iterations?: number;
                             tokens?: number;
-                            /** @default 6 */
+                            /** @default 1 */
                             hours?: number;
                         };
                         /** @default 3 */
@@ -32500,14 +33234,14 @@ export interface components {
                 /**
                  * @default {
                  *       "iterations": 30,
-                 *       "hours": 6
+                 *       "hours": 1
                  *     }
                  */
                 budget: {
                     /** @default 30 */
                     iterations: number;
                     tokens?: number;
-                    /** @default 6 */
+                    /** @default 1 */
                     hours: number;
                 };
                 /** @default 3 */
@@ -33167,6 +33901,14 @@ export interface components {
                 command: string;
             } | {
                 /** @enum {string} */
+                type: "flow";
+                flow_id: string;
+                /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
+                event?: string;
+                /** @description Path to a correlation value in a signed webhook body, for example deployment.id. */
+                correlation?: string;
+            } | {
+                /** @enum {string} */
                 type: "agent";
                 prompt: string;
                 agent: string;
@@ -33256,7 +33998,7 @@ export interface components {
                 actions: string[];
             }[];
             /** @enum {string} */
-            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "task" | "manual" | "bridge-msg";
             cron_expr: string | null;
             enabled: boolean;
             timeout_secs: number;
@@ -33305,6 +34047,14 @@ export interface components {
                 /** @enum {string} */
                 type: "command";
                 command: string;
+            } | {
+                /** @enum {string} */
+                type: "flow";
+                flow_id: string;
+                /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
+                event?: string;
+                /** @description Path to a correlation value in a signed webhook body, for example deployment.id. */
+                correlation?: string;
             } | {
                 /** @enum {string} */
                 type: "agent";
@@ -33396,7 +34146,7 @@ export interface components {
                 actions: string[];
             }[];
             /** @enum {string} */
-            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "task" | "manual" | "bridge-msg";
             cron_expr?: string;
             /** @default false */
             enabled: boolean;
@@ -33451,6 +34201,14 @@ export interface components {
                 command: string;
             } | {
                 /** @enum {string} */
+                type: "flow";
+                flow_id: string;
+                /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
+                event?: string;
+                /** @description Path to a correlation value in a signed webhook body, for example deployment.id. */
+                correlation?: string;
+            } | {
+                /** @enum {string} */
                 type: "agent";
                 prompt: string;
                 agent: string;
@@ -33540,7 +34298,7 @@ export interface components {
                 actions: string[];
             }[];
             /** @enum {string} */
-            trigger_type?: "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+            trigger_type?: "one-shot" | "cron" | "watch" | "webhook" | "task" | "manual" | "bridge-msg";
             cron_expr?: string;
             watch_path?: string;
             timeout_secs?: number;

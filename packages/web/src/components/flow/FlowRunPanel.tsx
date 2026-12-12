@@ -71,9 +71,10 @@ function Chip({ children, className }: { children: React.ReactNode; className?: 
 
 interface FlowRunPanelProps {
   taskId: string;
+  hideEmpty?: boolean;
 }
 
-export function FlowRunPanel({ taskId }: FlowRunPanelProps) {
+export function FlowRunPanel({ taskId, hideEmpty }: FlowRunPanelProps) {
   const { data: run, isLoading } = useTaskFlow(taskId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
@@ -81,6 +82,7 @@ export function FlowRunPanel({ taskId }: FlowRunPanelProps) {
     return <div className="font-body text-sm text-outline">Loading flow…</div>;
   }
   if (!run) {
+    if (hideEmpty) return null;
     return (
       <div className="font-body text-sm text-outline" data-testid="flow-run-empty">
         No flow has run on this task yet.

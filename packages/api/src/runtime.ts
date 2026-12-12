@@ -11,6 +11,7 @@ import {
   getKnowledgeService,
   startKnowledgeMaintenance,
 } from "@orc/knowledge";
+import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { reconcileChatTurnLeases } from "./chat-recovery.js";
 import { startGithubIssueSync } from "./git/issue-sync.js";
@@ -138,6 +139,7 @@ const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
+const stopFlowSupervisor = startFlowSupervisor();
 const channels = startChannelRuntime().catch(() => {
   logger.error("Channels failed to start; inspect Channels in Settings");
   return async () => {};
@@ -164,6 +166,7 @@ async function shutdown(signal: string, exitCode = 0) {
   // resurrect a daemon the operator asked to stop. The resumable state is
   // already durable, so the requested code is always the honest one.
   const forceExit = setTimeout(() => process.exit(exitCode), 10000);
+  stopFlowSupervisor();
   forceExit.unref();
   await stopMonitorScheduler();
   await drainChatTurns().catch((error) => logger.error("Chat turn drain failed", error));

@@ -97,6 +97,40 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
+test("MCP dispatches approved Flow Jobs and protects automatic task triggers", async () => {
+  expect(server.hostname).toBe("127.0.0.1");
+  const preview = await bypass("flow_preview", {
+    project: "jobs-one",
+    definition: {
+      name: "summary",
+      entry: "done",
+      nodes: { done: { kind: "terminal" } },
+      edges: [],
+    },
+  });
+  expect(preview.isError).toBe(false);
+  const saved = await bypass("flow_save", { draft_id: JSON.parse(preview.text).id });
+  expect(saved.isError).toBe(false);
+  const action = { type: "flow", flow_id: JSON.parse(saved.text).id };
+  const manual = { name: "manual-summary", trigger_type: "manual", action };
+  expect((await ask("job_create", manual)).isError).toBe(true);
+  expect((await bypass("job_create", manual)).isError).toBe(false);
+  expect((await ask("job_run", { name: manual.name })).isError).toBe(true);
+  expect((await bypass("job_run", { name: manual.name })).isError).toBe(false);
+  for (let i = 0; i < 100; i++) {
+    if (getSqlite().query("SELECT 1 FROM factory_runs WHERE flow_id=?").get(action.flow_id)) break;
+    await Bun.sleep(10);
+  }
+  const pickup = { name: "automatic-summary", trigger_type: "task", action };
+  expect((await bypass("job_create", pickup)).isError).toBe(false);
+  expect((await bypass("job_run", { name: pickup.name })).isError).toBe(true);
+  expect(
+    getSqlite()
+      .query("SELECT project_id,status FROM factory_runs WHERE flow_id=?")
+      .all(action.flow_id),
+  ).toEqual([{ project_id: "p1", status: "completed" }]);
+});
+
 test("should create, reschedule, disable and delete an agent cron job in the connection's project", async () => {
   const created = await call("job_create", {
     name: "weekday-brief",

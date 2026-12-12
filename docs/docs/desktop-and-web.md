@@ -229,6 +229,21 @@ talks about: the latest request's input tokens and the share served from the
 provider's cache, with the same explanation. A session that records no usage yet
 says so; the figures are left out rather than shown as zero.
 
+### Review a flow in chat
+
+Tell the Assistant which project to use, what starts the work, who performs each step
+and where each outcome should go. For example, ask “Draft a release review for Checkout.
+Send change requests back to the developer. After approval, run our verification job.”
+
+The **FlowPreview** component loads the saved draft by ID. Select a step to inspect
+its settings and routes. Narrow panels show the same routes in a list. Check the
+project, revision, limits, changes and validation errors. Ask the Assistant for
+revisions in the same conversation.
+
+Use **Simulate** to choose outcomes and trace a path, including repeated visits.
+**Restart** lets you try a different branch. Simulation skips external actions.
+**Save flow** stores the reviewed version without starting a run or enabling a trigger.
+
 ## Activity
 
 ![Activity](/screens/dashboard.png)
@@ -254,6 +269,20 @@ Open a task to see its body, status, comments, linked sessions and Git links, an
 **Edit task → View flow** shows the nodes and edges of the task's [flow](./task-flows.md), including loops back for review:
 
 ![Task flow](/screens/task-flow.png)
+
+For a task in a project with saved flows, open **Run a saved flow** and choose one.
+Review the time in seconds and token limit before confirming. Changes apply only to
+this run. Leaving tokens blank keeps the flow's default.
+
+Open a linked run from the task or Assistant preview to follow active steps, active
+time and tokens. The time budget pauses while all remaining work awaits human input.
+Select a step to inspect visits, activity, recovery notes, evidence and links to
+sessions, child runs or script jobs. From a flow request in the notification inbox,
+choose **Open run** to inspect the specific visit.
+For human approvals, choose an outcome, optionally add feedback and confirm. If an
+external action was interrupted, check what actually happened before recording its
+result and verification notes. **Cancel run** also cancels active child runs.
+External actions may still finish.
 
 ## Session history and viewer
 
@@ -553,12 +582,22 @@ Agents can load the component list, copy-paste skeleton and chart guidance with
 
 ![Jobs](/screens/jobs.png)
 
-Scheduled and on-demand automation. A job runs a shell command, an agent or creates a task, triggered manually, by cron, by a file watch, once, or by a webhook. Each job keeps its run history with logs and linked agent sessions.
+Scheduled and on-demand automation. A job runs a shell command or agent, creates a task, or drives a saved flow. Each job keeps its run history with logs and linked agent sessions.
+
+Under **Destination**, select a project, choose **Run a saved flow** and pick a flow
+from that project. For a webhook, leave **Event** blank to start a new run. To resume
+a waiting run, enter its event name and a **Correlation path** such as
+`deployment.id` that identifies the run from the signed payload.
 
 The job editor uses **Trigger**, **Destination** and **Settings** tabs. Choose Manual,
-Webhook or Schedule; schedules offer time/day controls and **Advanced cron**, with an
+Webhook, Schedule or Automatic task pickup. Schedules offer time/day controls and **Advanced cron**, with an
 explicit timezone. Existing watch, one-shot and bridge-message jobs keep their trigger.
-New jobs stay disabled until you enable them; a disabled job can still run manually.
+New jobs stay disabled until you enable them. **Automatic task pickup** assigns a
+saved flow to eligible auto-start work tasks in one project. Explicit flow choices
+and review-only tasks keep their own routes. Disabling the pickup job pauses
+automatic pickup in that project. Task pickup jobs have no **Run** button.
+The system job `orc-flow-pickup` checks for eligible work. Edit its schedule
+or disable it to pause automatic pickup across projects.
 
 Destination selects the project, working directory and execution host (local or a
 configured SSH host). Commands offer sh, bash, zsh, fish, PowerShell and cmd presets,

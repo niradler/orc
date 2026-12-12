@@ -27,7 +27,7 @@ type ActionJob = {
 
 export async function runJobAction(
   job: ActionJob,
-  action: Exclude<JobAction, { type: "command" }>,
+  action: Exclude<JobAction, { type: "command" | "flow" }>,
   runId: string,
   input?: string,
   env?: Record<string, string>,

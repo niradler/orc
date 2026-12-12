@@ -2,7 +2,7 @@
  * test-daemon.ts
  *
  * Minimal ORC daemon for the real-agent E2E demo.
- * Starts the API server AND the task loop in the same process.
+ * Starts the API server, scheduler and flow supervisor in the same process.
  *
  * Intended to be spawned by run-real-agent-demo.ts — not used directly.
  *
@@ -15,8 +15,8 @@
 import { createApp } from "@orc/api/server";
 import { loadConfig } from "@orc/core/config";
 import { createLogger } from "@orc/core/logger";
-import { startTaskLoop } from "@orc/runner";
-import { ensureSystemJob } from "@orc/runner/task-loop";
+import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
+import { startScheduler, stopScheduler } from "@orc/runner/scheduler";
 
 const logger = createLogger("test-daemon");
 const config = loadConfig();
@@ -24,17 +24,19 @@ const app = createApp();
 
 const server = Bun.serve({
   port: config.api.port,
-  hostname: config.api.host,
+  hostname: "127.0.0.1",
   fetch: app.fetch,
   idleTimeout: 0,
 });
 
-await ensureSystemJob();
-startTaskLoop();
+await startScheduler();
+const stopFlows = startFlowSupervisor();
 
-logger.info(`[test-daemon] API + task loop ready on http://${config.api.host}:${config.api.port}`);
+logger.info(`[test-daemon] API and flows ready on http://127.0.0.1:${config.api.port}`);
 
 function shutdown() {
+  stopScheduler();
+  stopFlows();
   server.stop(true).catch(() => {});
   process.exit(0);
 }

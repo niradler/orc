@@ -99,6 +99,7 @@ test("goal_create loops to a pass and goal_status reports the history", async ()
     await Bun.sleep(50);
   }
   const body = JSON.parse(status);
+  expect(body.goal.spec.budget.hours).toBe(1);
   expect(body.goal.run.status).toBe("passed");
   expect(body.goal.run.iteration).toBe(2);
   expect(body.history.map((visit: { outcome: string }) => visit.outcome)).toEqual([
@@ -113,6 +114,7 @@ test("goal_create loops to a pass and goal_status reports the history", async ()
 test("goal_stop stops a running goal", async () => {
   const created = await executeTool("goal_create", {
     objective: "stop me",
+    hours: 0.5,
     check: "bun check.mjs",
     agents: ["mcp-goal-fixture"],
     project: "mcp-goal-project",
@@ -122,6 +124,7 @@ test("goal_stop stops a running goal", async () => {
   expect(stopped).toContain("stopped");
   const body = JSON.parse(await executeTool("goal_status", { id: goalId }));
   expect(body.goal.status).toBe("stopped");
+  expect(body.goal.spec.budget.hours).toBe(0.5);
 });
 
 test("goal tools use project defaults without blocking other projects", async () => {

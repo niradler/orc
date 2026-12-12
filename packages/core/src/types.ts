@@ -18,6 +18,7 @@ export const JobTriggerTypeSchema = z.enum([
   "cron",
   "watch",
   "webhook",
+  "task",
   "manual",
   "bridge-msg",
 ]);

@@ -1,3 +1,4 @@
+import { PICKUP_COMMAND } from "@orc/core/job-actions";
 import { ChevronDown, ChevronRight, Pencil, Play, Power } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -87,7 +88,17 @@ export function JobDetailSheet({
                       ? `Run agent (${job.action.agent}): ${job.action.prompt}`
                       : job.action?.type === "task"
                         ? `Create task: ${job.action.title}`
-                        : job.command}
+                        : job.action?.type === "flow"
+                          ? [
+                              `Flow · ${job.action.flow_id}`,
+                              job.action.event,
+                              job.action.correlation,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : job.command === PICKUP_COMMAND
+                            ? "Automatic task pickup"
+                            : job.command}
                   </pre>
                 </DetailField>
                 <div className="grid grid-cols-2 gap-4">
@@ -196,7 +207,7 @@ export function JobDetailSheet({
               {job.enabled ? "Disable" : "Enable"}
             </Button>
           )}
-          {job && (
+          {job && job.trigger_type !== "task" && (
             <Button
               variant="ghost"
               size="sm"

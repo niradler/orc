@@ -18,6 +18,7 @@ import {
   ValidationError,
 } from "@orc/core/errors";
 import { ALIAS_PATTERN } from "@orc/core/exec-host";
+import { FactoryReportSchema } from "@orc/core/factory-report";
 import { isGitRemoteUrl } from "@orc/core/git-remote";
 import {
   GithubSyncConfigSchema,
@@ -122,6 +123,7 @@ import { addTaskComment, updateTaskStatus } from "@orc/task-service";
 import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi, orcApiBase } from "./api-client.js";
+import { callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
 import { executePreviewTool, type PreviewScope, previewToolDefinitions } from "./preview-tools.js";
 import type { McpProject } from "./project-scope.js";
@@ -439,6 +441,7 @@ const digestCompleteParams = z
 export type ProjectDefaultPolicy = false | ((input: Readonly<Record<string, unknown>>) => boolean);
 
 export const toolDefinitions = [
+  ...factoryTools,
   {
     name: "proxy_create",
     description:
@@ -1117,7 +1120,7 @@ export const toolDefinitions = [
   {
     name: "job_create",
     description:
-      "Create a job in a project: an agent prompt (action.type agent with agent/model/profile/permissions), a shell command or a task, run on a cron schedule, manually, on a file watch or webhook. Returns the job with next_run_at.",
+      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. Returns the job with next_run_at.",
     inputSchema: JobCreateFieldsSchema.omit({ project_id: true }).extend({ project: projectParam }),
   },
   {
@@ -1444,23 +1447,46 @@ export const toolDefinitions = [
     description:
       "Report your outcome as a flow node. Call this when your node's work is done — it is what routes " +
       "the flow to the next node. Only the outcomes your node declares are accepted (your prompt lists them). " +
-      "Pass vars when the flow's routing needs values from you.",
-    inputSchema: z.object({
-      task: z.string().describe("Task ID you are working on"),
-      outcome: z.string().describe("One of the outcomes your node prompt listed"),
-      node: z
-        .string()
-        .optional()
-        .describe("Your node id — required when several nodes are active on this task"),
-      summary: z
-        .string()
-        .optional()
-        .describe("What you did or found. Recorded in the ledger for later nodes to read."),
-      vars: z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe("Values the flow's edges route on (e.g. { security_ok: false })"),
-    }),
+      "For a saved flow pass run_id and node_run_id from your assignment. Pass vars for routing and evidence for artifact references.",
+    inputSchema: z
+      .object({
+        task: z.string().min(1).optional().describe("Task ID for a legacy task flow"),
+        run_id: FactoryReportSchema.shape.run_id.optional(),
+        evidence: FactoryReportSchema.shape.evidence,
+        node_run_id: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe(
+            "Execution ID from your current node prompt. Use it to avoid reporting on a later visit.",
+          ),
+        outcome: z.string().describe("One of the outcomes your node prompt listed"),
+        node: z
+          .string()
+          .optional()
+          .describe("Your node id — required when several nodes are active on this task"),
+        summary: z
+          .string()
+          .optional()
+          .describe("What you did or found. Recorded in the ledger for later nodes to read."),
+        vars: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Values the flow's edges route on (e.g. { security_ok: false })"),
+      })
+      .superRefine((input, ctx) => {
+        if (input.run_id) {
+          const parsed = FactoryReportSchema.safeParse(input);
+          if (!parsed.success)
+            for (const issue of parsed.error.issues)
+              ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+        } else if (!input.task || input.evidence !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            message: "Provide a task or saved flow execution IDs. Evidence requires a saved flow.",
+          });
+      }),
   },
   {
     name: "flow_status",
@@ -1520,7 +1546,7 @@ export const toolDefinitions = [
         .optional()
         .describe("Max check iterations (default 30)"),
       tokens: z.number().int().min(1).optional().describe("Max recorded worker tokens"),
-      hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 6)"),
+      hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 1)"),
       stall_limit: z
         .number()
         .int()
@@ -1930,6 +1956,7 @@ function privilegedJob(
     | undefined;
   if (level >= 4) return null;
   if (job.command || action?.type === "command") return "runs commands";
+  if (action?.type === "flow") return "dispatches saved flows";
   if (
     (job.env_vars && Object.keys(job.env_vars).length) ||
     (job.environment && Object.keys(job.environment).length)
@@ -1979,6 +2006,23 @@ async function runTool(
 ): Promise<string> {
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
+  if (name.startsWith("flow_")) {
+    const result = await callFactoryTool(
+      name,
+      args,
+      (project) => {
+        const target = resolveProjectId(project);
+        if (!target) throw new ValidationError("Select a project");
+        return target.id;
+      },
+      async () => (await callerPermission(options)).level,
+      options.projectScopes?.map((p) => p.id),
+    );
+    if (result !== undefined) {
+      if (result && typeof result === "object") setData?.(result as Record<string, unknown>);
+      return JSON.stringify(result);
+    }
+  }
   if (name.startsWith("monitor_")) {
     const caller = boundMonitorCaller(options);
     const headers = { "X-ORC-Session": caller };
@@ -3227,7 +3271,7 @@ async function runTool(
           .run();
       });
       const proj = resolved ? ` (${resolved.name})` : "";
-      import("@orc/runner/task-loop")
+      import("@orc/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Created: ${id} - ${title}${proj}`;
@@ -3304,7 +3348,7 @@ async function runTool(
           })
           .where(eq(tasks.id, id));
       }
-      import("@orc/runner/task-loop")
+      import("@orc/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Updated: ${id}`;
@@ -3347,6 +3391,13 @@ async function runTool(
         where: and(eq(jobs.name, name), target ? eq(jobs.project_id, target.id) : undefined),
       });
       if (!job) return `Job not found: ${name}`;
+      if (job.trigger_type === "task")
+        throw new ValidationError("A task trigger needs an eligible task");
+      if (
+        (job.action?.type === "flow" || job.command.startsWith("__internal:")) &&
+        (await callerPermission(options)).level < 4
+      )
+        throw new ForbiddenError("This session cannot trigger executable flows");
       const runId = ulid();
       await db.insert(job_runs).values({
         id: runId,
@@ -3462,7 +3513,7 @@ async function runTool(
           link_type,
           created_at: new Date(),
         });
-        import("@orc/runner/task-loop")
+        import("@orc/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Linked ${id} ${link_type} ${to_task_id} [link: ${linkId}]`;
@@ -3473,7 +3524,7 @@ async function runTool(
         if (!link || (link.from_task_id !== id && link.to_task_id !== id))
           throw new NotFoundError("TaskLink", link_id);
         await db.delete(task_links).where(eq(task_links.id, link_id));
-        import("@orc/runner/task-loop")
+        import("@orc/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
@@ -3839,7 +3890,7 @@ async function runTool(
       runBatch();
 
       const lines = items.map((item) => `  ${item.ref} → ${mapping[item.ref]} - ${item.title}`);
-      import("@orc/runner/task-loop")
+      import("@orc/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Created ${items.length} tasks:\n${lines.join("\n")}`;
@@ -4123,14 +4174,23 @@ async function runTool(
       return JSON.stringify(createPackage(name, content, files, format));
     }
     case "flow_report": {
+      if (args && typeof args === "object" && "run_id" in args) {
+        const { reportFactoryOutcome } = await import("@orc/runner/factory-agent");
+        const result = reportFactoryOutcome(args, options.agentSessionId);
+        return result.ok
+          ? "Saved your verdict. Finish this turn without further actions."
+          : `Error: ${result.error}`;
+      }
       const {
         task: taskId,
+        node_run_id,
         outcome,
         node,
         summary,
         vars,
       } = args as {
         task: string;
+        node_run_id?: string;
         outcome: string;
         node?: string;
         summary?: string;
@@ -4139,6 +4199,7 @@ async function runTool(
       const { reportNodeOutcome } = await import("@orc/runner/flow-runner");
       const result = await reportNodeOutcome({
         taskId,
+        reporter: { sessionId: options.agentSessionId ?? null, nodeRunId: node_run_id },
         outcome,
         ...(node !== undefined ? { nodeId: node } : {}),
         ...(summary !== undefined ? { summary } : {}),

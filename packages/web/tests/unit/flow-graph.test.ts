@@ -218,6 +218,34 @@ describe("layoutFlowGraph", () => {
     expect(back?.labelY).toBeGreaterThan(Math.max(...layout.nodes.map((n) => n.y)));
   });
 
+  test("keeps long routes above the intervening steps and retries below", () => {
+    const layout = layoutFlowGraph(
+      def({
+        name: "ship",
+        entry: "check",
+        nodes: {
+          check: { kind: "job", job_id: "test" },
+          review: { kind: "human" },
+          approve: { kind: "human" },
+          done: { kind: "terminal" },
+        },
+        edges: [
+          { from: "check", to: "review" },
+          { from: "review", to: "approve" },
+          { from: "approve", to: "done" },
+          { from: "check", to: "done" },
+          { from: "review", to: "done" },
+          { from: "approve", to: "check" },
+        ],
+      }),
+    );
+    const top = Math.min(...layout.nodes.map((n) => n.y));
+    expect(layout.edges[3].labelY).toBeLessThan(top);
+    expect(layout.edges[4].labelY).toBeLessThan(top);
+    expect(layout.edges[3].labelY).not.toBe(layout.edges[4].labelY);
+    expect(layout.edges[5].labelY).toBeGreaterThan(top);
+  });
+
   test("labels an edge with its own label, falling back to the condition", () => {
     const layout = layoutFlowGraph(def(LOOP_FLOW));
     expect(layout.edges.find((e) => e.to === "build")?.text).toBe("rework");

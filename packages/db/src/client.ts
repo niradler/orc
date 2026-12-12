@@ -6,6 +6,8 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { installAudit } from "./audit.js";
 import { installChangeTracking, stopChangeTracking } from "./changes.js";
 import { installChat } from "./chat.js";
+import { installFactory } from "./factory.js";
+import { installFactoryEffects } from "./factory-effects.js";
 import { HumanRequestStore } from "./human-requests.js";
 import { installKnowledgeBases } from "./kb.js";
 import { installMcpPrompts } from "./mcp-prompts.js";
@@ -328,6 +330,7 @@ function setupDb(sqlite: Database): void {
       error TEXT,
       skill_name TEXT,
       gateway_session_id TEXT REFERENCES gateway_sessions(id) ON DELETE SET NULL,
+      command_owner_pid INTEGER,
       resume_session INTEGER NOT NULL DEFAULT 0,
       started_at INTEGER,
       ended_at INTEGER,
@@ -477,6 +480,7 @@ function setupDb(sqlite: Database): void {
     // `attempt` with the engine's visit counter made a later visit to the same
     // node collide with the retry's row and strand the run.
     "ALTER TABLE flow_node_runs ADD COLUMN retry INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE flow_node_runs ADD COLUMN command_owner_pid INTEGER",
     "ALTER TABLE flow_runs ADD COLUMN paused_secs INTEGER NOT NULL DEFAULT 0",
     "DROP INDEX IF EXISTS flow_node_runs_attempt_idx",
     "CREATE UNIQUE INDEX IF NOT EXISTS flow_node_runs_attempt_idx ON flow_node_runs(flow_run_id, node_id, attempt, retry)",
@@ -724,15 +728,15 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   }
 
   const sqlite = new Database(path);
+  // Connection setup itself writes database metadata. A second process can
+  // arrive before WAL setup, so install the busy handler before any pragma.
+  sqlite.exec("PRAGMA busy_timeout=5000;");
   // New databases reclaim freed pages in bounded daily passes (see retention.ts).
   // An existing database keeps its current mode; switching it needs a one-time VACUUM.
   if (path !== ":memory:") sqlite.exec("PRAGMA auto_vacuum=INCREMENTAL;");
   sqlite.exec("PRAGMA journal_mode=WAL;");
   sqlite.exec("PRAGMA foreign_keys=ON;");
   sqlite.exec("PRAGMA synchronous=NORMAL;");
-  // Wait for the write lock instead of throwing SQLITE_BUSY under concurrent
-  // writers (task loop, gateway, scheduler all share this connection's DB).
-  sqlite.exec("PRAGMA busy_timeout=5000;");
   // Auto-checkpoint the WAL every ~1000 pages. Continuous overlapping readers
   // can still defer it, so the scheduler also runs a periodic TRUNCATE
   // checkpoint (see checkpointWal) to stop the WAL growing unbounded.
@@ -782,6 +786,8 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   dropRetiredTables(sqlite);
   installAudit(sqlite);
   installChat(sqlite);
+  installFactoryEffects(sqlite);
+  installFactory(sqlite);
   installKnowledgeBases(sqlite);
   installSessionArchive(sqlite);
   installSkillHistory(sqlite);
