@@ -261,6 +261,7 @@ export class HumanRequestChannels {
       const request: HumanRequest = currentHumanRequest(this.store, id);
       if (
         policy?.project_ids.length &&
+        request.input.origin.channel?.chat_id !== message.chatId &&
         (!request.input.project_id || !policy.project_ids.includes(request.input.project_id))
       )
         return "This recipient no longer has access to the request project. Review it in ORC.";

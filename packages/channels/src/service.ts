@@ -587,7 +587,8 @@ export class ChannelService {
     };
   }
   routeProject(route: ChannelRoute): string | undefined {
-    if (route.action.type === "agent") return route.action.project_id;
+    if (route.action.type === "agent")
+      return route.action.instance_id ? undefined : route.action.project_id;
     if (route.action.type !== "job") return undefined;
     return (
       this.store.db

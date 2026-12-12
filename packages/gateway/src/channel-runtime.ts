@@ -108,6 +108,7 @@ function channelAdapter(
   connection: string,
   target: ChannelTarget,
   stopForRequest?: (requestId: string) => string | undefined,
+  originProjects: ReadonlySet<string> = new Set(),
 ): GatewayAdapter & SupportsInlineButtons {
   const bindDestination = (chatId: string) => {
     const current = service.connection(connection).targets.find((t) => t.id === target.id);
@@ -132,7 +133,8 @@ function channelAdapter(
           connection,
           target: target.id,
           chat_id: chatId,
-          project_id: opts?.projectId,
+          project_id:
+            opts?.projectId && originProjects.has(opts.projectId) ? undefined : opts?.projectId,
           message: { text, format: opts?.parseMode === "markdown" ? "markdown" : "plain" },
           ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
         },
@@ -182,7 +184,8 @@ function channelAdapter(
           connection,
           target: target.id,
           chat_id: chatId,
-          project_id: opts?.projectId,
+          project_id:
+            opts?.projectId && originProjects.has(opts.projectId) ? undefined : opts?.projectId,
           message: { text, format },
           overrides: channelProvider(provider).controls(text, format, mapped),
           ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
@@ -328,6 +331,10 @@ export async function startChannelRuntime(
     const instanceId = route.action.instance_id;
     if (instanceId && !agentLaunch)
       throw new ValidationError("Persistent agent routes are unavailable");
+    if (instanceId && !target.user_ids.includes(inbound.sender)) {
+      await reply(inbound, target, `Only named senders can talk to ${instanceId}.`, "plain");
+      return;
+    }
     const launch = instanceId ? agentLaunch?.(instanceId) : undefined;
     const action = launch
       ? { ...route.action, agent: launch.agent, model: launch.model || undefined }
@@ -382,16 +389,6 @@ export async function startChannelRuntime(
       );
     };
     if (!stillAuthorized()) return;
-    if (launch && !named) {
-      await reply(
-        message,
-        target,
-        `Only named senders can talk to ${instanceId}.`,
-        "plain",
-        replyProject,
-      );
-      return;
-    }
     const command =
       named && !message.retry
         ? launch &&
@@ -1077,23 +1074,41 @@ export async function startChannelRuntime(
             t.user_ids.length,
         )) {
           const destination = `${c.id}:${t.id}`;
+          const origin = requests.filter((request) => {
+            const source = request.input.origin.channel;
+            return (
+              source?.connection === c.id &&
+              source.target === t.id &&
+              source.chat_id === t.chat_id &&
+              t.user_ids.includes(source.sender_id) &&
+              (!t.thread_id || t.thread_id === source.thread_id)
+            );
+          });
           adapters.set(
             destination,
-            channelAdapter(service, c.id, t, (requestId) => {
-              const request = requests.find((r) => r.id === requestId);
-              const source = request?.input.origin.channel;
-              if (!source) return;
-              const turn = activeTurns.get(
-                JSON.stringify([
-                  source.connection,
-                  source.chat_id,
-                  source.thread_id ?? null,
-                  source.sender_id,
-                ]),
-              );
-              if (turn && request?.input.origin.session_id === turn.session.id)
-                return `/stop ${turn.messageId}`;
-            }),
+            channelAdapter(
+              service,
+              c.id,
+              t,
+              (requestId) => {
+                const request = requests.find((r) => r.id === requestId);
+                const source = request?.input.origin.channel;
+                if (!source) return;
+                const turn = activeTurns.get(
+                  JSON.stringify([
+                    source.connection,
+                    source.chat_id,
+                    source.thread_id ?? null,
+                    source.sender_id,
+                  ]),
+                );
+                if (turn && request?.input.origin.session_id === turn.session.id)
+                  return `/stop ${turn.messageId}`;
+              },
+              new Set(
+                origin.map((request) => request.input.project_id).filter((id) => id !== null),
+              ),
+            ),
           );
           for (const project of projects)
             if (!t.project_ids.length || (project && t.project_ids.includes(project)))
@@ -1104,19 +1119,9 @@ export async function startChannelRuntime(
                 project_id: project,
                 thread_id: t.thread_id ?? null,
               });
-          for (const request of requests) {
+          for (const request of origin) {
             const source = request.input.origin.channel;
-            if (
-              !source ||
-              source.connection !== c.id ||
-              source.target !== t.id ||
-              source.chat_id !== t.chat_id ||
-              !t.user_ids.includes(source.sender_id) ||
-              (t.thread_id && t.thread_id !== source.thread_id) ||
-              (t.project_ids.length &&
-                (!request.input.project_id || !t.project_ids.includes(request.input.project_id)))
-            )
-              continue;
+            if (!source) continue;
             targets.push({
               platform: destination,
               provider: c.provider,

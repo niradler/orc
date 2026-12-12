@@ -377,6 +377,17 @@ test("persistent agent route runs a side session of that agent bound to its home
   await service.receive({ ...dm, sender: "stranger", message_id: "a0" });
   expect(calls).toHaveLength(before);
   expect(sent.at(-1)?.text).toBe("Only named senders can talk to assistant.");
+  const open = service.connection("agent-tg");
+  await service.save({
+    ...open,
+    credentials: { token: "agent-fixture" },
+    targets: open.targets.map((t) => ({
+      ...t,
+      user_ids: ["nir"],
+      outbound: true,
+      attention: true,
+    })),
+  });
   await service.receive({ ...dm, message_id: "a1", text: "/agent codex" });
   expect(calls).toHaveLength(before);
   expect(sent.at(-1)?.text).toContain("Agent, model and project are fixed.");
@@ -418,6 +429,25 @@ test("persistent agent route runs a side session of that agent bound to its home
       )
       .get()?.state,
   ).toBe("accepted");
+  requirePermission = true;
+  const asking = service.receive({ ...dm, message_id: "a2b", text: "save it" });
+  let callback = "";
+  const deadline = Date.now() + 7000;
+  while (!callback && Date.now() < deadline) {
+    const ask = sent.find(
+      (p) => p.chat_id === "agent-chat" && String(p.text).includes("harmless fixture action"),
+    ) as
+      | { reply_markup?: { inline_keyboard: Array<Array<{ callback_data: string }>> } }
+      | undefined;
+    callback = ask?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    if (!callback) await Bun.sleep(50);
+  }
+  expect(callback).toMatch(/^orc_action:/);
+  await service.receive({ ...dm, message_id: "a2c", kind: "action", text: callback });
+  await asking;
+  expect(approved).toBe(true);
+  approved = false;
+  requirePermission = false;
   agentTools = ["mcp__orc__memory_create"];
   const count = calls.length;
   await service.receive({ ...dm, message_id: "a3", text: "again" });
@@ -426,7 +456,7 @@ test("persistent agent route runs a side session of that agent bound to its home
   agentTools = undefined;
   const current = service.connection("agent-tg");
   await service.save({ ...current, enabled: false, credentials: {} });
-});
+}, 15000);
 
 test("native permission request uses durable Attention and a bound button response", async () => {
   requirePermission = true;
