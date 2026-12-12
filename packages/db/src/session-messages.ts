@@ -128,7 +128,7 @@ export class AgentProjectAccess {
 
   // Only a manager gets its home by default. A worker can have inherited
   // access through its parent while still working in a different project.
-  static homeProject(db: Database, caller: string): string | undefined {
+  static homeProject(db: Database, caller: string) {
     let id: string | null | undefined;
     try {
       id = new SessionMessageStore(db).resolveSender(caller).session_id;
@@ -138,8 +138,8 @@ export class AgentProjectAccess {
     }
     if (!id) return;
     const row = db
-      .query<{ owner: string; name: string | null }, [string, string | null, string]>(
-        `SELECT json_extract(t.data,'$.assistant.id') AS owner, p.name
+      .query<{ id: string | null; name: string | null }, [string, string | null, string]>(
+        `SELECT p.id, p.name
        FROM chat_threads t
        LEFT JOIN assistant_bindings b ON b.instance_id = json_extract(t.data,'$.assistant.id')
        LEFT JOIN projects p ON p.id = CASE WHEN json_extract(t.data,'$.assistant.id') = ?
@@ -147,8 +147,9 @@ export class AgentProjectAccess {
        WHERE t.id = ? AND json_extract(t.data,'$.assistant.id') IS NOT NULL`,
       )
       .get(ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, id);
-    if (row && !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
-    return row?.name ?? undefined;
+    if (!row) return;
+    if (!row.id || !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
+    return { id: row.id, name: row.name };
   }
 
   get excludedProjectIds() {
