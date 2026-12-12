@@ -1,3 +1,4 @@
+import type { SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ChatBackgroundTask,
   ChatLostBackgroundWorkItem,
@@ -44,6 +45,7 @@ export type SessionOpts = {
   /** Undefined follows the currently selected host; null explicitly means local. */
   executionHost?: string | null | undefined;
   ruleGuard?: SessionRuleGuard;
+  isolation?: "team" | undefined;
   /** Set when a protected workspace cannot be enforced by this backend. */
   ruleGap?: RuleGap;
   env?: Record<string, string> | undefined;
@@ -89,6 +91,7 @@ export type SessionOpts = {
   mcpAlwaysLoad?: boolean | undefined;
   /** Explicit ORC connection for chat. Undefined preserves the backend default. */
   orcMcp?: boolean | undefined;
+  isolatedTools?: SdkMcpToolDefinition[] | undefined;
   /** Readable project selected for this conversation's injected ORC connection. */
   orcMcpProject?: string | undefined;
   /** Trusted ORC conversation/live-session ID; binds preview discovery and invocation. */
@@ -254,6 +257,8 @@ export type BackendDescription = {
 
 export interface AgentBackend {
   readonly name: AgentBackendName;
+  /** Enforcement belongs to the live backend, never to a saved chat's capabilities. */
+  readonly isolation?: readonly NonNullable<SessionOpts["isolation"]>[];
   readonly capabilities?: AgentCapabilities | undefined;
   readonly profileCapabilities?: { model: boolean; toolAllowlist: boolean };
   startSession(opts: SessionOpts): Promise<AgentSession>;

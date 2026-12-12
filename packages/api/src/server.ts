@@ -58,6 +58,7 @@ import { systemRouter } from "./routes/system.js";
 import { tagsRouter } from "./routes/tags.js";
 import { taskLinksRouter } from "./routes/task-links.js";
 import { tasksRouter } from "./routes/tasks.js";
+import { peerRouter, teamRouter } from "./routes/team.js";
 import { terminalGitRouter } from "./routes/terminal-git.js";
 import { terminalsRouter } from "./routes/terminals.js";
 import { usageRouter } from "./routes/usage.js";
@@ -154,6 +155,8 @@ export function createApp() {
   app.route("/api", pushRouter);
   app.route("/api", healthRouter);
   app.route("/api", authRouter);
+  app.route("/api", teamRouter);
+  app.route("/", peerRouter);
   app.route("/api", portForwardsRouter);
   app.route("/api", humanRequestsRouter);
   app.route("/api", notificationsRouter);
