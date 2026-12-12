@@ -1,5 +1,6 @@
 import { loadConfig } from "@orc/core/config";
 import { ulid } from "@orc/core/ids";
+import { PICKUP_COMMAND } from "@orc/core/job-actions";
 import { createLogger } from "@orc/core/logger";
 import { type LongTimeout, setLongTimeout } from "@orc/core/timers";
 import { checkpointWal, getDb, getSqlite } from "@orc/db/client";
@@ -13,6 +14,12 @@ import { comments, job_runs, jobs } from "@orc/db/schema";
 import { Cron } from "croner";
 import { desc, eq } from "drizzle-orm";
 import { executeJob } from "./executor.js";
+import {
+  initializeTaskPickup,
+  recordedCycle,
+  stopTaskPickup,
+  triggerTaskCheck,
+} from "./flow-pickup.js";
 import { drainRuleActions, reconcileRuleActions } from "./rule-actions.js";
 import { startWatcher, stopWatcher } from "./watcher.js";
 
@@ -32,6 +39,8 @@ const CIRCUIT_BREAKER_THRESHOLD = 3;
 const DEFAULT_JOB_HISTORY_RETENTION_DAYS = 90;
 
 export async function startScheduler(): Promise<void> {
+  if (running) return;
+  await initializeTaskPickup();
   running = true;
   reconcileRuleActions();
   ruleInterval = setInterval(() => {
@@ -42,7 +51,15 @@ export async function startScheduler(): Promise<void> {
     where: eq(jobs.enabled, true),
   });
 
-  const knownTriggers = new Set(["cron", "one-shot", "watch", "webhook", "manual", "bridge-msg"]);
+  const knownTriggers = new Set([
+    "cron",
+    "one-shot",
+    "watch",
+    "webhook",
+    "task",
+    "manual",
+    "bridge-msg",
+  ]);
   const orphaned = allJobs.filter((j) => !knownTriggers.has(j.trigger_type));
   if (orphaned.length > 0) {
     logger.warn(
@@ -52,8 +69,7 @@ export async function startScheduler(): Promise<void> {
   }
 
   for (const job of allJobs) {
-    // Internal commands are managed by their own mechanisms (e.g. task loop), not the scheduler.
-    if (job.command.startsWith("__internal:")) continue;
+    if (job.command.startsWith("__internal:") && job.command !== PICKUP_COMMAND) continue;
     if (job.trigger_type === "cron" && job.cron_expr) {
       scheduleCronJob(job.id, job.name, job.cron_expr, job.settings?.timezone);
     } else if (job.trigger_type === "one-shot" && job.run_at) {
@@ -61,6 +77,7 @@ export async function startScheduler(): Promise<void> {
     }
   }
 
+  triggerTaskCheck();
   logger.info(
     `Scheduler started. ${activeCrons.size} cron + ${activeTimers.size} one-shot jobs scheduled.`,
   );
@@ -243,10 +260,11 @@ export function scheduleCronJob(
   }
 
   const cron = new Cron(expr, { protect: true, ...(timezone ? { timezone } : {}) }, async () => {
+    const scheduledFor = Math.floor(Date.now() / 1000);
     const db = getDb();
     const still = await db.query.jobs.findFirst({
       where: eq(jobs.id, jobId),
-      columns: { id: true, enabled: true },
+      columns: { id: true, enabled: true, command: true },
     });
     if (!still) {
       logger.warn(`Cron job ${name} no longer exists, unscheduling`);
@@ -256,7 +274,11 @@ export function scheduleCronJob(
     if (!still.enabled) return;
     logger.info(`Cron trigger: ${name}`);
     try {
-      await executeJob({ jobId, triggerBy: "cron" });
+      if (still.command === PICKUP_COMMAND) {
+        await recordedCycle();
+        return;
+      }
+      await executeJob({ jobId, triggerBy: "cron", scheduledFor });
     } catch (err) {
       logger.error(`Cron job failed: ${name}`, err);
     }
@@ -295,7 +317,11 @@ export function scheduleOneShotJob(
       }
       if (!still.enabled) return;
       logger.info(`One-shot trigger: ${name}`);
-      await executeJob({ jobId, triggerBy: "one-shot" });
+      await executeJob({
+        jobId,
+        triggerBy: "one-shot",
+        scheduledFor: Math.floor(runAt.getTime() / 1000),
+      });
     } catch (err) {
       logger.error(`One-shot job failed: ${name}`, err);
     }
@@ -320,7 +346,9 @@ export function unscheduleJob(jobId: string): void {
 export function syncJob(job: typeof jobs.$inferSelect): void {
   if (!running) return;
   unscheduleJob(job.id);
-  if (!job.enabled || job.command.startsWith("__internal:")) return;
+  if (!job.enabled || (job.command.startsWith("__internal:") && job.command !== PICKUP_COMMAND))
+    return;
+  if (job.command === PICKUP_COMMAND || job.trigger_type === "task") triggerTaskCheck();
   if (job.trigger_type === "cron" && job.cron_expr) {
     scheduleCronJob(job.id, job.name, job.cron_expr, job.settings?.timezone);
   } else if (job.trigger_type === "one-shot" && job.run_at) {
@@ -331,6 +359,7 @@ export function syncJob(job: typeof jobs.$inferSelect): void {
 }
 
 export function stopScheduler(): void {
+  stopTaskPickup();
   if (ruleInterval) clearInterval(ruleInterval);
   ruleInterval = null;
   running = false;

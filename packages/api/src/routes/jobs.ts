@@ -2,7 +2,12 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { NotFoundError, ValidationError } from "@orc/core/errors";
 import { readFlow } from "@orc/core/flow-service";
 import { ulid } from "@orc/core/ids";
-import { type JobAction, JobActionSchema, WebhookSubscriptionSchema } from "@orc/core/job-actions";
+import {
+  type JobAction,
+  JobActionSchema,
+  PICKUP_COMMAND,
+  WebhookSubscriptionSchema,
+} from "@orc/core/job-actions";
 import { publicJobEnvironment, storeJobEnvironment } from "@orc/core/job-environment";
 import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
 import {
@@ -19,6 +24,7 @@ import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orc/db/schema";
 import { deleteJob, withTx } from "@orc/db/tx";
 import { digestBackendWarning } from "@orc/knowledge";
 import { executeJob } from "@orc/runner/executor";
+import { assertFactoryJobTarget } from "@orc/runner/factory-jobs";
 import { syncJob, unscheduleJob } from "@orc/runner/scheduler";
 import { Cron } from "croner";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
@@ -48,6 +54,8 @@ function assertValidCron(triggerType: string, cronExpr: string | undefined): voi
 const DIGEST_JOB_FIELDS = new Set(["enabled", "trigger_type", "cron_expr", "timeout_secs"]);
 
 function assertNotDigestCommand(command: string | undefined): void {
+  if (command?.startsWith("__internal:"))
+    throw new ValidationError("Internal commands are reserved");
   if (command?.startsWith(KB_DIGEST_COMMAND_PREFIX))
     throw new ValidationError("Digest jobs are created from a knowledge base's digest settings");
 }
@@ -465,6 +473,7 @@ app.openapi(createRoute_, async (c) => {
   const action =
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
+  assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
   assertAgentDestination(action, body.settings, body.environment);
   if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
     throw new ValidationError("Configured task flow does not exist");
@@ -532,6 +541,11 @@ app.openapi(updateRoute, async (c) => {
   const existing = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!existing) throw new NotFoundError("Job", id);
   assertDigestJobUpdate(existing.command, body);
+  if (
+    existing.command === PICKUP_COMMAND &&
+    Object.keys(body).some((k) => k !== "enabled" && k !== "cron_expr")
+  )
+    throw new ValidationError("Only the pickup schedule and enabled state can be changed");
   assertNotDigestCommand(body.command);
 
   const action =
@@ -559,6 +573,12 @@ app.openapi(updateRoute, async (c) => {
     body.project_id !== undefined ? body.project_id : (existing.project_id ?? null),
   );
   const effectiveTrigger = body.trigger_type ?? existing.trigger_type;
+  assertFactoryJobTarget(
+    action,
+    body.project_id === undefined ? existing.project_id : body.project_id,
+    effectiveTrigger,
+    id,
+  );
   const effectiveCron =
     body.cron_expr !== undefined ? body.cron_expr : (existing.cron_expr ?? undefined);
   assertValidCron(effectiveTrigger, effectiveCron);
@@ -620,6 +640,8 @@ app.openapi(deleteRoute, async (c) => {
   const { id } = c.req.valid("param");
   const existing = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!existing) throw new NotFoundError("Job", id);
+  if (existing.command === PICKUP_COMMAND)
+    throw new ValidationError("Disable automatic pickup instead of deleting its system job");
   if (kbDigestKbId(existing.command))
     throw new ValidationError(
       "This job runs a knowledge base digest; remove the digest from the knowledge base instead",
@@ -641,6 +663,8 @@ app.openapi(triggerRoute, async (c) => {
   const { sync, wait_secs } = c.req.valid("query");
   const job = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!job) throw new NotFoundError("Job", id);
+  if (job.trigger_type === "task")
+    throw new ValidationError("A task trigger needs an eligible task");
 
   const runId = ulid();
   await db.insert(job_runs).values({

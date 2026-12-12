@@ -15,6 +15,8 @@ export class NativeSessionUnavailableError extends Error {}
 export type AgentBackendName = "claude" | "acpx" | "a2a" | (string & {});
 
 export type SessionOpts = {
+  /** Frozen workflow assignments cannot silently change providers on a preflight error. */
+  requireSelectedBackend?: boolean | undefined;
   providerId?: string | undefined;
   contextCompactionTokens?: number | undefined;
   providerExecutable?: string | undefined;

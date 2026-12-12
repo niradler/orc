@@ -126,6 +126,31 @@ export class AgentProjectAccess {
     for (const row of bindings) this.blocked.add(row.project_id);
   }
 
+  // Only a manager gets its home by default. A worker can have inherited
+  // access through its parent while still working in a different project.
+  static homeProject(db: Database, caller: string): string | undefined {
+    let id: string | null | undefined;
+    try {
+      id = new SessionMessageStore(db).resolveSender(caller).session_id;
+    } catch (error) {
+      if (error instanceof NotFoundError) return;
+      throw error;
+    }
+    if (!id) return;
+    const row = db
+      .query<{ owner: string; name: string | null }, [string, string | null, string]>(
+        `SELECT json_extract(t.data,'$.assistant.id') AS owner, p.name
+       FROM chat_threads t
+       LEFT JOIN assistant_bindings b ON b.instance_id = json_extract(t.data,'$.assistant.id')
+       LEFT JOIN projects p ON p.id = CASE WHEN json_extract(t.data,'$.assistant.id') = ?
+         THEN ? ELSE b.project_id END
+       WHERE t.id = ? AND json_extract(t.data,'$.assistant.id') IS NOT NULL`,
+      )
+      .get(ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, id);
+    if (row && !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
+    return row?.name ?? undefined;
+  }
+
   get excludedProjectIds() {
     return [...this.blocked];
   }

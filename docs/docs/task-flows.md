@@ -3,6 +3,58 @@
 > **Status:** Implemented
 > **Packages:** `@orc/core` (schema + engine + service), `@orc/runner` (flow runner), `@orc/api`, `@orc/mcp`, `@orc/cli`
 
+## Saved flows in Assistant
+
+Describe a process in chat. For example, “In my app project, start from an
+issue, run the regression test, send failures to our developer, and ask a
+separate reviewer to check the result. Let me approve the exact revision
+before creating a draft. Give the run 20 minutes and 60,000 tokens.”
+
+Assistant shows an executable graph in the conversation. Ask it to simulate a
+failure, approval or blocked path, then review the steps, commands and routing
+before saving. Saving a draft neither launches it nor enables new automation.
+The global catalog stores each definition with a project and revision in
+SQLite. Copy a flow to another project to change its agents, Jobs or channel.
+The copy evolves independently. Existing file flows and task overrides still work.
+
+Start a saved flow in Assistant, on a task, through another flow or with a
+Job. Open the live graph from chat, task detail or the main inbox. A step can
+be queued, working, waiting for a timer, event or human, or awaiting evidence
+about an interrupted action. Inspect the visits, sessions, outputs and linked
+tasks. The task changes status only where the graph specifies a change.
+Finishing a graph alone never closes a GitHub issue.
+
+| Step | How to use it |
+| --- | --- |
+| Agent | Select a configured specialist or use an isolated Assistant for a routing verdict. Rework can resume the same native session. Each visit reports its own outcome and evidence. |
+| Command or Job | Run a fixed command or reuse a project script Job. Map variables to JSON on stdin. Branch on exit status or a captured measurement. |
+| Human | Route a main inbox decision by its declared answer. Approval leaves agent permissions unchanged. |
+| Timer or event | Release the worker. Match a signed delivery to the event name and the active run’s correlation value. Use stable delivery keys and explicit timeout routes. |
+| Task or subflow | Create a linked task before branching, or use a separate child flow for each independent task. Same-project nested definitions freeze at launch. |
+| Notify | Send to a configured channel target and retain the receipt. |
+| Gate or terminal | Choose ordered conditions, fan out to parallel work, join branches or end the run. Inspect the terminal name for the business verdict. |
+
+Saved flows resume the same specialist on rework by default. Set
+`limits.reset_on_revisit` to `true` for fresh sessions. An agent step can
+override this with its own `reset_on_revisit`. Recovering a missing report
+within one visit still uses the current session. A halted run applies
+`limits.halt_task_status` to its current task (default `paused`).
+
+Set seconds and tokens for the individual start. Explicit start values override
+the saved limits. The default time limit is one hour. A token limit is optional.
+Execution time pauses while all remaining branches await people. Timers and
+events still count. Usage is charged when the provider reports a turn, including
+child runs. A turn or parallel work already in progress can exceed the token
+limit. A metered run stops if usage is unavailable. An interrupted action with
+no receipt needs a human to verify the outcome before advancing. Inspect the
+destination first to avoid publishing twice.
+
+For a daily report, schedule a Job that starts a taskless flow, use two script
+Jobs to collect and summarize the data, then send the result to a channel.
+For a performance recovery flow, compare a baseline and candidate to a target,
+wait for a deployment ID and measure again. Send regressions back to investigation
+and missing samples to a separate outcome. These are choices in your graph.
+
 ## From a new project to a completed task
 
 In **Projects**, create a project and choose its folder on the ORC machine. Leave
@@ -81,7 +133,10 @@ interface are reconciled on the next cycle. See [CLI](./cli.md) and [MCP](./mcp.
 
 ## Why flows
 
-ORC's task loop used to hardcode one shape: a worker runs the task's skill, a reviewer checks it, feedback loops back to the worker, and `max_review_rounds` pauses the task if it cycles too long. Every task got that shape whether it fitted or not, and the only way to change it was to patch `task-loop.ts`.
+The [pickup Job](./configuration.md#agent_loop) selects eligible tasks. A project
+can choose a saved flow for that work. Existing task graphs continue to run
+when no project trigger is configured. The selected graph determines which
+steps to run, whether to review and how to route changes.
 
 Real work has other shapes. Plan before building. Fix, then independently confirm the fix holds. Keep an executor working while a supervisor re-verifies its claims from outside its context. Review one change three ways at once and only proceed when all three agree. Wait for a human at a specific point rather than at the end.
 
@@ -107,7 +162,7 @@ An LLM decides *what happened*. Nothing else. Where that verdict leads is code.
   "isolation": "worktree",       // "shared" (default) or a git worktree per agent lane
   "limits": {
     "max_node_executions": 24,        // total node runs before halting
-    "execution_timeout_secs": 14400,  // wall clock for the whole run
+    "execution_timeout_secs": 3600,   // one hour by default, excluding human waits
     "max_parallel": 4,                // concurrent nodes per task
     "reset_on_revisit": true,         // re-entering a node starts a fresh session
     "halt_task_status": "paused"      // where the task lands when a rail trips
@@ -138,6 +193,8 @@ An LLM decides *what happened*. Nothing else. Where that verdict leads is code.
 | `vars`             | any            | Merged into run vars **on entry** — this is how a loopback resets state |
 
 `gate` nodes run nothing and route immediately: use them for deterministic branching, fan-out points, and joins. `human` nodes wait for `orc flow resume`. `terminal` nodes end the run and decide the task's final status.
+
+When a human step accepts `approved`, marking its task `done` answers the gate. If the next step runs verification, dependent tasks stay blocked until the flow finishes with `done` or `cancelled`. The parent task receives completion credit at that point.
 
 `command` nodes run a shell command instead of an agent — the external success
 check a goal loop routes on. The command runs in the task's current worktree (or
@@ -246,7 +303,13 @@ A flow cannot loop forever. Five independent rails, each halting the run and (by
 
 Plus: a node that dies routes through `on_error` if it declares one, otherwise the run halts with the error attached. A node that ends without reporting anything halts with `no_outcome` rather than the graph guessing a verdict. Mutually-routing gates trip a chain limit instead of spinning.
 
-**Liveness reconciliation.** Before draining queued nodes or starting a task-loop cycle, the runner reconciles `running` worker sessions and agent nodes against live handles and process liveness. A node whose worker process exited, whose backing gateway session is missing or already stopped/errored, or whose in-process handle is gone past the startup grace window is automatically reclaimed (retried within `max_node_retries`, or failed into `on_error`), freeing its `max_workers` slot without requiring a manual `orc flow halt`. Daemon startup runs orphan recovery unconditionally even when `agent_loop.enabled` is `false`. Active live nodes and sessions currently starting are never reaped.
+**Liveness reconciliation.** The flow supervisor recovers orphaned sessions at
+startup, checks for stale workers and timeouts, and drains pending nodes even
+when `agent_loop.enabled` is `false`. The runner checks process liveness and
+session handles before dispatch. A node whose worker exited, whose gateway
+session is missing or stopped, or whose handle is gone past the startup grace
+window releases its worker slot. The runner retries within `max_node_retries`
+or follows `on_error`. Healthy workers and sessions still starting keep their slots.
 
 `describeHalt()` turns each reason into a sentence for the task comment and `orc flow status`.
 
@@ -255,12 +318,29 @@ Plus: a node that dies routes through `on_error` if it declares one, otherwise t
 A node reports its verdict with the `flow_report` MCP tool:
 
 ```
-flow_report(task: "<id>", node: "verify", outcome: "fail",
+flow_report(task: "<id>", node: "verify", node_run_id: "<current execution id>", outcome: "fail",
             summary: "auth check missing on the delete path",
             vars: { tests_ok: false })
 ```
 
-The node's prompt is assembled from its skill plus **exactly the outcomes its outgoing edges can route**, so the agent is told which verdicts are legal rather than inventing one the graph cannot use. Anything else is rejected with the valid list. `command` nodes are the exception: the runner records their verdict from the exit code, and each check posts a ledger comment with the result.
+Copy `node_run_id` from the current prompt on each visit. Only running agent
+steps accept `flow_report`. Use the human approval controls for waiting gates.
+A bound session can report only for its own worker. Unbound clients need the execution ID once the
+same step has been revisited or retried on a task. A repeated verdict leaves
+the first summary and variables intact. A different verdict is rejected.
+
+After a restart, ORC finishes a command whose verdict was saved. If the command
+started but no verdict was stored, ORC pauses the task with
+`command_interrupted:<node>`. Inspect the external effects before starting a new
+run. The original command may already have succeeded.
+
+Run one ORC dispatcher per local database. ORC checks local process IDs before
+recovering another worker or command. These checks assume one machine. Commands
+run one at a time, separately from the agent pool. Cancelling a command asks
+the local process to stop. A detached child or remote process can continue, so
+check the target before retrying.
+
+The node's prompt is assembled from its skill plus **exactly the outcomes its outgoing edges can route**, so the agent is told which verdicts are legal rather than inventing one the graph cannot use. Anything else is rejected with the valid list. `command` nodes are the exception: the runner records their verdict from the exit code, and each check posts a ledger comment with the result. A nonzero exit records `failed`. If no edge matches that outcome, the run halts with `no_matching_edge`. A command never infers a verdict from task status.
 
 The node's prompt lists exactly the outcomes its outgoing edges can route, and anything else is rejected — with one honest exception: a node whose only outgoing edge is a catch-all has no derivable outcome list, so it accepts whatever it is given.
 
@@ -383,12 +463,16 @@ POST /api/goals
   "check": "bun test packages/api",        // exit 0 = goal met
   "metric_pattern": "(\\d+) pass",          // optional progress signal
   "agents": ["claude", "codex-cli"],        // ladder order, default ["claude"]
-  "budget": { "iterations": 30, "tokens": 2000000, "hours": 6 },
+  "budget": { "iterations": 30, "tokens": 2000000, "hours": 1 },
   "stall_limit": 3,
   "project_id": "…",                        // or task_id to attach to a task
   "skill": "orc-coder"
 }
 ```
+
+Each goal defaults to one hour. Choose a limit from 0.1 to 168 hours with
+`budget.hours` in the API or `hours` in MCP `goal_create`. For example, use
+`0.5` for a 30-minute goal. Existing runs keep their original budgets.
 
 The generated flow is: one worker stage per allowed agent → a `command` check
 after every worker turn → a guarded loopback while the check fails and budget
@@ -455,7 +539,7 @@ Human gates are first-class rather than bolted on:
 - `orc flow resume <task> --outcome <x>` (or `POST /tasks/{id}/flow/resume`, or `flow_report`) continues the graph.
 - A human moving the task **out of band** always wins, whatever the nodes are doing. Authority is decided by *who* made the change, not by what the graph is up to: a change authored by a human stops the run (or, if a gate is waiting and can route the verdict, answers it), while one authored by an agent or by the flow itself is the normal in-flow protocol and is left alone. Guessing from node status meant a human closing a task whose node was merely queued got silently ignored — and an agent was then spawned on work they had closed.
 - `done`, `cancelled`, `changes_requested`, `blocked` and `paused` all reach the flow, not just the three that end a task.
-- **A human gate does not burn the execution timeout.** Time a run spends `awaiting_human` is excluded from `execution_timeout_secs`, and the timeout sweep skips a run parked on a person. Otherwise the wall clock would be a fuse on every gate — four hours on orc-default's defaults — and the halt would cancel the node the human was about to answer.
+- **Execution defaults to one hour per run.** A flow or task override can specify a different `limits.execution_timeout_secs`. Queue time counts toward the limit. Time spent `awaiting_human` is excluded. Runs already in progress keep their original limit.
 - Only a `human` node pages a human. Agent reviewer nodes also move a task to `review`, and notifying on those meant one task sent "ready for review" once per review round, each time asking for an approval the flow would immediately override.
 
 ## In the web dashboard

@@ -175,11 +175,17 @@ test("a restricted job's ORC connection reaches only its read and report tools",
   expect(names).toContain("audit_list");
   expect(names).not.toContain("job_create");
   for (const [name, args] of [
-    ["shell_run", { command: "id", cwd: "/tmp" }],
+    ["monitor_create", { type: "command", timeout_secs: 10, command: "id", cwd: "/tmp" }],
     ["job_create", { name: "x", trigger_type: "manual", action: { type: "agent", prompt: "x" } }],
     ["session_start", { prompt: "x" }],
     ["session_send", { session_id: "assistant", mode: "queue", body: "go" }],
-    ["tool_invoke", { name: "shell_run", arguments: { command: "id", cwd: "/tmp" } }],
+    [
+      "tool_invoke",
+      {
+        name: "monitor_create",
+        arguments: { type: "command", timeout_secs: 10, command: "id", cwd: "/tmp" },
+      },
+    ],
     ["kb_document", { action: "delete", kb: "k", document_id: "d" }],
   ] as const) {
     const result = await call(name, args);
@@ -677,6 +683,9 @@ test("two instances of one package isolate state and wake authority across a dat
   expect(prompts.at(-1)).toContain("task-north");
   expect(prompts.at(-1)).not.toContain("south");
   expect(launches.at(-1)?.toolAllowlist).toEqual(["Read"]);
+  expect(launches.at(-1)?.systemPromptAppend).toContain(
+    'session_start with inventory_agent "design-team/architect"',
+  );
   expect(resumed.get(latest.id)?.messages.length).toBeGreaterThan(0);
   expect(resumed.get(b.thread.id)?.messages).toHaveLength(0);
   await turn(a.thread.id, "Read my pending card");

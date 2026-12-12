@@ -122,12 +122,13 @@ test("a goal loops worker and check until the check passes", async () => {
     check: "bun check.mjs",
     agents: ["goal-fixture"],
     project_id: "goalproj",
-    budget: { iterations: 5, hours: 1 },
+    budget: { iterations: 5, hours: 0.5 },
   });
   expect(res.status).toBe(201);
   const { goal } = await res.json();
   expect(goal.run.status).toBe("active");
   expect(goal.spec.agents).toEqual(["goal-fixture"]);
+  expect(goal.spec.budget.hours).toBe(0.5);
 
   const body = await settled(goal.id);
   expect(body.goal.run.status).toBe("passed");
@@ -152,6 +153,7 @@ test("goal_stop cancels the flow and marks the goal stopped", async () => {
   expect(res.status).toBe(201);
   const { goal } = await res.json();
   expect(goal.run.status).toBe("active");
+  expect(goal.spec.budget.hours).toBe(1);
 
   const stopped = await (await req(app, "POST", `/goals/${goal.id}/stop`)).json();
   expect(stopped.goal.status).toBe("stopped");
@@ -180,6 +182,25 @@ test("a goal can attach to an existing task", async () => {
   expect(body.goal.run.status).toBe("passed");
   expect(body.goal.run.iteration).toBe(1);
 }, 20_000);
+
+test("a per-task token limit stops before spending a second turn", async () => {
+  const response = await req(app, "POST", "/goals", {
+    objective: "limit execution",
+    check: "bun fail.mjs",
+    agents: ["goal-fixture"],
+    project_id: "goalproj",
+    budget: { iterations: 4, hours: 0.5, tokens: 15 },
+  });
+  expect(response.status).toBe(201);
+  const { goal } = await response.json();
+  const body = await settled(goal.id);
+  expect(body.goal.run).toMatchObject({
+    status: "halted",
+    tokens_used: 15,
+    halt_reason: "token_budget",
+  });
+  expect(body.history).toHaveLength(0);
+}, 20000);
 
 test("an invalid goal spec is rejected", async () => {
   const res = await req(app, "POST", "/goals", { objective: "", check: "bun check.mjs" });

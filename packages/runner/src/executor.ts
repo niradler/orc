@@ -7,6 +7,7 @@ import {
   resolveExecHost,
 } from "@orc/core/exec-host";
 import { ulid } from "@orc/core/ids";
+import { PICKUP_COMMAND } from "@orc/core/job-actions";
 import { createJobOutputRedactor, resolveJobEnvironment } from "@orc/core/job-environment";
 import { jobShellArgv } from "@orc/core/job-settings";
 import { createLogger } from "@orc/core/logger";
@@ -16,8 +17,10 @@ import { getDb, getSqlite } from "@orc/db/client";
 import { kbDigestKbId } from "@orc/db/kb-digest";
 import { publishJobNotification } from "@orc/db/notification-producers";
 import { resolveProjectSecretEnv } from "@orc/db/project-secrets";
-import { job_run_logs, job_runs, jobs, sessions } from "@orc/db/schema";
+import { type Job, job_run_logs, job_runs, jobs, sessions } from "@orc/db/schema";
+import { withSqliteTx } from "@orc/db/tx";
 import { eq } from "drizzle-orm";
+import { dispatchFlowTarget } from "./factory-jobs.js";
 import { runJobAction } from "./job-actions.js";
 import { runKbDigest } from "./kb-digest.js";
 import { workspaceEnvFor } from "./workspace-env.js";
@@ -28,6 +31,10 @@ const LOG_FLUSH_LINES = 200;
 
 export type RunOptions = {
   jobId: string;
+  scheduledFor?: number;
+  flowWorkspace?: { cwd: string; host: string | null };
+  signal?: AbortSignal;
+  validateJob?: (job: Job) => void;
   runId?: string;
   triggerBy?: string;
   envOverrides?: Record<string, string>;
@@ -81,7 +88,26 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       where: eq(jobs.id, opts.jobId),
     });
     if (!job) throw new Error(`Job not found: ${opts.jobId}`);
+    opts.validateJob?.(job);
+    opts.signal?.throwIfAborted();
+    // Rule scripts supply validated argv and stdin from the active policy.
+    // Their internal marker must never be interpreted as a shell command.
+    const ruleScript =
+      job.command === "__internal:rule-script" && opts.triggerBy === "rule" && opts.execution;
+    if (job.command.startsWith("__internal:") && !ruleScript) {
+      const { recordedCycle } = await import("./flow-pickup.js");
+      if (
+        job.command !== PICKUP_COMMAND ||
+        !opts.runId ||
+        !["api", "mcp"].includes(opts.triggerBy ?? "")
+      )
+        throw new Error("Internal job cannot run here");
+      await recordedCycle(opts.runId);
+      return opts.runId;
+    }
     if (opts.triggerBy?.startsWith("webhook:") && !job.enabled) throw new Error("Job is disabled");
+    if (opts.triggerBy?.startsWith("webhook:") && job.action?.type === "flow")
+      throw new Error("Webhook flow targets must dispatch inside the delivery transaction");
 
     const now = new Date();
 
@@ -110,6 +136,14 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       runRowExists = true;
     }
 
+    if (job.action?.type === "flow") {
+      const key =
+        opts.scheduledFor === undefined ? undefined : `schedule:${job.id}:${opts.scheduledFor}`;
+      withSqliteTx(() =>
+        dispatchFlowTarget(job, runId, { key, scheduled: opts.scheduledFor !== undefined }),
+      );
+      return runId;
+    }
     await db
       .update(jobs)
       .set({ last_run_at: now, run_count: job.run_count + 1, updated_at: now })
@@ -186,7 +220,9 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     const host = opts.execution
       ? null
       : job.settings?.host === undefined
-        ? resolveExecHost()
+        ? opts.flowWorkspace
+          ? execHostFor(opts.flowWorkspace.host)
+          : resolveExecHost()
         : execHostFor(job.settings.host);
     const projectDirectory =
       job.settings && job.settings.inherit_project_directory !== false && job.project_id
@@ -194,7 +230,13 @@ export async function executeJob(opts: RunOptions): Promise<string> {
             .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id=?")
             .get(job.project_id)?.scope
         : undefined;
-    const commandDirectory = job.working_dir ?? projectDirectory ?? undefined;
+    const inherited =
+      opts.flowWorkspace &&
+      job.settings?.inherit_project_directory !== false &&
+      (job.settings?.host === undefined || job.settings.host === opts.flowWorkspace.host)
+        ? opts.flowWorkspace.cwd || undefined
+        : undefined;
+    const commandDirectory = job.working_dir ?? inherited ?? projectDirectory ?? undefined;
     // Project settings only apply to the job's folder, and a managed worktree is
     // installed before the command starts. Job variables still win over them.
     const projectWorkspace =
@@ -233,6 +275,9 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       if (!available) throw new Error("Configured shell is not available on the selected host");
     }
     let handle: HostProcess;
+    // Workspace preparation and remote shell discovery can outlive a run.
+    opts.validateJob?.(job);
+    opts.signal?.throwIfAborted();
     if (host?.kind === "ssh") {
       handle = await hostSpawn(host, argv, {
         cwd: commandDirectory,
@@ -261,8 +306,11 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       handle = { proc: local, kill: () => local.kill() };
     }
     const proc = handle.proc;
+    const abort = () => handle.kill();
+    if (opts.signal?.aborted) abort();
+    else opts.signal?.addEventListener("abort", abort, { once: true });
 
-    const MAX_STREAM_BYTES = opts.execution ? 65536 : 100 * 1024 * 1024;
+    const MAX_STREAM_BYTES = opts.execution || opts.flowWorkspace ? 65536 : 100 * 1024 * 1024;
     const stdoutLines: string[] = [];
     const stderrLines: string[] = [];
     let stdoutBytes = 0;
@@ -368,13 +416,14 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       readStream(proc.stdout as ReadableStream<Uint8Array>, "stdout"),
       readStream(proc.stderr as ReadableStream<Uint8Array>, "stderr"),
       proc.exited,
-    ]);
-
-    clearTimeout(timeoutHandle);
+    ]).finally(() => {
+      clearTimeout(timeoutHandle);
+      opts.signal?.removeEventListener("abort", abort);
+    });
 
     const exitCode = proc.exitCode ?? -1;
     const endedAt = new Date();
-    const success = exitCode === 0;
+    const success = exitCode === 0 && !opts.signal?.aborted;
 
     try {
       await flushLogs();

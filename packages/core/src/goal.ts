@@ -7,13 +7,15 @@ import type { FlowDefinition, FlowEdge, FlowNode } from "./flow.js";
  * loopback, stall ladder — so the budget, the check history and the escalation
  * are visible and enforceable here, not inside one harness's private loop.
  */
+const DEFAULT_GOAL_HOURS = 1;
+
 export const GoalBudgetSchema = z
   .strictObject({
     iterations: z.number().int().min(1).max(200).default(30),
     tokens: z.number().int().min(1).max(100_000_000).optional(),
-    hours: z.number().min(0.1).max(168).default(6),
+    hours: z.number().min(0.1).max(168).default(DEFAULT_GOAL_HOURS),
   })
-  .default({ iterations: 30, hours: 6 });
+  .default({ iterations: 30, hours: DEFAULT_GOAL_HOURS });
 
 export const GoalSpecSchema = z.strictObject({
   objective: z.string().min(1).max(2000),
@@ -134,6 +136,7 @@ export function buildGoalFlow(spec: GoalSpec, name: string): FlowDefinition {
       max_node_executions: Math.min(500, iterations * 2 + spec.agents.length * 2 + 8),
       execution_timeout_secs: Math.min(604_800, Math.max(1, Math.round(spec.budget.hours * 3600))),
       max_parallel: 1,
+      ...(spec.budget.tokens ? { max_tokens: spec.budget.tokens } : {}),
       reset_on_revisit: false,
       halt_task_status: "paused",
     },

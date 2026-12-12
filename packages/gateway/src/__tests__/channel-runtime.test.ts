@@ -1972,7 +1972,7 @@ async function withChannelAssistant(
           settings: { model, providerId, permissionMode: "acceptEdits" },
         }),
       );
-    const missing = join(home, ".orc", "assistants", "missing-profile");
+    const missing = join(home, ".orc", "persistents", "missing-profile");
     mkdirSync(missing, { recursive: true });
     writeFileSync(
       join(missing, "instance.json"),

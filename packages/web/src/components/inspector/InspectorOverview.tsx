@@ -37,6 +37,7 @@ import { pullRequestReviewParams } from "@/lib/session-home";
 import { useTerminals } from "@/lib/terminals";
 import { InspectorPorts } from "./InspectorPorts";
 import { InspectorPullRequests } from "./InspectorPullRequests";
+import { useSessionWatches, WatchRow } from "./InspectorWatches";
 
 /** Git status + the branch's GitHub PR, shared by every inspector surface so
  *  the desktop panel and the phone page read (and cache) the same data. */
@@ -99,6 +100,9 @@ export function InspectorOverview({
     <>
       {context.sourceId && <InspectorSession sessionId={context.sourceId} />}
       {artifactSessionId && (
+        <InspectorWatches key={`watches-${artifactSessionId}`} sessionId={artifactSessionId} />
+      )}
+      {artifactSessionId && (
         <InspectorArtifacts
           home={home}
           key={artifactSessionId}
@@ -124,7 +128,10 @@ function ArtifactSection({
 }) {
   return (
     <details className="group" data-testid={`session-inspector-${kind}`}>
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+      <summary
+        data-testid={`session-inspector-${kind}-toggle`}
+        className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden"
+      >
         <ChevronRight
           size={14}
           aria-hidden="true"
@@ -135,6 +142,23 @@ function ArtifactSection({
       </summary>
       {children}
     </details>
+  );
+}
+
+function InspectorWatches({ sessionId }: { sessionId: string }) {
+  const { watches, isError } = useSessionWatches(sessionId);
+  if (!watches.length) return null;
+  return (
+    <div className="px-3 pt-2">
+      <ArtifactSection label="Monitors" kind="watches" count={watches.length}>
+        {isError && <p className="pl-6 text-xs text-warning">Showing last known monitors.</p>}
+        <ul className="pl-6 pr-2">
+          {watches.map((watch) => (
+            <WatchRow key={watch.id} watch={watch} sessionId={sessionId} />
+          ))}
+        </ul>
+      </ArtifactSection>
+    </div>
   );
 }
 

@@ -1,5 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  agentDefinition,
+  agentDefinitionIds,
+  agentFolder,
+  safePath,
+} from "@orc/core/agent-instance-files";
 import {
   type AgentDefinition,
   AgentDefinitionSchema,
@@ -11,35 +17,14 @@ import {
   readAgent,
   renderAgentInstructions,
 } from "@orc/core/agent-service";
-import {
-  readAgentDefinition as agentDefinition,
-  BUILTIN_PROFILE,
-  agentFolder as folder,
-  safePath,
-} from "@orc/core/assistant-runtime";
-import { AgentInstanceIdSchema, type AssistantSettings } from "@orc/core/chat";
+import { BUILTIN_PROFILE } from "@orc/core/assistant-runtime";
+import type { AssistantSettings } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import { ConflictError, ValidationError } from "@orc/core/errors";
-import { orcHome } from "@orc/core/home";
 import { packageInstructionsForAgent } from "@orc/core/package-service";
 import { ASSISTANT_PROFILE_TEMPLATE } from "./builtin-assistant.js";
 
-export function agentDefinitionIds() {
-  const dir = safePath(orcHome(), "assistants");
-  return [
-    "assistant",
-    ...(existsSync(dir)
-      ? readdirSync(dir, { withFileTypes: true })
-          .filter(
-            (e) =>
-              e.isDirectory() &&
-              e.name !== "assistant" &&
-              AgentInstanceIdSchema.safeParse(e.name).success,
-          )
-          .map((e) => e.name)
-      : []),
-  ];
-}
+export { agentDefinition, agentDefinitionIds, safePath } from "@orc/core/agent-instance-files";
 
 export { BUILTIN_PROFILE };
 export function requireProfile(profile: string, scope: string): AgentFull {
@@ -114,7 +99,7 @@ export function agentInventory(): AgentInventory {
 
 export function saveDefinition(input: AgentDefinition, previous?: AgentDefinition) {
   const data = AgentDefinitionSchema.parse(input);
-  const scope = folder(data.id);
+  const scope = agentFolder(data.id);
   const current = agentDefinition(data.id);
   if (current) {
     const { scope: _, ...saved } = current;
@@ -159,7 +144,7 @@ export function bootstrapAssistant() {
         routines: ["morning-brief", "memory-digest"],
       }),
     );
-  const manifest = safePath(folder("assistant"), "apm.yml");
+  const manifest = safePath(agentFolder("assistant"), "apm.yml");
   if (!existsSync(manifest))
     writeFileSync(
       manifest,

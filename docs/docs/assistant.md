@@ -85,10 +85,19 @@ turn. The Assistant receives the card as context at the start of your next messa
 
 ## Persistent agents
 
+The header Assistant is persistent. **New Chat** opens a regular session.
+Ask for "a developer" to start a temporary worker from an inventory profile.
+Ask for "our existing Developer" to reach that named agent's current conversation.
+The persistent agent keeps decisions and follows up. It can answer a status
+question directly and delegate implementation to a fresh worker with just the
+assignment's context. Spawning a worker never makes it persistent. A [saved flow](./task-flows.md)
+can resume the same worker for rework within the run.
+
+
 In **Agents**, open a shared or packaged profile. Choose **Launch agent** for a
 single run, or **Create persistent agent** for an address you can return to.
-Pick a unique lowercase ID, a compatible provider, and any optional routines,
-approval presets and peers. Two instances of one profile keep separate projects,
+Pick a unique lowercase ID and a compatible provider. Approval presets and
+peer grants are optional. Two instances of one profile keep separate projects,
 notes, conversations, worker ownership and notifications. Open **Persistent agents**
 to revisit an instance. The header Assistant keeps the special ID `assistant`.
 
@@ -101,13 +110,19 @@ These ownership checks separate work and delivery. They do not isolate processes
 or replace tools' own access controls.
 
 ORC keeps the default package and `instance.json` in `<ORC_HOME>/assistant/`.
-Named instances use `<ORC_HOME>/assistants/<id>/`. When upgrading, the first
+Named agents use `<ORC_HOME>/persistents/<id>/instance.json`. When upgrading, the first
 boot copies the previous Assistant settings. Existing conversations and project
 bindings stay in place. Subsequent boots load the definitions, restore timers and
-retry incomplete setup. A preset seeds a routine or rule once. Manage existing
-schedules in Jobs and existing policies in Rules. Clearing a preset leaves
-current work untouched. Opening an instance or restoring a timer does not
-itself send a model prompt.
+retry incomplete setup. The built-in Assistant keeps its original morning brief and memory digest.
+Ask in chat to schedule work and manage the resulting schedule in Jobs. For a
+multi-step process, schedule a saved flow. Manage approval policies in Rules. Opening an instance
+or restoring a timer does not itself send a model prompt.
+
+For example, ask Assistant to schedule a fresh developer every Friday at 09:00
+to check a release task and leave a report with your existing Developer. The
+Job runs the library profile. Its prompt directs the worker to send a notification
+to `agent:developer` without waking the recipient. Check delivery separately
+from the Job's completion status.
 
 Export creates a portable JSON definition with a profile reference, timing
 settings and presets. It excludes grants, permissions, local model and provider
@@ -117,6 +132,32 @@ Assistant instructions. Private edits to the original are not copied.
 Import into a new ID to keep independent state. If the inventory reports an
 invalid definition, check the referenced profile and restore a valid definition
 in that instance's folder. Never copy another instance's database binding.
+
+### Save and run a Flow from chat
+
+Ask Assistant to preview the steps in a project. After reviewing the draft, ask it to save.
+With default permissions the built-in Assistant waits for a one-time approval in Notifications.
+Running the saved revision requires a separate approval. Check the project, definition and inputs
+before approving. An unanswered request expires after two minutes. If the Flow changes, review
+the new revision before starting it. Canceling the turn invalidates its pending action.
+This approval covers a single save or start. Enabling schedules and other Flow controls retain
+their existing permission requirements.
+
+### Choose where to remember something
+
+A named agent keeps one conversation across assignments. Its short notes survive a restart.
+When a persistent agent omits the project on a memory call, ORC uses its private home even if
+another project is active. A regular session keeps its existing project defaults.
+
+- “Remember to put the owner first in my summaries” goes to the agent's private memory.
+- “Remember that Release needs a signed build” goes to Release when the work project is clear.
+- “Save our deployment guide for Release” uses that project's KB. Ask explicitly to share across all projects.
+
+The agent chooses the destination from your words. Check its reply for the project it used.
+KB searches can include global material. Use project scope for a single project.
+A KB document ID selects the stored record directly. Peer access checks still apply.
+Workers start with fresh conversations and can inherit their parent's access. Share only the
+context needed for the assignment. A manager's conversation can contain several projects.
 
 ### Delegate from chat
 

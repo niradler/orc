@@ -9,7 +9,7 @@ import {
   ensureSystemJob,
   recordedCycle,
   SYSTEM_JOB_NAME,
-} from "../task-loop.js";
+} from "../flow-pickup.js";
 
 beforeAll(() => {
   process.env.ORC_DB_PATH = ":memory:";
@@ -38,7 +38,7 @@ describe("ensureSystemJob", () => {
     });
     expect(job).toBeTruthy();
     expect(job?.trigger_type).toBe("cron");
-    expect(job?.command).toBe("__internal:task-loop-cycle__");
+    expect(job?.command).toBe("__internal:flow-pickup__");
   });
 
   test("returns existing job ID on second call", async () => {

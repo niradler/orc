@@ -79,6 +79,108 @@ describe("background-jobs detached runner", () => {
     expect(log.truncated).toBe(false);
   });
 
+  test.if(process.platform === "win32")("nested commands inherit a hidden console", async () => {
+    writeFileSync(
+      join(workDir, "console.ts"),
+      `import { dlopen } from "bun:ffi";
+       const { symbols } = dlopen("kernel32.dll", {
+         GetConsoleWindow: { args: [], returns: "ptr" },
+         GetConsoleCP: { args: [], returns: "u32" },
+       });
+       console.log(JSON.stringify({
+         attached: symbols.GetConsoleCP() !== 0,
+         windowless: symbols.GetConsoleWindow() === null,
+         value: process.env.ORC_JOB_PROBE,
+       }));`,
+    );
+    const started = startBackgroundJob(
+      {
+        command: `"${process.execPath}" console.ts`,
+        cwd: workDir,
+        env: { ORC_JOB_PROBE: "ok=\u03bb" },
+      },
+      root,
+    );
+    startedIds.push(started.id);
+    const done = await waitFor(() => {
+      const current = getBackgroundJob(started.id, root);
+      return current && current.status !== "running" ? current : null;
+    });
+    expect(done.exit_code).toBe(0);
+    expect(JSON.parse(readBackgroundJobLog(started.id, {}, root).text)).toEqual({
+      attached: true,
+      windowless: true,
+      value: "ok=\u03bb",
+    });
+  });
+
+  test.if(process.platform === "win32")("job outlives its launching process", async () => {
+    writeFileSync(
+      join(workDir, "wait.ts"),
+      `const deadline = Date.now() + 10000;
+       while (!(await Bun.file("released").exists()) && Date.now() < deadline) await Bun.sleep(25);
+       console.log("survived");`,
+    );
+    const launcher = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "-e",
+        `import { startBackgroundJob } from "../background-jobs.ts";
+         console.log(startBackgroundJob({
+           command: ${JSON.stringify(`"${process.execPath}" wait.ts`)},
+           cwd: ${JSON.stringify(workDir)},
+         }, ${JSON.stringify(root)}).id);`,
+      ],
+      cwd: import.meta.dir,
+      windowsHide: true,
+      timeout: 4000,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(launcher.exitCode).toBe(0);
+    const id = launcher.stdout.toString().trim();
+    startedIds.push(id);
+    expect(getBackgroundJob(id, root)?.status).toBe("running");
+    writeFileSync(join(workDir, "released"), "");
+    await waitFor(() => getBackgroundJob(id, root)?.status === "completed" || null);
+    expect(readBackgroundJobLog(id, {}, root).text).toContain("survived");
+  });
+
+  test("managed descendants exit when their daemon disappears without shutdown", async () => {
+    const id = "managedcrash";
+    writeFileSync(join(workDir, "probe.ts"), "console.log(process.pid);await Bun.sleep(20000);");
+    const launcher = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "-e",
+        `import {startBackgroundJob,readBackgroundJobLog} from "../background-jobs.ts";
+        const root=${JSON.stringify(root)};
+        const job=startBackgroundJob({command:${JSON.stringify(`"${process.execPath}" probe.ts`)},cwd:${JSON.stringify(workDir)}},root,"${id}");
+        const end=Date.now()+5000;
+        while(!readBackgroundJobLog(job.id,{},root).text.trim()&&Date.now()<end)await Bun.sleep(20);
+        process.exit(0);`,
+      ],
+      cwd: import.meta.dir,
+      windowsHide: true,
+      timeout: 8000,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    startedIds.push(id);
+    expect(launcher.exitCode).toBe(0);
+    const pid = Number(readBackgroundJobLog(id, {}, root).text.trim());
+    expect(pid).toBeGreaterThan(0);
+    await waitFor(() => {
+      try {
+        process.kill(pid, 0);
+        return null;
+      } catch {
+        return true;
+      }
+    });
+    expect(getBackgroundJob(id, root)?.status).not.toBe("running");
+  }, 15000);
+
   test("records non-zero exit code distinctly as failed", async () => {
     const started = startBackgroundJob(
       {

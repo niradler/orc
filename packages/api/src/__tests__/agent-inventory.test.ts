@@ -73,6 +73,9 @@ test("inventory is authenticated, keeps settings private and rejects stale edits
   expect(agentProfileInstructions("reviewer")).toContain("Review the patch");
   const first = await (await req(app, "POST", `${url}/thread`)).json();
   expect(first.assistant.id).toBe("reviewer");
+  expect(first.cwd).toBe(join(orcHome(), "persistents", "reviewer"));
+  const stored = JSON.parse(readFileSync(join(first.cwd, "instance.json"), "utf8"));
+  expect(stored).toMatchObject(definition);
   const exported = await (await req(app, "GET", `${url}/export`)).json();
   expect(exported.allowedPeers).toEqual([]);
   expect(exported.settings.model).toBe("");
@@ -94,7 +97,7 @@ test("inventory is authenticated, keeps settings private and rejects stale edits
     ).status,
   ).toBe(200);
   expect(agentProfileInstructions("second")).toContain("You are the ORC Assistant");
-  const invalid = join(orcHome(), "assistants", "invalid");
+  const invalid = join(orcHome(), "persistents", "invalid");
   mkdirSync(invalid);
   writeFileSync(join(invalid, "instance.json"), "{");
   await provisionAgents((id) => errors.push(id));

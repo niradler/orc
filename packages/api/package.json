@@ -14,7 +14,7 @@
     "start": "bun run src/index.ts",
     "typecheck": "tsc --noEmit",
     "build": "bun build src/index.ts --outdir dist --target bun",
-    "test": "bun test --parallel --path-ignore-patterns='src/__tests__/realtime-sources.test.ts' --path-ignore-patterns='src/__tests__/pi-chat.test.ts' --path-ignore-patterns='src/__tests__/mcp-coordinator.test.ts' && bun test src/__tests__/realtime-sources.test.ts && bun test src/__tests__/pi-chat.test.ts && bun test src/__tests__/mcp-coordinator.test.ts",
+    "test": "bun test --parallel=4 --path-ignore-patterns='src/__tests__/realtime-sources.test.ts' --path-ignore-patterns='src/__tests__/pi-chat.test.ts' --path-ignore-patterns='src/__tests__/mcp-coordinator.test.ts' && bun test src/__tests__/realtime-sources.test.ts && bun test src/__tests__/pi-chat.test.ts && bun test src/__tests__/mcp-coordinator.test.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {

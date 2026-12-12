@@ -548,7 +548,7 @@ Where ORC keeps its config and data, every config key and environment variable y
 
 ## Notification, audit and history retention
 
-Set these server-wide preferences in **Settings → Notifications → Automatic cleanup** or the JSON config:
+Set these server-wide preferences in **Settings → Notifications → Automatic cleanup**.
 
 | Config key                                | Default | Allowed |
 | ----------------------------------------- | ------- | ------------ |
@@ -556,6 +556,9 @@ Set these server-wide preferences in **Settings → Notifications → Automatic 
 | `preferences.audit_retention_days`        | 90      | 1–3650       |
 | `preferences.job_history_retention_days`  | 90      | 1–3650       |
 | `preferences.request_retention_days`      | 7       | 1–3650       |
+| `preferences.monitor_retention_days`      | 7       | 1–3650       |
+| `preferences.monitor_event_limit`         | 100     | 1–10,000     |
+| `preferences.monitor_log_limit_mb`        | 10      | 1–1024       |
 | `preferences.database_size_limit_mb`      | 500     | 0–1,000,000 (0 disables) |
 | `preferences.database_size_action`        | `warn`  | `warn`, `prune` |
 
@@ -563,6 +566,12 @@ All notifications expire, including unresolved requests' alerts. Audit history
 retains the notification title and message independently until the audit event
 expires. The audit log is also capped at 200,000 rows, oldest removed first. Expiry filters apply immediately; the API performs bounded cleanup at
 startup and every minute.
+
+The **Monitors** controls apply to managed commands, job runs and linked pull requests.
+
+- **History (days)** sets how long to keep finished monitors, their events and managed command logs. Cleanup runs at startup and hourly. It checks up to 1,000 eligible monitors per pass, retries unavailable files later and preserves pending deliveries and unconfirmed stops.
+- **Events** limits settled updates per monitor, newest first. A pending or queued delivery is kept separately until it settles. Lowering the limit also trims older history on subsequent cleanup passes.
+- **Log (MB)** sets a per-command budget for new launches. The current file (`output.log`) and its previous generation (`output.log.1`) each use up to half that budget. Each MB is 1,048,576 bytes. Rotation discards the oldest output. Changing the budget leaves existing commands and files alone.
 
 The daily maintenance pass deletes terminal history in two independent windows.
 `job_history_retention_days` (default 90) covers finished job and flow runs and
@@ -661,9 +670,19 @@ An invalid config file stops ORC with `Invalid orc config` and the failing key.
 
 ### `agent_loop`
 
-The task loop picks up `todo` and `changes_requested` tasks and runs agents on them.
+The scheduler starts flows for eligible `todo` and `changes_requested` tasks
+when `agent_loop.enabled` is on. ORC migrates the old `orc-task-loop` Job to
+`orc-flow-pickup` in place, retaining its ID, history, enabled state and schedule.
+Use Jobs to change its schedule, run a check immediately or disable pickup.
+Disabling stops scheduled checks, task-change triggers and follow-ups across
+restarts. The flow supervisor continues pending runs, waits and recovery.
 
-`agent_loop.enabled` only turns the subsystem on at startup. Its cycles are recorded under the `orc-task-loop` system job, and disabling that job (Jobs page, `orc jobs`) stops every automatic cycle — scheduled ticks, task-change triggers and follow-ups — even while the setting is `true`. The disabled state survives restarts and re-enabling the job resumes the loop without an environment change. Disabling does not stop agents that are already running.
+To choose a saved flow for a project, create a [Job](./api.md#jobs-webhooks-and-channels)
+with the task trigger. A disabled project trigger pauses automatic work pickup
+there. Without a project trigger, ORC uses the configured default task graph.
+An explicit task graph takes precedence when pickup is active. A task moved
+directly to review uses `agent_loop.review_flow`. Active runs follow their own
+review transitions.
 
 | Key                                       | Default           | Env                               |
 | ----------------------------------------- | ----------------- | --------------------------------- |
