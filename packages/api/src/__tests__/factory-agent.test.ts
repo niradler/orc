@@ -66,9 +66,11 @@ function session(opts: SessionOpts, native?: string): AgentSession {
   };
 }
 
+const originalPackagesDir = process.env.ORC_PACKAGES_DIR;
 beforeAll(() => {
   app = setupTestApp();
   scope = mkdtempSync(join(tmpdir(), "orc-factory-agent-"));
+  process.env.ORC_PACKAGES_DIR = join(scope, "packages");
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: scope, stdio: "pipe", timeout: 10000, windowsHide: true });
   git("init");
@@ -103,6 +105,8 @@ beforeAll(() => {
   }));
 });
 afterAll(() => {
+  if (originalPackagesDir === undefined) delete process.env.ORC_PACKAGES_DIR;
+  else process.env.ORC_PACKAGES_DIR = originalPackagesDir;
   teardownTestApp();
   if (scope) rmSync(scope, { recursive: true, force: true });
 });
