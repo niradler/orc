@@ -133,7 +133,7 @@ async function runAgent(
   const definition = regular ? null : assistantDefinition(grant.agent);
   const settings = assistantSettings(regular ? "assistant" : grant.agent).settings;
   const provider = assistantProvider(settings, false);
-  if (provider?.agent !== "claude" || !backendSupportsIsolation(provider.agent, "channel"))
+  if (provider?.agent !== "claude" || !backendSupportsIsolation(provider.agent, "team"))
     throw new ValidationError("Provider does not support isolated remote turns.");
   const role = regular
     ? inventoryInstructions(requireProfile(grant.agent.slice(8), ""))
@@ -161,7 +161,7 @@ async function runAgent(
       : undefined,
     toolAllowlist: [],
     orcMcp: false,
-    isolation: "channel",
+    isolation: "team",
     chatAgentOptions: { runtime: "claude-sdk", options: {} },
     systemPromptAppend:
       role +

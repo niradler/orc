@@ -1017,7 +1017,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -1507,7 +1507,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -1719,7 +1719,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -2236,7 +2236,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -2687,7 +2687,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -3141,7 +3141,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -3654,7 +3654,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -4114,7 +4114,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -4856,7 +4856,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -5380,7 +5380,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -6028,7 +6028,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -6537,7 +6537,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -20375,7 +20375,7 @@ export interface paths {
                                 rollback: boolean;
                                 subagents?: boolean;
                                 approvalFeedback?: boolean;
-                                isolation?: "channel"[];
+                                isolation?: ("channel" | "team")[];
                                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                                 permissionLabels?: {
                                     default?: {
@@ -33586,7 +33586,7 @@ export interface components {
                 rollback: boolean;
                 subagents?: boolean;
                 approvalFeedback?: boolean;
-                isolation?: "channel"[];
+                isolation?: ("channel" | "team")[];
                 permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
                 permissionLabels?: {
                     default?: {

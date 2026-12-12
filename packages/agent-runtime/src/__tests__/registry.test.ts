@@ -25,15 +25,16 @@ describe("backend registry", () => {
     expect(backends).toContain("opencode");
   });
 
-  it("gates channel isolation per backend", async () => {
-    expect(backendSupportsIsolation("claude", "channel")).toBe(true);
-    expect(backendSupportsIsolation("codex", "channel")).toBe(false);
-    expect(backendSupportsIsolation("opencode", "channel")).toBe(false);
-    for (const name of ["codex-cli", "opencode"])
-      await expect(
-        createBackend(name).startSession({ cwd: process.cwd(), isolation: "channel" }),
-      ).rejects.toThrow(`${name} cannot run isolated channel conversations`);
-  });
+  for (const isolation of ["channel", "team"] as const)
+    it(`gates ${isolation} isolation per backend`, async () => {
+      expect(backendSupportsIsolation("claude", isolation)).toBe(true);
+      expect(backendSupportsIsolation("codex", isolation)).toBe(false);
+      expect(backendSupportsIsolation("opencode", isolation)).toBe(false);
+      for (const name of ["codex-cli", "opencode"])
+        await expect(
+          createBackend(name).startSession({ cwd: process.cwd(), isolation }),
+        ).rejects.toThrow(`${name} cannot run isolated ${isolation} conversations`);
+    });
 
   it("creates a claude backend", () => {
     const backend = createBackend("claude");

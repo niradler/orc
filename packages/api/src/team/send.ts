@@ -23,19 +23,20 @@ export const peerTaskSchema = z.object({
     .length(1)
     .optional(),
 });
-function threadFor(session: string) {
-  const thread = new ChatStore(getSqlite()).get(session);
-  if (thread?.assistant?.id !== "assistant")
-    throw new ForbiddenError("Use your private Assistant conversation.");
-  return thread;
+function privateThread(session: string) {
+  // Only the primary conversation is created by ChatStore.saveAssistant with a startedOrder.
+  const thread = new ChatStore(getSqlite()).latestAssistant("assistant");
+  return thread?.id === session && thread.assistant?.startedOrder && !thread.assistant.handoff
+    ? thread
+    : undefined;
 }
 export function teamTool(session: string | undefined) {
   if (!session || !hasConnection()) return;
-  if (new ChatStore(getSqlite()).get(session)?.assistant?.id !== "assistant") return;
+  if (!privateThread(session)) return;
   return async (input: TeamRequest, signal: AbortSignal) => {
     const db = getSqlite();
-    const thread = threadFor(session);
-    const turn = thread.turn?.runId ?? thread.messages.findLast((m) => m.role === "user")?.id;
+    const thread = privateThread(session);
+    const turn = thread?.turn?.status === "running" ? thread.turn.runId : undefined;
     if (!turn) throw new ForbiddenError("A conversation turn is required.");
     const { connection: c, token, verifyConnection } = await outgoing(input.peer);
     const origin = JSON.stringify({

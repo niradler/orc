@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installationIdentity } from "@orc/core/installation";
+import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
+import { currentAssistant } from "../routes/chat.js";
+import { teamTool } from "../team/send.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -298,4 +301,26 @@ test("multi-agent grants are atomic, limited to selected agents and individually
   expect(await card()).toEqual(batch.agents);
   await change({ op: "deny", grant: { ...grant, agent: "assistant" } });
   expect(await card()).toEqual(batch.agents.slice(1));
+});
+
+test("side sessions cannot delegate even with the same Assistant identity", async () => {
+  const { credential } = await mint("a2a");
+  await change({
+    op: "connect",
+    connection: { name: "Demo", peer, url: "https://example.org", auth: "direct" },
+    credential,
+  });
+  const primary = currentAssistant();
+  const side = { ...primary, id: crypto.randomUUID(), assistant: { id: "assistant" } };
+  new ChatStore(getSqlite()).save(side);
+  expect(teamTool(side.id)).toBeUndefined();
+  const ask = teamTool(primary.id);
+  expect(ask).toBeDefined();
+  if (!ask) throw new Error("Private tool missing");
+  await expect(
+    ask(
+      { agent: "team", action: "status", peer: "Demo", project: "Atlas" },
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow("turn");
 });

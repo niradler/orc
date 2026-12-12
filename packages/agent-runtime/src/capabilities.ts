@@ -39,7 +39,7 @@ export const CLAUDE_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabil
   fork: true,
   subagents: true,
   approvalFeedback: true,
-  isolation: ["channel"],
+  isolation: ["channel", "team"],
 });
 export const CODEX_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabilities>({
   ...CLAUDE_CAPABILITIES,

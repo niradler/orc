@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 
-test("a channel Assistant excludes native settings, tools, private relay hooks and MCP", () => {
-  const script = `
+for (const isolation of ["channel", "team"])
+  test(`a ${isolation} Assistant excludes native settings, tools, private relay hooks and MCP`, () => {
+    const script = `
  import {mock} from "bun:test";
  import {mkdtempSync,writeFileSync} from "node:fs";
  import {join} from "node:path";
@@ -18,7 +19,7 @@ test("a channel Assistant excludes native settings, tools, private relay hooks a
  query:({options})=>{
  const stream=(async function*(){
  const denied=await options.canUseTool("Bash",{command:"fixture"},{signal:options.abortController.signal});
- isolated=Object.entries(configured).every(([key,value])=>options.env[key]===value)&&!options.env.CLAUDE_PRIVATE_VALUE&&options.env.NODE_OPTIONS!=="ignored"&&denied.behavior==="deny"&&!options.hooks&&options.settingSources?.length===0&&options.tools?.length===0&&options.allowedTools?.length===0&&options.strictMcpConfig===true&&Object.keys(options.mcpServers).length===0&&options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==="1"&&options.systemPrompt==="Channel only";
+ isolated=Object.entries(configured).every(([key,value])=>options.env[key]===value)&&!options.env.CLAUDE_PRIVATE_VALUE&&options.env.NODE_OPTIONS!=="ignored"&&denied.behavior==="deny"&&!options.hooks&&options.settingSources?.length===0&&options.tools?.length===0&&options.allowedTools?.length===0&&options.strictMcpConfig===true&&Object.keys(options.mcpServers).length===0&&options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==="1"&&options.systemPrompt==="Isolated only";
  yield {type:"result",subtype:"success",session_id:"channel-fixture",is_error:false,usage:{},duration_ms:1};
  })();
  return {[Symbol.asyncIterator]:()=>stream,close:()=>{},return:async()=>stream.return()};
@@ -26,21 +27,21 @@ test("a channel Assistant excludes native settings, tools, private relay hooks a
  }));
  await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
  const {createBackend}=await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
- const session=await createBackend("claude").resumeSession("channel-fixture",{cwd:process.cwd(),orcMcp:false,executionHost:null,toolAllowlist:[],isolation:"channel",systemPromptAppend:"Channel only"});
+ const session=await createBackend("claude").resumeSession("channel-fixture",{cwd:process.cwd(),orcMcp:false,executionHost:null,toolAllowlist:[],isolation:"${isolation}",systemPromptAppend:"Isolated only"});
  try{
  await session.send("Fixture");
- for await(const event of session.events())if(event.type==="result"&&isolated) console.log("channel isolated");
+ for await(const event of session.events())if(event.type==="result"&&isolated) console.log("${isolation} isolated");
  }finally{await session.close();}
  `;
-  const result = Bun.spawnSync([process.execPath, "-e", script], {
-    cwd: resolve(import.meta.dir, "../.."),
-    timeout: 15000,
-    stdout: "pipe",
-    stderr: "pipe",
+    const result = Bun.spawnSync([process.execPath, "-e", script], {
+      cwd: resolve(import.meta.dir, "../.."),
+      timeout: 15000,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain(`${isolation} isolated`);
   });
-  expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toContain("channel isolated");
-});
 
 for (const outcome of ["success", "error", "cancel"]) {
   test(`should close the Claude SDK query after ${outcome}`, () => {

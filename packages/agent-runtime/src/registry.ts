@@ -177,7 +177,10 @@ export function backendSupportsToolAllowlist(name: string): boolean {
   }
 }
 
-export function backendSupportsIsolation(agent: string, isolation: "channel"): boolean {
+export function backendSupportsIsolation(
+  agent: string,
+  isolation: NonNullable<SessionOpts["isolation"]>,
+): boolean {
   const factory = registry.get(chatBackendFor(agent) as AgentBackendName);
   try {
     return !!factory?.().capabilities?.isolation?.includes(isolation);
