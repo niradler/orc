@@ -33,6 +33,7 @@ import { knowledgeRouter } from "./routes/knowledge.js";
 import { mcpRouter } from "./routes/mcp.js";
 import { mcpToolRouter } from "./routes/mcp-tool.js";
 import { memoriesRouter } from "./routes/memories.js";
+import { monitorsRouter } from "./routes/monitors.js";
 import { notificationsRouter } from "./routes/notifications.js";
 import { portForwardsRouter } from "./routes/port-forwards.js";
 import { primitivesRouter } from "./routes/primitives.js";
@@ -172,6 +173,7 @@ export function createApp() {
   app.route("/api", flowsRouter);
   app.route("/api", factoryRouter);
   app.route("/api", goalsRouter);
+  app.route("/api", monitorsRouter);
   app.route("/api", tasksRouter);
   app.route("/api", taskLinksRouter);
   app.route("/api", memoriesRouter);

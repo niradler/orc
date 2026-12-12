@@ -23,6 +23,7 @@ import {
   registerShutdownHandler,
   runShutdownHooks,
 } from "./lifecycle.js";
+import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
@@ -133,8 +134,10 @@ void reconcileSessionProjects().catch((error) =>
 const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
+const stopMonitorScheduler = await startMonitorScheduler();
 const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
+
 const stopNotificationMaintenance = startNotificationMaintenance();
 const stopFlowSupervisor = startFlowSupervisor();
 const channels = startChannelRuntime().catch(() => {
@@ -165,6 +168,7 @@ async function shutdown(signal: string, exitCode = 0) {
   const forceExit = setTimeout(() => process.exit(exitCode), 10000);
   stopFlowSupervisor();
   forceExit.unref();
+  await stopMonitorScheduler();
   await drainChatTurns().catch((error) => logger.error("Chat turn drain failed", error));
   stopSessionWatcher();
   clearInterval(proxyMaintenance);
@@ -172,6 +176,7 @@ async function shutdown(signal: string, exitCode = 0) {
   stopAttentionPush();
   stopJobPush();
   stopHumanRequestDelivery();
+
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
   await stopGithubIssueSync();

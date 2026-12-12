@@ -310,6 +310,27 @@ setup.
 | `GET` `PUT` `DELETE` | `/agent-packages/{name}` | Read / update / delete |
 | `POST` | `/agent-packages/{name}/export` | Export a package |
 
+### Session monitors
+
+Authenticated routes under `/api` use the owner session. A session-bound caller may also manage descendants.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/monitors` | Start a command or observe a linked PR or job. Returns `{monitor}` (201). |
+| GET | `/monitors?session_id=ID` | Owner and up to 100 monitors, active first |
+| GET | `/monitors/{id}` | Monitor, elapsed seconds and optional command status, exit code, log path and bounded tail |
+| POST | `/monitors/{id}/stop` | Stop the monitor, cancel pending messages and terminate its owned command |
+
+```json
+{"session_id":"owner","source":{"kind":"command","command":"bun run build","label":"Build"},"timeout_secs":1800}
+```
+
+For [MCP examples](./mcp.md#session-monitors), move `type` to `source.kind` and put command, PR or job fields inside `source`. Keep `timeout_secs`, optional `delivery` and optional external polling `interval_secs` at the top level. Timeouts range from one second to 30 days. External polling defaults to 60 seconds with a minimum of 30. Each session can run 10 monitors, each project 50. Independent monitors may follow the same source.
+
+PR events include `checks_failed`, `review`, `conflict` and `closed`. The first sample records existing CI failures without waking the agent. Closure or merge ends observation even on the first sample and sends an update if subscribed. Sampling covers up to 100 check contexts and 100 recent review threads.
+
+Monitors retain finished history and local command logs for seven days. Pending deliveries and unconfirmed stops are preserved. Avoid secrets in commands and output. Existing detached jobs remain accessible for inspection and stop under `/background-jobs`. New launches must use `/monitors`. Restart interrupts active monitors without replay. A `stop_failed` state means termination is unconfirmed. Verify the process before retrying.
+
 ### Jobs, webhooks and channels
 
 | Method | Path | Purpose |

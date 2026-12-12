@@ -772,7 +772,7 @@ function lostBackgroundWorkPromptNote(thread: ChatThread): string | null {
       ? "an ORC server restart"
       : "an unexpected provider process exit";
   const list = lost.items.map((item) => `- [${item.kind}] ${item.label}`).join("\n");
-  return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (prefer shell_run for long commands that must survive daemon restarts).\n</orc-recovery>`;
+  return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (use monitor_create with a timeout for managed commands).\n</orc-recovery>`;
 }
 
 function activeBackgroundItems(run: ChatRun): ChatLostBackgroundWorkItem[] {

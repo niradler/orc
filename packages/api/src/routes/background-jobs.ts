@@ -1,15 +1,13 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   BackgroundJobRecordSchema,
-  BackgroundJobStartSchema,
   BackgroundJobStatusSchema,
   getBackgroundJob,
   listBackgroundJobs,
   readBackgroundJobLog,
-  startBackgroundJob,
   stopBackgroundJob,
 } from "@orc/core/background-jobs";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { NotFoundError } from "@orc/core/errors";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();
@@ -23,45 +21,6 @@ const JobWithLogSchema = BackgroundJobRecordSchema.extend({
   log_truncated: z.boolean().optional(),
   log_size_bytes: z.number().int().nonnegative().optional(),
 });
-
-app.openapi(
-  createRoute({
-    method: "post",
-    path: "/background-jobs",
-    tags: ["Background Jobs"],
-    request: {
-      body: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: BackgroundJobStartSchema,
-          },
-        },
-      },
-    },
-    responses: {
-      201: {
-        description: "Detached background command started",
-        content: { "application/json": { schema: BackgroundJobRecordSchema } },
-      },
-    },
-  }),
-  async (c) => {
-    const body = c.req.valid("json");
-    const sessionHeader = c.req.header("X-ORC-Session")?.trim();
-    try {
-      const job = startBackgroundJob({
-        ...body,
-        ...(body.session_id ? {} : sessionHeader ? { session_id: sessionHeader } : {}),
-      });
-      return c.json(job, 201);
-    } catch (error) {
-      throw new ValidationError(
-        error instanceof Error ? error.message : "Could not start background job.",
-      );
-    }
-  },
-);
 
 app.openapi(
   createRoute({
