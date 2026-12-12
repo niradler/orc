@@ -21,7 +21,10 @@ Show the returned draft ID in an orc-ui fence in web chat.
 {"root":"graph","elements":{"graph":{"type":"FlowPreview","props":{"draftId":"<draft-id>"}}}}
 ```
 
-Review changes with the user before `flow_save`. Treat running and turning on
+Review changes with the user before `flow_save`. In the default Assistant chat,
+call `flow_save` or `flow_run` directly through tool_invoke. Each call waits for
+its own approval in Notifications. Never infer that a typed reply grants tool
+permission. Stop on denial or expiry. Treat running and turning on
 triggers as separate decisions. Use `flow_run` with the reviewed revision and
 a stable key for an authorized start. Replace `draftId` with `runId` to show
 live progress. Use `flow_runs` and `flow_inspect` for follow-ups. The main

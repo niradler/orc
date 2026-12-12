@@ -133,6 +133,16 @@ Import into a new ID to keep independent state. If the inventory reports an
 invalid definition, check the referenced profile and restore a valid definition
 in that instance's folder. Never copy another instance's database binding.
 
+### Save and run a Flow from chat
+
+Ask Assistant to preview the steps in a project. After reviewing the draft, ask it to save.
+With default permissions the built-in Assistant waits for a one-time approval in Notifications.
+Running the saved revision requires a separate approval. Check the project, definition and inputs
+before approving. An unanswered request expires after two minutes. If the Flow changes, review
+the new revision before starting it. Canceling the turn invalidates its pending action.
+This approval covers a single save or start. Enabling schedules and other Flow controls retain
+their existing permission requirements.
+
 ### Choose where to remember something
 
 A named agent keeps one conversation across assignments. Its short notes survive a restart.

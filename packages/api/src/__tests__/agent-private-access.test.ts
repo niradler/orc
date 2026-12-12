@@ -4,6 +4,7 @@ import type { ChatThread } from "@orc/core/chat";
 import { loadConfig, resetConfig } from "@orc/core/config";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { MemoryStore } from "@orc/db/memories";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -272,5 +273,110 @@ await tools.call("memory_read", {project:"shared",name:"public-note"})
     if (previousBase === undefined) delete process.env.ORC_API_BASE;
     else process.env.ORC_API_BASE = previousBase;
     teardownTestApp();
+  }
+}, 15000);
+
+test("Assistant saves and runs only the Flow action approved for the live turn", async () => {
+  const previousBase = process.env.ORC_API_BASE;
+  const app = setupTestApp();
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+  process.env.ORC_API_BASE = server.url.origin;
+  resetConfig();
+  try {
+    const chats = new ChatStore(getSqlite());
+    const approvals = new HumanRequestStore(getSqlite());
+    const thread = await (await req(app, "POST", "/chat/assistant/thread")).json<ChatThread>();
+    const live = {
+      ...thread,
+      turn: { runId: crypto.randomUUID(), status: "running" as const, startedAt: Date.now() },
+    };
+    chats.save(live);
+    const project = "flow-check";
+    const { id: project_id } = await (await req(app, "POST", "/projects", { name: project })).json<{
+      id: string;
+    }>();
+    const definition = {
+      name: "simple",
+      entry: "done",
+      nodes: { done: { kind: "terminal" } },
+      edges: [],
+    };
+    const draft = await (
+      await req(app, "POST", "/factory/drafts", { project_id, definition })
+    ).json<{ id: string; flow_id: string }>();
+    const tool = (name: string, args: Record<string, unknown>, id = thread.id) =>
+      req(app, "POST", "/mcp/tool", { name, args }, { "X-ORC-Session": id });
+    const answer = async (
+      name: string,
+      args: Record<string, unknown>,
+      approved: boolean,
+      before?: () => Promise<void>,
+    ) => {
+      let finished = false;
+      const call = tool(name, args).finally(() => {
+        finished = true;
+      });
+      for (let i = 0; i < 100 && !finished; i++) {
+        const pending = approvals
+          .list()
+          .find((r) => r.status === "pending" && r.input.origin.session_id === thread.id);
+        if (pending) {
+          expect(pending.input.action?.tool).toBe(name);
+          expect(pending.input.project_id).toBe(project_id);
+          await before?.();
+          approvals.respond(pending.id, pending.version, { kind: "approval", approved });
+          return (await call).status;
+        }
+        await Bun.sleep(20);
+      }
+      throw Error(`Expected approval, got ${(await call).status}`);
+    };
+    const save = { draft_id: draft.id };
+    const run = { project, flow_id: draft.flow_id, key: "run-1" };
+    const worker = {
+      ...live,
+      id: crypto.randomUUID(),
+      assistant: undefined,
+      spawnedBy: { sessionId: thread.id, at: 1, notify: false },
+    };
+    chats.save(worker);
+    const denied = await tool("flow_save", save, worker.id);
+    expect(denied.status, await denied.text()).toBe(403);
+    expect(await answer("flow_save", save, false)).toBe(403);
+    expect((await req(app, "GET", `/factory/flows/${draft.flow_id}`)).status).toBe(404);
+    expect(await answer("flow_save", save, true)).toBe(200);
+    expect(await answer("flow_run", run, false)).toBe(403);
+    expect(
+      getSqlite().query("SELECT id FROM factory_runs WHERE flow_id=?").get(draft.flow_id),
+    ).toBeNull();
+    expect(
+      await answer("flow_run", run, true, async () => {
+        const next = await (
+          await req(app, "POST", "/factory/drafts", {
+            project_id,
+            definition: { ...definition, description: "changed" },
+            flow_id: draft.flow_id,
+            revision: 1,
+          })
+        ).json<{ id: string }>();
+        expect((await req(app, "POST", `/factory/drafts/${next.id}/save`, {})).status).toBe(200);
+      }),
+    ).toBe(409);
+    expect(await answer("flow_run", run, true)).toBe(200);
+    expect(await answer("flow_run", run, true)).toBe(200);
+    expect(
+      getSqlite().query("SELECT id FROM factory_runs WHERE flow_id=?").all(draft.flow_id),
+    ).toHaveLength(1);
+    expect(
+      await answer("flow_run", { ...run, key: "stopped" }, true, async () => {
+        chats.save({ ...live, turn: { ...live.turn, status: "stopped" } });
+      }),
+    ).toBe(403);
+  } finally {
+    server.stop(true);
+    if (previousBase === undefined) delete process.env.ORC_API_BASE;
+    else process.env.ORC_API_BASE = previousBase;
+    teardownTestApp();
+    resetConfig();
   }
 }, 15000);

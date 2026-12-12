@@ -1638,6 +1638,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  signal?: AbortSignal;
   denied?: (name: string, args: Record<string, unknown>) => boolean;
   previewScope?: PreviewScope;
   /** Connection default projects: autofill and list defaults, never a permission boundary. */
@@ -2038,6 +2039,7 @@ async function runTool(
       async () => (await callerPermission(options)).level,
       options.projectScopes?.map((p) => p.id),
       boundSession(options),
+      options.signal,
     );
     if (result !== undefined) {
       if (result && typeof result === "object") setData?.(result as Record<string, unknown>);
