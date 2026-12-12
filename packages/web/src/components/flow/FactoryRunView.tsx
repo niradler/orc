@@ -139,7 +139,7 @@ function RunDetails({
                 .filter((s) => run.definition.nodes[s.node_id]?.kind === "terminal")
                 .map((s) => (
                   <span key={s.id} className="text-sm font-medium">
-                    {s.node_id.replaceAll("_", " ")}
+                    {s.node_id.replace(/_/g, " ")}
                   </span>
                 ))}
           </div>
