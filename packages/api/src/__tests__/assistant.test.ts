@@ -665,7 +665,7 @@ test("two instances of one package isolate state and wake authority across a dat
   expect(approvals.hasUnresolvedForSession(resumed.assistantIds("north"))).toBe(true);
   expect(approvals.hasUnresolvedForSession(resumed.assistantIds("south"))).toBe(false);
   const late = { session_id: a.thread.id, mode: "queue" as const, body: "Late result for north" };
-  await expect(sendToSession(late, sender(b.worker.id))).rejects.toThrow("own workers");
+  await expect(sendToSession(late, sender(b.worker.id))).rejects.toThrow('wake agent "north"');
   await expect(
     sendToSession({ ...late, session_id: "agent:north" }, sender(b.thread.id)),
   ).rejects.toThrow("own workers");
