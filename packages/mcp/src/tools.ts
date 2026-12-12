@@ -1881,11 +1881,13 @@ function resolveProjectId(projectName?: string): { id: string; name: string } | 
   const name = projectName || loadConfig().activeProject;
   if (!name) return null;
   const sqlite = getSqlite();
-  const row = sqlite
+  const [row, duplicate] = sqlite
     .query<{ id: string; name: string }, string>(
-      "SELECT id, name FROM projects WHERE name = ? COLLATE NOCASE LIMIT 1",
+      "SELECT id, name FROM projects WHERE name = ? COLLATE NOCASE LIMIT 2",
     )
-    .get(name);
+    .all(name);
+  if (duplicate)
+    throw new ConflictError("Ambiguous project name. Rename one of the matching projects.");
   if (!row) throw new NotFoundError("Project", name);
   return row;
 }
@@ -2021,10 +2023,8 @@ async function runTool(
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
   const inputArgs = args as Record<string, unknown> | undefined;
-  if (inputArgs && (inputArgs.project === undefined || inputArgs.project === "")) {
-    const home = privateProjectDefault(name, options);
-    if (home) args = { ...inputArgs, project: home };
-  }
+  const home = inputArgs && !inputArgs.project ? privateProjectDefault(name, options) : undefined;
+  if (home) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("flow_")) {
@@ -2398,7 +2398,7 @@ async function runTool(
   if (isKbTool(name)) {
     const input = args as Record<string, unknown>;
     const project = typeof input.project === "string" ? input.project : undefined;
-    const projectId = resolveProjectId(project)?.id ?? null;
+    const projectId = home?.id ?? resolveProjectId(project)?.id ?? null;
     const access = bound ? new AgentProjectAccess(getSqlite(), bound) : undefined;
     access?.require(projectId);
     return executeKbTool(
@@ -2749,6 +2749,7 @@ async function runTool(
     return JSON.stringify(handoff);
   }
   const db = getDb();
+  const memoryTarget = (project?: string) => home?.id ?? memoryProject(project, options);
   let policy: AgentProjectAccess | undefined;
   const projectAccess = () => (policy ??= new AgentProjectAccess(getSqlite(db), bound));
   const allowedProjects = (
@@ -2854,7 +2855,7 @@ async function runTool(
       // fills project with the first one); otherwise project is authoritative.
       const projectIds =
         project !== undefined
-          ? [memoryProject(project, options)]
+          ? [memoryTarget(project)]
           : options.projectScopes
             ? options.projectScopes.map((item) => item.id)
             : undefined;
@@ -2892,7 +2893,7 @@ async function runTool(
       const { name: memoryName, project } = args as { name: string; project?: string };
       const access = projectAccess();
       const ids = (
-        selectedProjectIds(project, options) ?? [memoryProject(project, options)]
+        home ? [home.id] : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
       ).filter((id) => access.allows(id));
       if (!ids.length) throw new ForbiddenError("Private agent project.");
       const owner = ids.find((id) =>
@@ -2926,7 +2927,7 @@ async function runTool(
       };
       const memory = new MemoryStore(getSqlite(db)).create({
         ...input,
-        project_id: memoryProject(input.project, options),
+        project_id: memoryTarget(input.project),
         ...memoryWriter(options),
       });
       return `Created memory ${memory.name}`;
@@ -2946,7 +2947,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).update(memoryProject(project, options), memoryName, fields, {
+      new MemoryStore(getSqlite(db)).update(memoryTarget(project), memoryName, fields, {
         ...memoryWriter(options),
         reason,
       });
@@ -2963,7 +2964,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).remove(memoryProject(project, options), memoryName, {
+      new MemoryStore(getSqlite(db)).remove(memoryTarget(project), memoryName, {
         ...memoryWriter(options),
         reason,
       });
@@ -2973,10 +2974,7 @@ async function runTool(
     case "memory_history": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       return JSON.stringify({
-        changes: new MemoryStore(getSqlite(db)).history(
-          memoryProject(project, options),
-          memoryName,
-        ),
+        changes: new MemoryStore(getSqlite(db)).history(memoryTarget(project), memoryName),
       });
     }
 
@@ -2989,7 +2987,7 @@ async function runTool(
         project?: string;
       };
       const memory = new MemoryStore(getSqlite(db)).revert(
-        memoryProject(input.project, options),
+        memoryTarget(input.project),
         input.name,
         input.change_id,
         input.expected_change_id,
