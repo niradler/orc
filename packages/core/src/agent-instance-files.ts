@@ -16,12 +16,18 @@ export function safePath(parent: string, part: string) {
   return path;
 }
 
+const namedHomes = ["persistents", "assistants"] as const;
+
 export function agentFolder(id: string) {
   if (!AgentInstanceIdSchema.safeParse(id).success)
     throw new ValidationError("Invalid persistent agent ID.");
-  return id === "assistant"
-    ? safePath(orcHome(), id)
-    : safePath(safePath(orcHome(), "assistants"), id);
+  if (id === "assistant") return safePath(orcHome(), id);
+  const current = safePath(safePath(orcHome(), namedHomes[0]), id);
+  const legacy = safePath(safePath(orcHome(), namedHomes[1]), id);
+  if (!existsSync(legacy)) return current;
+  if (existsSync(current))
+    throw new ValidationError(`Duplicate persistent agent folders for ${id}`);
+  return legacy;
 }
 
 export function agentDefinition(id: string) {
@@ -44,18 +50,14 @@ export function agentDefinition(id: string) {
 }
 
 export function agentDefinitionIds() {
-  const dir = safePath(orcHome(), "assistants");
-  return [
-    "assistant",
-    ...(existsSync(dir)
-      ? readdirSync(dir, { withFileTypes: true })
-          .filter(
-            (e) =>
-              e.isDirectory() &&
-              e.name !== "assistant" &&
-              AgentInstanceIdSchema.safeParse(e.name).success,
-          )
-          .map((e) => e.name)
-      : []),
-  ];
+  const ids = new Set(["assistant"]);
+  for (const root of namedHomes) {
+    const dir = safePath(orcHome(), root);
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && AgentInstanceIdSchema.safeParse(entry.name).success)
+        ids.add(entry.name);
+    }
+  }
+  return [...ids];
 }

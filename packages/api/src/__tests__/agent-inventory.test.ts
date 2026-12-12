@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentDefinition, agentDefinitionIds, agentFolder } from "@orc/core/agent-instance-files";
 import { type AgentDefinition, AgentInventorySchema } from "@orc/core/agent-instances";
 import { orcHome } from "@orc/core/home";
 import { installationIdentity } from "@orc/core/installation";
@@ -94,13 +95,29 @@ test("inventory is authenticated, keeps settings private and rejects stale edits
     ).status,
   ).toBe(200);
   expect(agentProfileInstructions("second")).toContain("You are the ORC Assistant");
-  const invalid = join(orcHome(), "assistants", "invalid");
+  const invalid = join(orcHome(), "persistents", "invalid");
   mkdirSync(invalid);
   writeFileSync(join(invalid, "instance.json"), "{");
   await provisionAgents((id) => errors.push(id));
   expect(errors).toEqual(["invalid"]);
   expect((await (await req(app, "GET", path)).json()).invalid).toEqual(["invalid"]);
   expect((await req(app, "POST", `${path}/invalid/thread`)).status).toBe(400);
+});
+test("new named homes use persistents, existing homes stay bound and duplicate ids are rejected", () => {
+  expect(agentFolder("assistant")).toBe(join(orcHome(), "assistant"));
+  expect(agentFolder("new-agent")).toBe(join(orcHome(), "persistents", "new-agent"));
+  const id = "existing-reviewer";
+  for (const parent of ["assistants", "persistents"]) {
+    const folder = join(orcHome(), parent, id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "instance.json"), JSON.stringify({ id, profile: "studio/review" }));
+    if (parent === "assistants") {
+      expect(agentDefinition(id)?.scope).toBe(folder);
+      expect(agentDefinitionIds()).toContain(id);
+    }
+  }
+  expect(agentDefinitionIds().filter((key) => key === id)).toHaveLength(1);
+  expect(() => agentDefinition(id)).toThrow("Duplicate persistent agent");
 });
 test("temporary worker selection keeps composer profile separate", () => {
   const input = { prompt: "review", inventory_agent: "studio/review", profile: "fast" };
