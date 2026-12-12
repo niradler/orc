@@ -113,7 +113,10 @@ test("a peer delivery grant does not grant access to private notes or transcript
       await (await tool(peer.id, "memory_read", { name: "public-note", project: "shared" })).text(),
     ).toContain("shared-content");
     const listed = await (await tool(peer.id, "memory_list", {})).text();
-    expect(listed).toContain("public-note");
+    expect(listed).not.toContain("public-note");
+    const sharedList = await (await tool(peer.id, "memory_list", { project: "shared" })).text();
+    expect(sharedList).toContain("public-note");
+    expect(sharedList).not.toContain("private-note");
     expect(listed).not.toContain("private-note");
     for (const [name, args] of [
       ["memory_list", { project }],

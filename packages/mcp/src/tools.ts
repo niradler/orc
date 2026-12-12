@@ -731,7 +731,7 @@ export const toolDefinitions = [
     name: "memory_list",
     description:
       "List memories (name, description, priority, reads). Pass project to scope to one project; without " +
-      "it, lists every project you can access, grouped by project. Defaults to the 30 most read; " +
+      "it, persistent agents use their private home and unscoped clients list accessible projects. Defaults to the 30 most read; " +
       "q searches name and description. Read one with memory_read. Memories are short project facts; " +
       "procedures and long guidance are skills.",
     inputSchema: z.object({
@@ -760,7 +760,7 @@ export const toolDefinitions = [
   {
     name: "memory_create",
     description:
-      "Save a short project fact worth knowing next session: a name (lowercase-hyphenated, unique in " +
+      "Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
       "the project), a description (≤300 chars) saying when it matters, and content (≤800 chars by default). " +
       "Longer guidance or a procedure belongs in a skill (skill_create). Check memory_list first and " +
       "memory_update an existing memory instead of creating a near-duplicate.",
@@ -1768,6 +1768,12 @@ function boundSession(options: ToolOptions) {
   return options.coordinatorSessionId ? undefined : options.agentSessionId;
 }
 
+export function privateProjectDefault(name: string, options: ToolOptions) {
+  const caller = boundSession(options);
+  if (!caller || !(name.startsWith("memory_") || isKbTool(name))) return;
+  return AgentProjectAccess.homeProject(getSqlite(), caller);
+}
+
 /** Memories belong to a project; there is no global memory. */
 function memoryProject(project: string | undefined, options: ToolOptions): string {
   const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
@@ -2013,6 +2019,11 @@ async function runTool(
   options: ToolOptions = {},
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
+  const inputArgs = args as Record<string, unknown> | undefined;
+  if (inputArgs && (inputArgs.project === undefined || inputArgs.project === "")) {
+    const home = privateProjectDefault(name, options);
+    if (home) args = { ...inputArgs, project: home };
+  }
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("flow_")) {
@@ -2392,7 +2403,9 @@ async function runTool(
       name,
       input,
       projectId,
-      options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
+      project
+        ? undefined
+        : options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
       access,
     );
   }

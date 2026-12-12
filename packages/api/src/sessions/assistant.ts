@@ -237,6 +237,13 @@ export function saveAssistantState(
   });
 }
 
+const memoryGuidance = [
+  "Keep personal preferences and private observations in your own home. For an unqualified 'remember this', default to private. Use memory_list first, then memory_create or memory_update for a short fact.",
+  "For a project decision or convention, pass the named work project explicitly. If the project is ambiguous, ask before sharing or delegating. Never guess from the previous assignment.",
+  "Use that project's KB for longer references. Check the destination with kb_list scope project before kb_write. Use a global KB only when the user explicitly requests installation-wide sharing. Never copy private notes into shared knowledge or a worker prompt without direction.",
+  "For recall, search each requested project separately and cite the matching source. Tell the user where you saved a note.",
+].join(" ");
+
 export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID): string {
   let owner: string | undefined;
   if (instanceId !== ASSISTANT_ID) {
@@ -247,6 +254,7 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
     if (definition && definition.profile !== BUILTIN_PROFILE)
       return [
         agentProfileInstructions(instanceId),
+        memoryGuidance,
         "Coordinate work across assignments. Answer questions and check status directly. For implementation or an independent review, delegate one bounded assignment to a fresh regular worker.",
         `Use session_start with inventory_agent ${JSON.stringify(definition.profile)} for a worker with this role, or select another profile from agent_list. Pass only the relevant project, context and expected outcome. Resume that worker for rework on the same assignment.`,
         "Use session_send with an existing agent address for ongoing coordination. Respect peer permissions. Do not substitute another agent when a wake is denied. Jobs schedule work and saved flows coordinate repeatable steps.",
@@ -267,6 +275,7 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
       .get(saved, scope, saved)?.name;
   return [
     renderAgentInstructions(profile),
+    memoryGuidance,
     own && own !== ASSISTANT_PROJECT
       ? `Your own project is \`${own}\`. Where the orc-assistant skill says the \`${ASSISTANT_PROJECT}\` project, use \`${own}\`.`
       : "",

@@ -133,6 +133,22 @@ Import into a new ID to keep independent state. If the inventory reports an
 invalid definition, check the referenced profile and restore a valid definition
 in that instance's folder. Never copy another instance's database binding.
 
+### Choose where to remember something
+
+A named agent keeps one conversation across assignments. Its short notes survive a restart.
+When a persistent agent omits the project on a memory call, ORC uses its private home even if
+another project is active. A regular session keeps its existing project defaults.
+
+- “Remember to put the owner first in my summaries” goes to the agent's private memory.
+- “Remember that Release needs a signed build” goes to Release when the work project is clear.
+- “Save our deployment guide for Release” uses that project's KB. Ask explicitly to share across all projects.
+
+The agent chooses the destination from your words. Check its reply for the project it used.
+KB searches can include global material. Use project scope for a single project.
+A KB document ID selects the stored record directly. Peer access checks still apply.
+Workers start with fresh conversations and can inherit their parent's access. Share only the
+context needed for the assignment. A manager's conversation can contain several projects.
+
 ### Delegate from chat
 
 In **Persistent agents**, open the agent by its ID. Use the row actions to edit

@@ -4,6 +4,8 @@ import { AgentDefinitionSchema } from "@orc/core/agent-instances";
 import type { ChatThread } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
+import { ChatStore } from "@orc/db/chat";
+import { getSqlite } from "@orc/db/client";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -40,6 +42,78 @@ test("shared project knowledge stays available without disclosing another instan
     await (await getKnowledgeService()).jobs.idle();
     const tool = (session: string | undefined, name: string, args: Record<string, unknown>) =>
       req(app, "POST", "/mcp/tool", { name, args }, session ? { "X-ORC-Session": session } : {});
+    const note = {
+      name: "launch-preference",
+      description: "Launch summaries",
+      content: "owner first",
+    };
+    const active = loadConfig().activeProject;
+    try {
+      const assistant = await (await req(app, "POST", "/chat/assistant/thread")).json<ChatThread>();
+      const worker = {
+        ...dev,
+        id: crypto.randomUUID(),
+        assistant: undefined,
+        projectId: shared.id,
+        spawnedBy: { sessionId: dev.id, at: 1, notify: false },
+      };
+      new ChatStore(getSqlite()).save(worker);
+      loadConfig().activeProject = "release";
+      expect(
+        (await tool(assistant.id, "memory_create", { ...note, name: "assistant-private" })).status,
+      ).toBe(200);
+      expect(await (await tool(assistant.id, "memory_list", {})).text()).toContain(
+        "assistant-private",
+      );
+      expect(await (await tool(worker.id, "memory_list", {})).text()).not.toContain(
+        "assistant-private",
+      );
+      loadConfig().activeProject = "release";
+      expect((await tool(dev.id, "memory_create", note)).status).toBe(200);
+      expect(await (await tool(dev.id, "memory_read", { name: note.name })).text()).toContain(
+        "owner first",
+      );
+      expect(
+        await (await tool(dev.id, "memory_list", { project: "release" })).text(),
+      ).not.toContain(note.name);
+      expect(
+        await (await tool(dev.id, "memory_list", { project: "agent-developer" })).text(),
+      ).toContain(note.name);
+      expect(
+        (await tool(reviewer.id, "memory_read", { project: "agent-developer", name: note.name }))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await tool(dev.id, "memory_create", {
+            ...note,
+            project: "release",
+            content: "shared convention",
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        await (
+          await tool(reviewer.id, "memory_read", { project: "release", name: note.name })
+        ).text(),
+      ).toContain("shared convention");
+      expect(await (await tool(reviewer.id, "memory_list", {})).text()).not.toContain(note.name);
+      loadConfig().activeProject = "release";
+      expect(await (await tool(worker.id, "memory_read", { name: note.name })).text()).toContain(
+        "shared convention",
+      );
+      expect(await (await tool(dev.id, "memory_read", { name: note.name })).text()).toContain(
+        "owner first",
+      );
+      expect(await (await tool(dev.id, "kb_list", { scope: "project" })).text()).toContain(
+        "Developer scratch",
+      );
+      expect(
+        await (await tool(dev.id, "kb_list", { scope: "project", project: "release" })).text(),
+      ).toContain("Team convention");
+    } finally {
+      loadConfig().activeProject = active;
+    }
     for (const name of ["kb_list", "kb_search", "kb_evidence"]) {
       const query = name === "kb_list" ? {} : { query: "Orchard" };
       const result = await tool(reviewer.id, name, { ...query, scope: "all" });

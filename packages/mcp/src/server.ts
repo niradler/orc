@@ -39,6 +39,7 @@ import {
   agentSessionFromEnv,
   executeToolDetailed,
   type ProjectDefaultPolicy,
+  privateProjectDefault,
   type ToolName,
   type ToolOptions,
   toolDefinitions,
@@ -185,7 +186,11 @@ export function createMcpServer({
       const explicit = input.project !== undefined || input.project_id !== undefined;
       const policy = toolDef.projectDefault;
       if (!explicit && selected.length === 1 && policy !== false && (policy?.(input) ?? true)) {
-        if (hasProject) scopedArgs = { ...input, project: selected[0]?.name };
+        if (hasProject)
+          scopedArgs = {
+            ...input,
+            project: privateProjectDefault(toolDef.name, options) ?? selected[0]?.name,
+          };
         else if (hasProjectId) scopedArgs = { ...input, project_id: selected[0]?.id };
       }
       if ("projects" in toolDef.inputSchema.shape && input.projects === undefined)
