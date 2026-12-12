@@ -97,6 +97,47 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
+test("discover, clone and simulate project templates without touching saved flows", async () => {
+  const list = await call("flow_list", { source: "template", q: "wiki-curator" });
+  expect(list.text).toContain("template:wiki-curator");
+  const before = await call("flow_catalog", { project: "jobs-one" });
+  const catalog = JSON.parse((await call("flow_catalog", { templates: true })).text);
+  expect(catalog.templates).toHaveLength(5);
+  for (const { id } of catalog.templates) {
+    const clone = await bypass("flow_preview", {
+      project: "jobs-one",
+      copy_from: id,
+      definition: { name: "demo" },
+    });
+    expect(clone.isError).toBe(false);
+    const draft = JSON.parse(clone.text);
+    expect(draft.definition.name).toBe("demo");
+    const simulate = async (outcomes: Record<string, string[]>) =>
+      JSON.parse((await bypass("flow_simulate", { draft_id: draft.id, outcomes })).text);
+    expect((await simulate({ intake: ["empty"] })).path.at(-1)).toBe("no_evidence");
+    for (const [verdict, end] of [
+      ["proposed", "proposal_ready"],
+      ["review", "needs_review"],
+      ["unchanged", "no_change"],
+    ] as const) {
+      const outcomes = Object.fromEntries(
+        Object.keys(draft.definition.nodes).map((k) => [k, ["draft"]]),
+      );
+      const result = await simulate({ ...outcomes, intake: ["ready"], check: [verdict] });
+      expect(result.path.at(-1)).toBe(end);
+    }
+  }
+  expect(
+    (
+      await bypass("flow_preview", {
+        project: "jobs-one",
+        copy_from: "template:missing",
+        definition: {},
+      })
+    ).isError,
+  ).toBe(true);
+  expect(await call("flow_catalog", { project: "jobs-one" })).toEqual(before);
+});
 test("MCP dispatches approved Flow Jobs and protects automatic task triggers", async () => {
   expect(server.hostname).toBe("127.0.0.1");
   const preview = await bypass("flow_preview", {

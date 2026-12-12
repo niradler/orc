@@ -94,7 +94,16 @@ function RunDetails({
   const visit = run.steps.find((step) => step.id === visitId);
   const stages = activeStages(run);
   const selected =
-    visit?.node_id ?? chosen ?? stages[0]?.node_id ?? run.steps[run.steps.length - 1]?.node_id;
+    visit?.node_id ??
+    chosen ??
+    stages[0]?.node_id ??
+    (run.status === "completed"
+      ? run.steps
+          .slice()
+          .reverse()
+          .find((s) => s.summary)?.node_id
+      : undefined) ??
+    run.steps[run.steps.length - 1]?.node_id;
   const visits = run.steps.filter((step) => step.node_id === selected).reverse();
   if (visit) visits.unshift(...visits.splice(visits.indexOf(visit), 1));
   const tasks = [...new Set([...(run.task_id ? [run.task_id] : []), ...run.task_ids])];
@@ -125,6 +134,14 @@ function RunDetails({
             >
               {run.status}
             </span>
+            {run.status === "completed" &&
+              run.steps
+                .filter((s) => run.definition.nodes[s.node_id]?.kind === "terminal")
+                .map((s) => (
+                  <span key={s.id} className="text-sm font-medium">
+                    {s.node_id.replaceAll("_", " ")}
+                  </span>
+                ))}
           </div>
           <div className="text-xs text-muted-foreground">
             {project?.name ?? run.project_id} · Run {run.id} · {formatUnixTime(run.started_at)}

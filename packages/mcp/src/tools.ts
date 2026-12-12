@@ -20,6 +20,7 @@ import {
 } from "@orc/core/errors";
 import { ALIAS_PATTERN } from "@orc/core/exec-host";
 import { FactoryReportSchema } from "@orc/core/factory-report";
+import { templateCatalog } from "@orc/core/flow-templates";
 import { isGitRemoteUrl } from "@orc/core/git-remote";
 import {
   GithubSyncConfigSchema,
@@ -1579,10 +1580,10 @@ export const toolDefinitions = [
     name: "flow_list",
     description:
       "List available flow graphs (built-in + user). A flow defines the nodes, conditional edges and loops " +
-      "a task runs through. Use flow_read for the full definition.",
+      "a task runs through. Use flow_read for file definitions. Select source=template for bundled saved-flow starters to clone with flow_preview.",
     inputSchema: z.object({
       q: z.string().optional().describe("Keyword search on name and description"),
-      source: z.enum(["builtin", "user", "project"]).optional(),
+      source: z.enum(["builtin", "user", "project", "template"]).optional(),
     }),
   },
   {
@@ -4469,8 +4470,23 @@ async function runTool(
     case "flow_list": {
       const { q, source } = args as {
         q?: string;
-        source?: "builtin" | "user" | "project";
+        source?: "builtin" | "user" | "project" | "template";
       };
+      if (source === "template") {
+        const flows = templateCatalog()
+          .filter(
+            (t) =>
+              !q ||
+              [t.title, t.id, t.description].join(" ").toLowerCase().includes(q.toLowerCase()),
+          )
+          .map((t) => ({ ...t, name: t.id, source }));
+        setData?.({ flows, broken: [] });
+        return flows.length
+          ? flows
+              .map((t) => `${t.id} — ${t.description} Clone via flow_preview copy_from.`)
+              .join("\n")
+          : "No templates found.";
+      }
       const { listFlows, listBrokenFlows } = await import("@orc/core/flow-service");
       const flows = listFlows({
         ...(q ? { q } : {}),

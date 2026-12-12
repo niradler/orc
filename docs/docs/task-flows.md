@@ -3,6 +3,41 @@
 > **Status:** Implemented
 > **Packages:** `@orc/core` (schema + engine + service), `@orc/runner` (flow runner), `@orc/api`, `@orc/mcp`, `@orc/cli`
 
+## Library and flow templates
+
+Open **Library → Flows** in a project with a workspace. Choose **Templates**,
+select a starter, name the copy and preview it. Inspect its steps, simulate
+outcomes and save. Each copy has its own revisions. Saving never starts a run.
+Choose **Edit in chat** to adapt it, or **New flow** to start from scratch.
+
+| Starter | Supply | Result to review |
+| --- | --- | --- |
+| Dreaming | Labeled notes, corrections and exceptions | Proposed memory changes with reasons |
+| Wiki Curator | Existing guidance and new findings | Cited topic amendment |
+| Skill Improvement | Current steps, repeated failures and an unchanged control | Two edits, tradeoffs and a suggested test |
+| Company Brain | Project decisions, incidents and current procedure | Combined memory, wiki and procedure recommendations |
+| Project Report | Updates, owners and blockers | Briefing with next actions |
+
+For example, ask Assistant to clone Wiki Curator as release-wiki, require a
+rollback checklist and show the revision. After saving, open the copy, paste
+approved evidence such as “Policy P3 requires a schema check for migrations.
+Incident I7 missed the check.” and run it. In chat use `flow_run` with
+`input.evidence` or a linked task. The supplied examples are fictional.
+
+These flows require a configured Assistant provider supporting isolated tool-free
+steps. Each run uses up to three model steps (five for Company Brain). Inputs
+and results can persist in run history and go to the provider. Omit secrets
+and private content. No starter searches prior sessions, applies changes or
+runs the proposed experiments. Each step uses the supplied evidence.
+Inspect the final summary and terminal. A completed run can still need review,
+lack evidence or recommend no change. Check citations before acting.
+
+**Export JSON** downloads the definition only. Inspect prompts for private
+text. Import accepts ORC v1 JSON up to 480 KiB with isolated Assistant,
+human, timer, gate and terminal steps. Recreate local bindings and execution
+steps in chat. Imported files require preview and save under a unique name.
+No schedules, run history, approvals or project access transfer with a file.
+
 ## Saved flows in Assistant
 
 Describe a process in chat. For example, “In my app project, start from an

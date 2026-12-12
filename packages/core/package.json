@@ -81,6 +81,7 @@
     "./primitive-types": "./src/primitive-types.ts",
     "./flow": "./src/flow.ts",
     "./factory": "./src/factory.ts",
+    "./flow-templates": "./src/flow-templates.ts",
     "./factory-report": "./src/factory-report.ts",
     "./flow-engine": "./src/flow-engine.ts",
     "./flow-service": "./src/flow-service.ts",

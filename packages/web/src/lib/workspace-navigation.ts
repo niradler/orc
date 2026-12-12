@@ -47,6 +47,7 @@ export const WORKSPACE_SECTIONS = [
       { id: "packages", label: "Packages", path: "/packages" },
       { id: "agents", label: "Agents", path: "/packages/agents" },
       { id: "rules", label: "Rules", path: "/rules" },
+      { id: "flows", label: "Flows", path: "/flows" },
     ],
   },
   {
@@ -97,7 +98,7 @@ const STANDALONE_PAGES = [
 ] as const;
 
 export function workspacePage(pathname: string) {
-  const pages = workspaceSection(pathname)?.pages ?? STANDALONE_PAGES;
+  const pages = [...(workspaceSection(pathname)?.pages ?? []), ...STANDALONE_PAGES];
   return pages
     .slice()
     .reverse()
