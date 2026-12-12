@@ -253,7 +253,7 @@ export class ChannelService {
         routes:
           project === undefined
             ? c.routes
-            : c.routes.filter((r) => "project_id" in r.action && r.action.project_id === project),
+            : c.routes.filter((r) => r.action.type === "agent" && r.action.project_id === project),
       } as ChannelView;
     });
   }
@@ -292,11 +292,11 @@ export class ChannelService {
     );
     for (const route of parsed.routes)
       if (
-        "project_id" in route.action &&
+        route.action.type === "agent" &&
         !this.store.db.query("SELECT id FROM projects WHERE id=?").get(route.action.project_id)
       )
         throw new ValidationError("Route project does not exist");
-      else if (route.action.type === "assistant") {
+      else if (route.action.type === "agent" && route.action.instance_id) {
         resolveAssistantSettings(route.action.instance_id);
         if (!this.publicProject(route.action.project_id))
           throw new ValidationError("Private agent projects cannot be channel targets.");
@@ -606,7 +606,7 @@ export class ChannelService {
   }
 
   routeProject(route: ChannelRoute): string | undefined {
-    if ("project_id" in route.action) return route.action.project_id;
+    if (route.action.type === "agent") return route.action.project_id;
     if (route.action.type !== "job") return undefined;
     return (
       this.store.db
@@ -849,7 +849,7 @@ export class ChannelService {
   ): boolean {
     if (
       !message.origin ||
-      !("project_id" in route.action) ||
+      route.action.type !== "agent" ||
       route.action.project_id !== projectId ||
       !target.user_ids.includes(message.sender) ||
       this.connection(message.connection).provider !== "github"
@@ -932,7 +932,7 @@ export class ChannelService {
       target.outbound &&
       target.user_ids.includes(message.sender) &&
       route?.id === retry.route_id &&
-      "project_id" in route.action &&
+      route.action.type === "agent" &&
       route.action.project_id === retry.project_id &&
       (!target.project_ids.length || target.project_ids.includes(retry.project_id))
     );
@@ -1038,7 +1038,7 @@ export class ChannelService {
     )
       return;
     const threadTurn =
-      "project_id" in route.action &&
+      route.action.type === "agent" &&
       route.action.session !== "message" &&
       (message.thread || route.action.session === "thread") &&
       threadKey;

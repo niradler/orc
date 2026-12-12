@@ -242,17 +242,9 @@ export const ChannelRouteSchema = z
       z.object({ type: z.literal("ignore") }).strict(),
       z
         .object({
-          type: z.literal("assistant"),
-          instance_id: AgentInstanceIdSchema.default("assistant"),
-          project_id: z.string().trim().min(1).max(100),
-          permissions: z.enum(["ask", "read_only"]).default("read_only"),
-          session: z.enum(ChannelSessionPolicies).default("continue"),
-        })
-        .strict(),
-      z
-        .object({
           type: z.literal("agent"),
           ...AgentRunSchema.shape,
+          instance_id: AgentInstanceIdSchema.optional(),
           project_id: z.string().min(1).max(100),
           session: z.enum(ChannelSessionPolicies).default("continue"),
         })

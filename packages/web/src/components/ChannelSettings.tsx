@@ -50,12 +50,16 @@ const sessionLabels = {
   message: "New session per message",
 } as const;
 type Project = { id: string; name: string; scope?: string | null };
-type AssistantReply = Extract<ChannelRoute["action"], { type: "assistant" }>;
-type Reply = Extract<ChannelRoute["action"], { type: "assistant" | "agent" }>;
+type Reply = Extract<ChannelRoute["action"], { type: "agent" }>;
+type AssistantReply = Reply & { instance_id: string };
 
+function isAssistant(action: ChannelRoute["action"]): action is AssistantReply {
+  return action.type === "agent" && !!action.instance_id;
+}
 function assistantReply(project_id: string, instance_id = "assistant"): AssistantReply {
   return {
-    type: "assistant",
+    type: "agent",
+    agent: "default",
     instance_id,
     project_id,
     permissions: "read_only",
@@ -66,7 +70,7 @@ function assistantName(id: string) {
   return id === "assistant" ? "ORC Assistant" : `Agent · ${id}`;
 }
 function targetValue(action: Reply) {
-  return action.type === "assistant" ? `assistant:${action.instance_id}` : action.agent;
+  return action.instance_id ? `assistant:${action.instance_id}` : action.agent;
 }
 function changeTarget(current: Reply, target: string): Reply {
   if (target === targetValue(current)) return current;
@@ -100,7 +104,7 @@ function AssistantOptions({
           {id === "assistant" ? "Use ORC Assistant" : assistantName(id)}
         </option>
       ))}
-      {selected.type === "assistant" && !ids.has(selected.instance_id) && (
+      {isAssistant(selected) && !ids.has(selected.instance_id) && (
         <option disabled value={targetValue(selected)}>
           {selected.instance_id} (unavailable)
         </option>
@@ -189,7 +193,7 @@ function routeActionLabel(route: Pick<ChannelRoute, "action">, projects: Project
   if (action.type === "ignore") return "Ignore silently · no agent starts";
   if (action.type === "job") return `Run job ${action.job_id} · reply with its output`;
   const project = projects.find((project) => project.id === action.project_id);
-  if (action.type === "assistant")
+  if (action.instance_id)
     return `${assistantName(action.instance_id)} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]} · ${action.permissions === "read_only" ? "Read only" : "Approval required · conversation only"}`;
   return `${action.profile ? `Profile: ${action.profile} · ` : ""}Agent: ${action.agent} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]}${action.permissions !== "ask" ? ` · ${permissionLabels[action.permissions]}` : ""}${action.model ? ` · Model: ${action.model}` : ""}`;
 }
@@ -488,9 +492,7 @@ function RouteEditor({
             aria-label="Route action"
             data-testid="channel-route-action"
             className={control}
-            value={
-              route.action.type === "assistant" ? targetValue(route.action) : route.action.type
-            }
+            value={isAssistant(route.action) ? targetValue(route.action) : route.action.type}
             onChange={(e) =>
               setRoute({
                 ...route,
@@ -500,7 +502,7 @@ function RouteEditor({
                     : e.target.value === "job"
                       ? { type: "job", job_id: jobs.data?.[0]?.id ?? "" }
                       : changeTarget(
-                          route.action.type === "agent" || route.action.type === "assistant"
+                          route.action.type === "agent"
                             ? route.action
                             : assistantReply(projects[0]?.id ?? ""),
                           e.target.value === "agent" ? "default" : e.target.value,
@@ -533,7 +535,7 @@ function RouteEditor({
             </select>
           </Field>
         )}
-        {(route.action.type === "agent" || route.action.type === "assistant") && (
+        {route.action.type === "agent" && (
           <>
             <Field label="Project">
               <select
@@ -541,7 +543,7 @@ function RouteEditor({
                 className={control}
                 value={route.action.project_id}
                 onChange={(e) => {
-                  if (route.action.type === "agent" || route.action.type === "assistant")
+                  if (route.action.type === "agent")
                     setRoute({ ...route, action: { ...route.action, project_id: e.target.value } });
                 }}
               >
@@ -559,7 +561,7 @@ function RouteEditor({
                 className={control}
                 value={route.action.session}
                 onChange={(e) => {
-                  if (route.action.type === "agent" || route.action.type === "assistant")
+                  if (route.action.type === "agent")
                     setRoute({
                       ...route,
                       action: {
@@ -579,18 +581,18 @@ function RouteEditor({
           </>
         )}
       </div>
-      {route.action.type === "assistant" && (
+      {isAssistant(route.action) && (
         <AssistantAccess
           testId="channel-route"
           project={projects.find(
-            (p) => route.action.type === "assistant" && p.id === route.action.project_id,
+            (p) => isAssistant(route.action) && p.id === route.action.project_id,
           )}
           instances={instances}
           action={route.action}
           onChange={(action) => setRoute({ ...route, action })}
         />
       )}
-      {route.action.type === "agent" && (
+      {route.action.type === "agent" && !route.action.instance_id && (
         <details>
           <summary
             data-testid="channel-route-agent-settings"
@@ -617,9 +619,9 @@ function RouteEditor({
           data-testid="channel-route-apply"
           disabled={
             !conditionValid ||
-            (route.action.type === "assistant" &&
+            (isAssistant(route.action) &&
               !instances.some(
-                (i) => route.action.type === "assistant" && i.id === route.action.instance_id,
+                (i) => isAssistant(route.action) && i.id === route.action.instance_id,
               ))
           }
           onClick={() => {
@@ -1216,11 +1218,7 @@ function ConnectionEditor({
                           projects.find(
                             (p) => !t.project_ids.length || t.project_ids.includes(p.id),
                           )?.id ?? "";
-                        setReply(
-                          current?.type === "agent" || current?.type === "assistant"
-                            ? current
-                            : assistantReply(projectId),
-                        );
+                        setReply(current?.type === "agent" ? current : assistantReply(projectId));
                       }}
                     >
                       Set up agent replies
@@ -1326,7 +1324,7 @@ function ConnectionEditor({
                   </select>
                 </Field>
               </div>
-              {reply.type === "assistant" ? (
+              {isAssistant(reply) ? (
                 <AssistantAccess
                   testId="channel-replies"
                   project={replyProjects.find((p) => p.id === reply.project_id)}
@@ -1349,25 +1347,18 @@ function ConnectionEditor({
                   No eligible projects. Check recipient restrictions.
                 </p>
               )}
-              {existingReply &&
-                existingReply.action.type !== "assistant" &&
-                existingReply.action.type !== "agent" && (
-                  <p role="alert" className="text-sm text-error">
-                    This recipient has a custom rule. Edit it in Routing.
-                  </p>
-                )}
+              {existingReply && existingReply.action.type !== "agent" && (
+                <p role="alert" className="text-sm text-error">
+                  This recipient has a custom rule. Edit it in Routing.
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   data-testid="channel-replies-apply"
                   disabled={
                     !replyProjects.some((p) => p.id === reply.project_id) ||
-                    (reply.type === "assistant" &&
-                      !instances.some((i) => i.id === reply.instance_id)) ||
-                    !!(
-                      existingReply &&
-                      existingReply.action.type !== "assistant" &&
-                      existingReply.action.type !== "agent"
-                    )
+                    (isAssistant(reply) && !instances.some((i) => i.id === reply.instance_id)) ||
+                    !!(existingReply && existingReply.action.type !== "agent")
                   }
                   onClick={() =>
                     void run(async () => {

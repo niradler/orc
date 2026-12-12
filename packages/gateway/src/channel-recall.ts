@@ -6,7 +6,6 @@ interface Scope {
 }
 type Excerpt = { ref: string; body: string; author: string | null; role: string };
 
-/** Read only messages addressed to this conversation. Never query provider or panel transcripts. */
 export function recallChannel(scope: Scope, session: string, query: string, explicit = false) {
   const entries = getSqlite()
     .query<Excerpt, [string, string, string]>(`
@@ -28,28 +27,18 @@ export function recallChannel(scope: Scope, session: string, query: string, expl
   ]
     .filter((t) => explicit || t.length > 3)
     .slice(0, 12);
-  const matches = entries.map(({ body, author, ref, role }, index) => {
+  const excerpts = entries.map(({ body, author, ref, role }) => {
     const content = body.trim().replace(/\s+/gu, " ");
     const lower = content.toLowerCase();
-    const hits = terms.filter((t) => lower.includes(t));
-    const focus = hits.length ? lower.indexOf(hits[0] ?? "") : 0;
-    const start = Math.max(0, focus - 90);
-    const evidence = /\b(decided|agreed|approved|pending|blocked|todo|decision)\b|[?？]/iu.test(
-      content,
-    );
+    const hit = terms.find((t) => lower.includes(t));
+    const start = Math.max(0, hit ? lower.indexOf(hit) - 90 : 0);
     return {
-      index,
-      score: hits.length * 3 + (evidence && !explicit ? 1 : 0),
+      hit: !!hit,
       text: `[msg:${ref}] ${role === "assistant" ? "ORC" : author || "User"} · ${start ? "…" : ""}${content.slice(start, start + 330)}${content.length > start + 330 ? "…" : ""}`,
     };
   });
-  const recent = explicit ? 0 : 6;
-  const relevant = matches
-    .slice(recent)
-    .filter((e) => e.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, explicit ? 8 : 5);
-  const selected = [...matches.slice(0, recent), ...relevant].sort((a, b) => b.index - a.index);
+  const hits = excerpts.filter((e) => e.hit);
+  const selected = (hits.length || explicit ? hits : excerpts).slice(0, 8);
   return [
     ...selected.map((e) => e.text),
     ...(!selected.length && explicit ? ["No matching excerpts."] : []),
@@ -58,11 +47,20 @@ export function recallChannel(scope: Scope, session: string, query: string, expl
 }
 
 export function projectTasks(project: string, filter: string) {
-  const tasks = getSqlite()
-    .query<{ id: string; title: string; status: string }, [string, string, string]>(
-      "SELECT id,substr(title,1,150) AS title,status FROM tasks WHERE project_id=? AND (instr(lower(title),lower(?))>0 OR id=?) ORDER BY updated_at DESC LIMIT 12",
-    )
-    .all(project, filter.slice(0, 150), filter);
+  const terms = filter.slice(0, 150).match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const columns =
+    "SELECT t.id,substr(t.title,1,150) AS title,t.status FROM tasks t WHERE t.project_id=?";
+  const tasks = terms.length
+    ? getSqlite()
+        .query<{ id: string; title: string; status: string }, [string, string, string]>(
+          `${columns} AND (t.id=? OR t.id IN (SELECT id FROM tasks_fts WHERE tasks_fts MATCH ?)) ORDER BY t.updated_at DESC LIMIT 12`,
+        )
+        .all(project, filter.trim(), terms.map((t) => `"${t}"`).join(" "))
+    : getSqlite()
+        .query<{ id: string; title: string; status: string }, [string]>(
+          `${columns} ORDER BY t.updated_at DESC LIMIT 12`,
+        )
+        .all(project);
   return (
     tasks.map((t) => `[${t.id}] ${t.status} · ${t.title}`).join("\n") ||
     "No matching tasks in this project."

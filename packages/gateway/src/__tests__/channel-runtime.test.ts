@@ -301,6 +301,13 @@ test("authorized channel invokes selected agent and replies; follow-up resumes o
   expect(sent.at(-1)).toMatchObject({ chat_id: "chat", text: "Working…" });
   expect(edited.at(-1)?.body).toMatchObject({ chat_id: "chat", text: "<b>Reply received</b>" });
   expect(JSON.stringify(edited.at(-1)?.body.reply_markup)).toContain("New session");
+  expect(
+    getSqlite()
+      .query<{ state: string }, []>(
+        "SELECT json_extract(metadata,'$.channelDelivery.state') AS state FROM bridge_messages WHERE role='assistant' AND direction='out' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get()?.state,
+  ).toBe("accepted");
   await service.receive({ ...message, message_id: "m2", text: "follow up" });
   expect(calls[1]?.resume).toBe(true);
   // The confirmed first turn pins the native id, which prompt-riding sessions
@@ -1920,7 +1927,13 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
       credentials: {},
       routes: current.routes.map((route) => ({
         ...route,
-        action: { type: "assistant", project_id: "p1" },
+        action: {
+          type: "agent",
+          agent: "default",
+          instance_id: "assistant",
+          project_id: "p1",
+          permissions: "read_only",
+        },
       })),
     });
     expect(() => service.retryGitHubComment(settings.id, stale.id)).toThrow("no longer allowed");
@@ -2011,7 +2024,13 @@ test("Assistant resolves current settings, isolates private state and recovers a
           id: "default",
           name: "Assistant",
           condition: { always: true },
-          action: { type: "assistant", project_id: "p1", permissions: "ask" },
+          action: {
+            type: "agent",
+            agent: "default",
+            instance_id: "assistant",
+            project_id: "p1",
+            permissions: "ask",
+          },
         },
       ],
     };
@@ -2032,7 +2051,18 @@ test("Assistant resolves current settings, isolates private state and recovers a
       await expect(
         service.save({
           ...config,
-          routes: [{ ...config.routes[0], action: { type: "assistant", project_id } }],
+          routes: [
+            {
+              ...config.routes[0],
+              action: {
+                type: "agent",
+                agent: "default",
+                instance_id: "assistant",
+                project_id,
+                permissions: "read_only",
+              },
+            },
+          ],
         }),
       ).rejects.toThrow("Private agent");
     await service.save(config);
@@ -2053,7 +2083,7 @@ test("Assistant resolves current settings, isolates private state and recovers a
         orcMcp: false,
         providerId: "channel-fixture",
         model: "test-first",
-        channelAssistant: true,
+        isolation: "channel",
       },
     });
     expect(calls.at(-1)?.prompt).toContain("Quoted Telegram reply");
@@ -2147,6 +2177,20 @@ test("Assistant resolves current settings, isolates private state and recovers a
     await send("fail closed");
     expect(calls.length).toBe(before);
     expect(String(sent.at(-1)?.text)).toContain("Claude provider");
+    const providers = readProviderSettings();
+    const codex = providers.providers.find((p) => p.agent === "codex");
+    if (!codex) throw new Error("Missing Codex fixture profile");
+    saveProviderSettings({
+      ...providers,
+      providers: [
+        ...providers.providers,
+        { ...codex, id: "channel-codex", name: "Channel Codex", enabled: true },
+      ],
+    });
+    configure("test-next", "channel-codex");
+    await send("codex gated");
+    expect(calls.length).toBe(before);
+    expect(String(sent.at(-1)?.text)).toContain("Codex cannot run isolated channel conversations");
     configure("test-again");
     fixtureResumeError = false;
     try {
@@ -2220,7 +2264,14 @@ test("Assistant joins a Slack thread with parent and missed replies under named 
           id: "default",
           name: "Assistant",
           condition: { field: "is_mention", op: "is", value: true },
-          action: { type: "assistant", project_id: "p1", session: "thread" },
+          action: {
+            type: "agent",
+            agent: "default",
+            instance_id: "assistant",
+            project_id: "p1",
+            permissions: "read_only",
+            session: "thread",
+          },
         },
       ],
     });

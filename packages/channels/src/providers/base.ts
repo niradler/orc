@@ -13,7 +13,6 @@ export type ChannelAttachment = NonNullable<ChannelInbound["attachments"]>[numbe
 export type ChannelButton = { label: string; value: string };
 export type RenderedMessage = { payloads: NativePayload[]; warnings: string[] };
 export type SlackContextOptions = {
-  /** Restrict imported messages, including fallback parent reads, to this audience. */
   authors?: readonly string[] | undefined;
   after?: string | undefined;
   bootstrap?: boolean | undefined;

@@ -191,7 +191,7 @@ turn. For a temporary worker, use `session_start` with `inventory_agent`.
 3. Choose the reply project. New setups start with **Use ORC Assistant** and **Read only**. You can select another persistent agent. This reuses its provider and model, keeping its private conversations, instructions, files, tools and memory out of replies.
 4. Apply the rule, review **Routing**, and save the connection. Preview a matching message before enabling delivery. The first match wins. Existing agent, ignore and fallback rules keep their behavior.
 
-**How history works.** A continuing conversation separates senders, projects and threads. The thread policy lets individually approved senders share the same thread. Per-message sessions start fresh. Slack can supply the parent and missed replies when accessible. Telegram can supply a quoted message and topic. ORC includes recent messages and matching older excerpts, with preference for decisions and open questions. Treat missing history as unknown.
+**How history works.** A continuing conversation separates senders, projects and threads. The thread policy lets individually approved senders share the same thread. Per-message sessions start fresh. Slack can supply the parent and missed replies when accessible. Telegram can supply a quoted message and topic. ORC includes the newest messages that share terms with the new one, or the newest messages when none match. Treat missing history as unknown.
 
 | Command for an approved sender | Result |
 | --- | --- |

@@ -334,7 +334,7 @@ PR events include `checks_failed`, `review`, `conflict` and `closed`. The first 
 ### Jobs, webhooks and channels
 
 For [channel replies](./assistant#channel-replies), use a route action such as
-`{"type":"assistant","instance_id":"assistant","project_id":"release","permissions":"read_only","session":"continue"}`.
+`{"type":"agent","agent":"default","instance_id":"assistant","project_id":"release","permissions":"read_only","session":"continue"}`.
 Use a real project ID. The instance ID selects the current provider and model at dispatch.
 An explicit `agent` action retains its own settings. Preview only checks rule matching.
 

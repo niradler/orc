@@ -130,7 +130,8 @@ for (const width of [1440, 390]) {
     expect(after?.targets[0]?.project_ids).toEqual([project.id]);
     expect(after?.routes.filter((r) => r.id !== "replies-me")).toEqual(before?.routes);
     expect(after?.routes[2]?.action).toEqual({
-      type: "assistant",
+      type: "agent",
+      agent: "default",
       instance_id: "assistant",
       permissions: "read_only",
       project_id: project.id,
@@ -167,7 +168,8 @@ for (const width of [1440, 390]) {
     const updated = await read();
     expect(updated?.routes.map((r) => r.id)).toEqual(["skip", "replies-me", "legacy", "fallback"]);
     expect(updated?.routes[1]?.action).toEqual({
-      type: "assistant",
+      type: "agent",
+      agent: "default",
       instance_id: instance,
       permissions: "ask",
       project_id: project.id,

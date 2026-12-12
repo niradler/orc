@@ -26,7 +26,7 @@ test("a channel Assistant excludes native settings, tools, private relay hooks a
  }));
  await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
  const {createBackend}=await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
- const session=await createBackend("claude").resumeSession("channel-fixture",{cwd:process.cwd(),orcMcp:false,executionHost:null,toolAllowlist:[],channelAssistant:true,systemPromptAppend:"Channel only"});
+ const session=await createBackend("claude").resumeSession("channel-fixture",{cwd:process.cwd(),orcMcp:false,executionHost:null,toolAllowlist:[],isolation:"channel",systemPromptAppend:"Channel only"});
  try{
  await session.send("Fixture");
  for await(const event of session.events())if(event.type==="result"&&isolated) console.log("channel isolated");

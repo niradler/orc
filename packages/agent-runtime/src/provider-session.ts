@@ -12,7 +12,6 @@ import {
   type SessionOpts,
 } from "./types.js";
 
-/** Preserve the retry signal without retaining the provider's original message or cause. */
 export function redactedProviderError(error: unknown, redact: (text: string) => string) {
   const message = redact(error instanceof Error ? error.message : String(error));
   return error instanceof NativeSessionUnavailableError

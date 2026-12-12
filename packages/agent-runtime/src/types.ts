@@ -44,8 +44,7 @@ export type SessionOpts = {
   /** Undefined follows the currently selected host; null explicitly means local. */
   executionHost?: string | null | undefined;
   ruleGuard?: SessionRuleGuard;
-  /** Isolate channel conversations from private settings, memory and session hooks. */
-  channelAssistant?: boolean;
+  isolation?: "channel" | undefined;
   /** Set when a protected workspace cannot be enforced by this backend. */
   ruleGap?: RuleGap;
   env?: Record<string, string> | undefined;

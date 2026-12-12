@@ -12,7 +12,6 @@ type Delivery = {
   destination: { connection: string; target: string; chat_id: string; thread_id?: string };
   receipt?: string;
   attempt: number;
-  // Only GitHub uses a prefixed reply. Other channels reuse the stored text.
   rendered?: string;
   controls?: ChannelSend["overrides"];
 };
@@ -20,8 +19,7 @@ type Delivery = {
 function authorized(service: ChannelService, d: Delivery, chat: string, session: string) {
   const { connection, target, chat_id, thread_id } = d.destination;
   const current = service.connections().find((c) => c.id === connection);
-  if (!current?.enabled || current.revision !== d.revision || !service.publicProject(d.project))
-    return false;
+  if (!current?.enabled || current.revision !== d.revision) return false;
   const recipient = current.targets.find((t) => t.id === target);
   const route = current.routes.find((r) => r.id === d.route);
   if (
@@ -29,10 +27,11 @@ function authorized(service: ChannelService, d: Delivery, chat: string, session:
     !recipient.outbound ||
     !targetAccepts(recipient, chat_id, thread_id, d.sender) ||
     !route?.enabled ||
-    route.action.type !== "assistant" ||
+    route.action.type !== "agent" ||
+    (route.action.instance_id && !service.publicProject(d.project)) ||
     !(recipient.project_ids.length
       ? recipient.project_ids.includes(d.project)
-      : route.action.project_id === d.project)
+      : !route.action.instance_id || route.action.project_id === d.project)
   )
     return false;
   if (
@@ -66,7 +65,6 @@ async function deliver(
   const message = { text: d.rendered ?? text, format: "markdown" as const, links: [] };
   const overrides = d.controls;
   if (edit) {
-    // A crash after the edit begins has an uncertain outcome. Never issue a second send.
     d.receipt = edit;
     await mark("editing");
     if (!allowed()) return mark("cancelled");
@@ -77,7 +75,6 @@ async function deliver(
     if (receipt?.status !== "failed") return mark("held");
   }
   if (!allowed()) return mark("cancelled");
-  // Replay a known rejection once. The same attempt always uses the same receipt key.
   if (d.state === "failed") d.attempt++;
   await mark("queued");
   if (!allowed()) return mark("cancelled");
@@ -100,7 +97,7 @@ async function deliver(
   );
 }
 
-export async function deliverAssistantReply(
+export async function deliverChannelReply(
   service: ChannelService,
   chat: string,
   session: string,
@@ -127,8 +124,7 @@ export async function deliverAssistantReply(
   return deliver(service, id, chat, session, text, delivery, edit);
 }
 
-/** Resume only completed replies. No model, route dispatch or ambiguous edit replay. */
-export async function recoverAssistantReplies(service: ChannelService) {
+export async function recoverChannelReplies(service: ChannelService) {
   const rows = getSqlite()
     .query<
       { id: string; chat_id: string; gateway_session_id: string; text: string; metadata: string },
