@@ -204,6 +204,8 @@ function applyExitFile(
 }
 
 function reconcileRecord(record: BackgroundJobRecord, rootDir?: string): BackgroundJobRecord {
+  // The shell can publish exit.json before the event loop consumes its final pipe data.
+  if (record.status === "running" && managedOutputs.get(record.id)?.pending) return record;
   const exit = readExitFile(record.id, rootDir);
   if (exit) return applyExitFile(record, exit, rootDir);
 
@@ -353,7 +355,7 @@ function spawnPosixRunner(
   // A pipe held only by this daemon closes even on a crash. The watchdog
   // then terminates the private process group without trusting persisted PIDs.
   const script = managedId
-    ? `exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) & exec 3<&- </dev/null\n${posixWrapper(true)}`
+    ? `exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) >/dev/null & exec 3<&- </dev/null\n${posixWrapper(true)}`
     : posixWrapper(false);
   const child = spawn("/bin/sh", ["-c", script, "--", command, outputLog, exitFile], {
     cwd,
@@ -364,9 +366,13 @@ function spawnPosixRunner(
   if (managedId && child.pid) {
     const pid = child.pid;
     managedTrees.set(managedId, pid);
-    if (output) {
-      managedOutputs.set(managedId, { output });
-      child.stdout?.on("data", (chunk: Buffer) => output.append(chunk));
+    if (output && child.stdout) {
+      const capture = { output, pending: true };
+      managedOutputs.set(managedId, capture);
+      child.stdout.on("data", (chunk: Buffer) => output.append(chunk));
+      child.stdout.once("close", () => {
+        capture.pending = false;
+      });
     }
     child.stdin?.on("error", () => {});
     child.once("exit", () => {
@@ -380,7 +386,7 @@ function spawnPosixRunner(
 
 const managedOutputs = new Map<
   string,
-  { output: MonitorOutput; pipe?: ReturnType<typeof windowsOutputPipe> }
+  { output: MonitorOutput; pending?: boolean; pipe?: ReturnType<typeof windowsOutputPipe> }
 >();
 const managedTrees = new Map<string, bigint | number>();
 
@@ -414,7 +420,9 @@ function releaseCommandTree(id: string): boolean {
       library.close();
     }
   }
-  const pipe = managedOutputs.get(id)?.pipe;
+  const capture = managedOutputs.get(id);
+  if (capture?.pending) return false;
+  const pipe = capture?.pipe;
   pipe?.drain();
   pipe?.close();
   managedOutputs.delete(id);

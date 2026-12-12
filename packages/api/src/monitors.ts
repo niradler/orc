@@ -281,8 +281,10 @@ export async function stopMonitor(
         "stop_failed",
         "Could not confirm termination. Check the process before retrying.",
       );
-    if (state === "expired" && job && (job.status === "completed" || job.status === "failed")) {
-      return store.completeCommand(id, commandResult(m.source, job));
+    if (state === "expired") {
+      const final = getBackgroundJob(m.source.job_id, commandLogRoot());
+      if (final && (final.status === "completed" || final.status === "failed"))
+        return store.completeCommand(id, commandResult(m.source, final));
     }
   }
   return store.stop(id, actor, state);

@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commandLogRoot, listBackgroundJobs, retireCommandLog } from "@orc/core/background-jobs";
+import {
+  commandLogRoot,
+  getBackgroundJob,
+  listBackgroundJobs,
+  readBackgroundJobLog,
+  retireCommandLog,
+  startBackgroundJob,
+  terminateManagedCommand,
+} from "@orc/core/background-jobs";
 import type { Monitor } from "@orc/core/monitors";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
@@ -157,6 +165,25 @@ async function until(id: string, condition: (d: Details) => boolean) {
   }
   throw new Error(`Monitor did not reach expected state: ${(await inspect(id)).monitor.state}`);
 }
+
+test("a managed exit cannot precede its final output", async () => {
+  const root = commandLogRoot();
+  const id = "finaloutput1";
+  startBackgroundJob({ command: "echo final-output", cwd: process.cwd() }, root, id);
+  try {
+    // Hold the event loop until the shell has exited but pipe callbacks have not run.
+    const marker = join(root, id, "exit.json");
+    const deadline = Date.now() + 3000;
+    while (!existsSync(marker) && Date.now() < deadline) Bun.sleepSync(5);
+    expect(existsSync(marker)).toBe(true);
+    while (getBackgroundJob(id, root)?.status === "running" && Date.now() < deadline)
+      await Bun.sleep(10);
+    expect(getBackgroundJob(id, root)?.status).toBe("completed");
+    expect(readBackgroundJobLog(id, {}, root).text).toContain("final-output");
+  } finally {
+    await terminateManagedCommand(id);
+  }
+}, 10000);
 
 for (const exit of [0, 1])
   test(`monitor_create queues exit ${exit} once and scopes logs to owner`, async () => {
