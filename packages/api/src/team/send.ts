@@ -7,7 +7,7 @@ import { z } from "zod";
 import { audit, hasConnection, hash, localId, outgoing, seconds } from "./access.js";
 import type { TaskRow } from "./tasks.js";
 
-const task = z.object({
+export const peerTaskSchema = z.object({
   id: z.string().max(64),
   contextId: z.uuid(),
   status: z.object({
@@ -117,7 +117,7 @@ export function teamTool(session: string | undefined) {
         .object({
           jsonrpc: z.literal("2.0"),
           id: z.literal(requestId),
-          result: remote ? task : z.object({ task }),
+          result: remote ? peerTaskSchema : z.object({ task: peerTaskSchema }),
         })
         .parse(response.data);
       const result = "task" in packet.result ? packet.result.task : packet.result;
