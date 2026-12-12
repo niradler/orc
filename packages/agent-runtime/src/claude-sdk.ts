@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  createSdkMcpServer,
   HOOK_EVENTS,
   type Options,
   type PermissionUpdate,
@@ -809,7 +810,14 @@ class ClaudeSDKSession implements AgentSession {
                 strictMcpConfig: true,
                 tools: this.opts.toolAllowlist.filter((name) => !name.startsWith("mcp__")),
                 ...(this.opts.orcMcp === false
-                  ? { mcpServers: {}, allowedTools: [...this.opts.toolAllowlist] }
+                  ? this.opts.isolatedTools?.length && this.opts.isolation
+                    ? {
+                        mcpServers: {
+                          orc: createSdkMcpServer({ name: "orc", tools: this.opts.isolatedTools }),
+                        },
+                        allowedTools: [ORC_TOOLS_RULE],
+                      }
+                    : { mcpServers: {}, allowedTools: [...this.opts.toolAllowlist] }
                   : {
                       mcpServers: buildOrcMcpServers(
                         this.host,

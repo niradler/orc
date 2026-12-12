@@ -19,6 +19,7 @@ import { bearerAuth } from "../middleware/auth.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
 import { ensureCoordinatorSession } from "../sessions/coordinator.js";
 import { skillDownloads } from "../skill-downloads.js";
+import { teamTool } from "../team/send.js";
 import { reassignSessions } from "./projects.js";
 
 const logger = createLogger("api:mcp");
@@ -94,6 +95,7 @@ app.all("/mcp", async (c) => {
     projectsChanged: reassignSessions,
     mode,
     selection: selection.data,
+    teamAsk: restricted ? undefined : teamTool(agentSessionId),
     requestSignal: c.req.raw.signal,
     allowCodeExecution: !restricted && !!configuredApiSecret(loadConfig().api.secret),
     ...(restricted

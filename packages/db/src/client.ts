@@ -785,6 +785,19 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   sqlite.exec("PRAGMA optimize=0x10002;");
   dropRetiredTables(sqlite);
   installAudit(sqlite);
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS team_config (
+      kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, credential TEXT,
+      PRIMARY KEY(kind,id)
+    );
+    CREATE TABLE IF NOT EXISTS team_tasks (
+      direction TEXT NOT NULL, peer TEXT NOT NULL, request_id TEXT NOT NULL,
+      id TEXT NOT NULL UNIQUE, origin TEXT NOT NULL, digest TEXT NOT NULL,
+      state TEXT NOT NULL, result TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      PRIMARY KEY(direction,peer,request_id)
+    );
+    CREATE INDEX IF NOT EXISTS team_tasks_updated ON team_tasks(updated);
+  `);
   installChat(sqlite);
   installFactoryEffects(sqlite);
   installFactory(sqlite);

@@ -79,6 +79,7 @@ import type { ArchiveSearchResult, ArchiveSession, ArchiveUpload } from "@orc/co
 import type { SessionHandoff } from "@orc/core/session-handoff";
 import type { SessionAssociation } from "@orc/core/session-messages";
 import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
+import type { TeamChange, TeamSettings } from "@orc/core/team";
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
 import type {
   GithubIssueComment,
@@ -762,6 +763,11 @@ function remoteTarget(host: string | null | undefined): { id: string; host: stri
 }
 
 export const api = {
+  team: {
+    read: () => req<TeamSettings>("GET", "/settings/team"),
+    change: (input: TeamChange) =>
+      req<{ settings: TeamSettings; credential?: string }>("POST", "/settings/team", input),
+  },
   agentInstances: {
     list: () => req<AgentInventory>("GET", "/agent-instances"),
     save: ({ definition, previous }: { definition: AgentDefinition; previous?: AgentDefinition }) =>

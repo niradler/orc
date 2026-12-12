@@ -1,3 +1,4 @@
+import type { SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ChatBackgroundTask,
   ChatLostBackgroundWorkItem,
@@ -90,6 +91,7 @@ export type SessionOpts = {
   mcpAlwaysLoad?: boolean | undefined;
   /** Explicit ORC connection for chat. Undefined preserves the backend default. */
   orcMcp?: boolean | undefined;
+  isolatedTools?: SdkMcpToolDefinition[] | undefined;
   /** Readable project selected for this conversation's injected ORC connection. */
   orcMcpProject?: string | undefined;
   /** Trusted ORC conversation/live-session ID; binds preview discovery and invocation. */

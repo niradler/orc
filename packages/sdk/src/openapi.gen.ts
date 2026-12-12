@@ -9969,6 +9969,237 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read installation identity and Team grants */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Team settings without credentials */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            installation: string;
+                            issuer: {
+                                /** Format: uuid */
+                                issuer: string;
+                                key: string;
+                            } | null;
+                            trust: {
+                                /** Format: uuid */
+                                issuer: string;
+                                key: string;
+                                /** Format: uri */
+                                url: string;
+                            } | null;
+                            tokens: {
+                                id: string;
+                                name: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** @enum {string} */
+                                purpose: "a2a" | "membership";
+                                expires: number;
+                            }[];
+                            connections: {
+                                name: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** Format: uri */
+                                url: string;
+                                /** @enum {string} */
+                                auth: "direct" | "team";
+                            }[];
+                            grants: {
+                                /** Format: uuid */
+                                credentialId?: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** @enum {string} */
+                                auth: "direct" | "team";
+                                agent: string;
+                                project: string;
+                                /** @enum {string} */
+                                access: "status" | "message" | "full";
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Manage team access, connections and scoped credentials */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        op: "issuer";
+                    } | {
+                        name: string;
+                        /** Format: uuid */
+                        peer: string;
+                        /** @enum {string} */
+                        purpose: "a2a" | "membership";
+                        expires: number;
+                        /** @enum {string} */
+                        op: "mint";
+                    } | {
+                        /** @enum {string} */
+                        op: "revoke";
+                        id: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "trust";
+                        authority: {
+                            /** Format: uuid */
+                            issuer: string;
+                            key: string;
+                            /** Format: uri */
+                            url: string;
+                        };
+                        credential?: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "leave";
+                    } | {
+                        /** @enum {string} */
+                        op: "connect";
+                        connection: {
+                            name: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** Format: uri */
+                            url: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                        };
+                        credential?: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "disconnect";
+                        /** Format: uuid */
+                        peer: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "grant";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            agent: string;
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                    } | {
+                        /** @enum {string} */
+                        op: "deny";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            agent: string;
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated settings and any one-time credential */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            settings: {
+                                /** Format: uuid */
+                                installation: string;
+                                issuer: {
+                                    /** Format: uuid */
+                                    issuer: string;
+                                    key: string;
+                                } | null;
+                                trust: {
+                                    /** Format: uuid */
+                                    issuer: string;
+                                    key: string;
+                                    /** Format: uri */
+                                    url: string;
+                                } | null;
+                                tokens: {
+                                    id: string;
+                                    name: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** @enum {string} */
+                                    purpose: "a2a" | "membership";
+                                    expires: number;
+                                }[];
+                                connections: {
+                                    name: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** Format: uri */
+                                    url: string;
+                                    /** @enum {string} */
+                                    auth: "direct" | "team";
+                                }[];
+                                grants: {
+                                    /** Format: uuid */
+                                    credentialId?: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** @enum {string} */
+                                    auth: "direct" | "team";
+                                    agent: string;
+                                    project: string;
+                                    /** @enum {string} */
+                                    access: "status" | "message" | "full";
+                                }[];
+                            };
+                            credential?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{sessionId}/port-forwards": {
         parameters: {
             query?: never;

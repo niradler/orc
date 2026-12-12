@@ -77,6 +77,12 @@ When `api.secret` (or `ORC_API_SECRET`) is set, every `/api/*` route, `/openapi.
 
 With no secret, the API is open. ORC logs a security warning when it binds a non-loopback host without a secret.
 
+### Team and A2A
+
+Owner-authenticated `GET /api/settings/team` reads public settings. `POST /api/settings/team` accepts the discriminated operations in OpenAPI. Only `mint` returns an issued credential, once. API authentication must be configured.
+
+The [ORC Team profile](./assistant.md#team-access) uses A2A 1.0 JSON-RPC over HTTPS with the `A2A-Version: 1.0` header. Use a scoped direct bearer or exchange the enrollment credential at the issuer’s `POST /a2a/token` with `{"destination":"<installation UUID>"}`. Use the resulting token at the destination’s authenticated `GET /a2a/agent-card.json` and `POST /a2a/jsonrpc`. The profile supports `SendMessage` with `configuration.returnImmediately=true`, a UUID message ID, role `ROLE_USER` and a single data part with source and target UUIDs, reported sender, agent, project, action, optional question and hop 1. Poll `GetTask` by ID. Streaming, push and cancellation are outside this profile.
+
 Create an access token:
 
 ```bash

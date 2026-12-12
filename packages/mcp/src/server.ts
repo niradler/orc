@@ -141,7 +141,9 @@ export function createMcpServer({
   const catalog = specEnabled ? [...toolDefinitions, ...specToolDefinitions] : toolDefinitions;
   const exposedTools = catalog.filter(
     ({ name }) =>
-      (!selection?.include || selection.include.has(name)) && !selection?.exclude?.has(name),
+      (name !== "team_ask" || !!options.teamAsk) &&
+      (!selection?.include || selection.include.has(name)) &&
+      !selection?.exclude?.has(name),
   );
   const server = new Server(
     { name: "orc", version: "0.0.1" },
@@ -227,6 +229,7 @@ export function createMcpServer({
       scripted ||
         isSpecTool(name) ||
         name === "session_handoff" ||
+        name === "team_ask" ||
         name === "tool_invoke" ||
         name === "human_request" ||
         name === "command_request" ||
