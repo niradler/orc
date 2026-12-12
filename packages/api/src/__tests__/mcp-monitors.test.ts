@@ -247,7 +247,10 @@ test("authenticated limits rotate live command output and retire both generation
   expect(await (await req(app, "GET", "/settings")).json()).toMatchObject(preferences);
   writeFileSync(
     join(home, "output.ts"),
-    `process.stdout.write("start"+"a".repeat(2*1024*1024-12)+"before!");
+    // Wait for the pipe write so stderr cannot overtake buffered stdout on POSIX.
+    `await new Promise((resolve, reject) => {
+   process.stdout.write("start"+"a".repeat(2*1024*1024-12)+"before!", err => err ? reject(err) : resolve());
+ });
  console.error("after!");
  const deadline=Date.now()+7000;
  while(!await Bun.file("release").exists() && Date.now()<deadline)await Bun.sleep(25);
