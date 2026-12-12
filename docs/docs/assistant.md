@@ -110,10 +110,7 @@ These ownership checks separate work and delivery. They do not isolate processes
 or replace tools' own access controls.
 
 ORC keeps the default package and `instance.json` in `<ORC_HOME>/assistant/`.
-New named instances use `<ORC_HOME>/persistents/<id>/`. Existing named homes in
-`<ORC_HOME>/assistants/<id>/` are discovered and updated in place. If both directories contain
-the same ID, ORC reports that instance as invalid to avoid selecting the wrong history.
-When upgrading, the first
+Named agents use `<ORC_HOME>/persistents/<id>/instance.json`. When upgrading, the first
 boot copies the previous Assistant settings. Existing conversations and project
 bindings stay in place. Subsequent boots load the definitions, restore timers and
 retry incomplete setup. The built-in Assistant keeps its original morning brief and memory digest.
