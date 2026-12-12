@@ -144,3 +144,57 @@ test("shared project knowledge stays available without disclosing another instan
     teardownTestApp();
   }
 }, 15000);
+
+test("mixed-case user projects cannot capture a persistent agent's private home", async () => {
+  const app = setupTestApp();
+  loadConfig().knowledge.root = join(orcHome(), "knowledge");
+  try {
+    const db = getSqlite();
+    const project = async (name: string) => {
+      const r = await req(app, "POST", "/projects", { name });
+      expect(r.status).toBe(201);
+      return r.json<{ id: string }>();
+    };
+    const publicDev = await project("AGENT-DEVELOPER");
+    await project("agent-reviewer");
+    const open = async (id: string) => {
+      saveDefinition(AgentDefinitionSchema.parse({ id, profile: BUILTIN_PROFILE }));
+      const r = await req(app, "POST", `/agent-instances/${id}/thread`);
+      expect(r.status).toBe(200);
+      return r.json<ChatThread>();
+    };
+    const dev = await open("developer"),
+      peer = await open("reviewer");
+    const call = (id: string, name: string, args: Record<string, unknown>) =>
+      req(app, "POST", "/mcp/tool", { name, args }, { "X-ORC-Session": id });
+    const note = { name: "marker", content: "private-demo-value", description: "private note" };
+    const owner = () => db.query("SELECT project_id FROM memories WHERE name='marker'").get();
+    expect((await call(dev.id, "memory_create", note)).status).toBe(200);
+    expect(owner()).toEqual({ project_id: dev.projectId });
+    expect(
+      (await call(peer.id, "memory_read", { name: note.name, project: "AGENT-DEVELOPER" })).status,
+    ).toBe(404);
+    const home = db
+      .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=?")
+      .get(dev.projectId ?? "")?.name;
+    expect(home).toMatch(/^orc-agent-/);
+    expect(
+      (await req(app, "PATCH", `/projects/${publicDev.id}`, { name: home?.toUpperCase() })).status,
+    ).toBe(200);
+    expect(
+      (await call(dev.id, "memory_update", { name: note.name, content: "still private" })).status,
+    ).toBe(200);
+    expect(await (await call(dev.id, "memory_read", { name: note.name })).text()).toContain(
+      "still private",
+    );
+    expect(owner()).toEqual({ project_id: dev.projectId });
+    expect(
+      (await call(dev.id, "memory_create", { ...note, name: "explicit", project: home })).status,
+    ).toBe(409);
+    expect((await call(peer.id, "kb_list", { project: home })).status).toBe(409);
+    expect(await (await call(peer.id, "memory_list", {})).text()).not.toContain(note.name);
+  } finally {
+    await closeKnowledgeService();
+    teardownTestApp();
+  }
+}, 15000);

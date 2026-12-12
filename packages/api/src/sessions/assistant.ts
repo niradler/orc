@@ -180,7 +180,7 @@ export function assistantProject(instanceId = ASSISTANT_ID): {
         return { id: owned.id, name: owned.name, scope };
       }
       const taken = (name: string) =>
-        !!sqlite.query("SELECT 1 FROM projects WHERE name = ?").get(name);
+        !!sqlite.query("SELECT 1 FROM projects WHERE name = ? COLLATE NOCASE").get(name);
       const candidates = builtin ? [ASSISTANT_PROJECT, "orc-assistant"] : [`agent-${instanceId}`];
       const name = candidates.find((n) => !taken(n)) ?? `orc-agent-${ulid()}`;
       const id = ulid();
