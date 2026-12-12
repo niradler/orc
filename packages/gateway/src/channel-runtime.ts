@@ -1066,12 +1066,7 @@ export async function startChannelRuntime(
       );
       for (const c of service.connections().filter((c) => c.enabled && ready.has(c.id)))
         for (const t of c.targets.filter(
-          (t) =>
-            !t.notifications?.enabled &&
-            t.attention &&
-            t.inbound &&
-            t.outbound &&
-            t.user_ids.length,
+          (t) => t.attention && t.inbound && t.outbound && t.user_ids.length,
         )) {
           const destination = `${c.id}:${t.id}`;
           const origin = requests.filter((request) => {
@@ -1084,6 +1079,7 @@ export async function startChannelRuntime(
               (!t.thread_id || t.thread_id === source.thread_id)
             );
           });
+          if (t.notifications?.enabled && !origin.length) continue;
           adapters.set(
             destination,
             channelAdapter(
@@ -1110,7 +1106,7 @@ export async function startChannelRuntime(
               ),
             ),
           );
-          for (const project of projects)
+          for (const project of t.notifications?.enabled ? [] : projects)
             if (!t.project_ids.length || (project && t.project_ids.includes(project)))
               targets.push({
                 platform: destination,

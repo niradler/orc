@@ -386,6 +386,7 @@ test("persistent agent route runs a side session of that agent bound to its home
       user_ids: ["nir"],
       outbound: true,
       attention: true,
+      notifications: { enabled: true },
     })),
   });
   await service.receive({ ...dm, message_id: "a1", text: "/agent codex" });
@@ -445,6 +446,30 @@ test("persistent agent route runs a side session of that agent bound to its home
   expect(callback).toMatch(/^orc_action:/);
   await service.receive({ ...dm, message_id: "a2c", kind: "action", text: callback });
   await asking;
+  expect(approved).toBe(true);
+  approved = false;
+  const threaded = service.receive({ ...dm, message_id: "a2d", thread: "77", text: "save again" });
+  let pending: { id: string; version: number } | undefined;
+  const until = Date.now() + 7000;
+  while (!pending && Date.now() < until) {
+    const asked = sent.some(
+      (p) => p.message_thread_id === 77 && String(p.text).includes("harmless fixture action"),
+    );
+    pending = asked
+      ? new HumanRequestStore(getSqlite())
+          .list()
+          .find((r) => r.status === "pending" && r.input.origin.channel?.thread_id === "77")
+      : undefined;
+    if (!pending) await Bun.sleep(50);
+  }
+  if (!pending) throw new Error("Approval was not posted in the originating thread");
+  await service.receive({
+    ...dm,
+    message_id: "a2e",
+    thread: "77",
+    text: `/attention ${pending.id} ${pending.version} approve`,
+  });
+  await threaded;
   expect(approved).toBe(true);
   approved = false;
   requirePermission = false;
