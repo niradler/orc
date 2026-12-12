@@ -19,6 +19,8 @@ import {
   KbDocumentUpdateSchema,
   KbUpdateSchema,
 } from "@orc/core/kb";
+import { getSqlite } from "@orc/db/client";
+import type { AgentProjectAccess } from "@orc/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
@@ -286,15 +288,69 @@ export async function kbSearchLines(
   );
 }
 
+// Resolve ownership from the stored object. The optional session_id in a KB
+// request is usage attribution, never the authority for a private agent home.
+function checkPrivateKnowledge(args: Args, access: AgentProjectAccess) {
+  const db = getSqlite();
+  const requireKb = (id: unknown) => {
+    if (typeof id !== "string") return;
+    const row = db
+      .query<{ project_id: string | null }, [string]>(
+        "SELECT project_id FROM knowledge_bases WHERE id=?",
+      )
+      .get(id);
+    access.require(row?.project_id);
+  };
+  requireKb(args.kb_id);
+  for (const id of (args.kb_ids as string[] | undefined) ?? []) requireKb(id);
+  const citation = typeof args.citation === "string" ? parseCitation(args.citation) : null;
+  for (const id of [
+    args.id,
+    args.document_id,
+    citation?.document_id,
+    ...((args.derived_from as string[] | undefined) ?? []),
+  ]) {
+    if (typeof id === "string") {
+      requireKb(
+        db.query<{ kb_id: string }, [string]>("SELECT kb_id FROM kb_documents WHERE id=?").get(id)
+          ?.kb_id,
+      );
+    }
+  }
+  if (typeof args.comment_id === "string") {
+    requireKb(
+      db
+        .query<{ kb_id: string }, [string]>("SELECT kb_id FROM kb_comments WHERE id=?")
+        .get(args.comment_id)?.kb_id,
+    );
+  }
+}
+
 export async function executeKbTool(
   name: KbToolName,
   args: Args,
   projectId: string | null,
   projectIds?: readonly string[],
+  access?: AgentProjectAccess,
 ): Promise<string> {
   const svc = await getKnowledgeService();
-  // The connection's projects are defaults: an explicit `scope: "all"` widens
-  // past them, and direct ids are never filtered out.
+  if (access?.excludedProjectIds.length) {
+    checkPrivateKnowledge(args, access);
+    // Narrow candidate KBs before ranking, evidence construction and usage recording.
+    if (
+      args.scope === "all" &&
+      (name === "kb_search" || name === "kb_evidence") &&
+      !(args.kb_ids as string[] | undefined)?.length
+    ) {
+      const ids = svc
+        .listKbs(context(projectId), "all")
+        .filter((kb) => access.allows(kb.project_id))
+        .map((kb) => kb.id);
+      if (!ids.length) return "No knowledge bases in scope.";
+      args = { ...args, kb_ids: ids };
+    }
+  }
+  // Connection defaults may be widened only within the permitted projects.
   const defaults = projectIds && args.scope !== "all" && args.scope !== "global";
   const ctx = {
     ...context(projectId, args.session_id as string | undefined),
@@ -302,7 +358,9 @@ export async function executeKbTool(
   };
   switch (name) {
     case "kb_list": {
-      const kbs = svc.listKbs(ctx, (args.scope as (typeof KB_SCOPES)[number]) ?? "default");
+      const kbs = svc
+        .listKbs(ctx, (args.scope as (typeof KB_SCOPES)[number]) ?? "default")
+        .filter((kb) => !access || access.allows(kb.project_id));
       if (!kbs.length) return "No knowledge bases. Create one with kb_manage action create.";
       return kbs
         .map(
