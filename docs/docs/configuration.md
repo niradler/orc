@@ -661,9 +661,19 @@ An invalid config file stops ORC with `Invalid orc config` and the failing key.
 
 ### `agent_loop`
 
-The task loop picks up `todo` and `changes_requested` tasks and runs agents on them.
+The scheduler starts flows for eligible `todo` and `changes_requested` tasks
+when `agent_loop.enabled` is on. ORC migrates the old `orc-task-loop` Job to
+`orc-flow-pickup` in place, retaining its ID, history, enabled state and schedule.
+Use Jobs to change its schedule, run a check immediately or disable pickup.
+Disabling stops scheduled checks, task-change triggers and follow-ups across
+restarts. The flow supervisor continues pending runs, waits and recovery.
 
-`agent_loop.enabled` only turns the subsystem on at startup. Its cycles are recorded under the `orc-task-loop` system job, and disabling that job (Jobs page, `orc jobs`) stops every automatic cycle — scheduled ticks, task-change triggers and follow-ups — even while the setting is `true`. The disabled state survives restarts and re-enabling the job resumes the loop without an environment change. Disabling does not stop agents that are already running.
+To choose a saved flow for a project, create a [Job](./api.md#jobs-webhooks-and-channels)
+with the task trigger. A disabled project trigger pauses automatic work pickup
+there. Without a project trigger, ORC uses the configured default task graph.
+An explicit task graph takes precedence when pickup is active. A task moved
+directly to review uses `agent_loop.review_flow`. Active runs follow their own
+review transitions.
 
 | Key                                       | Default           | Env                               |
 | ----------------------------------------- | ----------------- | --------------------------------- |

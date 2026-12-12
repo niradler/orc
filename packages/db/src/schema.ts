@@ -191,7 +191,7 @@ export const jobs = sqliteTable(
     prompt_vars: text("prompt_vars", { mode: "json" }).$type<Record<string, string>>(),
     inject_context: integer("inject_context", { mode: "boolean" }).default(true).notNull(),
     trigger_type: text("trigger_type", {
-      enum: ["one-shot", "cron", "watch", "webhook", "manual", "bridge-msg"],
+      enum: ["one-shot", "cron", "watch", "webhook", "task", "manual", "bridge-msg"],
     }).notNull(),
     cron_expr: text("cron_expr"),
     watch_path: text("watch_path"),

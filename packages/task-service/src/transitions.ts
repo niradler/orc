@@ -317,7 +317,7 @@ function scheduleFollowup(opts: TransitionOpts): void {
       .then((m) => m.retireFlowWorktrees(opts.taskId))
       .catch((err) => logger.warn("flow worktree cleanup failed", { err }));
   if (["done", "cancelled", "changes_requested"].includes(opts.status)) {
-    import("@orc/runner/task-loop")
+    import("@orc/runner/flow-pickup")
       .then((m) => m.triggerTaskCheck())
       .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
   }

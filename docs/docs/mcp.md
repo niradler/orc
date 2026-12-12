@@ -1,5 +1,19 @@
 # MCP
 
+## Saved flow tools
+
+Use `flow_catalog` to find saved definitions. Supply the project name and
+definition to `flow_preview`. Reopen a draft with `flow_draft`, explore visit
+outcomes with `flow_simulate`, then commit the reviewed ID with `flow_save`.
+Show the returned ID in a web chat `FlowPreview` with either `draftId` or
+`runId`. See [saved flows](./task-flows.md#saved-flows-in-assistant).
+
+Use `flow_run` with a stable key, `flow_runs` for history, `flow_inspect` for
+live evidence, `flow_signal` for correlated events and `flow_cancel` to stop.
+Agent sessions use `flow_report` with their own `run_id`, `node_run_id` and
+declared `outcome`. Include a concise `summary`, `evidence` references and
+output `vars`. Human decisions stay in the authenticated UI or API.
+
 ## Dev-port proxy tools
 
 | Tool | Inputs | Result |
@@ -531,7 +545,8 @@ An agent job runs a prompt on a schedule with its own agent, model and profile:
 ```
 
 `job_create`, `job_update` and `job_delete` act only on jobs within the calling session's
-permission mode: agent permissions or launch options above it are refused, and command jobs
+permission mode: agent permissions or launch options above it are refused, and command jobs,
+jobs that dispatch [saved flows](./api.md#jobs-webhooks-and-channels)
 and `env_vars`/`environment` need `bypassPermissions` (or a client with no session). A
 stored job above the caller accepts only a new `name`, `cron_expr` or `enabled: false`.
 An agent job's `mcp` picks its ORC MCP: unset or `none` connects none, `meta` and `full`

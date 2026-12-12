@@ -21,6 +21,7 @@ import {
   advanceFlow,
   checkFlowTimeout,
   describeHalt,
+  exhaustTokenBudget,
   interruptCommand,
   startFlow,
 } from "@orc/core/flow-engine";
@@ -972,6 +973,15 @@ function startFlowForTaskUnlocked(
   const task = getTask(taskId);
   if (!task) return { ok: false, error: `Task not found: ${taskId}` };
 
+  if (
+    getSqlite()
+      .query(
+        "SELECT 1 FROM factory_links l JOIN factory_runs r ON r.id=l.run_id WHERE l.task_id=? AND r.status='running'",
+      )
+      .get(taskId)
+  )
+    return { ok: false, error: "Task already has an active saved flow" };
+
   const existing = getActiveFlowRunForTask(taskId);
   if (existing) {
     return {
@@ -1852,22 +1862,45 @@ async function driveNodeSession(opts: {
             .query("UPDATE gateway_sessions SET runtime_session_id = ? WHERE id = ?")
             .run(event.data.runtimeSessionId, opts.sessionId);
         }
-        // Goal token budgets read this var; accumulate under the task lock so
-        // sibling nodes in one run cannot drop each other's usage.
+        // A report may write vars. Keep the authoritative counter outside them.
         const tokens = resultUsageTokens(event.data.usage);
-        if (tokens > 0) {
-          await withTaskLock(opts.taskId, async () => {
+        await withTaskLock(opts.taskId, () =>
+          checkpoint<void>((effects) => {
             const loaded = loadRun(opts.flowRunId);
-            if (!loaded) return;
-            const used = ((loaded.state.vars[GOAL_TOKENS_VAR] as number | undefined) ?? 0) + tokens;
+            if (loaded?.state.status !== "running") return;
+            const limit = loaded.def.limits.max_tokens;
+            if (!tokens && !limit) return;
+            const prior = loaded.state.vars[GOAL_TOKENS_VAR];
+            const initial =
+              typeof prior === "number" && Number.isSafeInteger(prior) && prior > 0 ? prior : 0;
+            const used = sqlite
+              .query<{ tokens: number }, [string, number, number]>(
+                "INSERT INTO flow_usage(run_id,tokens) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET tokens=tokens+? RETURNING tokens",
+              )
+              .get(opts.flowRunId, initial + tokens, tokens)?.tokens;
+            if (used === undefined) throw new Error("Token accounting failed");
+            loaded.state.vars[GOAL_TOKENS_VAR] = used;
+            if (limit && (!tokens || used >= limit)) {
+              const task = getTask(opts.taskId);
+              if (task)
+                applyStep(
+                  effects,
+                  opts.flowRunId,
+                  loaded.def,
+                  task,
+                  loaded.state,
+                  exhaustTokenBudget(loaded.def, loaded.state, !tokens),
+                );
+              return;
+            }
             sqlite
               .query("UPDATE flow_runs SET vars = ?, updated_at = unixepoch() WHERE id = ?")
               .run(
                 JSON.stringify({ ...loaded.state.vars, [GOAL_TOKENS_VAR]: used }),
                 opts.flowRunId,
               );
-          });
-        }
+          }),
+        );
       }
 
       if (event.type === "error") {
@@ -2218,20 +2251,26 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
 
 function runningWorkerCount(projectId?: string | null): number {
   const sqlite = getSqlite();
+  const catalog =
+    sqlite
+      .query<{ n: number }, [string | null]>(
+        "SELECT count(*) AS n FROM factory_steps s JOIN factory_runs r ON s.run_id=r.id WHERE s.status='running' AND s.kind='agent' AND r.project_id=coalesce(?,r.project_id)",
+      )
+      .get(projectId ?? null)?.n ?? 0;
   if (projectId) {
     const row = sqlite
       .query(
         "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running' AND project_id = ?",
       )
       .get(projectId) as { count: number } | null;
-    return row?.count ?? 0;
+    return catalog + (row?.count ?? 0);
   }
   const row = sqlite
     .query(
       "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running'",
     )
     .get() as { count: number } | null;
-  return row?.count ?? 0;
+  return catalog + (row?.count ?? 0);
 }
 
 export function getActiveWorkerCount(projectId?: string | null): number {
@@ -2864,7 +2903,7 @@ async function reconcileFlowNodeLivenessUnlocked(
  * Settle them at startup instead and queue resume retries, so the native
  * conversation survives the restart and the slot frees immediately. The retry
  * budget (max_node_retries) bounds restart loops like any other infrastructure
- * failure. Runs once per startTaskLoop, before the first cycle.
+ * failure. Runs once at flow supervisor startup.
  */
 export async function recoverOrphanedFlowSessions(): Promise<number> {
   const sqlite = getSqlite();

@@ -1,8 +1,9 @@
 import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import type { FactoryRun } from "@orc/core/factory";
 import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import { CHAT_DASHBOARD_HTML } from "../fixtures/chat-dashboard";
 import { chatUiGalleryMessage } from "../fixtures/chat-ui-gallery";
-import { API_SECRET } from "./_helpers";
+import { API_SECRET, apiDelete, apiGet, apiPost, tid } from "./_helpers";
 import {
   checkHtmlKit,
   checkHtmlKitElements,
@@ -354,9 +355,11 @@ async function mockApi(
   requests: Request[],
   messageContent = content,
   userContent = "show me",
+  liveProjectId?: string,
 ) {
   // Registered first so the chat routes below take precedence.
   await page.route("**/api/**", (route) => {
+    if (liveProjectId) return route.fallback();
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^.*\/api/, "");
@@ -418,10 +421,11 @@ async function mockApi(
   const now = Date.now();
   const thread: ChatThread = {
     id: THREAD,
-    title: "UI fixture",
+    title: liveProjectId ? "Release review" : "UI fixture",
+    ...(liveProjectId ? { projectId: liveProjectId } : {}),
     updatedAt: now,
     config: ChatSettingsSchema.parse({ agent: "codex" }),
-    cwd: "/fixture",
+    cwd: liveProjectId ? "/checkout" : "/fixture",
     host: null,
     runtimeId: null,
     sourceId: null,
@@ -454,6 +458,274 @@ async function mockApi(
   await page.route(`**/api/chat/threads/${THREAD}`, (route) => route.fulfill({ json: thread }));
   await page.route(`**/api/chat/threads/${THREAD}/live`, (route) => route.fulfill({ status: 204 }));
 }
+
+for (const [width, theme] of [
+  [1440, "dark"],
+  [1440, "light"],
+  [390, "dark"],
+] as const) {
+  test(`factory preview, task budget and approval at ${width}px in ${theme}`, async ({
+    page,
+    request,
+  }, info) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.addInitScript((value) => localStorage.setItem("orc_theme", value), theme);
+    const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+      name: tid("checkout"),
+    });
+    let taskId = "";
+    let jobId = "";
+    const screenshot = async (state: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      const file = `factory-${state}-${width}-${theme}.png`;
+      await page.screenshot({
+        path: process.env.ORC_SCREENSHOT_DIR
+          ? `${process.env.ORC_SCREENSHOT_DIR}/${file}`
+          : info.outputPath(file),
+      });
+    };
+    try {
+      const definition = {
+        name: "release-review",
+        description: "Check the release notes before publishing the changelog.",
+        entry: "review",
+        limits: { execution_timeout_secs: 900, max_tokens: 3000 },
+        nodes: {
+          review: {
+            kind: "human",
+            prompt: "Are the release notes ready to publish?",
+            task_status: "review",
+          },
+          publish: { kind: "terminal", task_status: "done" },
+          revise: { kind: "terminal", task_status: "blocked" },
+        },
+        edges: [
+          { from: "review", to: "publish", when: { outcome: "approve" } },
+          { from: "review", to: "revise", when: { outcome: "request_changes" } },
+        ],
+      };
+      const draft = await apiPost<{ id: string; flow_id: string; errors: string[] }>(
+        request,
+        "/factory/drafts",
+        { project_id, definition },
+      );
+      expect(draft.errors).toEqual([]);
+      const spec = {
+        root: "preview",
+        elements: { preview: { type: "FlowPreview", props: { draftId: draft.id } } },
+      };
+      await mockApi(
+        page,
+        [],
+        `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+        "Draft a release review with a human sign-off.",
+        project_id,
+      );
+      await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+      const preview = page.getByTestId("flow-preview");
+      await expect(preview).toContainText(definition.name);
+      const help = page.getByTestId("flow-draft-help");
+      if (width === 390) await help.click();
+      else {
+        await help.hover();
+        await expect(page.getByTestId("flow-draft-help-content")).toBeVisible();
+        await page.mouse.move(0, 0);
+        await help.focus();
+      }
+      await expect(page.getByTestId("flow-draft-help-content")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("flow-draft-help-content")).toBeHidden();
+      await help.blur();
+      await preview.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await screenshot("draft");
+      await page.locator('[data-testid="flow-graph-node"][data-node-id="revise"]').click();
+      await expect(page.getByTestId("flow-inspect-step")).toContainText("revise");
+      await page.getByTestId("flow-simulate").click();
+      await page.getByTestId("flow-simulate-outcome").filter({ hasText: "approve" }).click();
+      await expect(page.getByTestId("flow-simulation-path")).toContainText("publish");
+      await page.getByTestId("flow-simulation-reset").click();
+      await page
+        .getByTestId("flow-simulate-outcome")
+        .filter({ hasText: "request_changes" })
+        .click();
+      await expect(page.getByTestId("flow-simulation-path")).toContainText("revise");
+      await page.getByTestId("flow-save").click();
+      await expect(page.getByTestId("flow-saved")).toContainText("Saved v1");
+      expect(
+        (await apiGet<{ runs: unknown[] }>(request, `/factory/runs?project_id=${project_id}`)).runs,
+      ).toEqual([]);
+      taskId = (
+        await apiPost<{ id: string }>(request, "/tasks", {
+          title: "Publish December changelog",
+          project_id,
+          status: "todo",
+          priority: "normal",
+        })
+      ).id;
+      await page.goto(`/tasks/${taskId}`);
+      await page.getByTestId("task-launch").locator("summary").click();
+      await page.getByTestId("task-factory-select").selectOption(draft.flow_id);
+      await expect(page.getByTestId("task-budget-time")).toHaveValue("900");
+      await page.getByTestId("task-budget-time").fill("0");
+      await expect(page.getByTestId("task-factory-start")).toBeDisabled();
+      await page.getByTestId("task-budget-time").fill("600");
+      await page.getByTestId("task-budget-tokens").fill("1200");
+      await page.getByTestId("task-factory-start").scrollIntoViewIfNeeded();
+      await screenshot("budget");
+      await page.getByTestId("task-factory-start").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByTestId("task-factory-run")).toContainText("review");
+      await expect(page.getByTestId("task-flow-name")).toContainText(definition.name);
+      await page.getByTestId("task-factory-run").click();
+      await expect(page.getByTestId("factory-budget")).toContainText("1,200");
+      await expect(page.getByTestId("factory-stage-detail")).toContainText("waiting");
+      await expect(page.getByTestId("factory-stage-detail")).toContainText(
+        definition.nodes.review.prompt,
+      );
+      await screenshot("approval");
+      await page.getByTestId("factory-outcome").selectOption("approve");
+      await page.getByTestId("factory-answer").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByTestId("factory-status")).toHaveText("completed");
+      await expect(page.getByTestId("factory-decision")).toHaveCount(0);
+      const run = await apiPost<{ id: string }>(request, "/factory/runs", {
+        flow_id: draft.flow_id,
+        project_id,
+        key: tid("sample"),
+      });
+      await page.goto(`/flows/runs/${run.id}`);
+      await page.getByTestId("factory-cancel").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByTestId("factory-status")).toHaveText("cancelled");
+      await expect(page.getByTestId("factory-decision")).toHaveCount(0);
+      await page.goto("/jobs");
+      await page.getByTestId("new-job-button").click();
+      const name = tid("release-on-merge");
+      await page.getByTestId("job-name-input").fill(name);
+      await page.getByTestId("job-trigger-type").selectOption("webhook");
+      await page.getByTestId("form-step-destination").click();
+      await page.getByTestId("job-project-select").selectOption(project_id);
+      await page.getByTestId("job-action-type").selectOption("flow");
+      await page.getByTestId("job-flow-id").selectOption(draft.flow_id);
+      await page.getByTestId("job-flow-event").fill("deployed");
+      await page.getByTestId("job-flow-correlation").fill("deployment.id");
+      await screenshot("trigger");
+      await page.getByTestId("form-step-trigger").click();
+      const pickup = theme === "light" || width === 390;
+      await page.getByTestId("job-trigger-type").selectOption(pickup ? "task" : "manual");
+      if (pickup) {
+        await page.getByTestId("form-step-destination").click();
+        await expect(page.getByTestId("job-action-type")).toBeDisabled();
+        await expect(page.getByTestId("job-flow-event")).toHaveCount(0);
+      }
+      await page.getByTestId("form-step-settings").click();
+      await page.getByTestId("job-submit").click();
+      await expect(page.getByTestId("form-dialog")).toHaveCount(0);
+      const { jobs } = await apiGet<{
+        jobs: { id: string; name: string; action: unknown; trigger_type: string }[];
+      }>(request, "/jobs");
+      const saved = jobs.find((j) => j.name === name);
+      jobId = saved?.id ?? "";
+      expect(saved?.action).toEqual({ type: "flow", flow_id: draft.flow_id });
+      expect(saved?.trigger_type).toEqual(pickup ? "task" : "manual");
+      const row = page
+        .locator(`[data-testid="job-row"][data-job-id="${jobId}"]`)
+        .filter({ visible: true });
+      await expect(row).toBeVisible();
+      await expect(row.getByTestId("job-trigger")).toHaveCount(pickup ? 0 : 1);
+    } finally {
+      if (jobId) await apiDelete(request, `/jobs/${jobId}`);
+      if (taskId) await apiDelete(request, `/tasks/${taskId}`);
+      await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+    }
+  });
+}
+
+test("factory preview blocks invalid and stale saves and links a frozen run", async ({
+  page,
+  request,
+}) => {
+  const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("docs"),
+  });
+  try {
+    const definition = {
+      name: "notes-review",
+      entry: "review",
+      nodes: { review: { kind: "human", prompt: "Review changelog" }, done: { kind: "terminal" } },
+      edges: [{ from: "review", to: "done", when: { outcome: "approve" } }],
+    };
+    const draft = (data: object) =>
+      apiPost<{ id: string; flow_id: string }>(request, "/factory/drafts", { project_id, ...data });
+    const save = (id: string) => apiPost(request, `/factory/drafts/${id}/save`, {});
+    const base = await draft({ definition });
+    await save(base.id);
+    const run = await apiPost<FactoryRun>(request, "/factory/runs", {
+      flow_id: base.flow_id,
+      project_id,
+      key: tid("link"),
+    });
+    const revision = { flow_id: base.flow_id, revision: 1 };
+    const stale = await draft({
+      ...revision,
+      definition: { ...definition, description: "First change" },
+    });
+    const other = await draft({
+      ...revision,
+      definition: { ...definition, description: "Concurrent edit" },
+    });
+    const invalid = await draft({
+      definition: {
+        ...definition,
+        name: "notes-proof",
+        nodes: { ...definition.nodes, review: { kind: "job", job_id: "missing" } },
+      },
+    });
+    const spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", children: ["draft", "invalid", "run"] },
+        draft: { type: "FlowPreview", props: { draftId: stale.id } },
+        invalid: { type: "FlowPreview", props: { draftId: invalid.id } },
+        run: { type: "FlowPreview", props: { runId: run.id } },
+      },
+    };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Check the updated draft and pending run.",
+      project_id,
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    await expect(page.getByTestId("flow-draft-errors")).toContainText("script job");
+    await expect(page.getByTestId("flow-save").nth(1)).toBeDisabled();
+    await expect(page.getByTestId("flow-simulate").nth(1)).toBeDisabled();
+    await save(other.id);
+    await page.getByTestId("flow-save").first().click();
+    await expect(page.getByTestId("flow-preview").first()).toContainText("stale");
+    await expect(page.getByTestId("factory-run")).toContainText("v1");
+    await page.getByTestId("factory-open-run").click();
+    await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}`));
+    await page.goto(`/notifications?request=${run.steps[0].child_id}`);
+    await page
+      .getByTestId(`attention-request-${run.steps[0].child_id}`)
+      .getByTestId("attention-open-flow")
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}\\?step=${run.steps[0].id}`));
+    await page.getByTestId("factory-outcome").selectOption("approve");
+    await page.getByTestId("factory-answer").click();
+    await page.getByTestId("confirm-dialog-confirm").click();
+    await expect(page.getByTestId("factory-status")).toHaveText("completed");
+    await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
+    await expect(page.getByTestId("factory-stage-detail")).toContainText("approve");
+  } finally {
+    await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+  }
+});
 
 for (const width of [1440, 390, 320]) {
   test(`all catalog components render in chat at ${width}px`, async ({ page }, testInfo) => {

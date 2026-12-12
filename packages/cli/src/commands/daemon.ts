@@ -36,14 +36,7 @@ import {
 } from "@orc/core/logger";
 import { superviseServer } from "@orc/core/process-supervisor";
 import { ORC_VERSION } from "@orc/core/version";
-import {
-  startScheduler,
-  startTaskLoop,
-  startWatchers,
-  stopScheduler,
-  stopTaskLoop,
-  stopWatchers,
-} from "@orc/runner";
+import { startScheduler, startWatchers, stopScheduler, stopWatchers } from "@orc/runner";
 import { createOrcClient } from "@orc/sdk/client";
 import { Command, InvalidArgumentError } from "commander";
 import { inheritLoginShellPath } from "../login-path.js";
@@ -467,7 +460,6 @@ export function daemonCommand() {
 
       writePid();
       registerShutdownHook(async () => {
-        stopTaskLoop();
         stopScheduler();
         try {
           await stopWatchers();
@@ -504,8 +496,7 @@ export function daemonCommand() {
 
       await startScheduler();
       await startWatchers();
-      startTaskLoop();
-      console.log("[orc] Scheduler + watchers + task loop active. Ctrl+C to stop.\n");
+      console.log("[orc] Scheduler, watchers and flows active. Ctrl+C to stop.\n");
 
       await new Promise(() => {});
     });

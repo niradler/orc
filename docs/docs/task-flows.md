@@ -3,6 +3,52 @@
 > **Status:** Implemented
 > **Packages:** `@orc/core` (schema + engine + service), `@orc/runner` (flow runner), `@orc/api`, `@orc/mcp`, `@orc/cli`
 
+## Saved flows in Assistant
+
+Describe a process in chat. For example, “In my app project, start from an
+issue, run the regression test, send failures to our developer, and ask a
+separate reviewer to check the result. Let me approve the exact revision
+before creating a draft. Give the run 20 minutes and 60,000 tokens.”
+
+Assistant shows an executable graph in the conversation. Ask it to simulate a
+failure, approval or blocked path, then review the steps, commands and routing
+before saving. Saving a draft neither launches it nor enables new automation.
+The global catalog stores each definition with a project and revision in
+SQLite. Copy a flow to another project to change its agents, Jobs or channel.
+The copy evolves independently. Existing file flows and task overrides still work.
+
+Start a saved flow in Assistant, on a task, through another flow or with a
+Job. Open the live graph from chat, task detail or the main inbox. A step can
+be queued, working, waiting for a timer, event or human, or awaiting evidence
+about an interrupted action. Inspect the visits, sessions, outputs and linked
+tasks. The task changes status only where the graph specifies a change.
+Finishing a graph alone never closes a GitHub issue.
+
+| Step | How to use it |
+| --- | --- |
+| Agent | Select a configured specialist or use an isolated Assistant for a routing verdict. Rework can resume the same native session. Each visit reports its own outcome and evidence. |
+| Command or Job | Run a fixed command or reuse a project script Job. Map variables to JSON on stdin. Branch on exit status or a captured measurement. |
+| Human | Route a main inbox decision by its declared answer. Approval leaves agent permissions unchanged. |
+| Timer or event | Release the worker. Match a signed delivery to the event name and the active run’s correlation value. Use stable delivery keys and explicit timeout routes. |
+| Task or subflow | Create a linked task before branching, or use a separate child flow for each independent task. Same-project nested definitions freeze at launch. |
+| Notify | Send to a configured channel target and retain the receipt. |
+| Gate or terminal | Choose ordered conditions, fan out to parallel work, join branches or end the run. Inspect the terminal name for the business verdict. |
+
+Set seconds and tokens for the individual start. Explicit start values override
+the saved limits. The default time limit is one hour. A token limit is optional.
+Execution time pauses while all remaining branches await people. Timers and
+events still count. Usage is charged when the provider reports a turn, including
+child runs. A turn or parallel work already in progress can exceed the token
+limit. A metered run stops if usage is unavailable. An interrupted action with
+no receipt needs a human to verify the outcome before advancing. Inspect the
+destination first to avoid publishing twice.
+
+For a daily report, schedule a Job that starts a taskless flow, use two script
+Jobs to collect and summarize the data, then send the result to a channel.
+For a performance recovery flow, compare a baseline and candidate to a target,
+wait for a deployment ID and measure again. Send regressions back to investigation
+and missing samples to a separate outcome. These are choices in your graph.
+
 ## From a new project to a completed task
 
 In **Projects**, create a project and choose its folder on the ORC machine. Leave
@@ -81,7 +127,10 @@ interface are reconciled on the next cycle. See [CLI](./cli.md) and [MCP](./mcp.
 
 ## Why flows
 
-ORC's task loop used to hardcode one shape: a worker runs the task's skill, a reviewer checks it, feedback loops back to the worker, and `max_review_rounds` pauses the task if it cycles too long. Every task got that shape whether it fitted or not, and the only way to change it was to patch `task-loop.ts`.
+The [pickup Job](./configuration.md#agent_loop) selects eligible tasks. A project
+can choose a saved flow for that work. Existing task graphs continue to run
+when no project trigger is configured. The selected graph determines which
+steps to run, whether to review and how to route changes.
 
 Real work has other shapes. Plan before building. Fix, then independently confirm the fix holds. Keep an executor working while a supervisor re-verifies its claims from outside its context. Review one change three ways at once and only proceed when all three agree. Wait for a human at a specific point rather than at the end.
 
@@ -248,7 +297,13 @@ A flow cannot loop forever. Five independent rails, each halting the run and (by
 
 Plus: a node that dies routes through `on_error` if it declares one, otherwise the run halts with the error attached. A node that ends without reporting anything halts with `no_outcome` rather than the graph guessing a verdict. Mutually-routing gates trip a chain limit instead of spinning.
 
-**Liveness reconciliation.** Before draining queued nodes or starting a task-loop cycle, the runner reconciles `running` worker sessions and agent nodes against live handles and process liveness. A node whose worker process exited, whose backing gateway session is missing or already stopped/errored, or whose in-process handle is gone past the startup grace window is automatically reclaimed (retried within `max_node_retries`, or failed into `on_error`), freeing its `max_workers` slot without requiring a manual `orc flow halt`. Daemon startup runs orphan recovery unconditionally even when `agent_loop.enabled` is `false`. Active live nodes and sessions currently starting are never reaped.
+**Liveness reconciliation.** The flow supervisor recovers orphaned sessions at
+startup, checks for stale workers and timeouts, and drains pending nodes even
+when `agent_loop.enabled` is `false`. The runner checks process liveness and
+session handles before dispatch. A node whose worker exited, whose gateway
+session is missing or stopped, or whose handle is gone past the startup grace
+window releases its worker slot. The runner retries within `max_node_retries`
+or follows `on_error`. Healthy workers and sessions still starting keep their slots.
 
 `describeHalt()` turns each reason into a sentence for the task comment and `orc flow status`.
 

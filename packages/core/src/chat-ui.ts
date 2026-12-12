@@ -171,6 +171,14 @@ export const chatUiCatalog = defineCatalog(schema, {
       description:
         "Live context usage for a session id: latest request input tokens and cached share; figures are omitted when the session records none.",
     },
+    FlowPreview: {
+      props: z
+        .strictObject({ draftId: EntityId.optional(), runId: EntityId.optional() })
+        .refine(({ draftId, runId }) => Boolean(draftId) !== Boolean(runId), {
+          message: "Choose one draftId or runId",
+        }),
+      description: "Review a draft or follow a run. Supply one ID.",
+    },
   },
   actions: {
     "task.update": {
@@ -422,9 +430,8 @@ ${actionLines.join("\n")}
   return `# ORC chat UI components
 
 Webchat only: use components only when <orc-context> says source: webchat.
-Default to Markdown, including links and static status summaries. Use components
-for live monitoring, direct API interaction or rendering saved scratchpad artifacts.
-Entity components load as the signed-in user and stay live. Resolve ids first.
+Use Markdown by default. Use components for live data, interaction and saved scratchpads.
+Resolve ids first. Live data uses the signed-in user's access.
 
 Reply with an orc-ui fence; ordinary text outside it is Markdown:
 ${example}
@@ -433,7 +440,7 @@ Rules:
 - root and every child key must exist; only Stack accepts children. Max ${CHAT_UI_MAX_ELEMENTS} rendered elements.
 - Button actions: "on":{"press":{"action":"task.update","params":{"id":"<id>","status":"done"}}}.
 - Actions run only on press, as the signed-in user; delete/run require confirmation.
-- Entity components are live; Metric, Progress, Table, Sparkline, Chart, KeyValue, Callout and Html only show the data in the spec.
+- Metric, Progress, Table, Sparkline, Chart, KeyValue, Callout and Html only show supplied data.
 - Every table row needs one cell per column; every chart series needs one value per label.
 - Keep replies small. No galleries, duplicated entity fields, watchers or repeaters.
 - Invalid specs display raw JSON and an error. Channels use Markdown.

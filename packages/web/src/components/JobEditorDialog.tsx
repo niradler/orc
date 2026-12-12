@@ -1,12 +1,17 @@
 import { ChatAgentOptionsSchema } from "@orc/core/chat-options";
-import { type JobAction, JobActionSchema, type WebhookSubscription } from "@orc/core/job-actions";
+import {
+  type JobAction,
+  JobActionSchema,
+  PICKUP_COMMAND,
+  type WebhookSubscription,
+} from "@orc/core/job-actions";
 import {
   type JobEnvironment,
   JobEnvironmentSchema,
   type JobSettings,
   JobSettingsSchema,
 } from "@orc/core/job-settings";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { CreateJobInput, Job, JobTriggerType } from "@/api/client";
 import { FormDialog } from "@/components/FormDialog";
 import { HelpPopover } from "@/components/HelpPopover";
@@ -70,6 +75,7 @@ export function JobEditorDialog({
       } as JobSettings),
   };
   const [draft, setDraft] = useState(initial);
+  const beforePickup = useRef<JobAction | null>(null);
   const initialOptions =
     job?.action?.type === "agent" && job.action.options
       ? JSON.stringify(
@@ -88,6 +94,10 @@ export function JobEditorDialog({
     setDraft((current) => ({ ...current, [key]: value }));
   }
   function save(afterSave: () => void): void {
+    if (draft.action.type === "flow" && !draft.project_id) {
+      steps.invalid("destination", "Select the project that owns the flow.");
+      return;
+    }
     if (!jobActionValid(draft.action)) {
       steps.invalid("destination", "Complete the job action.");
       return;
@@ -163,6 +173,66 @@ export function JobEditorDialog({
   }
   const control =
     "min-h-11 w-full rounded-md border border-control-border bg-background px-3 text-sm sm:min-h-8";
+  if (job?.command === PICKUP_COMMAND) {
+    return (
+      <FormDialog
+        open={open}
+        onClose={onClose}
+        busy={busy}
+        dirty={draft.cron_expr !== initial.cron_expr || draft.enabled !== initial.enabled}
+      >
+        {(requestClose, closeAfterSave) => (
+          <>
+            <DialogHeader>
+              <DialogTitle>Automatic task pickup</DialogTitle>
+            </DialogHeader>
+            <form
+              className="space-y-4 min-h-0 overflow-auto"
+              onSubmit={(event) => {
+                event.preventDefault();
+                update.mutate(
+                  { id: job.id, cron_expr: draft.cron_expr.trim(), enabled: draft.enabled },
+                  { onSuccess: closeAfterSave },
+                );
+              }}
+            >
+              <JobScheduleFields
+                cron={draft.cron_expr}
+                timezone={job.schedule_timezone ?? "UTC"}
+                onChange={(value) => change("cron_expr", value)}
+              />
+              <label className="flex gap-2 min-h-11 text-sm items-center">
+                <input
+                  type="checkbox"
+                  data-testid="job-edit-enabled"
+                  checked={draft.enabled}
+                  onChange={(event) => change("enabled", event.target.checked)}
+                />
+                Enabled
+              </label>
+              {update.error && (
+                <p role="alert" className="text-error">
+                  {update.error.message}
+                </p>
+              )}
+              <DialogFooter>
+                <Button type="button" variant="ghost" disabled={busy} onClick={requestClose}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  data-testid="job-edit-submit"
+                  disabled={busy || !draft.cron_expr.trim()}
+                >
+                  Save changes
+                </Button>
+              </DialogFooter>
+            </form>
+          </>
+        )}
+      </FormDialog>
+    );
+  }
   return (
     <FormDialog
       open={open}
@@ -199,7 +269,16 @@ export function JobEditorDialog({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="job-trigger-type">Trigger</Label>
+                    <div className="flex items-center gap-1">
+                      <Label htmlFor="job-trigger-type">Trigger</Label>
+                      {draft.trigger_type === "task" && (
+                        <HelpPopover label="Task pickup" testId="job-task-pickup-help">
+                          One job per project can pick up eligible work tasks marked for automatic
+                          start. Explicit flow choices and review-only tasks keep their own routes.
+                          Disabling this job pauses pickup for the project.
+                        </HelpPopover>
+                      )}
+                    </div>
                     <select
                       id="job-trigger-type"
                       data-testid="job-trigger-type"
@@ -207,9 +286,24 @@ export function JobEditorDialog({
                       value={draft.trigger_type}
                       onChange={(event) => {
                         const trigger = event.target.value as JobTriggerType;
+                        let action = draft.action;
+                        if (trigger === "task" && action.type !== "flow") {
+                          beforePickup.current = action;
+                          action = { type: "flow", flow_id: "" };
+                        } else if (
+                          action.type === "flow" &&
+                          !action.flow_id &&
+                          draft.trigger_type === "task" &&
+                          beforePickup.current
+                        ) {
+                          action = beforePickup.current;
+                        } else if (action.type === "flow" && trigger !== "webhook") {
+                          action = { type: "flow", flow_id: action.flow_id };
+                        }
                         setDraft({
                           ...draft,
                           trigger_type: trigger,
+                          action,
                           cron_expr:
                             trigger === "cron"
                               ? draft.cron_expr || "0 9 * * 1,2,3,4,5"
@@ -220,7 +314,8 @@ export function JobEditorDialog({
                       <option value="manual">Manual</option>
                       <option value="cron">Schedule</option>
                       <option value="webhook">Webhook</option>
-                      {!["manual", "cron", "webhook"].includes(draft.trigger_type) && (
+                      <option value="task">Automatic task pickup</option>
+                      {!["manual", "cron", "webhook", "task"].includes(draft.trigger_type) && (
                         <option value={draft.trigger_type}>{draft.trigger_type} (existing)</option>
                       )}
                     </select>
@@ -274,7 +369,14 @@ export function JobEditorDialog({
                       className={control}
                       value={draft.project_id}
                       onChange={(event) =>
-                        setDraft({ ...draft, project_id: event.target.value, webhooks: [] })
+                        setDraft({
+                          ...draft,
+                          project_id: event.target.value,
+                          webhooks: [],
+                          ...(draft.action.type === "flow"
+                            ? { action: { type: "flow" as const, flow_id: "" } }
+                            : {}),
+                        })
                       }
                     >
                       <option value="">None</option>
@@ -285,7 +387,7 @@ export function JobEditorDialog({
                       ))}
                     </select>
                   </div>
-                  {draft.action.type !== "task" && (
+                  {draft.action.type !== "task" && draft.action.type !== "flow" && (
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1">
                         <Label htmlFor="job-directory">Working directory</Label>
@@ -311,6 +413,9 @@ export function JobEditorDialog({
                   <div className="md:col-span-2">
                     <JobActionFields
                       value={draft.action}
+                      projectId={draft.project_id}
+                      webhook={draft.trigger_type === "webhook"}
+                      taskPickup={draft.trigger_type === "task"}
                       executionHost={draft.settings.host}
                       cwd={
                         draft.working_dir ||
@@ -372,13 +477,15 @@ export function JobEditorDialog({
                       </HelpPopover>
                     </details>
                   )}
-                  <div className="md:col-span-2">
-                    <JobDestinationFields
-                      action={draft.action}
-                      settings={draft.settings}
-                      onChange={(value) => change("settings", value)}
-                    />
-                  </div>
+                  {draft.action.type !== "flow" && (
+                    <div className="md:col-span-2">
+                      <JobDestinationFields
+                        action={draft.action}
+                        settings={draft.settings}
+                        onChange={(value) => change("settings", value)}
+                      />
+                    </div>
+                  )}
                 </FormStepPanel>
                 <FormStepPanel steps={steps} id="settings">
                   <div className="flex items-center gap-1 md:col-span-2">
@@ -395,7 +502,7 @@ export function JobEditorDialog({
                       Disabled jobs stay saved. You can still run them manually.
                     </HelpPopover>
                   </div>
-                  {draft.action.type !== "task" && (
+                  {draft.action.type !== "task" && draft.action.type !== "flow" && (
                     <div className="md:col-span-2">
                       <JobEnvironmentFields
                         value={draft.environment}

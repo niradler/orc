@@ -136,6 +136,7 @@ export function buildGoalFlow(spec: GoalSpec, name: string): FlowDefinition {
       max_node_executions: Math.min(500, iterations * 2 + spec.agents.length * 2 + 8),
       execution_timeout_secs: Math.min(604_800, Math.max(1, Math.round(spec.budget.hours * 3600))),
       max_parallel: 1,
+      ...(spec.budget.tokens ? { max_tokens: spec.budget.tokens } : {}),
       reset_on_revisit: false,
       halt_task_status: "paused",
     },

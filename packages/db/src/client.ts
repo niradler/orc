@@ -6,6 +6,8 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { installAudit } from "./audit.js";
 import { installChangeTracking, stopChangeTracking } from "./changes.js";
 import { installChat } from "./chat.js";
+import { installFactory } from "./factory.js";
+import { installFactoryEffects } from "./factory-effects.js";
 import { HumanRequestStore } from "./human-requests.js";
 import { installKnowledgeBases } from "./kb.js";
 import { installMcpPrompts } from "./mcp-prompts.js";
@@ -783,6 +785,8 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   dropRetiredTables(sqlite);
   installAudit(sqlite);
   installChat(sqlite);
+  installFactoryEffects(sqlite);
+  installFactory(sqlite);
   installKnowledgeBases(sqlite);
   installSessionArchive(sqlite);
   installSkillHistory(sqlite);

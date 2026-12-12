@@ -19,6 +19,7 @@ import { channelsRouter } from "./routes/channels.js";
 import { chatRouter } from "./routes/chat.js";
 import { desktopPreviewRouter } from "./routes/desktop-preview.js";
 import { eventsRouter } from "./routes/events.js";
+import { factoryRouter } from "./routes/factory.js";
 import { flowsRouter } from "./routes/flows.js";
 import { gatewayRouter } from "./routes/gateway.js";
 import { gitRouter } from "./routes/git.js";
@@ -169,6 +170,7 @@ export function createApp() {
   app.route("/api", searchRouter);
   app.route("/api", primitivesRouter);
   app.route("/api", flowsRouter);
+  app.route("/api", factoryRouter);
   app.route("/api", goalsRouter);
   app.route("/api", tasksRouter);
   app.route("/api", taskLinksRouter);

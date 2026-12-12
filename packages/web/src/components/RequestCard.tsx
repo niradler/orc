@@ -177,6 +177,24 @@ export function RequestCard({
           }
         />
       )}
+      {request.input.origin.backend === "flow" && (
+        <Button
+          type="button"
+          data-testid="attention-open-flow"
+          size="sm"
+          variant="ghost"
+          className="max-md:min-h-11 pointer-coarse:min-h-11"
+          onClick={() => {
+            onNavigate?.();
+            const { session_id, request_id } = request.input.origin;
+            navigate(
+              `/flows/runs/${encodeURIComponent(session_id)}?step=${encodeURIComponent(request_id)}`,
+            );
+          }}
+        >
+          Open run
+        </Button>
+      )}
       {request.input.origin.chat_thread_id && (
         <Button
           data-testid="attention-open-chat"

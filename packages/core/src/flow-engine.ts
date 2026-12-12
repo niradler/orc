@@ -508,6 +508,17 @@ export function checkFlowTimeout(
   return { state, actions };
 }
 
+export function exhaustTokenBudget(
+  def: FlowDefinition,
+  current: FlowState,
+  missing: boolean,
+): FlowStep {
+  const state = cloneState(current);
+  const actions: FlowAction[] = [];
+  haltRun(def, state, actions, missing ? "token_usage_unavailable" : "token_budget");
+  return { state, actions };
+}
+
 /** An interrupted command can have irreversible effects even without a stored verdict. */
 export function interruptCommand(
   def: FlowDefinition,
