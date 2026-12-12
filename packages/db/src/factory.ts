@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 
 // The task-bound ledger has a non-null task foreign key. Independent runs
-// retain their own history even when a linked task is later archived.
+// retain their own history when a linked task is removed.
 export function installFactory(db: Database) {
   db.exec(`
  CREATE TABLE IF NOT EXISTS flow_usage (
