@@ -95,7 +95,23 @@ function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
   return result;
 }
 
+const selectableNames = new Set<string>(
+  [...toolDefinitions, ...specToolDefinitions].map((tool) => tool.name),
+);
+const toolList = z
+  .tuple([z.string().max(8192)])
+  .transform(([value]) => value.split(",").map((name) => name.trim()))
+  .pipe(
+    z.array(
+      z.string().refine((name) => selectableNames.has(name), "Expected a known MCP tool name"),
+    ),
+  )
+  .transform((names) => new Set(names))
+  .optional();
+export const McpToolSelectionSchema = z.object({ include: toolList, exclude: toolList });
+
 export interface McpServerOptions extends ToolOptions {
+  selection?: z.infer<typeof McpToolSelectionSchema>;
   mode?: McpMode;
   project?: string;
   projects?: string[];
@@ -110,6 +126,7 @@ export function createMcpServer({
   projects,
   requestSignal,
   allowCodeExecution = true,
+  selection,
   listed,
   ...options
 }: McpServerOptions = {}) {
@@ -121,7 +138,11 @@ export function createMcpServer({
   const selectedMode = mode ?? settings.default_mode;
   const codeEnabled = selectedMode === "meta" && allowCodeExecution && settings.code_execution;
   const specEnabled = allowCodeExecution && !selected && selectedMode === "meta";
-  const exposedTools = specEnabled ? [...toolDefinitions, ...specToolDefinitions] : toolDefinitions;
+  const catalog = specEnabled ? [...toolDefinitions, ...specToolDefinitions] : toolDefinitions;
+  const exposedTools = catalog.filter(
+    ({ name }) =>
+      (!selection?.include || selection.include.has(name)) && !selection?.exclude?.has(name),
+  );
   const server = new Server(
     { name: "orc", version: "0.0.1" },
     {
@@ -144,8 +165,7 @@ export function createMcpServer({
     },
   );
 
-  // The set of tools this connection serves. Every lookup, listing and meta
-  // search goes through it, so a future subset filter only changes this line.
+  // Apply dynamic session capabilities after the connection's static selection.
   async function servedTools(args?: unknown): Promise<readonly ListedTool[]> {
     const input = z
       .object({
@@ -298,7 +318,7 @@ export function createMcpServer({
     const surface = [...metaToolListing(), ...(codeEnabled ? [codeToolListing] : [])];
     const speak =
       options.agentSessionId && !options.coordinatorSessionId
-        ? listing(toolDefinitions.filter((tool) => tool.name === "speak"))
+        ? listing(exposedTools.filter((tool) => tool.name === "speak"))
         : [];
     const core = listed ? listing(exposedTools.filter((tool) => listed(tool.name))) : [];
     return { tools: [...surface, ...core, ...speak] };

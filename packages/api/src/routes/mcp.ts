@@ -7,6 +7,7 @@ import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
   createMcpServer,
   type McpMode,
+  McpToolSelectionSchema,
   parseMcpMode,
   parseMcpProjects,
   resolveMcpProjects,
@@ -47,6 +48,18 @@ app.all("/mcp", async (c) => {
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid mode" }, 400);
   }
+  const selection = McpToolSelectionSchema.safeParse({
+    include: c.req.queries("include"),
+    exclude: c.req.queries("exclude"),
+  });
+  if (!selection.success)
+    return c.json(
+      {
+        error:
+          "Pass include and exclude at most once each as comma-separated lists of known MCP tool names.",
+      },
+      400,
+    );
   const origin = clientOrigin(c.req.raw);
   if ((c.req.queries("project")?.length ?? 0) > 1 || (c.req.queries("projects")?.length ?? 0) > 1)
     throw new ValidationError("Pass project/projects only once");
@@ -80,6 +93,7 @@ app.all("/mcp", async (c) => {
     publicApiBaseUrl: origin,
     projectsChanged: reassignSessions,
     mode,
+    selection: selection.data,
     requestSignal: c.req.raw.signal,
     allowCodeExecution: !restricted && !!configuredApiSecret(loadConfig().api.secret),
     ...(restricted
