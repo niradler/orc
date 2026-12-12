@@ -760,7 +760,7 @@ export const toolDefinitions = [
   {
     name: "memory_create",
     description:
-      "Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
+      "Save a short project fact. Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
       "the project), a description (≤300 chars) saying when it matters, and content (≤800 chars by default). " +
       "Longer guidance or a procedure belongs in a skill (skill_create). Check memory_list first and " +
       "memory_update an existing memory instead of creating a near-duplicate.",
