@@ -9,6 +9,7 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -237,7 +238,7 @@ function windowsEnvironment(env: NodeJS.ProcessEnv): Buffer {
     .sort()
     .map((key) => entries.get(key))
     .join("\0");
-  return Buffer.from(block + "\0\0", "utf16le");
+  return Buffer.from(`${block}\0\0`, "utf16le");
 }
 
 function spawnWindowsRunner(
@@ -245,6 +246,7 @@ function spawnWindowsRunner(
   command: string,
   cwd: string,
   environment: Buffer | null,
+  managedId?: string,
 ): number {
   writeFileSync(join(dir, "command.cmd"), `@echo off\r\n${command}\r\n`, { mode: 0o700 });
   const runner = join(dir, "runner.cmd");
@@ -257,9 +259,9 @@ function spawnWindowsRunner(
   const CREATE_UNICODE_ENVIRONMENT = 0x400;
   const exe =
     process.env.ComSpec ?? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
-  const application = Buffer.from(exe + "\0", "utf16le");
+  const application = Buffer.from(`${exe}\0`, "utf16le");
   const args = Buffer.from(`"${exe}" /d /s /c ""${runner}""\0`, "utf16le");
-  const directory = Buffer.from(cwd + "\0", "utf16le");
+  const directory = Buffer.from(`${cwd}\0`, "utf16le");
   // STARTUPINFOW and PROCESS_INFORMATION on 64-bit Windows (x64 and ARM64).
   const startup = Buffer.alloc(104);
   startup.writeUInt32LE(startup.length);
@@ -269,6 +271,11 @@ function spawnWindowsRunner(
       args: ["ptr", "ptr", "ptr", "ptr", "i32", "u32", "ptr", "ptr", "ptr", "ptr"],
       returns: "i32",
     },
+    CreateJobObjectW: { args: ["ptr", "ptr"], returns: "u64" },
+    SetInformationJobObject: { args: ["u64", "i32", "ptr", "u32"], returns: "i32" },
+    AssignProcessToJobObject: { args: ["u64", "u64"], returns: "i32" },
+    ResumeThread: { args: ["u64"], returns: "u32" },
+    TerminateProcess: { args: ["u64", "u32"], returns: "i32" },
     CloseHandle: { args: ["u64"], returns: "i32" },
     GetLastError: { args: [], returns: "u32" },
   });
@@ -280,7 +287,7 @@ function spawnWindowsRunner(
         null,
         null,
         0,
-        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (managedId ? 4 : 0),
         environment ? ptr(environment) : null,
         ptr(directory),
         ptr(startup),
@@ -290,6 +297,26 @@ function spawnWindowsRunner(
       throw new Error(
         `Unable to start background job (Windows error ${library.symbols.GetLastError()})`,
       );
+    }
+    if (managedId) {
+      // Start suspended. No user code runs until kill-on-close covers the entire tree.
+      const api = library.symbols;
+      const handle = BigInt(api.CreateJobObjectW(null, null));
+      const limits = Buffer.alloc(144);
+      limits.writeUInt32LE(0x2000, 16);
+      if (
+        !handle ||
+        !api.SetInformationJobObject(handle, 9, ptr(limits), limits.length) ||
+        !api.AssignProcessToJobObject(handle, info.readBigUInt64LE(0)) ||
+        api.ResumeThread(info.readBigUInt64LE(8)) === 0xffffffff
+      ) {
+        api.TerminateProcess(info.readBigUInt64LE(0), 1);
+        if (handle) api.CloseHandle(handle);
+        api.CloseHandle(info.readBigUInt64LE(0));
+        api.CloseHandle(info.readBigUInt64LE(8));
+        throw new Error("Cannot supervise Windows command");
+      }
+      managedTrees.set(managedId, handle);
     }
     library.symbols.CloseHandle(info.readBigUInt64LE(0));
     library.symbols.CloseHandle(info.readBigUInt64LE(8));
@@ -305,21 +332,101 @@ function spawnPosixRunner(
   env: NodeJS.ProcessEnv,
   outputLog: string,
   exitFile: string,
+  managedId?: string,
 ) {
-  const child = spawn("/bin/sh", ["-c", POSIX_WRAPPER, "--", command, outputLog, exitFile], {
+  // A pipe held only by this daemon closes even on a crash. The watchdog
+  // then terminates the private process group without trusting persisted PIDs.
+  const script = managedId
+    ? `exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) & exec 3<&- </dev/null\n${POSIX_WRAPPER}`
+    : POSIX_WRAPPER;
+  const child = spawn("/bin/sh", ["-c", script, "--", command, outputLog, exitFile], {
     cwd,
     env,
     detached: true,
-    stdio: "ignore",
+    stdio: managedId ? ["pipe", "ignore", "ignore"] : "ignore",
   });
+  if (managedId && child.pid) {
+    const pid = child.pid;
+    managedTrees.set(managedId, pid);
+    child.stdin?.on("error", () => {});
+    child.once("exit", () => {
+      child.stdin?.destroy();
+    });
+  }
   child.on("error", () => {});
   child.unref();
   return child.pid;
 }
 
+const managedTrees = new Map<string, bigint | number>();
+
+function releaseCommandTree(id: string): boolean {
+  const handle = managedTrees.get(id);
+  if (handle === undefined) return false;
+  if (typeof handle === "number") {
+    try {
+      process.kill(-handle, "SIGKILL");
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+    }
+  } else {
+    const library = dlopen("kernel32.dll", {
+      TerminateJobObject: { args: ["u64", "u32"], returns: "i32" },
+      QueryInformationJobObject: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" },
+      CloseHandle: { args: ["u64"], returns: "i32" },
+    });
+    try {
+      const api = library.symbols;
+      const accounting = Buffer.alloc(48);
+      api.TerminateJobObject(handle, 1);
+      if (
+        !api.QueryInformationJobObject(handle, 1, ptr(accounting), 48, null) ||
+        accounting.readUInt32LE(40) > 0
+      )
+        return false;
+      api.CloseHandle(handle);
+    } finally {
+      library.close();
+    }
+  }
+  managedTrees.delete(id);
+  return true;
+}
+
+export function commandLogRoot() {
+  return join(orcHome(), "monitor-commands");
+}
+export function retireCommandLog(id: string) {
+  if (!/^[a-z0-9]{12}$/.test(id) || managedTrees.has(id)) return false;
+  const root = commandLogRoot();
+  const record = getBackgroundJob(id, root);
+  if (record?.status === "running") return false;
+  rmSync(jobDir(id, root), { recursive: true, force: true });
+  return true;
+}
+export function ownsCommandTree(id: string) {
+  return managedTrees.has(id);
+}
+export async function terminateManagedCommand(id: string) {
+  const deadline = Date.now() + 3000;
+  while (!releaseCommandTree(id)) {
+    if (!managedTrees.has(id) || Date.now() >= deadline) return false;
+    await Bun.sleep(25);
+  }
+  const record = getBackgroundJob(id, commandLogRoot());
+  if (record && (record.status === "running" || record.status === "interrupted_by_restart"))
+    writeMetaAtomic(
+      { ...record, status: "stopped", finished_at: Date.now(), error: "Monitor stopped." },
+      commandLogRoot(),
+    );
+  return true;
+}
+
 export function startBackgroundJob(
   input: BackgroundJobStartInput,
   rootDir?: string,
+  managedId?: string,
 ): BackgroundJobRecord {
   const parsed = BackgroundJobStartSchema.parse(input);
   const cwd = resolve(parsed.cwd);
@@ -339,19 +446,23 @@ export function startBackgroundJob(
       }
     }
   }
-  const env = parsed.env ? { ...process.env, ...parsed.env } : process.env;
-  const environment = process.platform === "win32" && parsed.env ? windowsEnvironment(env) : null;
-  const id = ulid();
+  const env = { ...process.env, ...parsed.env };
+  if (managedId)
+    for (const key of Object.keys(env)) if (key.toUpperCase() === "ORC_API_SECRET") delete env[key];
+  const environment =
+    process.platform === "win32" && (parsed.env || managedId) ? windowsEnvironment(env) : null;
+  const id = managedId ?? ulid();
   const dir = jobDir(id, rootDir);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(backgroundJobsDir(rootDir), { recursive: true, mode: 0o700 });
+  mkdirSync(dir, { mode: 0o700 });
   const outputLog = logPath(id, rootDir);
   const exitFile = exitPath(id, rootDir);
   writeFileSync(outputLog, "", { mode: 0o600 });
 
   const pid =
     process.platform === "win32"
-      ? spawnWindowsRunner(dir, parsed.command, cwd, environment)
-      : spawnPosixRunner(parsed.command, cwd, env, outputLog, exitFile);
+      ? spawnWindowsRunner(dir, parsed.command, cwd, environment, managedId)
+      : spawnPosixRunner(parsed.command, cwd, env, outputLog, exitFile, managedId);
   const spawned = typeof pid === "number" && pid > 0;
   const now = Date.now();
   const record: BackgroundJobRecord = {

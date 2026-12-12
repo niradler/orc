@@ -13,6 +13,7 @@
     "./display-path": "./src/display-path.ts",
     "./daemon-runtime": "./src/daemon-runtime.ts",
     "./notifications": "./src/notifications.ts",
+    "./monitors": "./src/monitors.ts",
     "./usage": "./src/usage.ts",
     "./session-files": "./src/session-files.ts",
     "./session-file-types": "./src/session-file-types.ts",

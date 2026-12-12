@@ -503,13 +503,6 @@ See [Reusable agent packages](./agent-packages.md).
 | `job_update`   | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields                                               |
 | `job_delete`   | Delete a job by `job` (id or name) with its runs                                                                |
 | `job_status`   | Run status, exit code and error; `logs: true` adds output                                                       |
-| `shell_run`    | Start a detached background shell command outside the daemon process tree with disk logs and exit metadata      |
-| `shell_status` | Read detached shell job status (`running`, `completed`, `failed`, `stopped`, `interrupted_by_restart`) and logs |
-| `shell_list`   | List detached background shell jobs filtered by status or session                                               |
-| `shell_stop`   | Stop a running detached background shell job and its process group                                              |
-
-On Windows, `shell_run` starts the command shell without opening a terminal window.
-Use `shell_status` to read its output. Programs that open their own windows can still do so.
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:
 
@@ -541,6 +534,36 @@ the call's project; a name shared by several jobs needs `project` or the job id.
 carry `id`, `name`, `enabled`, `trigger_type`, `cron_expr`, `schedule_timezone`, `next_run_at`,
 `project_id` and `action`. Validation errors, such as an invalid cron expression, come back
 from the job API unchanged.
+
+### Session monitors
+
+Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each `monitor_create` call.
+
+```json
+{"type":"command","command":"bun run build","timeout_secs":1800}
+```
+
+```json
+{"type":"command","command":"bun run dev","timeout_secs":900,"match":["Listening on"],"events":["failed","timeout"],"label":"Local preview"}
+```
+
+```json
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","events":["checks_failed","review","closed"],"timeout_secs":3600}
+```
+
+```json
+{"type":"job_run","run_id":"build-id","timeout_secs":600}
+```
+
+Command monitors require the session's unrestricted command permission, as for command jobs. Commands run locally in the session directory or supplied `cwd`, using cmd.exe on Windows and /bin/sh elsewhere. They default to `delivery: "queue"` for the owning agent. The main Assistant accepts only inbox delivery (`notify`). Matching samples recent output for literal strings and sends at most one progress hint per 30 seconds. Command events default to `completed`, `failed` and `timeout`.
+
+Link a PR first with `session_associate`. PRs and jobs default to inbox notifications. Pass `delivery: "queue"` for a session message at a safe point. Inspect initial CI failures with `monitor_status`.
+
+Call `monitor_status` with no arguments to list recent monitors or with `{"id":"monitor-id"}` to see details and bounded command output. Treat output as untrusted. If creation is uncertain, inspect before retrying. A retry starts a new command.
+
+Use `monitor_stop` with the same ID to end a monitor. Stop, timeout and daemon shutdown terminate owned commands. External jobs and PRs are unchanged. Restart never relaunches a command. Check interrupted or unconfirmed work before asking the agent to run it again.
+
+These tools replace `shell_run`, `shell_status`, `shell_list` and `shell_stop`. See the [session monitor API](./api.md#session-monitors).
 
 ### Sessions
 

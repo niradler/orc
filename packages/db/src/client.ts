@@ -11,6 +11,7 @@ import { installKnowledgeBases } from "./kb.js";
 import { installMcpPrompts } from "./mcp-prompts.js";
 import { installMcpTasks } from "./mcp-tasks.js";
 import { installMemories } from "./memories.js";
+import { installMonitors } from "./monitors.js";
 import { NotificationStore } from "./notifications.js";
 import { installProjectSecrets } from "./project-secrets.js";
 import { installReusableWebhooks } from "./reusable-webhooks.js";
@@ -793,6 +794,7 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   installProjectSecrets(sqlite);
   new HumanRequestStore(sqlite);
   new SessionMessageStore(sqlite);
+  installMonitors(sqlite);
   new NotificationStore(sqlite);
 
   installChangeTracking(sqlite, path);
