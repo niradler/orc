@@ -548,7 +548,7 @@ Where ORC keeps its config and data, every config key and environment variable y
 
 ## Notification, audit and history retention
 
-Set these server-wide preferences in **Settings → Notifications → Automatic cleanup** or the JSON config:
+Set these server-wide preferences in **Settings → Notifications → Automatic cleanup**.
 
 | Config key                                | Default | Allowed |
 | ----------------------------------------- | ------- | ------------ |
@@ -556,6 +556,9 @@ Set these server-wide preferences in **Settings → Notifications → Automatic 
 | `preferences.audit_retention_days`        | 90      | 1–3650       |
 | `preferences.job_history_retention_days`  | 90      | 1–3650       |
 | `preferences.request_retention_days`      | 7       | 1–3650       |
+| `preferences.monitor_retention_days`      | 7       | 1–3650       |
+| `preferences.monitor_event_limit`         | 100     | 1–10,000     |
+| `preferences.monitor_log_limit_mb`        | 10      | 1–1024       |
 | `preferences.database_size_limit_mb`      | 500     | 0–1,000,000 (0 disables) |
 | `preferences.database_size_action`        | `warn`  | `warn`, `prune` |
 
@@ -563,6 +566,12 @@ All notifications expire, including unresolved requests' alerts. Audit history
 retains the notification title and message independently until the audit event
 expires. The audit log is also capped at 200,000 rows, oldest removed first. Expiry filters apply immediately; the API performs bounded cleanup at
 startup and every minute.
+
+The **Monitors** controls apply to managed commands, job runs and linked pull requests.
+
+- **History (days)** sets how long to keep finished monitors, their events and managed command logs. Cleanup runs at startup and hourly. It checks up to 1,000 eligible monitors per pass, retries unavailable files later and preserves pending deliveries and unconfirmed stops.
+- **Events** limits settled updates per monitor, newest first. A pending or queued delivery is kept separately until it settles. Lowering the limit also trims older history on subsequent cleanup passes.
+- **Log (MB)** sets a per-command budget for new launches. The current file (`output.log`) and its previous generation (`output.log.1`) each use up to half that budget. Each MB is 1,048,576 bytes. Rotation discards the oldest output. Changing the budget leaves existing commands and files alone.
 
 The daily maintenance pass deletes terminal history in two independent windows.
 `job_history_retention_days` (default 90) covers finished job and flow runs and

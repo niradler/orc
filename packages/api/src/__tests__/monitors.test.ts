@@ -601,3 +601,72 @@ test("projectless sessions have independent capacity and stale history retires s
   expect(store.list(old.session_id)).toHaveLength(9);
   expect(store.active()).toHaveLength(50);
 });
+
+test("cleanup passes unavailable files, retries and preserves events awaiting delivery", () => {
+  const db = getSqlite();
+  const add =
+    db.query(`INSERT INTO monitors(id,session_id,source_id,source,delivery,interval_secs,ttl_secs,max_checks,state,created_at,expires_at)
+ VALUES (?,'owner',?,?,'notify',1,30,0,?,?,?)`);
+  const event = db.query(
+    "INSERT INTO monitor_events(id,monitor_id,summary,attention,wake,created_at,receipt) VALUES(?,?,'done',0,0,?,?)",
+  );
+  for (let i = 0; i < 255; i++) {
+    const id = String(i);
+    add.run(
+      id,
+      `command:${id}`,
+      JSON.stringify({ kind: "command", job_id: id.padStart(12, "0") }),
+      i === 254 ? "stop_failed" : "fired",
+      now,
+      now + 30,
+    );
+    event.run(id, id, now, i === 253 ? null : i === 252 ? "session:waiting" : "inbox:ok");
+  }
+  const counts = () =>
+    db
+      .query("SELECT (SELECT count(*) FROM monitors) monitors,count(*) events FROM monitor_events")
+      .get();
+  now += 6 * 86400;
+  store.prune(() => true);
+  expect(counts()).toEqual({ monitors: 255, events: 255 });
+  now += 2 * 86400;
+  expect(
+    store.prune((id) => {
+      if (Number(id) < 50) throw new Error("file locked");
+      return Number(id) >= 100;
+    }),
+  ).toEqual({ removed: 152, deferred: 100 });
+  expect(counts()).toEqual({ monitors: 103, events: 103 });
+  now += 3600;
+  expect(store.prune(() => true)).toEqual({ removed: 100, deferred: 0 });
+  expect(counts()).toEqual({ monitors: 3, events: 3 });
+  expect(store.get("254").state).toBe("stop_failed");
+});
+
+test("event history retains the newest delivered events per monitor and preserves pending work", async () => {
+  const m = await create();
+  const other = await create();
+  const insert = getSqlite().query(
+    "INSERT INTO monitor_events(id,monitor_id,summary,attention,wake,created_at,receipt,retry_at) VALUES(?,?,?,0,0,?,?,?)",
+  );
+  insert.run("pending", m.id, "pending", now, null, now + 100);
+  for (let i = 0; i < 110; i++) insert.run(String(i), m.id, String(i), now, null, 0);
+  insert.run("other", other.id, "other", now, "inbox:other", 0);
+  store.dispatch(() => "inbox:ok", 200);
+  expect(events()).toHaveLength(102);
+  expect(events()[1]?.summary).toBe("10");
+  store.prune(() => true, 1, 2);
+  expect(events().map((e) => e.summary)).toEqual(["pending", "108", "109", "other"]);
+  now += 86401;
+  expect(store.active()).toHaveLength(2);
+});
+
+test("a full batch of blocked logs cannot starve the next monitor", () => {
+  const db = getSqlite();
+  db.run(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<1001)
+ INSERT INTO monitors(id,session_id,source_id,source,delivery,interval_secs,ttl_secs,max_checks,state,created_at,expires_at)
+ SELECT i,'owner','command:'||i,json_object('kind','command','job_id',printf('%012d',i)),'notify',1,30,0,'stopped',0,1 FROM seq`);
+  expect(store.prune(() => false)).toEqual({ removed: 0, deferred: 1000 });
+  now += 3600;
+  expect(store.prune((id) => Number(id) === 1001)).toEqual({ removed: 1, deferred: 999 });
+});

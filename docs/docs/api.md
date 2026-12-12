@@ -329,7 +329,7 @@ For [MCP examples](./mcp.md#session-monitors), move `type` to `source.kind` and 
 
 PR events include `checks_failed`, `review`, `conflict` and `closed`. The first sample records existing CI failures without waking the agent. Closure or merge ends observation even on the first sample and sends an update if subscribed. Sampling covers up to 100 check contexts and 100 recent review threads.
 
-Monitors retain finished history and local command logs for seven days. Pending deliveries and unconfirmed stops are preserved. Avoid secrets in commands and output. Existing detached jobs remain accessible for inspection and stop under `/background-jobs`. New launches must use `/monitors`. Restart interrupts active monitors without replay. A `stop_failed` state means termination is unconfirmed. Verify the process before retrying.
+[Monitor settings](./configuration.md#notification-audit-and-history-retention) default to seven days of finished history, 100 settled events per monitor and 10 MB of rotating output per new command. The log tail spans both files. Pending deliveries and unconfirmed stops are preserved. Avoid secrets in commands and output. Existing detached jobs remain accessible for inspection and stop under `/background-jobs`. New launches must use `/monitors`. Restart interrupts active monitors without replay. A `stop_failed` state means termination is unconfirmed. Verify the process before retrying.
 
 ### Jobs, webhooks and channels
 

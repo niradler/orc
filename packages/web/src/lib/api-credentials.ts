@@ -23,6 +23,9 @@ export type WorkspacePreferences = {
   notification_retention_days?: number;
   audit_retention_days?: number;
   job_history_retention_days?: number;
+  monitor_retention_days?: number;
+  monitor_event_limit?: number;
+  monitor_log_limit_mb?: number;
   request_retention_days?: number;
   database_size_limit_mb?: number;
   database_size_action?: "warn" | "prune";

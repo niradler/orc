@@ -1,6 +1,18 @@
 import { z } from "zod";
 import { GithubPullUrlSchema } from "./github-sync.js";
 
+export const monitorDefaults = {
+  monitor_retention_days: 7,
+  monitor_event_limit: 100,
+  monitor_log_limit_mb: 10,
+} as const;
+
+export const monitorPreferenceFields = {
+  monitor_retention_days: z.number().int().min(1).max(3650).optional(),
+  monitor_event_limit: z.number().int().min(1).max(10000).optional(),
+  monitor_log_limit_mb: z.number().int().min(1).max(1024).optional(),
+};
+
 const id = z.string().trim().min(1).max(200);
 const events = ["checks_failed", "review", "conflict", "closed"] as const;
 

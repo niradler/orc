@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { retireCommandLog } from "@orc/core/background-jobs";
 import { changes } from "@orc/core/changes";
 import type { ChatThread } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
@@ -8,6 +9,7 @@ import { cleanupAuditLog } from "@orc/db/audit";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
+import { MonitorStore } from "@orc/db/monitors";
 import { notificationProjectLabel, publishNotification } from "@orc/db/notification-producers";
 import { NotificationStore } from "@orc/db/notifications";
 import { pruneRuleStorage } from "@orc/db/rules";
@@ -306,7 +308,22 @@ export function startNotificationMaintenance(): () => void {
       logger.error("Snooze wake timer scheduling failed", error);
     }
   };
+  let nextMonitorCleanup = 0;
   const run = () => {
+    if (Date.now() >= nextMonitorCleanup) {
+      nextMonitorCleanup = Date.now() + 3600000;
+      try {
+        const preferences = loadConfig().preferences;
+        const { deferred } = new MonitorStore(getSqlite()).prune(
+          retireCommandLog,
+          preferences.monitor_retention_days,
+          preferences.monitor_event_limit,
+        );
+        if (deferred) logger.warn("Monitor cleanup will retry unavailable logs", { deferred });
+      } catch {
+        logger.error("Monitor cleanup deferred");
+      }
+    }
     try {
       maintainNotifications();
     } catch (error) {

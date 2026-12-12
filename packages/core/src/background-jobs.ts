@@ -18,6 +18,8 @@ import { z } from "zod";
 import { isProcessAlive } from "./daemon-runtime.js";
 import { orcHome } from "./home.js";
 import { ulid } from "./ids.js";
+import { MonitorOutput, windowsOutputPipe } from "./monitor-output.js";
+import { monitorDefaults, monitorPreferenceFields } from "./monitors.js";
 
 export const BackgroundJobStatusSchema = z.enum([
   "running",
@@ -78,41 +80,43 @@ const BLOCKED_ENV_KEYS = new Set([
   "BUN_OPTIONS",
 ]);
 
-const POSIX_WRAPPER = [
-  "cmd=$1",
-  "log=$2",
-  "exit_file=$3",
-  'exec >>"$log" 2>&1',
-  '/bin/sh -c "$cmd" &',
-  "child=$!",
-  'sig=""',
-  'trap \'sig="SIGTERM"; kill -TERM "$child" 2>/dev/null || true\' TERM',
-  'trap \'sig="SIGINT"; kill -INT "$child" 2>/dev/null || true\' INT',
-  'wait "$child"',
-  "code=$?",
-  'if [ -n "$sig" ]; then wait "$child" 2>/dev/null || true; fi',
-  "ts=$(date +%s 2>/dev/null || true)",
-  'case "$ts" in ""|0|*[!0-9]*) ms=0 ;; *) ms="$ts"000 ;; esac',
-  'tmp="$exit_file.tmp.$$"',
-  'if [ -n "$sig" ]; then',
-  '  printf \'{"exit_code":%d,"signal":"%s","finished_at":%s}\\n\' "$code" "$sig" "$ms" >"$tmp"',
-  "else",
-  '  printf \'{"exit_code":%d,"signal":null,"finished_at":%s}\\n\' "$code" "$ms" >"$tmp"',
-  "fi",
-  'mv -f "$tmp" "$exit_file"',
-  'exit "$code"',
-].join("\n");
+const posixWrapper = (managed: boolean) =>
+  [
+    "cmd=$1",
+    "log=$2",
+    "exit_file=$3",
+    managed ? "exec 2>&1" : 'exec >>"$log" 2>&1',
+    '/bin/sh -c "$cmd" &',
+    "child=$!",
+    'sig=""',
+    'trap \'sig="SIGTERM"; kill -TERM "$child" 2>/dev/null || true\' TERM',
+    'trap \'sig="SIGINT"; kill -INT "$child" 2>/dev/null || true\' INT',
+    'wait "$child"',
+    "code=$?",
+    'if [ -n "$sig" ]; then wait "$child" 2>/dev/null || true; fi',
+    "ts=$(date +%s 2>/dev/null || true)",
+    'case "$ts" in ""|0|*[!0-9]*) ms=0 ;; *) ms="$ts"000 ;; esac',
+    'tmp="$exit_file.tmp.$$"',
+    'if [ -n "$sig" ]; then',
+    '  printf \'{"exit_code":%d,"signal":"%s","finished_at":%s}\\n\' "$code" "$sig" "$ms" >"$tmp"',
+    "else",
+    '  printf \'{"exit_code":%d,"signal":null,"finished_at":%s}\\n\' "$code" "$ms" >"$tmp"',
+    "fi",
+    'mv -f "$tmp" "$exit_file"',
+    'exit "$code"',
+  ].join("\n");
 
-// Windows runs the command from a batch file so it survives `exit N` in the user
-// command, and the nested cmd opens the log itself so it need not inherit a
-// redirected stdout handle. Batch cannot format an epoch, so the exit file
-// records 0 and the reader falls back to its mtime.
-const WIN32_RUNNER = [
-  "@echo off",
-  '"%ComSpec%" /d /s /c ""%~dp0command.cmd" >> "%~dp0output.log" 2>&1"',
-  '> "%~dp0exit.tmp" echo {"exit_code":%errorlevel%,"signal":null,"finished_at":0}',
-  'move /y "%~dp0exit.tmp" "%~dp0exit.json" >nul 2>&1',
-].join("\r\n");
+// Keep the exit marker outside the nested cmd so an explicit exit still reports
+// its code. Managed commands inherit a pipe. Legacy jobs write their own logs.
+const windowsRunner = (managed: boolean) =>
+  [
+    "@echo off",
+    managed
+      ? '"%ComSpec%" /d /s /c ""%~dp0command.cmd""'
+      : '"%ComSpec%" /d /s /c ""%~dp0command.cmd" >> "%~dp0output.log" 2>&1"',
+    '> "%~dp0exit.tmp" echo {"exit_code":%errorlevel%,"signal":null,"finished_at":0}',
+    'move /y "%~dp0exit.tmp" "%~dp0exit.json" >nul 2>&1',
+  ].join("\r\n");
 
 export function backgroundJobsDir(rootDir?: string): string {
   return rootDir ? resolve(rootDir) : join(orcHome(), "background-jobs");
@@ -200,6 +204,8 @@ function applyExitFile(
 }
 
 function reconcileRecord(record: BackgroundJobRecord, rootDir?: string): BackgroundJobRecord {
+  // The shell can publish exit.json before the event loop consumes its final pipe data.
+  if (record.status === "running" && managedOutputs.get(record.id)?.pending) return record;
   const exit = readExitFile(record.id, rootDir);
   if (exit) return applyExitFile(record, exit, rootDir);
 
@@ -247,10 +253,11 @@ function spawnWindowsRunner(
   cwd: string,
   environment: Buffer | null,
   managedId?: string,
+  output?: MonitorOutput,
 ): number {
   writeFileSync(join(dir, "command.cmd"), `@echo off\r\n${command}\r\n`, { mode: 0o700 });
   const runner = join(dir, "runner.cmd");
-  writeFileSync(runner, `${WIN32_RUNNER}\r\n`, { mode: 0o700 });
+  writeFileSync(runner, `${windowsRunner(!!output)}\r\n`, { mode: 0o700 });
 
   // DETACHED_PROCESS defeats CREATE_NO_WINDOW, but Bun kills non-detached
   // children on exit. Launch directly so nested cmd inherits a windowless
@@ -263,7 +270,7 @@ function spawnWindowsRunner(
   const args = Buffer.from(`"${exe}" /d /s /c ""${runner}""\0`, "utf16le");
   const directory = Buffer.from(`${cwd}\0`, "utf16le");
   // STARTUPINFOW and PROCESS_INFORMATION on 64-bit Windows (x64 and ARM64).
-  const startup = Buffer.alloc(104);
+  const startup = Buffer.alloc(output ? 112 : 104);
   startup.writeUInt32LE(startup.length);
   const info = Buffer.alloc(24);
   const library = dlopen("kernel32.dll", {
@@ -279,15 +286,18 @@ function spawnWindowsRunner(
     CloseHandle: { args: ["u64"], returns: "i32" },
     GetLastError: { args: [], returns: "u32" },
   });
+  let pipe: ReturnType<typeof windowsOutputPipe> | undefined;
+  let launched = false;
   try {
+    if (output) pipe = windowsOutputPipe(startup, output);
     if (
       !library.symbols.CreateProcessW(
         ptr(application),
         ptr(args),
         null,
         null,
-        0,
-        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (managedId ? 4 : 0),
+        pipe ? 1 : 0,
+        (pipe ? 0x80000 : 0) | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (managedId ? 4 : 0),
         environment ? ptr(environment) : null,
         ptr(directory),
         ptr(startup),
@@ -317,11 +327,18 @@ function spawnWindowsRunner(
         throw new Error("Cannot supervise Windows command");
       }
       managedTrees.set(managedId, handle);
+      if (pipe && output) {
+        managedOutputs.set(managedId, { output, pipe });
+        launched = true;
+        pipe.pump();
+      }
     }
     library.symbols.CloseHandle(info.readBigUInt64LE(0));
     library.symbols.CloseHandle(info.readBigUInt64LE(8));
     return info.readUInt32LE(16);
   } finally {
+    pipe?.closeWriter();
+    if (!launched) pipe?.close();
     library.close();
   }
 }
@@ -333,21 +350,30 @@ function spawnPosixRunner(
   outputLog: string,
   exitFile: string,
   managedId?: string,
+  output?: MonitorOutput,
 ) {
   // A pipe held only by this daemon closes even on a crash. The watchdog
   // then terminates the private process group without trusting persisted PIDs.
   const script = managedId
-    ? `exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) & exec 3<&- </dev/null\n${POSIX_WRAPPER}`
-    : POSIX_WRAPPER;
+    ? `exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) >/dev/null & exec 3<&- </dev/null\n${posixWrapper(true)}`
+    : posixWrapper(false);
   const child = spawn("/bin/sh", ["-c", script, "--", command, outputLog, exitFile], {
     cwd,
     env,
     detached: true,
-    stdio: managedId ? ["pipe", "ignore", "ignore"] : "ignore",
+    stdio: managedId ? ["pipe", "pipe", "ignore"] : "ignore",
   });
   if (managedId && child.pid) {
     const pid = child.pid;
     managedTrees.set(managedId, pid);
+    if (output && child.stdout) {
+      const capture = { output, pending: true };
+      managedOutputs.set(managedId, capture);
+      child.stdout.on("data", (chunk: Buffer) => output.append(chunk));
+      child.stdout.once("close", () => {
+        capture.pending = false;
+      });
+    }
     child.stdin?.on("error", () => {});
     child.once("exit", () => {
       child.stdin?.destroy();
@@ -358,6 +384,10 @@ function spawnPosixRunner(
   return child.pid;
 }
 
+const managedOutputs = new Map<
+  string,
+  { output: MonitorOutput; pending?: boolean; pipe?: ReturnType<typeof windowsOutputPipe> }
+>();
 const managedTrees = new Map<string, bigint | number>();
 
 function releaseCommandTree(id: string): boolean {
@@ -390,6 +420,12 @@ function releaseCommandTree(id: string): boolean {
       library.close();
     }
   }
+  const capture = managedOutputs.get(id);
+  if (capture?.pending) return false;
+  const pipe = capture?.pipe;
+  pipe?.drain();
+  pipe?.close();
+  managedOutputs.delete(id);
   managedTrees.delete(id);
   return true;
 }
@@ -427,8 +463,10 @@ export function startBackgroundJob(
   input: BackgroundJobStartInput,
   rootDir?: string,
   managedId?: string,
+  logLimitMb: number = monitorDefaults.monitor_log_limit_mb,
 ): BackgroundJobRecord {
   const parsed = BackgroundJobStartSchema.parse(input);
+  if (managedId) monitorPreferenceFields.monitor_log_limit_mb.unwrap().parse(logLimitMb);
   const cwd = resolve(parsed.cwd);
   let cwdStat: ReturnType<typeof statSync>;
   try {
@@ -459,10 +497,11 @@ export function startBackgroundJob(
   const exitFile = exitPath(id, rootDir);
   writeFileSync(outputLog, "", { mode: 0o600 });
 
+  const output = managedId ? new MonitorOutput(outputLog, logLimitMb * 512 * 1024) : undefined;
   const pid =
     process.platform === "win32"
-      ? spawnWindowsRunner(dir, parsed.command, cwd, environment, managedId)
-      : spawnPosixRunner(parsed.command, cwd, env, outputLog, exitFile, managedId);
+      ? spawnWindowsRunner(dir, parsed.command, cwd, environment, managedId, output)
+      : spawnPosixRunner(parsed.command, cwd, env, outputLog, exitFile, managedId, output);
   const spawned = typeof pid === "number" && pid > 0;
   const now = Date.now();
   const record: BackgroundJobRecord = {
@@ -526,21 +565,30 @@ export function readBackgroundJobLog(
   id: string,
   opts?: { tail_bytes?: number | undefined; tail_lines?: number | undefined },
   rootDir?: string,
-): { text: string; truncated: boolean; size_bytes: number } {
+): { text: string; truncated: boolean; size_bytes: number; total_bytes: number } {
+  const live = managedOutputs.get(id);
+  live?.pipe?.drain();
   const file = logPath(id, rootDir);
-  if (!existsSync(file)) return { text: "", truncated: false, size_bytes: 0 };
-  const size = statSync(file).size;
-  if (size === 0) return { text: "", truncated: false, size_bytes: 0 };
+  const previous = `${file}.1`;
+  const currentSize = existsSync(file) ? statSync(file).size : 0;
+  const previousSize = existsSync(previous) ? statSync(previous).size : 0;
+  const size = currentSize + previousSize;
   const maxBytes = Math.max(256, Math.min(opts?.tail_bytes ?? DEFAULT_TAIL_BYTES, MAX_TAIL_BYTES));
   const readBytes = Math.min(size, maxBytes);
   const start = size - readBytes;
   const buffer = Buffer.alloc(readBytes);
-  const fd = openSync(file, "r");
   let bytesRead = 0;
-  try {
-    bytesRead = readSync(fd, buffer, 0, readBytes, start);
-  } finally {
-    closeSync(fd);
+  for (const [path, length, position] of [
+    [previous, previousSize, start],
+    [file, currentSize, Math.max(0, start - previousSize)],
+  ] as const) {
+    if (position >= length) continue;
+    const fd = openSync(path, "r");
+    try {
+      bytesRead += readSync(fd, buffer, bytesRead, length - position, position);
+    } finally {
+      closeSync(fd);
+    }
   }
   let text = buffer.subarray(0, bytesRead).toString("utf8");
   let truncated = start > 0;
@@ -552,7 +600,7 @@ export function readBackgroundJobLog(
       truncated = true;
     }
   }
-  return { text, truncated, size_bytes: size };
+  return { text, truncated, size_bytes: size, total_bytes: live?.output.written ?? size };
 }
 
 function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {

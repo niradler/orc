@@ -12960,6 +12960,9 @@ export interface paths {
                             attention_retention_hours?: number;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
+                            monitor_retention_days?: number;
+                            monitor_event_limit?: number;
+                            monitor_log_limit_mb?: number;
                             job_history_retention_days?: number;
                             request_retention_days?: number;
                             database_size_limit_mb?: number;
@@ -13123,6 +13126,9 @@ export interface paths {
                         attention_retention_hours?: number;
                         notification_retention_days?: number;
                         audit_retention_days?: number;
+                        monitor_retention_days?: number;
+                        monitor_event_limit?: number;
+                        monitor_log_limit_mb?: number;
                         job_history_retention_days?: number;
                         request_retention_days?: number;
                         database_size_limit_mb?: number;
@@ -13276,6 +13282,9 @@ export interface paths {
                             attention_retention_hours?: number;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
+                            monitor_retention_days?: number;
+                            monitor_event_limit?: number;
+                            monitor_log_limit_mb?: number;
                             job_history_retention_days?: number;
                             request_retention_days?: number;
                             database_size_limit_mb?: number;

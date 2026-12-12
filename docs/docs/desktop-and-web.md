@@ -668,7 +668,7 @@ notification center from the chat, like the system shade.
 On all screens, the bell in the workspace header shows an unread count, including
 while the chat is open. New notifications never open the panel automatically. Tap the bell to read or
 dismiss them. History remains until dismissed or expired (30 days by default).
-Configure notification and audit retention in Settings → Notifications → Automatic cleanup.
+Configure notification, audit and [monitor retention](./configuration.md#notification-audit-and-history-retention) in Settings → Notifications → Automatic cleanup.
 See [Notifications](./notifications.md) and [Human requests](./human-requests.md).
 
 **Settings → Notifications → Sound** controls the browser chime, volume and
