@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { installationIdentity } from "@orc/core/installation";
 import { getSqlite } from "@orc/db/client";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -180,3 +181,73 @@ test("direct credentials and connections are redacted and reject nonlocal plaint
     credential,
   );
 });
+
+test("a cloned installation starts without issuer, grants or credentials", async () => {
+  await change({ op: "issuer" });
+  const { credential, settings } = await mint("a2a");
+  const member = await mint("membership");
+  await change({
+    op: "grant",
+    grant: {
+      peer,
+      auth: "direct",
+      credentialId: settings.tokens[0].id,
+      agent: "assistant",
+      project: "demo",
+      access: "status",
+    },
+  });
+  await change({
+    op: "connect",
+    connection: { name: "Demo", peer, url: "https://example.org", auth: "direct" },
+    credential,
+  });
+  const card = () =>
+    app.request("/a2a/agent-card.json", { headers: { Authorization: `Bearer ${credential}` } });
+  expect(installationIdentity().id).toBe(settings.installation);
+  expect((await card()).status).toBe(200);
+  const clone = installationIdentity(settings.installation);
+  expect(await (await req(app, "GET", path)).json()).toEqual({
+    installation: clone.id,
+    issuer: null,
+    trust: null,
+    connections: [],
+    tokens: [],
+    grants: [],
+  });
+  expect((await card()).status).toBe(401);
+  expect((await exchange(member.credential, clone.id)).status).toBe(401);
+  expect((await change({ op: "issuer" })).settings.issuer.issuer).toBe(clone.id);
+});
+
+for (const broadFirst of [true, false]) {
+  test(`cross-project messaging requires explicit * (broad first ${broadFirst})`, async () => {
+    const { credential, settings } = await mint("a2a");
+    const base = { peer, auth: "direct", credentialId: settings.tokens[0].id, agent: "assistant" };
+    const grants = [
+      { ...base, project: "*", access: "full" },
+      { ...base, project: "demo", access: "status" },
+    ];
+    for (const grant of broadFirst ? grants : grants.reverse())
+      await change({ op: "grant", grant });
+    for (const extra of [
+      { project: "Atlas", action: "message", message: "Question" },
+      { project: "*", action: "status" },
+    ]) {
+      const data = {
+        ...extra,
+        agent: "assistant",
+        source: peer,
+        target: settings.installation,
+        sender: "assistant",
+        hop: 1,
+      };
+      const res = await rpc(credential, "SendMessage", {
+        configuration: { returnImmediately: true },
+        message: { messageId: crypto.randomUUID(), role: "ROLE_USER", parts: [{ data }] },
+      });
+      expect(res.status).toBe(403);
+    }
+    expect(getSqlite().query("SELECT * FROM team_tasks").all()).toHaveLength(0);
+  });
+}

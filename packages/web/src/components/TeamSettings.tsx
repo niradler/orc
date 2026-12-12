@@ -293,8 +293,8 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
               checked={full}
               onChange={(e) => setFull(e.target.checked)}
             />
-            Trust this peer with installation-wide ORC tools. It can read private data and make
-            changes across all projects.
+            Allow this peer to read project and task details across all projects, including private
+            tasks.
           </label>
         )}
         <Button type="submit" data-testid="team-grant">

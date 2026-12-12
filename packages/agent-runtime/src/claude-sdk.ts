@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  createSdkMcpServer,
   HOOK_EVENTS,
   type Options,
   type PermissionUpdate,
@@ -813,7 +812,10 @@ class ClaudeSDKSession implements AgentSession {
                   ? this.opts.isolatedTools?.length && this.opts.isolation
                     ? {
                         mcpServers: {
-                          orc: createSdkMcpServer({ name: "orc", tools: this.opts.isolatedTools }),
+                          orc: (await import("@anthropic-ai/claude-agent-sdk")).createSdkMcpServer({
+                            name: "orc",
+                            tools: this.opts.isolatedTools,
+                          }),
                         },
                         allowedTools: [ORC_TOOLS_RULE],
                       }

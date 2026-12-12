@@ -4,7 +4,7 @@ import type { TeamRequest } from "@orc/core/team";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { z } from "zod";
-import { audit, hash, localId, outgoing, seconds } from "./access.js";
+import { audit, hasConnection, hash, localId, outgoing, seconds } from "./access.js";
 import type { TaskRow } from "./tasks.js";
 
 const task = z.object({
@@ -25,8 +25,7 @@ function threadFor(session: string) {
   return thread;
 }
 export function teamTool(session: string | undefined) {
-  if (!session || !getSqlite().query("SELECT 1 FROM team_config WHERE kind='connection'").get())
-    return;
+  if (!session || !hasConnection()) return;
   if (new ChatStore(getSqlite()).get(session)?.assistant?.id !== "assistant") return;
   return async (input: TeamRequest, signal: AbortSignal) => {
     const db = getSqlite();

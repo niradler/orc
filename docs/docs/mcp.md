@@ -226,10 +226,6 @@ With no secret configured, requests are accepted unauthenticated. To avoid handi
 | `session`  | `/mcp?session=<id>`        | Bind caller session identity (also accepted via `X-ORC-Session` header) |
 | `client`   | `/mcp?client=grok-bot`     | Name the coordinator for an unbound authenticated connection            |
 
-### Team requests
-
-With a configured connection, the private Assistant can call `team_ask` with `peer`, `project`, `agent` (default `team`) and `action` (`status` or `message`). Only `message` accepts a question in `message`. Use the same arguments and the returned `request_id` to recover a result. See [Team access](./assistant.md#team-access).
-
 By default all otherwise available tools remain available. Pass each filter once with comma-separated, exact ORC tool names. Unknown names and empty entries return HTTP 400. In meta mode the wrappers stay available. The filters apply to the underlying tools in search, descriptions, direct calls, `tool_invoke` and scripts run by `tool_execute`. For example, `/mcp?mode=meta&include=task_list,task_get&exclude=task_get` leaves only `task_list`. External Spec operations are selected by their ORC wrapper names such as `spec_invoke`, not by individual external tool names.
 
 Use these parameters to tailor a client's catalog. A caller can change the URL, so enforce access permissions separately on the server.
@@ -237,6 +233,10 @@ Use these parameters to tailor a client's catalog. A caller can change the URL, 
 Project names are case-insensitive; unknown names are rejected. Use `project` or `projects`, not both. These are defaults, not a permission boundary: tools autofill the project when a call omits it, and any call may name a different project (or pass `projects`). Use `?project=` to skip repeating the same project, not to isolate clients.
 
 For stdio, `orc mcp --mode meta` selects the shared discovery and invocation surface. `ORC_SESSION_ID` (or `CLAUDE_CODE_SESSION_ID`) attributes tool calls to an agent session.
+
+### Team requests
+
+With a configured connection, the private Assistant can call `team_ask` with `peer`, `project`, `agent` (default `team`) and `action` (`status` or `message`). Only `message` accepts a question in `message`. Use the same arguments and the returned `request_id` to recover a result. See [Team access](./assistant.md#team-access).
 
 ## Client config
 

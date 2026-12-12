@@ -70,7 +70,7 @@ function projects(caller: Caller) {
     const p = getSqlite()
       .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=?")
       .get(g.project);
-    return p ? [{ ...g, name: p.name }] : [];
+    return p && p.name !== "*" ? [{ ...g, name: p.name }] : [];
   });
 }
 export function agentCard(caller: Caller, url: string) {
@@ -97,7 +97,8 @@ function authorize(caller: Caller, input: Request) {
   const grant = projects(caller).find(
     (g) =>
       g.agent === input.agent &&
-      (g.name === input.project || (g.access === "full" && input.action === "message")),
+      g.name === input.project &&
+      (g.access !== "full" || input.action === "message"),
   );
   if (
     !grant ||
@@ -143,6 +144,7 @@ async function runAgent(
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   await check();
   const trusted = grant.access === "full" && input.action === "message";
+  const controller = new AbortController();
   const session = await openAgentSession(provider.agent, {
     cwd,
     executionHost: null,
@@ -153,7 +155,7 @@ async function runAgent(
     autoApprove: false,
     permissionMode: "default",
     isolatedTools: trusted
-      ? trustedTools(check, (name, ok) =>
+      ? trustedTools(controller.signal, check, (name, ok) =>
           audit("tool", task.peer, [task.id, task.request_id], { name, ok }),
         )
       : undefined,
@@ -168,6 +170,7 @@ async function runAgent(
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
+    controller.abort();
     void session.close().catch(() => {});
   }, 90000);
   try {
@@ -211,6 +214,7 @@ async function runAgent(
     return answer.trim().slice(0, 8000);
   } finally {
     clearTimeout(timer);
+    controller.abort();
     await session.close();
   }
 }

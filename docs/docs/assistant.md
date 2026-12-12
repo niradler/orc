@@ -205,9 +205,9 @@ Each member enters the manager details and their own enrollment credential under
 
 - **Project status** sends task counts by state and up to ten blocked task titles to the selected local model. No source files or tool calls are required.
 - **Status and messages** also accepts a question up to 4,000 characters. Persistent targets can refer to their last three replies in the same granted conversation. A regular profile starts fresh.
-- **Trusted personal Assistant** allows broad read and write access through built-in ORC tools across projects. Only enable this for an installation you trust with your workspace. Native shell tools, external Spec connections, channel, preview and session tools and further Team delegation are excluded. Use a standard grant for a project boundary.
+- **Trusted personal Assistant** accepts questions across all projects. Explicitly use `agent: assistant`, `project: "*"` and `action: message`. The peer can read private project and task details using `project_list`, `task_list` and `task_get`. V1 excludes writes, execution, external connections and onward delegation. Named projects always use their own grant.
 
-The Team Assistant uses the existing persistent agent settings with a separate home, project, memory and KB. Peer turns never resume your local conversation or automatically load private memory. Only explicitly selected agents are available. The audit log tracks the verified peer, remote request and task references. Disconnecting a connection stops local sends. Revoke incoming access separately.
+The Team Assistant uses the existing persistent agent settings with a separate home, project, memory and KB. Peer turns never resume your local conversation or automatically load private memory. Only explicitly selected agents are available. The audit log tracks the verified peer, remote request and task references. A cloned installation with a new installation ID requires fresh setup. Disconnecting a connection stops local sends. Revoke incoming access separately.
 
 ### Delivery and recovery
 

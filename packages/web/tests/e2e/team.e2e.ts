@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
-import { gotoView, toggleThemeInPlace } from "./_helpers";
+import { apiPost, gotoView, toggleThemeInPlace } from "./_helpers";
 
 test("Team settings grant only the selected agent and retain a separate Assistant", async ({
   page,
+  request,
 }) => {
+  const project = await apiPost<{ id: string }>(request, "/projects", {
+    name: `Atlas-${crypto.randomUUID().slice(0, 5)}`,
+  });
   await page.setViewportSize({ width: 1440, height: 920 });
   await gotoView(page, "settings");
   await settingsSection(page, "team");
@@ -22,8 +26,13 @@ test("Team settings grant only the selected agent and retain a separate Assistan
   const peer = crypto.randomUUID();
   await by("auth").selectOption("team");
   await by("incoming").fill(peer);
+  await by("agent").selectOption("assistant");
+  await expect(by("trusted")).not.toBeChecked();
+  await by("trusted").check();
+  await expect(by("project")).toHaveCount(0);
   await by("agent").selectOption("team");
-  await by("project").selectOption({ index: 1 });
+  await expect(by("trusted")).toHaveCount(0);
+  await by("project").selectOption(project.id);
   await by("grant").click();
   await expect(by("grants-toggle")).toContainText("1");
   await by("grants-help").hover();

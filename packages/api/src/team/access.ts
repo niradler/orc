@@ -33,24 +33,34 @@ export function requireAuth() {
   if (!configuredApiSecret(loadConfig().api.secret))
     throw new ForbiddenError("Set up ORC authentication before enabling team access.");
 }
+function localKey(id: string) {
+  return `${localId()}:${id}`;
+}
+export function hasConnection() {
+  return getSqlite()
+    .query("SELECT 1 FROM team_config WHERE kind='connection' AND id GLOB ?")
+    .get(localKey("*"));
+}
 function row(kind: Kind, id = "local") {
   return getSqlite()
     .query<Row, [string, string]>("SELECT data,credential FROM team_config WHERE kind=? AND id=?")
-    .get(kind, id);
+    .get(kind, localKey(id));
 }
 function save(kind: Kind, id: string, data: unknown, credential?: string) {
   getSqlite().run(
     "INSERT INTO team_config(kind,id,data,credential) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,credential=excluded.credential",
-    [kind, id, JSON.stringify(data), credential ?? null],
+    [kind, localKey(id), JSON.stringify(data), credential ?? null],
   );
 }
 function forget(kind: Kind, id: string) {
-  getSqlite().run("DELETE FROM team_config WHERE kind=? AND id=?", [kind, id]);
+  getSqlite().run("DELETE FROM team_config WHERE kind=? AND id=?", [kind, localKey(id)]);
 }
 export function settings() {
   const all = getSqlite()
-    .query<{ kind: Kind; data: string }, []>("SELECT kind,data FROM team_config ORDER BY rowid")
-    .all();
+    .query<{ kind: Kind; data: string }, [string]>(
+      "SELECT kind,data FROM team_config WHERE id GLOB ? ORDER BY rowid",
+    )
+    .all(localKey("*"));
   const values = (kind: Kind) => all.filter((r) => r.kind === kind).map((r) => JSON.parse(r.data));
   return TeamSettingsSchema.parse({
     installation: localId(),
@@ -193,7 +203,7 @@ export function edit(change: TeamChange) {
           else assistantDefinition(g.agent);
           if (
             g.project !== "*" &&
-            !getSqlite().query("SELECT 1 FROM projects WHERE id=?").get(g.project)
+            !getSqlite().query("SELECT 1 FROM projects WHERE id=? AND name<>'*'").get(g.project)
           )
             throw new ValidationError("Unknown project.");
           save("grant", grantId(g), g, crypto.randomUUID());
