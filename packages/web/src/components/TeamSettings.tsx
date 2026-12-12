@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 import { api, getApiUrl } from "@/api/client";
 import { AgentSettingsFields } from "@/components/AssistantSettingsForm";
 import { HelpPopover } from "@/components/HelpPopover";
+import { TeamAgentPicker } from "@/components/TeamAgentPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useProjects } from "@/hooks/useProjects";
@@ -266,41 +267,14 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
             </>
           )}
         </div>
-        <details className="border-y border-border text-sm" data-testid="team-agents">
-          <summary className="min-h-11 cursor-pointer py-3" data-testid="team-agents-toggle">
-            {selected.length ? `Agents · ${selected.length}` : "Select agents"}
-            {selected.length > 0 && (
-              <span className="ml-2 break-words text-muted-foreground">
-                {selected.slice(0, 2).map(agentName).join(", ")}
-                {selected.length > 2 ? ` +${selected.length - 2}` : ""}
-              </span>
-            )}
-          </summary>
-          <div className="grid max-h-56 overflow-y-auto sm:grid-cols-2">
-            {choices.map(({ id, label }) => (
-              <label
-                key={id}
-                className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 py-1 md:min-h-9"
-              >
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0"
-                  data-testid={`team-agent-${id}`}
-                  checked={selected.includes(id)}
-                  onChange={(e) => {
-                    setSelected(
-                      e.target.checked
-                        ? [...selected, id]
-                        : selected.filter((current) => current !== id),
-                    );
-                    setFull(false);
-                  }}
-                />
-                <span className="break-all">{label}</span>
-              </label>
-            ))}
-          </div>
-        </details>
+        <TeamAgentPicker
+          choices={choices}
+          value={selected}
+          onChange={(next) => {
+            setSelected(next);
+            setFull(false);
+          }}
+        />
         {selected.length === 1 && selected[0] === "assistant" && (
           <label className="flex items-start gap-2 py-2 text-sm">
             <input

@@ -156,6 +156,17 @@ test("one peer can hold two tokens without sharing grants or saved results", asy
   const read = (value: string) => rpc(value, "GetTask", { id: "saved" });
   expect(await (await read(first.credential)).text()).toContain("Approved status");
   expect((await read(second.credential)).status).toBe(403);
+  await change({
+    op: "grantAgents",
+    agents: ["assistant", "profile:orc-assistant/assistant"],
+    grant: { peer, auth: "direct", project: "demo", access: "status", credentialId },
+  });
+  expect(await (await read(first.credential)).text()).toContain("Approved status");
+  await change({ op: "grant", grant: { ...grant, access: "message" } });
+  expect((await read(first.credential)).status).toBe(403);
+  await change({ op: "grant", grant });
+  expect((await read(first.credential)).status).toBe(403);
+
   await change({ op: "deny", grant });
   expect((await read(first.credential)).status).toBe(403);
   await change({ op: "grant", grant });

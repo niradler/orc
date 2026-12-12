@@ -210,7 +210,15 @@ export function edit(change: TeamChange) {
             if (agent.startsWith("profile:")) requireProfile(agent.slice(8), "");
             else assistantDefinition(agent);
             const entry = { ...g, agent };
-            save("grant", grantId(entry), entry, crypto.randomUUID());
+            const id = grantId(entry);
+            // Preserve existing task receipts when extending a selection with another agent.
+            if (
+              s.grants.some(
+                (previous) => grantId(previous) === id && previous.access === entry.access,
+              )
+            )
+              continue;
+            save("grant", id, entry, crypto.randomUUID());
             audit("grant", "operator", [subject], entry);
           }
           return { settings: settings() };

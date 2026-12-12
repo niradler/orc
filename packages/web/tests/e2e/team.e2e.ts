@@ -27,12 +27,20 @@ test("Team settings grant only the selected agents and retain a separate Assista
   await by("auth").selectOption("team");
   await by("incoming").fill(peer);
   await expect(by("grant")).toBeDisabled();
-  await by("agents-toggle").click();
-  await by("agent-assistant").check();
+  const search = by("agent-search");
+  await search.fill("pers");
+  await expect(by("agent-team")).toHaveCount(0);
+  await expect(by("agent-assistant")).toBeVisible();
+  await search.press("Enter");
+  await expect(by("remove-assistant")).toBeVisible();
+  await search.press("Escape");
   await expect(by("trusted")).not.toBeChecked();
   await by("trusted").check();
   await expect(by("project")).toHaveCount(0);
-  await by("agent-team").check();
+  await search.fill("Team Ass");
+  await by("agent-team").click();
+  await expect(by("remove-team")).toBeVisible();
+  await search.press("Escape");
   await expect(by("trusted")).toHaveCount(0);
   await by("project").selectOption(project.id);
   await expect(by("grant")).toHaveText("Save 2 grants");
@@ -46,7 +54,7 @@ test("Team settings grant only the selected agents and retain a separate Assista
   await page.keyboard.press("Tab");
   await expect(by("grants-help-content")).toBeVisible();
   await page.keyboard.press("Escape");
-  await by("agents-toggle").focus();
+  await by("project").focus();
   for (const [name, width, height] of [
     ["desktop", 1440, 920],
     ["light", 1440, 920],
@@ -71,6 +79,15 @@ test("Team settings grant only the selected agents and retain a separate Assista
       animations: "disabled",
     });
   }
+  await by("remove-team").click();
+  await expect(by("trusted")).not.toBeChecked();
+  await search.fill("nonexistent");
+  await search.press("Enter");
+  await expect(by("remove-team")).toHaveCount(0);
+  await search.fill("team");
+  await by("agent-team").click();
+  await expect(by("remove-team")).toBeVisible();
+  await search.press("Escape");
   await by("grants-help").click();
   await expect(by("grants-help-content")).toBeVisible();
   await page.keyboard.press("Escape");

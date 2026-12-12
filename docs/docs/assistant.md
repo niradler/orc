@@ -191,7 +191,7 @@ Use **Settings → Team** on each ORC to copy its installation ID. Enable API au
 ### Connect two installations directly
 
 1. On Maya’s ORC, open **Settings → Security → Scoped access tokens**. Select **Direct A2A**, enter Nir’s installation ID, name the token and choose its expiry. Copy the credential once.
-2. On Maya’s **Team** page, create a **Team Assistant** if desired. Under **Incoming access**, choose Nir’s direct token, the Atlas project and **Project status**. Under **Select agents**, check one or more agents. They share the selected permission and project. You can revoke each independently. Save the selection. Each token needs its own grant.
+2. On Maya’s **Team** page, create a **Team Assistant** if desired. Under **Incoming access**, choose Nir’s direct token, the Atlas project and **Project status**. In **Agents**, search for and select one or more agents. They share the selected permission and project. You can revoke each independently. Save the selection. Each token needs its own grant.
 3. On Nir’s **Team** page, open **Connections**. Enter Maya’s name, URL and installation ID. Choose **Direct token**, paste the credential and save.
 4. In Nir’s private Assistant chat ask “Ask Maya’s Team Assistant for the status of Atlas and tell me what is blocked.” Check the peer name, request and task IDs. Repeat the setup in reverse if Maya also needs access to Nir’s ORC.
 
