@@ -90,7 +90,11 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     if (!job) throw new Error(`Job not found: ${opts.jobId}`);
     opts.validateJob?.(job);
     opts.signal?.throwIfAborted();
-    if (job.command.startsWith("__internal:")) {
+    // Rule scripts supply validated argv and stdin from the active policy.
+    // Their internal marker must never be interpreted as a shell command.
+    const ruleScript =
+      job.command === "__internal:rule-script" && opts.triggerBy === "rule" && opts.execution;
+    if (job.command.startsWith("__internal:") && !ruleScript) {
       const { recordedCycle } = await import("./flow-pickup.js");
       if (
         job.command !== PICKUP_COMMAND ||
