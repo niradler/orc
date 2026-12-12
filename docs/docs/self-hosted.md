@@ -158,7 +158,7 @@ curl -s https://orc.example.com/api/auth/token \
 # {"token":"eyJ...","expires_at":1767225600}
 ```
 
-Give laptops and agents an access token instead of the secret. Rotating the secret revokes every token and browser session. Authentication is installation-wide: anyone with a credential has full access. There are no per-user accounts.
+Give trusted owner clients an API access token. Rotating the API secret revokes owner tokens and browser sessions. Owner credentials provide full access. [Team credentials](./assistant.md#team-access) have separate grants and revocation. Never give a peer your owner credentials.
 
 ### TLS and reverse proxy
 

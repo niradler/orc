@@ -39,6 +39,7 @@ export const CLAUDE_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabil
   fork: true,
   subagents: true,
   approvalFeedback: true,
+  isolation: ["team"],
 });
 export const CODEX_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabilities>({
   ...CLAUDE_CAPABILITIES,
@@ -51,6 +52,7 @@ export const CODEX_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabili
   },
   interrupt: true,
   steering: true,
+  isolation: [],
 });
 export const CODEX_EXEC_CAPABILITIES: AgentCapabilities = Object.freeze({
   ...ACPX_CAPABILITIES,

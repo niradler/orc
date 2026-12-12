@@ -183,3 +183,48 @@ turn. For a temporary worker, use `session_start` with `inventory_agent`.
 ![Review permissions and save settings](/screens/instance-editor-phone.png)
 
 :::
+
+## Team access
+
+Use **Settings → Team** on each ORC to copy its installation ID. Enable API authentication first. Use HTTPS origins for peers. Plain HTTP is supported only on 127.0.0.1 for local testing. Choose an enabled Claude SDK provider for remote turns. Other backends cannot enforce this isolation mode.
+
+### Connect two installations directly
+
+1. On Maya’s ORC, open **Settings → Security → Scoped access tokens**. Select **Direct A2A**, enter Nir’s installation ID, name the token and choose its expiry. Copy the credential once.
+2. On Maya’s **Team** page, create a **Team Assistant** if desired. Under **Incoming access**, choose Nir’s direct token, the Atlas project and **Project status**. In **Agents**, search for and select one or more agents. They share the selected permission and project. You can revoke each independently. Save the selection. Each token needs its own grant.
+3. On Nir’s **Team** page, open **Connections**. Enter Maya’s name, URL and installation ID. Choose **Direct token**, paste the credential and save.
+4. In Nir’s private Assistant chat ask “Ask Maya’s Team Assistant for the status of Atlas and tell me what is blocked.” Check the peer name, request and task IDs. Repeat the setup in reverse if Maya also needs access to Nir’s ORC.
+
+### Use a team issuer
+
+One manager selects **Enable signing on this ORC**. The manager shares the issuer ID, HTTPS URL and public key through a trusted channel. In **Security**, create a separate **Team enrollment** credential for each member installation. Keep the signing key on the manager’s ORC.
+
+Each member enters the manager details and their own enrollment credential under **Join or manage a team**. Configure connections and incoming grants as above, choosing **Team JWT** and the peer’s installation ID. Members never need to exchange bearer credentials with each other. A manager issues a signed JWT for a single destination on demand. The issuer must be available for new requests. An issued JWT lasts at most five minutes. Revoking enrollment stops renewal. Revoke the incoming grant at the receiving ORC to block further operations there immediately. Bearer credentials identify the authorized installation by claim, so keep each credential private.
+
+### Choose what to expose
+
+- **Project status** sends task counts by state and up to ten blocked task titles to the selected local model. No source files or tool calls are required.
+- **Status and messages** also accepts a question up to 4,000 characters. Persistent targets can refer to their last three replies in the same granted conversation. A regular profile starts fresh.
+- **Trusted personal Assistant** accepts questions across all projects. Select Personal Assistant alone to enable this option. Explicitly use `agent: assistant`, `project: "*"` and `action: message`. The peer can read private project and task details using `project_list`, `task_list` and `task_get`. V1 excludes writes, execution, external connections and onward delegation. Named projects always use their own grant.
+
+The Team Assistant uses the existing persistent agent settings with a separate home, project, memory and KB. Remote requests use Team isolation and never resume your local conversation or automatically load private memory. Only a running turn in the primary private Assistant conversation can send a Team request. Channel and side sessions cannot delegate. Only explicitly selected agents are available. The audit log tracks the verified peer, remote request and task references. A cloned installation with a new installation ID requires fresh setup. Disconnecting a connection stops local sends. Revoke incoming access separately.
+
+### Delivery and recovery
+
+```mermaid
+sequenceDiagram
+    participant A as Local Assistant
+    participant I as Team issuer
+    participant B as Peer ORC
+    opt Team authentication
+      A->>I: Request destination JWT
+      I-->>A: Short-lived token
+    end
+    A->>B: SendMessage with stable request ID
+    B->>B: Check grant and persist task
+    B-->>A: Task ID
+    A->>B: GetTask
+    B-->>A: Authorized state and result
+```
+
+The caller polls for up to 40 seconds. For an offline peer or a pending result, ask the same conversation to retry with the original request ID and same arguments. Completed work remains available for 24 hours subject to the original grant. An interrupted run without a recorded outcome fails after the recovery window. ORC never automatically replays uncertain side effects.

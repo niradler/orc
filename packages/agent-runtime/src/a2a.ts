@@ -1,5 +1,6 @@
 import { ulid } from "@orc/core/ids";
 import { createLogger } from "@orc/core/logger";
+import { readPeerResponse } from "./peer-rpc.js";
 import { registerBackend } from "./registry.js";
 import type {
   AgentBackend,
@@ -113,7 +114,7 @@ export class A2aSession implements AgentSession {
         return;
       }
 
-      const result = (await response.json()) as {
+      const result = (await readPeerResponse(response, 8 * 1024 * 1024)) as {
         result?: A2aResponseEvent;
         error?: { message?: string };
       };

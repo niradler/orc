@@ -72,6 +72,7 @@ export const AgentCapabilitiesSchema = z.object({
   rollback: z.boolean(),
   subagents: z.boolean().optional(),
   approvalFeedback: z.boolean().optional(),
+  isolation: z.array(z.enum(["team"])).optional(),
   permissionModes: z.array(ChatPermissionModeSchema).optional(),
   permissionLabels: z
     .partialRecord(
