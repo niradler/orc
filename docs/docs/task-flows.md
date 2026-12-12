@@ -34,6 +34,12 @@ Finishing a graph alone never closes a GitHub issue.
 | Notify | Send to a configured channel target and retain the receipt. |
 | Gate or terminal | Choose ordered conditions, fan out to parallel work, join branches or end the run. Inspect the terminal name for the business verdict. |
 
+Saved flows resume the same specialist on rework by default. Set
+`limits.reset_on_revisit` to `true` for fresh sessions. An agent step can
+override this with its own `reset_on_revisit`. Recovering a missing report
+within one visit still uses the current session. A halted run applies
+`limits.halt_task_status` to its current task (default `paused`).
+
 Set seconds and tokens for the individual start. Explicit start values override
 the saved limits. The default time limit is one hour. A token limit is optional.
 Execution time pauses while all remaining branches await people. Timers and

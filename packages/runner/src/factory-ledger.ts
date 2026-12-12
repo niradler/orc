@@ -4,6 +4,7 @@ import type { FactoryFlow, FactoryResult, FactoryRun, FactoryStep } from "@orc/c
 import { declaredOutcomes, type FlowDefinition } from "@orc/core/flow";
 import { advanceFlow, type FlowState, type FlowStep, startFlow } from "@orc/core/flow-engine";
 import { ulid } from "@orc/core/ids";
+import type { TaskStatus } from "@orc/core/types";
 import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { publishNotification } from "@orc/db/notification-producers";
@@ -161,13 +162,9 @@ export function updateFamilyClock(id: string | null, now: number) {
   }
 }
 
-export function stopRun(
-  row: RunRow,
-  now: number,
-  reason: string,
-  status: "cancelled" | "halted" = "halted",
-) {
+export function stopRun(row: RunRow, now: number, reason: string, effects: Effects | "cancelled") {
   if (row.status !== "running") return;
+  const status = effects === "cancelled" ? "cancelled" : "halted";
   const db = getSqlite();
   for (const s of db
     .query<StepRow, [string]>(
@@ -178,12 +175,13 @@ export function stopRun(
   db.query(
     "UPDATE factory_runs SET status=?,reason=?,ended_at=? WHERE id=? AND status='running'",
   ).run(status, reason, now, row.id);
+  if (effects !== "cancelled")
+    taskTransition(row, definition(row).limits.halt_task_status, effects);
   updateFamilyClock(row.parent_id, now);
   notice(row, row.id, `Flow ${status}`, reason);
 }
 
-function taskTransition(row: RunRow, nodeId: string, effects: Effects) {
-  const status = definition(row).nodes[nodeId]?.task_status;
+function taskTransition(row: RunRow, status: TaskStatus | undefined, effects: Effects) {
   if (!row.task_id || !status) return;
   const taskId = row.task_id;
   if (getSqlite().query("SELECT 1 FROM tasks WHERE id=? AND status=?").get(taskId, status)) return;
@@ -214,7 +212,10 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
       if (s) cancelStep(s, now, a.reason);
       continue;
     }
-    if (a.kind === "halt") continue;
+    if (a.kind === "halt") {
+      taskTransition(row, a.task_status, effects);
+      continue;
+    }
     const node = def.nodes[a.nodeId];
     if (!node) throw new ValidationError(`Missing node ${a.nodeId}`);
     const id = ulid();
@@ -257,7 +258,7 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
       wait ? (node.event ?? node.kind) : null,
       child,
     );
-    if (node.kind !== "task") taskTransition(row, a.nodeId, effects);
+    if (node.kind !== "task") taskTransition(row, node.task_status, effects);
   }
   db.query(
     "UPDATE factory_runs SET state=?,paused_at=?,status=?,reason=?,ended_at=? WHERE id=?",

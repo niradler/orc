@@ -126,7 +126,7 @@ function remainingTokens(row: RunRow): number | null {
 
 function account(s: StepRow, tokens: number) {
   if (!Number.isSafeInteger(tokens) || tokens < 1) return;
-  atomic(() => {
+  atomic((effects) => {
     const db = getSqlite();
     if (
       !db
@@ -144,7 +144,7 @@ function account(s: StepRow, tokens: number) {
       db.query("UPDATE factory_runs SET tokens=tokens+? WHERE id=?").run(tokens, id);
       const row = runRow(id);
       const reason = budget(row, nowSecs());
-      if (reason) stopRun(row, nowSecs(), reason);
+      if (reason) stopRun(row, nowSecs(), reason, effects);
       id = row.parent_id;
     }
   });
@@ -193,7 +193,10 @@ async function execute(s: StepRow, controller: AbortController, channel?: Channe
       node_id: s.node_id,
       project_id: row.project_id,
       task_id: s.task_id,
-      node,
+      node:
+        node.kind === "agent"
+          ? { ...node, reset_on_revisit: node.reset_on_revisit ?? def.limits.reset_on_revisit }
+          : node,
       attempt: s.attempt,
       vars: runState(row, nowSecs()).vars,
       history: viewRun(row.id).steps,
@@ -225,7 +228,7 @@ async function execute(s: StepRow, controller: AbortController, channel?: Channe
       0,
       500,
     );
-    atomic(() => {
+    atomic((effects) => {
       const current = stepRow(s.id);
       if (current.lease !== s.lease || current.receipt) return;
       if (
@@ -236,7 +239,7 @@ async function execute(s: StepRow, controller: AbortController, channel?: Channe
         uncertain(s, reason);
       else {
         const message = `${s.node_id}: ${reason}`;
-        stopRun(runRow(row.id), nowSecs(), message);
+        stopRun(runRow(row.id), nowSecs(), message, effects);
         getSqlite()
           .query("UPDATE factory_steps SET status='failed',reason=? WHERE id=?")
           .run(message, s.id);
@@ -277,12 +280,12 @@ function processWait(row: RunRow, s: StepRow, now: number, effects: Effects) {
       }
       const outcome = req.response.answer;
       if (!outcome || !declaredOutcomes(def, s.node_id).includes(outcome))
-        return stopRun(row, now, "Invalid human outcome");
+        return stopRun(row, now, "Invalid human outcome", effects);
       store.acknowledge(req.id, req.version);
       finishStep(s, { outcome }, now, effects);
       return;
     }
-    if (req.status !== "pending") return stopRun(row, now, `Human request ${req.status}`);
+    if (req.status !== "pending") return stopRun(row, now, `Human request ${req.status}`, effects);
   }
   if (s.kind === "event") {
     const event = db
@@ -375,13 +378,13 @@ function supervise(s: StepRow, now: number, effects: Effects) {
   const row = runRow(s.run_id);
   if (row.status !== "running") return;
   const reason = budget(row, now);
-  if (reason) return stopRun(row, now, reason);
+  if (reason) return stopRun(row, now, reason, effects);
   if (s.status === "waiting") return processWait(row, s, now, effects);
   if (s.status !== "running") return;
   if (s.receipt) return finishStep(s, JSON.parse(s.receipt), now, effects);
   if (s.due !== null && s.due <= now) {
     live.get(s.lease ?? "")?.controller.abort();
-    if (s.kind === "agent") return stopRun(row, now, `Agent step timed out: ${s.node_id}`);
+    if (s.kind === "agent") return stopRun(row, now, `Agent step timed out: ${s.node_id}`, effects);
     return uncertain(s, "Step timed out. Verify the effect before continuing.");
   }
   if (s.owner === process.pid ? live.has(s.lease ?? "") : s.owner && isProcessAlive(s.owner))
@@ -399,7 +402,7 @@ function supervise(s: StepRow, now: number, effects: Effects) {
       remainingTokens(row) !== null &&
       !getSqlite().query("SELECT 1 FROM factory_usage WHERE session_id=?").get(s.session_id)
     )
-      return stopRun(row, now, "Interrupted turn has no verified token usage");
+      return stopRun(row, now, "Interrupted turn has no verified token usage", effects);
     if (report) return finishStep(s, report, now, effects);
     getSqlite()
       .query(
@@ -418,7 +421,7 @@ function claim(id: string, now: number) {
     const row = runRow(s.run_id);
     if (s.status !== "queued" || row.status !== "running") return;
     const limit = budget(row, now);
-    if (limit) return stopRun(row, now, limit);
+    if (limit) return stopRun(row, now, limit, effects);
     const project = projectForFactory(row.project_id);
     const def = definition(row);
     if (s.kind === "task" && runState(row, now).active.length > 1)
@@ -465,11 +468,11 @@ function fail(id: string, cause: unknown) {
     cause instanceof Error ? cause.message : String(cause),
   ).slice(0, 500);
   logger.error(`Factory step ${id} failed: ${reason}`);
-  atomic(() => {
+  atomic((effects) => {
     const s = stepRow(id);
     const row = runRow(s.run_id);
     if (row.status !== "running") return;
-    stopRun(row, nowSecs(), reason);
+    stopRun(row, nowSecs(), reason, effects);
   });
 }
 

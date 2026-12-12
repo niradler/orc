@@ -143,6 +143,35 @@ test("created task, parallel timers, join and child approval survive restart wit
   });
 });
 
+test("both supervisor and graph halts apply the configured task status in the same checkpoint", async () => {
+  for (const timeout of [true, false]) {
+    const flow_id = await save({
+      name: timeout ? "time-rail" : "execution-rail",
+      entry: "create",
+      limits: {
+        halt_task_status: timeout ? "paused" : "blocked",
+        max_node_executions: timeout ? 5 : 1,
+      },
+      nodes: {
+        create: { kind: "task", title: "A managed task", task_status: "doing" },
+        cool: timer,
+        done,
+      },
+      edges: [edge("create", "cool", "created"), edge("cool", "done", "elapsed")],
+    });
+    const run = await post("runs", { project_id, flow_id, key: "rail", budget: { seconds: 5 } });
+    await drainFactory();
+    await drainFactory({ now: run.started_at + 6 });
+    closeDb();
+    const current = await view(run.id);
+    expect(current.status).toBe("halted");
+    expect(current.reason).toBe(timeout ? "execution_timeout" : "max_node_executions");
+    expect(getSqlite().query("SELECT status FROM tasks WHERE id=?").get(current.task_id)).toEqual({
+      status: timeout ? "paused" : "blocked",
+    });
+  }
+});
+
 test("separate Bun processes cannot claim the same command twice", async () => {
   const flow_id = await save({
     name: "race",

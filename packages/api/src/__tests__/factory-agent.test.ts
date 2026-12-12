@@ -113,14 +113,19 @@ async function post(path: string, body: unknown) {
   return response.json();
 }
 
-async function drive(name: string, limit = 200, isolation = "shared") {
+async function drive(name: string, limit = 200, isolation = "shared", reset?: boolean) {
   calls.length = 0;
   const definition = {
     name,
     entry: "build",
     isolation,
+    limits: { reset_on_revisit: reset },
     nodes: {
-      build: { ...node, outcomes: ["ready"] },
+      build: {
+        ...node,
+        outcomes: ["ready"],
+        reset_on_revisit: reset === undefined ? undefined : !reset,
+      },
       review: { ...node, outcomes: ["revise", "accepted"] },
       done: { kind: "terminal" },
     },
@@ -205,6 +210,13 @@ test("API worktree loop isolates roles, resumes each native identity, and forwar
   expect(calls[0]?.cwd).toContain(`factory-${run.id}`);
   expect(calls[0]?.prompt).toContain("Test payment retries");
   expect(calls[2]?.prompt).toContain("failed-check.log");
+  expect(run.definition.limits.reset_on_revisit).toBe(false);
+  for (const reset of [true, false]) {
+    const next = await drive(`revisit-${String(reset)}`, 200, "shared", reset);
+    expect(next.status).toBe("completed");
+    expect(calls[2]?.native).toBe(reset ? `native-${calls[0]?.id}` : undefined);
+    expect(calls[3]?.native).toBe(reset ? undefined : `native-${calls[1]?.id}`);
+  }
 }, 15000);
 
 test("API fails closed on missing reports, interrupted providers, and exhausted tokens", async () => {

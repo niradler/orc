@@ -146,7 +146,14 @@ export function previewFactory(raw: unknown): FactoryDraft {
   if (current && current.revision !== input.revision)
     throw new ConflictError("Reload the current flow revision");
   const copy = input.copy_from ? getFactoryFlow(input.copy_from) : null;
-  const parsed = parseFlowDefinition({ ...copy?.definition, ...input.definition }, true);
+  const graph: Record<string, unknown> = { ...copy?.definition, ...input.definition };
+  // Rework in a saved flow normally continues the specialist's conversation.
+  // File flows retain their existing fresh-session default.
+  const limits = graph.limits;
+  if (limits === undefined || (limits && typeof limits === "object" && !Array.isArray(limits))) {
+    graph.limits = { reset_on_revisit: false, ...limits };
+  }
+  const parsed = parseFlowDefinition(graph, true);
   if (!parsed.ok) throw new ValidationError(parsed.errors.slice(0, 20).join("\n"));
   for (const node of Object.values(parsed.definition.nodes)) delete node.reference_hash;
   const id = ulid();
