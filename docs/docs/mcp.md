@@ -219,10 +219,16 @@ With no secret configured, requests are accepted unauthenticated. To avoid handi
 | Parameter  | Example                    | Effect                                         |
 | ---------- | -------------------------- | ---------------------------------------------- |
 | `mode`     | `/mcp?mode=meta`           | `meta` or `full`. Overrides `mcp.default_mode`. |
+| `include`  | `/mcp?include=task_list,task_get` | Select only these tools from the available catalog. |
+| `exclude`  | `/mcp?exclude=task_create` | Omit these tools, even when also included. |
 | `project`  | `/mcp?project=my-app`      | Default project for tool calls and list views  |
 | `projects` | `/mcp?projects=my-app,api` | Default projects, in priority order (max 50)   |
 | `session`  | `/mcp?session=<id>`        | Bind caller session identity (also accepted via `X-ORC-Session` header) |
 | `client`   | `/mcp?client=grok-bot`     | Name the coordinator for an unbound authenticated connection            |
+
+By default all otherwise available tools remain available. Pass each filter once with comma-separated, exact ORC tool names. Unknown names and empty entries return HTTP 400. In meta mode the wrappers stay available. The filters apply to the underlying tools in search, descriptions, direct calls, `tool_invoke` and scripts run by `tool_execute`. For example, `/mcp?mode=meta&include=task_list,task_get&exclude=task_get` leaves only `task_list`. External Spec operations are selected by their ORC wrapper names such as `spec_invoke`, not by individual external tool names.
+
+Use these parameters to tailor a client's catalog. A caller can change the URL, so enforce access permissions separately on the server.
 
 Project names are case-insensitive; unknown names are rejected. Use `project` or `projects`, not both. These are defaults, not a permission boundary: tools autofill the project when a call omits it, and any call may name a different project (or pass `projects`). Use `?project=` to skip repeating the same project, not to isolate clients.
 
