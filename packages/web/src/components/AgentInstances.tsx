@@ -131,65 +131,81 @@ export function AgentInstances({
               project: new URLSearchParams(location.search).get("project") ?? "all",
             });
             if (id !== "assistant") params.set("agentInstance", id);
+            const channelSessions = inventory.data?.channelSessions[id] ?? [];
             return (
-              <div
-                key={id}
-                data-testid="instance-row"
-                data-instance-id={id}
-                className="flex items-center gap-1 border-b border-outline-variant py-1"
-              >
-                <Link
-                  data-testid="instance-open"
-                  className="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-md px-2 hover:bg-surface"
-                  to={`/chat?${params}`}
-                  state={{ chatSource: location.pathname + location.search }}
+              <div key={id} className="border-b border-outline-variant">
+                <div
+                  data-testid="instance-row"
+                  data-instance-id={id}
+                  className="flex items-center gap-1 py-1"
                 >
-                  <span className="truncate font-medium">{id}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {instance.profile} · {instance.settings.model || "Provider default"}
-                  </span>
-                </Link>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`Edit ${id}`}
-                  data-testid="instance-edit"
-                  onClick={() => setEditing(id)}
-                >
-                  <Settings2 />
-                </Button>
-                {folder && (
+                  <Link
+                    data-testid="instance-open"
+                    className="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-md px-2 hover:bg-surface"
+                    to={`/chat?${params}`}
+                    state={{ chatSource: location.pathname + location.search }}
+                  >
+                    <span className="truncate font-medium">{id}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {instance.profile} · {instance.settings.model || "Provider default"}
+                    </span>
+                  </Link>
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label={`Install package for ${id}`}
-                    data-testid="instance-install"
-                    onClick={() =>
-                      setInstall({
-                        name: id,
-                        packages: [],
-                        backend: "codex",
-                        tool: "apm",
-                        cwd: folder,
-                        host: null,
-                        prompt: "",
-                        operation: "install",
-                      })
-                    }
+                    aria-label={`Edit ${id}`}
+                    data-testid="instance-edit"
+                    onClick={() => setEditing(id)}
                   >
-                    <PackagePlus />
+                    <Settings2 />
                   </Button>
-                )}
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`Export ${id}`}
-                  data-testid="instance-export"
-                  disabled={download.isPending}
-                  onClick={() => download.mutate(id)}
-                >
-                  <Download />
-                </Button>
+                  {folder && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Install package for ${id}`}
+                      data-testid="instance-install"
+                      onClick={() =>
+                        setInstall({
+                          name: id,
+                          packages: [],
+                          backend: "codex",
+                          tool: "apm",
+                          cwd: folder,
+                          host: null,
+                          prompt: "",
+                          operation: "install",
+                        })
+                      }
+                    >
+                      <PackagePlus />
+                    </Button>
+                  )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Export ${id}`}
+                    data-testid="instance-export"
+                    disabled={download.isPending}
+                    onClick={() => download.mutate(id)}
+                  >
+                    <Download />
+                  </Button>
+                </div>
+                {channelSessions.map((session) => (
+                  <Link
+                    key={session.id}
+                    data-testid="instance-channel-session"
+                    className="flex min-h-9 items-center gap-2 rounded-md py-1 pr-2 pl-6 text-xs hover:bg-surface"
+                    to={`/chat?sessionLive=${encodeURIComponent(session.id)}`}
+                    state={{ chatSource: location.pathname + location.search }}
+                  >
+                    <span className="truncate">{session.title}</span>
+                    <span className="ml-auto shrink-0 text-muted-foreground">
+                      {session.platform} · {session.status}
+                    </span>
+                  </Link>
+                ))}
               </div>
             );
           })}

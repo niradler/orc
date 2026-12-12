@@ -30,7 +30,6 @@ function gapMessage(agent: string): string {
 }
 
 export async function sessionRules(backend: string, opts: SessionOpts): Promise<SessionOpts> {
-  if (opts.isolation) return opts;
   const config = loadConfig();
   if (!config.rules.enabled) return opts;
   const [{ getSqlite }, { RuleStore }] = await Promise.all([

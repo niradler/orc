@@ -186,24 +186,10 @@ turn. For a temporary worker, use `session_start` with `inventory_agent`.
 
 ## Channel replies
 
-1. Set a project folder and choose an enabled Claude provider for the Assistant. Other providers cannot enforce the channel restrictions yet. ORC refuses the turn if the selected provider is unavailable or unsupported.
-2. In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize a specific chat and sender, then choose **Set up agent replies**. Check who can see the destination before granting access to project tasks.
-3. Choose the reply project. New setups start with **Use ORC Assistant** and **Read only**. You can select another persistent agent. This reuses its provider and model, keeping its private conversations, instructions, files, tools and memory out of replies.
-4. Apply the rule, review **Routing**, and save the connection. Preview a matching message before enabling delivery. The first match wins. Existing agent, ignore and fallback rules keep their behavior.
+A channel route can talk to a persistent agent instead of starting a project worker. Each chat or thread becomes a side session of that agent. It uses the agent's provider, instructions, tools, rules and memory. Its transcript stays separate from the agent's web conversation.
 
-**How history works.** A continuing conversation separates senders, projects and threads. The thread policy lets individually approved senders share the same thread. Per-message sessions start fresh. Slack can supply the parent and missed replies when accessible. Telegram can supply a quoted message and topic. ORC includes the newest messages that share terms with the new one, or the newest messages when none match. Treat missing history as unknown.
+1. In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize a chat and sender, then choose **Set up agent replies**. New setups start with **Use ORC Assistant**. You can pick another persistent agent.
+2. Apply the rule, review **Routing**, and save the connection. The first match wins. A message that matches no route gets a refusal.
+3. Only approved senders can talk to the agent. Approval and question buttons appear in the same chat.
 
-| Command for an approved sender | Result |
-| --- | --- |
-| `/status` | Current Assistant, project and conversation state |
-| `/search migration` | Up to eight matching excerpts with message references, from the latest 500 recorded messages in this conversation. Per-message sessions have no history. |
-| `/tasks release` | Up to twelve matching task IDs, titles and statuses. The recipient needs an explicit grant for that project. |
-
-Assistant routes are conversation only. They use the selected provider without private notes, MCP tools, worker launches or approval actions. A missing profile stops routing. ORC can retry a confirmed delivery failure on restart after checking access again. If the provider might have accepted a reply, check the original conversation before sending again.
-
-Replies go to the original destination. Other people there can read them. Wildcard senders get no command access or continuing history. Search covers recorded excerpts only. It cannot search an entire workspace or your private Assistant sessions.
-
-::: details See setup on desktop and rule priority on a phone
-![Choose the Assistant for a recipient](/screens/channel-assistant-1440-setup.png)
-![Review first-match ordering on a phone](/screens/channel-assistant-390-rules.png)
-:::
+Side sessions are listed under their agent in **Packages → Agents → Persistent agents**. `/agent`, `/model` and `/project` are fixed for these routes. Replies are recorded first and retried on restart after access is checked again.

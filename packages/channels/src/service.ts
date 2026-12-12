@@ -1,6 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isAbsolute, relative, sep } from "node:path";
-import { agentFolder, persistentRoot } from "@orc/core/agent-instance-files";
 import { resolveAssistantSettings } from "@orc/core/assistant-runtime";
 import { changes } from "@orc/core/changes";
 import {
@@ -18,7 +16,6 @@ import {
   GitHubChannelRepositorySchema,
   targetAccepts,
 } from "@orc/core/channels";
-import { loadConfig } from "@orc/core/config";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
 import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orc/core/secrets";
@@ -87,7 +84,7 @@ export class ChannelService {
     message: ChannelInbound,
     target: ChannelTarget,
     route: ChannelRoute,
-    projectId: string,
+    projectId: string | undefined,
     options: SlackContextOptions,
     routedMessage: ChannelInbound,
   ) {
@@ -110,7 +107,9 @@ export class ChannelService {
         this.live.get(message.connection) !== live ||
         recipient?.id !== target.id ||
         recipient.user_ids.includes(message.sender) !== target.user_ids.includes(message.sender) ||
-        (recipient.project_ids.length && !recipient.project_ids.includes(projectId)) ||
+        (projectId !== undefined &&
+          recipient.project_ids.length &&
+          !recipient.project_ids.includes(projectId)) ||
         !targetAccepts(recipient, message.chat, message.thread, message.sender)
       )
         return false;
@@ -296,11 +295,9 @@ export class ChannelService {
         !this.store.db.query("SELECT id FROM projects WHERE id=?").get(route.action.project_id)
       )
         throw new ValidationError("Route project does not exist");
-      else if (route.action.type === "agent" && route.action.instance_id) {
+      else if (route.action.type === "agent" && route.action.instance_id)
         resolveAssistantSettings(route.action.instance_id);
-        if (!this.publicProject(route.action.project_id))
-          throw new ValidationError("Private agent projects cannot be channel targets.");
-      } else if (
+      else if (
         route.action.type === "job" &&
         !this.store.db.query("SELECT id FROM jobs WHERE id=?").get(route.action.job_id)
       )
@@ -589,22 +586,6 @@ export class ChannelService {
       warnings: nativeContent ? [] : rendered.warnings,
     };
   }
-  publicProject(id: string): boolean {
-    if (loadConfig().assistant_state?.project_id === id) return false;
-    const row = this.store.db
-      .query<{ scope: string | null }, [string]>(
-        "SELECT scope FROM projects WHERE id=? AND NOT EXISTS (SELECT 1 FROM assistant_bindings WHERE project_id=projects.id)",
-      )
-      .get(id);
-    if (!row) return false;
-    const scope = row.scope;
-    if (!scope) return true;
-    return [agentFolder("assistant"), persistentRoot()].every((folder) => {
-      const diff = relative(folder, scope);
-      return isAbsolute(diff) || diff === ".." || diff.startsWith(`..${sep}`);
-    });
-  }
-
   routeProject(route: ChannelRoute): string | undefined {
     if (route.action.type === "agent") return route.action.project_id;
     if (route.action.type !== "job") return undefined;

@@ -46,6 +46,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
     "chat-threads",
     "chat-resume-sessions",
     "chat-resume-archive",
+    "agent-instances",
   ],
   "session-messages": ["sessions"],
   // Usage is indexed in the background; the page refreshes when the ledger changes

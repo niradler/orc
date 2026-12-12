@@ -104,9 +104,9 @@ export class AgentProjectAccess {
       if (!(error instanceof NotFoundError || error instanceof ConflictError)) throw error;
     }
     const bindings = db
-      .query<{ project_id: string }, [string | null, string, string | null]>(
+      .query<{ project_id: string }, [string | null, string | null, string, string | null]>(
         `WITH RECURSIVE lineage(id,depth) AS (
-        SELECT ?,0
+        SELECT COALESCE((SELECT spawned_from_session_id FROM gateway_sessions WHERE id=? AND substr(chat_id,1,10)='["channel"'),?),0
         UNION ALL
         SELECT json_extract(t.data,'$.spawnedBy.sessionId'),depth+1
         FROM lineage l JOIN chat_threads t ON t.id=l.id WHERE depth<8
@@ -122,7 +122,7 @@ export class AgentProjectAccess {
         ORDER BY depth LIMIT 1
       )`,
       )
-      .all(source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null);
+      .all(source, source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null);
     for (const row of bindings) this.blocked.add(row.project_id);
   }
 
@@ -138,15 +138,16 @@ export class AgentProjectAccess {
     }
     if (!id) return;
     const row = db
-      .query<{ id: string | null; name: string | null }, [string, string | null, string]>(
+      .query<{ id: string | null; name: string | null }, [string, string | null, string, string]>(
         `SELECT p.id, p.name
        FROM chat_threads t
        LEFT JOIN assistant_bindings b ON b.instance_id = json_extract(t.data,'$.assistant.id')
        LEFT JOIN projects p ON p.id = CASE WHEN json_extract(t.data,'$.assistant.id') = ?
          THEN ? ELSE b.project_id END
-       WHERE t.id = ? AND json_extract(t.data,'$.assistant.id') IS NOT NULL`,
+       WHERE t.id = COALESCE((SELECT spawned_from_session_id FROM gateway_sessions WHERE id = ? AND substr(chat_id,1,10)='["channel"'), ?)
+         AND json_extract(t.data,'$.assistant.id') IS NOT NULL`,
       )
-      .get(ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, id);
+      .get(ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, id, id);
     if (!row) return;
     if (!row.id || !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
     return { id: row.id, name: row.name };

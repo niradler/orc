@@ -32,5 +32,11 @@ export const AgentInventorySchema = z.object({
   folders: z.record(z.string(), z.string()),
   instances: z.array(AgentDefinitionSchema),
   invalid: z.array(z.string()),
+  channelSessions: z.record(
+    z.string(),
+    z.array(
+      z.object({ id: z.string(), title: z.string(), status: z.string(), platform: z.string() }),
+    ),
+  ),
 });
 export type AgentInventory = z.infer<typeof AgentInventorySchema>;

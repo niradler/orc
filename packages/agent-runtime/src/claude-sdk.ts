@@ -175,46 +175,6 @@ async function sshSdkLaunch(
   };
 }
 
-function channelProviderEnv(directory: string, env: Record<string, string | undefined>) {
-  const connection = [
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_API_KEY",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-  ];
-  if (
-    connection.some((k) => env[k] !== undefined) ||
-    env.CLAUDE_CODE_USE_BEDROCK ||
-    env.CLAUDE_CODE_USE_VERTEX ||
-    env.CLAUDE_CODE_USE_FOUNDRY
-  )
-    return {};
-  let settings: unknown;
-  try {
-    settings = JSON.parse(readFileSync(join(directory, "settings.json"), "utf8"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error("Cannot read the Claude provider settings for this channel.");
-  }
-  const local = (settings as { env?: Record<string, unknown> } | null)?.env;
-  if (!local) return {};
-  const allowed = [
-    ...connection,
-    "ANTHROPIC_MODEL",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  ];
-  const output: Record<string, string> = {};
-  for (const key of allowed) {
-    const value = local[key];
-    if (typeof value === "string" && value && env[key] === undefined) output[key] = value;
-  }
-  if (output.ANTHROPIC_BASE_URL && !output.ANTHROPIC_AUTH_TOKEN && !output.ANTHROPIC_API_KEY)
-    throw new Error("The channel requires credentials for the custom Claude endpoint.");
-  return output;
-}
-
 function localSdkSpawn(pids: Set<number>, stderr: (chunk: string) => void) {
   return (options: SpawnOptions): SpawnedProcess => {
     const child = spawn(options.command, options.args, {
@@ -688,25 +648,22 @@ class ClaudeSDKSession implements AgentSession {
         resume: this.runtimeSessionId,
       });
 
-      const rulesHook =
-        this.opts.isolation === "channel"
-          ? undefined
-          : this.opts.ruleGuard
-            ? createRulesHook(
-                this.opts.ruleGuard,
-                this.opts.cwd,
-                (event) => push(event),
-                (waiting) => {
-                  this.humanWaitCount = Math.max(0, this.humanWaitCount + (waiting ? 1 : -1));
-                },
-                (id, receipts) => {
-                  this.humanReceipts.set(id, receipts);
-                },
-              )
-            : createSessionMessagesHook(this.runtimeSessionId ?? this.id);
+      const rulesHook = this.opts.ruleGuard
+        ? createRulesHook(
+            this.opts.ruleGuard,
+            this.opts.cwd,
+            (event) => push(event),
+            (waiting) => {
+              this.humanWaitCount = Math.max(0, this.humanWaitCount + (waiting ? 1 : -1));
+            },
+            (id, receipts) => {
+              this.humanReceipts.set(id, receipts);
+            },
+          )
+        : createSessionMessagesHook(this.runtimeSessionId ?? this.id);
       const dbPath = resolve(loadConfig().db.path);
       const settingsRuleHooks = new Set(
-        (this.opts.isolation === "channel" || this.host.kind === "ssh"
+        (this.host.kind === "ssh"
           ? []
           : [
               join(this.opts.env?.CLAUDE_CONFIG_DIR ?? claudeConfigDirectory(), "settings.json"),
@@ -735,9 +692,7 @@ class ClaudeSDKSession implements AgentSession {
         }),
       );
       const startupContext =
-        this.opts.isolation !== "channel" &&
-        this.opts.ruleGuard &&
-        !settingsRuleHooks.has("SessionStart")
+        this.opts.ruleGuard && !settingsRuleHooks.has("SessionStart")
           ? await sessionStartRuleContext(
               this.opts.ruleGuard,
               this.opts.cwd,
@@ -770,17 +725,7 @@ class ClaudeSDKSession implements AgentSession {
             ? {}
             : { spawnClaudeCodeProcess: localSdkSpawn(this.spawnedPids, onStderr) }),
           stderr: onStderr,
-          env: {
-            ...process.env,
-            ...this.opts.env,
-            ...(this.opts.isolation === "channel" && this.host.kind === "local"
-              ? channelProviderEnv(this.opts.env?.CLAUDE_CONFIG_DIR ?? claudeConfigDirectory(), {
-                  ...process.env,
-                  ...this.opts.env,
-                })
-              : {}),
-            ...(this.opts.isolation === "channel" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
-          },
+          env: { ...process.env, ...this.opts.env },
           cwd: this.opts.cwd,
           ...(rulesHook
             ? {
@@ -803,7 +748,7 @@ class ClaudeSDKSession implements AgentSession {
               }
             : {}),
           permissionMode,
-          settingSources: this.opts.isolation === "channel" ? [] : ["user", "project", "local"],
+          settingSources: ["user", "project", "local"],
           ...(this.opts.toolAllowlist !== undefined
             ? {
                 strictMcpConfig: true,
@@ -849,23 +794,19 @@ class ClaudeSDKSession implements AgentSession {
                 ).flatMap((update) => (update.type === "addDirectories" ? update.directories : [])),
               }
             : {}),
-          systemPrompt:
-            this.opts.isolation === "channel"
-              ? (this.opts.systemPromptAppend ?? "Answer only from this channel conversation.")
-              : {
-                  type: "preset",
-                  preset: "claude_code",
-                  append: [
-                    this.opts.systemPromptAppend || ORC_SYSTEM_CONTEXT,
-                    this.opts.ruleGuard?.context,
-                    startupContext,
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n"),
-                },
+          systemPrompt: {
+            type: "preset",
+            preset: "claude_code",
+            append: [
+              this.opts.systemPromptAppend || ORC_SYSTEM_CONTEXT,
+              this.opts.ruleGuard?.context,
+              startupContext,
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
+          },
           abortController,
           onElicitation: async (request, { signal }) => {
-            if (this.opts.isolation === "channel") return { action: "cancel" };
             const requestId = ulid();
             try {
               const form = elicitationForm(requestId, request);

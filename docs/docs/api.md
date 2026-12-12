@@ -335,9 +335,8 @@ PR events include `checks_failed`, `review`, `conflict` and `closed`. The first 
 
 For [channel replies](./assistant#channel-replies), use a route action such as
 `{"type":"agent","agent":"default","instance_id":"assistant","project_id":"release","permissions":"read_only","session":"continue"}`.
-Use a real project ID. The instance ID selects the current provider and model at dispatch.
-An explicit `agent` action retains its own settings. Preview only checks rule matching.
-
+The instance's side session runs in its home project with its own provider, tools and rules.
+Without `instance_id`, the route starts a project worker. Preview only checks rule matching.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

@@ -9,6 +9,7 @@ type Delivery = {
   sender: string;
   route: string;
   project: string;
+  agent?: string;
   destination: { connection: string; target: string; chat_id: string; thread_id?: string };
   receipt?: string;
   attempt: number;
@@ -28,10 +29,8 @@ function authorized(service: ChannelService, d: Delivery, chat: string, session:
     !targetAccepts(recipient, chat_id, thread_id, d.sender) ||
     !route?.enabled ||
     route.action.type !== "agent" ||
-    (route.action.instance_id && !service.publicProject(d.project)) ||
-    !(recipient.project_ids.length
-      ? recipient.project_ids.includes(d.project)
-      : !route.action.instance_id || route.action.project_id === d.project)
+    route.action.instance_id !== d.agent ||
+    (!d.agent && recipient.project_ids.length && !recipient.project_ids.includes(d.project))
   )
     return false;
   if (
@@ -69,7 +68,11 @@ async function deliver(
     await mark("editing");
     if (!allowed()) return mark("cancelled");
     const receipt = await service
-      .edit(edit, { message, project_id: d.project, ...(overrides ? { overrides } : {}) })
+      .edit(edit, {
+        message,
+        project_id: d.agent ? undefined : d.project,
+        ...(overrides ? { overrides } : {}),
+      })
       .catch(() => null);
     if (receipt?.status === "accepted") return mark("accepted");
     if (receipt?.status !== "failed") return mark("held");
@@ -82,7 +85,7 @@ async function deliver(
     .send(
       {
         ...d.destination,
-        project_id: d.project,
+        project_id: d.agent ? undefined : d.project,
         message,
         ...(overrides ? { overrides } : {}),
         idempotency_key: `assistant-reply:${id}:${d.attempt}`,

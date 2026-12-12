@@ -34,7 +34,7 @@ import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useEnabledAgents, useProviders } from "@/hooks/useAgents";
+import { useEnabledAgents } from "@/hooks/useAgents";
 import { useBackends } from "@/hooks/useBackends";
 import { useJobs } from "@/hooks/useJobs";
 
@@ -114,75 +114,26 @@ function AssistantOptions({
 }
 
 function AssistantAccess({
-  project,
   action,
-  onChange,
   instances,
   testId,
 }: {
-  project?: Project;
   action: AssistantReply;
-  onChange: (action: AssistantReply) => void;
   instances: AgentDefinition[];
   testId: string;
 }) {
-  const providers = useProviders();
-  const instance = instances.find((item) => item.id === action.instance_id);
-  const choices = providers.data?.providers.filter((p) => p.enabled && p.agent === "claude");
-  const supported = choices?.some(
-    (p) => !instance?.settings.providerId || p.id === instance.settings.providerId,
-  );
   return (
-    <div className="grid gap-2 sm:grid-cols-2 sm:items-end">
-      <Field
-        label="Permission limit"
-        help={
-          <HelpPopover label="Permission limit" testId={`${testId}-permissions-help`}>
-            Both limits currently allow conversation only. The Assistant cannot run local tools,
-            launch workers or approve changes from this channel. Use private chat for actions.
-          </HelpPopover>
-        }
-      >
-        <select
-          className={control}
-          value={action.permissions}
-          data-testid={`${testId}-permissions`}
-          onChange={(event) =>
-            onChange({
-              ...action,
-              permissions: event.target.value as AssistantReply["permissions"],
-            })
-          }
-        >
-          <option value="ask">Ask for approval</option>
-          <option value="read_only">Read only</option>
-        </select>
-      </Field>
-      <div className="flex min-w-0 items-center gap-1 text-sm">
-        <span className="min-w-0 break-words text-muted-foreground">
-          {action.session === "message" ? "No conversation history" : "Separate channel history"}
-        </span>
-        <HelpPopover label="Conversation context" testId={`${testId}-context-help`}>
-          Private agent chats stay separate. Individually approved senders can use /status and, with
-          an explicit recipient project grant, /tasks.{" "}
-          {action.session === "message"
-            ? "Per-message sessions disable history and /search."
-            : "Use /search with keywords to find messages ORC recorded in this project conversation. Results can be incomplete."}
-        </HelpPopover>
-      </div>
-      {project && !project.scope && (
-        <p role="status" className="text-sm text-muted-foreground sm:col-span-2">
-          Set a project folder before enabling agent replies.
-        </p>
-      )}
-      {!instance && (
-        <p role="alert" className="text-sm text-error sm:col-span-2">
+    <div className="flex min-w-0 items-center gap-1 text-sm">
+      <span className="min-w-0 break-words text-muted-foreground">
+        {action.session === "message" ? "New side session per message" : "Side session per chat"}
+      </span>
+      <HelpPopover label="Agent side session" testId={`${testId}-context-help`}>
+        Runs with this agent's memory, tools and rules. Only approved senders. Approvals appear here
+        as buttons.
+      </HelpPopover>
+      {!instances.some((item) => item.id === action.instance_id) && (
+        <p role="alert" className="text-error">
           Choose an available persistent agent.
-        </p>
-      )}
-      {providers.isSuccess && instance && !supported && (
-        <p role="alert" className="text-sm text-error sm:col-span-2">
-          Channel replies require an enabled Claude provider for this agent.
         </p>
       )}
     </div>
@@ -194,7 +145,7 @@ function routeActionLabel(route: Pick<ChannelRoute, "action">, projects: Project
   if (action.type === "job") return `Run job ${action.job_id} · reply with its output`;
   const project = projects.find((project) => project.id === action.project_id);
   if (action.instance_id)
-    return `${assistantName(action.instance_id)} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]} · ${action.permissions === "read_only" ? "Read only" : "Approval required · conversation only"}`;
+    return `${assistantName(action.instance_id)} · ${sessionLabels[action.session]} · Side session`;
   return `${action.profile ? `Profile: ${action.profile} · ` : ""}Agent: ${action.agent} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]}${action.permissions !== "ask" ? ` · ${permissionLabels[action.permissions]}` : ""}${action.model ? ` · Model: ${action.model}` : ""}`;
 }
 
@@ -582,15 +533,7 @@ function RouteEditor({
         )}
       </div>
       {isAssistant(route.action) && (
-        <AssistantAccess
-          testId="channel-route"
-          project={projects.find(
-            (p) => isAssistant(route.action) && p.id === route.action.project_id,
-          )}
-          instances={instances}
-          action={route.action}
-          onChange={(action) => setRoute({ ...route, action })}
-        />
+        <AssistantAccess testId="channel-route" instances={instances} action={route.action} />
       )}
       {route.action.type === "agent" && !route.action.instance_id && (
         <details>
@@ -1325,13 +1268,7 @@ function ConnectionEditor({
                 </Field>
               </div>
               {isAssistant(reply) ? (
-                <AssistantAccess
-                  testId="channel-replies"
-                  project={replyProjects.find((p) => p.id === reply.project_id)}
-                  instances={instances}
-                  action={reply}
-                  onChange={setReply}
-                />
+                <AssistantAccess testId="channel-replies" instances={instances} action={reply} />
               ) : (
                 <Field label="Reply model (optional)">
                   <Input

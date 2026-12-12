@@ -120,8 +120,7 @@ for (const width of [1440, 390]) {
     await expect(control("replies-project")).toHaveValue(project.id);
     await expect(control("replies-project").locator(`option[value="${other.id}"]`)).toHaveCount(0);
     await control("replies-context-help").click();
-    await expect(page.getByRole("tooltip")).toContainText("/search");
-    await control("replies-permissions").focus();
+    await expect(page.getByRole("tooltip")).toContainText("memory, tools and rules");
     await control("replies-setup").evaluate((el) => el.scrollIntoView({ block: "center" }));
     await capture("setup");
     await control("replies-apply").click();
@@ -152,9 +151,8 @@ for (const width of [1440, 390]) {
       .click();
     await control("route-action").selectOption(`assistant:${instance}`);
     await control("route-session").selectOption("message");
-    await expect(control("route-editor")).toContainText("No conversation history");
+    await expect(control("route-editor")).toContainText("New side session per message");
     await control("route-session").selectOption("thread");
-    await control("route-permissions").selectOption("ask");
     await control("route-apply").click();
     await editor.getByRole("button", { name: "Move Replies to Release team up" }).click();
     await save();
@@ -162,7 +160,6 @@ for (const width of [1440, 390]) {
     await open();
     await start();
     await expect(control("replies-agent")).toHaveValue(`assistant:${instance}`);
-    await expect(control("replies-permissions")).toHaveValue("ask");
     await control("replies-apply").click();
     await save();
     const updated = await read();
@@ -171,7 +168,7 @@ for (const width of [1440, 390]) {
       type: "agent",
       agent: "default",
       instance_id: instance,
-      permissions: "ask",
+      permissions: "read_only",
       project_id: project.id,
       session: "thread",
     });
