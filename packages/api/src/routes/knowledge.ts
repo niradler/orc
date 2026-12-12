@@ -26,6 +26,7 @@ import {
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
 import { getSqlite } from "@orc/db/client";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -57,17 +58,25 @@ app.use("/kb/bases/:id/assets", (c, next) =>
 /**
  * Transport context. The source comes from the caller's transport header (the web UI sends `ui`,
  * the CLI `cli`); everything else is `api`. The source decides what the call may edit; the actor
- * name and session are attribution only.
+ * name is attribution only. Session-bound reads also enforce private project ownership.
  */
 export function kbContext(c: Context): KbCallContext {
   const header = c.req.header("x-orc-source")?.toLowerCase();
   const source: KbCallSource = (KB_CALL_SOURCES as readonly string[]).includes(header ?? "")
     ? (header as KbCallSource)
     : "api";
-  const sessionId = c.req.header("x-orc-session-id")?.slice(0, 200);
+  const bound = c.req.header("x-orc-session");
+  const actor = c.req.header("x-orc-session-id");
+  if (bound !== undefined && actor !== undefined && bound !== actor)
+    throw new ForbiddenError("Conflicting KB session identities.");
+  const sessionId = bound ?? actor;
+  if (sessionId !== undefined && (!sessionId.trim() || sessionId.length > 200))
+    throw new ForbiddenError("Invalid KB session identity.");
   const name = c.req.header("x-orc-actor-name")?.slice(0, 80);
   const backend = c.req.header("x-orc-actor-backend")?.slice(0, 64);
   const project = c.req.header("x-orc-project-id") ?? c.req.query("project_id");
+  if (project && (sessionId || source === "mcp"))
+    new AgentProjectAccess(getSqlite(), sessionId ?? "unbound-mcp").require(project);
   return {
     source,
     actor: {
@@ -180,10 +189,14 @@ app.openapi(
   async (c) => {
     const q = c.req.valid("query");
     return c.json(
-      (await svc()).listDocuments(c.req.valid("param").id, {
-        ...(q.folder ? { folder: q.folder } : {}),
-        ...(q.label ? { label: q.label } : {}),
-      }),
+      (await svc()).listDocuments(
+        c.req.valid("param").id,
+        {
+          ...(q.folder ? { folder: q.folder } : {}),
+          ...(q.label ? { label: q.label } : {}),
+        },
+        kbContext(c),
+      ),
     );
   },
 );
@@ -443,7 +456,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    const bundle = (await svc()).exportOkf(c.req.valid("param").id);
+    const bundle = (await svc()).exportOkf(c.req.valid("param").id, kbContext(c));
     return new Response(bundle.bytes, {
       headers: {
         "Content-Type": "application/zip",
@@ -841,7 +854,8 @@ app.openapi(
     request: { params: idParam },
     responses: ok("Revisions"),
   }),
-  async (c) => c.json({ revisions: (await svc()).revisions(c.req.valid("param").id) }),
+  async (c) =>
+    c.json({ revisions: (await svc()).revisions(c.req.valid("param").id, kbContext(c)) }),
 );
 
 app.openapi(
@@ -857,7 +871,7 @@ app.openapi(
   }),
   async (c) => {
     const p = c.req.valid("param");
-    return c.json((await svc()).revisionContent(p.id, p.revision));
+    return c.json((await svc()).revisionContent(p.id, p.revision, kbContext(c)));
   },
 );
 

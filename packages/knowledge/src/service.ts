@@ -61,6 +61,7 @@ import {
 import { PathValidationError, validateCollectionPath } from "@orc/core/validate";
 import { AuditLog } from "@orc/db/audit";
 import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
+import { reviewedSourceHash } from "@orc/db/task-audit";
 import { deleteJob } from "@orc/db/tx";
 import { Cron } from "croner";
 import { strToU8, zipSync } from "fflate";
@@ -515,11 +516,22 @@ export class KnowledgeService {
 
   // --- Documents: reads ----------------------------------------------------------------------
 
-  listDocuments(kbId: string, filter: { folder?: string; label?: string } = {}): KbDocumentListing {
-    this.kbOrThrow(kbId);
-    const rows = this.db
+  private readableRows(kbId: string, ctx?: KbCallContext) {
+    const all = this.db
       .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
       .all(kbId) as DocRow[];
+    return ctx && (ctx.source === "mcp" || ctx.actor.session_id)
+      ? all.filter((row) => this.brain.retrievable(ctx, row.id))
+      : all;
+  }
+
+  listDocuments(
+    kbId: string,
+    filter: { folder?: string; label?: string } = {},
+    ctx?: KbCallContext,
+  ): KbDocumentListing {
+    this.kbOrThrow(kbId);
+    const rows = this.readableRows(kbId, ctx);
     const folders = new Set<string>();
     const reads = this.usage.documentReads(kbId);
     const labels = new Map<string, KbLabelIndex>();
@@ -613,7 +625,8 @@ export class KnowledgeService {
     return this.getDocument(ctx, documentId, { ordinal, citationRevision: revision });
   }
 
-  revisions(documentId: string): KbRevision[] {
+  revisions(documentId: string, ctx?: KbCallContext): KbRevision[] {
+    if (ctx) this.brain.requireReadable(ctx, documentId);
     this.docOrThrow(documentId);
     return (
       this.db
@@ -622,7 +635,12 @@ export class KnowledgeService {
     ).map(toRevision);
   }
 
-  revisionContent(documentId: string, revision: number): KbRevision & { content: string | null } {
+  revisionContent(
+    documentId: string,
+    revision: number,
+    ctx?: KbCallContext,
+  ): KbRevision & { content: string | null } {
+    if (ctx) this.brain.requireReadable(ctx, documentId);
     const row = this.catalog.revision(documentId, revision);
     if (!row) throw new NotFoundError("Revision", `${documentId}@${revision}`);
     return { ...toRevision(row), content: row.content };
@@ -735,8 +753,11 @@ export class KnowledgeService {
         }
         this.requireEditable(ctx, kb);
         const task = this.db
-          .query<{ status: string; required_review: number }, [string, string]>(
-            "SELECT status, required_review FROM tasks WHERE id = ? AND project_id = ?",
+          .query<
+            { status: string; required_review: number; title: string; body: string | null },
+            [string, string]
+          >(
+            "SELECT status, required_review, title, body FROM tasks WHERE id = ? AND project_id = ?",
           )
           .get(input.task_id, ctx.project_id);
         if (!task) throw new NotFoundError("Task", input.task_id);
@@ -773,6 +794,10 @@ export class KnowledgeService {
           return { doc: this.docOrThrow(original.document_id), created: false };
         }
 
+        if ("lesson_hash" in transition && transition.lesson_hash !== reviewedSourceHash(task))
+          throw new ConflictError(
+            "Task changed after review. Review the task again before publishing.",
+          );
         this.brain.checkNew(ctx.project_id, input);
         const doc = this.createAuthoredDocument(
           ctx,
@@ -1112,11 +1137,9 @@ export class KnowledgeService {
   }
 
   /** A conformant OKF v0.3 bundle: concepts, folder indexes, root index and log. */
-  exportOkf(kbId: string) {
+  exportOkf(kbId: string, ctx?: KbCallContext) {
     const kb = this.kbOrThrow(kbId);
-    const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
-      .all(kbId) as DocRow[];
+    const rows = this.readableRows(kbId, ctx);
     const docs: OkfDocument[] = rows.map((row) => ({
       path: row.path,
       title: row.title,

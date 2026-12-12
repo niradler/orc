@@ -305,3 +305,77 @@ test("operator-only explicit capture while paused, scoped read and changed docum
   expect((await knowledge(session, "kb_read", { citation: handle })).isError).toBe(true);
   expect(await evidence(session, "release_probe")).not.toContain(body.lesson);
 });
+
+test("manual lesson cannot reuse a review after the marked task was edited", async () => {
+  const task_id = await reviewed("Migration", "Lesson: Original reviewed statement");
+  await req(app, "PATCH", `/tasks/${task_id}`, { body: "Lesson: New unreviewed proposal" });
+  expect(
+    (
+      await req(app, "POST", route("/lessons"), {
+        task_id,
+        title: "Migration",
+        lesson: "New unreviewed proposal",
+      })
+    ).status,
+  ).toBe(409);
+});
+test("private lessons reject peer HTTP reads and stale or unrelated metadata stays hidden", async () => {
+  const owner = await (await req(app, "POST", "/chat/assistant/thread")).json();
+  const task_id = await task(
+    "Secret title",
+    "Lesson: Use orchardplan to check builds.",
+    owner.projectId,
+  );
+  for (const status of ["review", "done"])
+    expect((await req(app, "PATCH", `/tasks/${task_id}`, { status })).status).toBe(200);
+  const published = await req(app, "POST", route("/lessons", owner.projectId), {
+    task_id,
+    title: "Secret title",
+    lesson: "Use orchardplan to check builds.",
+  });
+  expect(published.status).toBe(200);
+  const { document_id: id } = await published.json();
+  const doc = `/kb/documents/${id}?project_id=${owner.projectId}`;
+  expect((await req(app, "GET", doc)).status).toBe(200);
+  for (const headers of [
+    { "X-ORC-Session": "peer" },
+    { "X-ORC-Session-Id": "peer", "X-ORC-Source": "mcp" },
+  ] as Record<string, string>[]) {
+    for (const path of [
+      route("", owner.projectId),
+      doc,
+      `/kb/citations/kb:${id}@1%230?project_id=${owner.projectId}`,
+    ])
+      expect((await req(app, "GET", path, undefined, headers)).status, path).toBe(403);
+    for (const kind of ["search", "evidence"])
+      expect(
+        (
+          await req(
+            app,
+            "POST",
+            `/kb/${kind}?project_id=${owner.projectId}`,
+            { query: "orchardplan" },
+            headers,
+          )
+        ).status,
+      ).toBe(403);
+  }
+  const shared = await reviewed("Release", "Lesson: Confirm the version with gateprobe");
+  const item = await (
+    await req(app, "POST", route("/lessons"), {
+      task_id: shared,
+      title: "Gate protocol",
+      lesson: "Confirm the version with gateprobe",
+    })
+  ).json();
+  const listing = (name: string) =>
+    knowledge(owner.id, "kb_documents", { kb_id: item.kb_id }, name);
+  const history = (name: string) =>
+    knowledge(owner.id, "kb_document", { document_id: item.document_id, action: "history" }, name);
+  expect((await listing("product")).content[0]?.text).toContain("Gate protocol");
+  expect((await listing("unrelated")).content[0]?.text).not.toContain("Gate protocol");
+  expect((await history("unrelated")).isError).toBe(true);
+  await req(app, "PATCH", `/tasks/${shared}`, { body: "Updated." });
+  expect((await listing("product")).content[0]?.text).not.toContain("Gate protocol");
+  expect((await history("product")).isError).toBe(true);
+});
