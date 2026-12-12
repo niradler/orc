@@ -803,6 +803,9 @@ export const ChatRecoverySchema = z.object({
 export type ChatRecovery = z.infer<typeof ChatRecoverySchema>;
 
 export const ASSISTANT_ID = "assistant";
+export const AgentInstanceIdSchema = z
+  .string()
+  .regex(/^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z][a-z0-9-]{0,47}$/);
 export const AssistantSettingsResponseSchema = z.object({
   id: z.literal(ASSISTANT_ID),
   settings: AssistantSettingsSchema,
@@ -825,7 +828,7 @@ export const ChatAssistantHandoffSchema = z.object({
 });
 export type ChatAssistantHandoff = z.infer<typeof ChatAssistantHandoffSchema>;
 export const ChatAssistantSchema = z.object({
-  id: z.literal(ASSISTANT_ID),
+  id: AgentInstanceIdSchema,
   launch: z.string().optional(),
   startedOrder: z.number().int().positive().optional(),
   previous: z.string().uuid().optional(),

@@ -1,7 +1,20 @@
-import { ForbiddenError } from "@orc/core/errors";
-import { factoryDraft, factorySignal, factorySimulation, factoryStart } from "@orc/core/factory";
+import { ASSISTANT_ID } from "@orc/core/chat";
+import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
+import {
+  type FactoryDraft,
+  type FactoryFlow,
+  factoryDraft,
+  factorySignal,
+  factorySimulation,
+  factoryStart,
+} from "@orc/core/factory";
+import { ChatStore } from "@orc/db/chat";
+import { getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
+import { waitForInlineResponse } from "./elicit.js";
 
 const id = z.string().trim().min(1).max(128);
 const project = id.describe("Project name. Use the project the user chose for this flow.");
@@ -76,47 +89,157 @@ export const factoryTools = [
   },
 ] as const;
 
+// Only the built-in Assistant's active chat may request a single exception.
+// Never derive authority from a worker's lineage or a model-supplied session ID.
+async function approveAssistantFlow(
+  name: string,
+  caller: string | null | undefined,
+  level: number,
+  path: string,
+  data: Record<string, unknown>,
+  signal?: AbortSignal,
+) {
+  const db = getSqlite();
+  const chats = new ChatStore(db);
+  const thread = caller ? chats.get(caller) : null;
+  const turn = thread?.turn;
+  if (
+    !thread ||
+    thread.assistant?.id !== ASSISTANT_ID ||
+    turn?.status !== "running" ||
+    level < 1 ||
+    (name !== "flow_save" && name !== "flow_run")
+  )
+    throw new ForbiddenError(
+      "This session cannot control executable flows. Use the authenticated review action or a session allowed to execute commands.",
+    );
+  const saving = name === "flow_save";
+  const flow = await orcApi<FactoryDraft | FactoryFlow>("GET", path);
+  if ("errors" in flow && flow.errors.length) throw new ValidationError(flow.errors.join("; "));
+  if (!saving && flow.project_id !== data.project_id)
+    throw new ForbiddenError("Flow belongs to a different project.");
+  if (!saving && data.revision !== undefined && data.revision !== flow.revision)
+    throw new ConflictError("Flow revision changed.");
+  const project = db
+    .query<{ name: string; scope: string | null; host: string | null }, [string]>(
+      "SELECT name,scope,host FROM projects WHERE id=? AND status='active'",
+    )
+    .get(flow.project_id);
+  if (!project) throw new ValidationError("Flow project unavailable");
+  signal?.throwIfAborted();
+  const store = new HumanRequestStore(db);
+  const request = store.create({
+    origin: {
+      session_id: thread.id,
+      chat_thread_id: thread.id,
+      backend: thread.backend,
+      request_id: crypto.randomUUID(),
+    },
+    project_id: flow.project_id,
+    kind: "approval",
+    title: saving ? "Save this Flow?" : "Run this Flow?",
+    prompt: `${saving ? "Save" : "Run"} "${flow.definition.name}" in ${project.name} (${flow.project_id}). ${saving ? "This updates the catalog used by future runs." : `This executes revision ${flow.revision} with the configured project permissions.`}`,
+    action: {
+      tool: name,
+      input: { ...data, review: flow },
+      cwd: project.scope ?? thread.cwd,
+      host: project.host ?? "local",
+    },
+    deliver_to_session: false,
+    expires_in_seconds: 120,
+    notify: [],
+    choices: [],
+    multi_select: false,
+  });
+  const answer = await waitForInlineResponse(store, request.id, 120000, signal);
+  const current = chats.get(thread.id);
+  if (
+    answer?.kind !== "approval" ||
+    !answer.approved ||
+    signal?.aborted ||
+    current?.assistant?.id !== ASSISTANT_ID ||
+    current.turn?.runId !== turn.runId ||
+    current.turn.status !== "running" ||
+    current.config.permissionMode !== thread.config.permissionMode
+  )
+    throw new ForbiddenError("Flow action denied, expired or no longer current.");
+  new AgentProjectAccess(db, thread.id).require(flow.project_id);
+  return flow.revision;
+}
+
 export async function callFactoryTool(
   name: string,
   args: unknown,
   resolve: (name: string) => string,
   level: () => Promise<number>,
   scopes?: readonly string[],
+  caller?: string | null,
+  signal?: AbortSignal,
 ) {
   const tool = factoryTools.find((t) => t.name === name);
   if (!tool) return;
   const input = tool.inputSchema.parse(args);
-  if (["flow_save", "flow_run", "flow_signal", "flow_cancel"].includes(name) && (await level()) < 4)
-    throw new ForbiddenError(
-      "This session cannot control executable flows. Use the authenticated review action or a session allowed to execute commands.",
-    );
   const { project, draft_id, run_id, ...rest } = input as Record<string, unknown>;
-  const data = project ? { ...rest, project_id: resolve(String(project)) } : rest;
+  const projectId = project ? resolve(String(project)) : undefined;
+  const db = getSqlite();
+  const access = new AgentProjectAccess(db, caller);
+  access.require(projectId);
+  // A copy can read another project. Draft and run handles have no project argument.
+  if (access.excludedProjectIds.length) {
+    const requireOwner = (
+      table: "factory_flows" | "factory_drafts" | "factory_runs" | "tasks",
+      id: unknown,
+    ) => {
+      if (typeof id !== "string") return;
+      const row = db
+        .query<{ project_id: string | null }, [string]>(
+          `SELECT project_id FROM ${table} WHERE id=?`,
+        )
+        .get(id);
+      access.require(row?.project_id);
+    };
+    requireOwner("factory_flows", rest.copy_from);
+    requireOwner("factory_flows", rest.flow_id);
+    requireOwner("factory_drafts", draft_id);
+    requireOwner("factory_runs", run_id);
+    requireOwner("tasks", rest.task_id);
+  }
+  const data: Record<string, unknown> = projectId ? { ...rest, project_id: projectId } : rest;
   const draft = `/factory/drafts/${encodeURIComponent(String(draft_id))}`;
   const run = `/factory/runs/${encodeURIComponent(String(run_id))}`;
-  if (scopes) {
-    // Connection projects default lists. Explicit project and copy targets
-    // follow the same global selection rules as other ORC tools.
-    if (!project && (name === "flow_catalog" || name === "flow_runs")) {
-      const key = name === "flow_catalog" ? "flows" : "runs";
-      const list: unknown[] = [];
-      for (const project_id of scopes) {
-        const filters = new URLSearchParams({ project_id });
-        for (const [k, v] of Object.entries(rest)) filters.set(k, String(v));
-        const page = await orcApi<Record<string, unknown[]>>("GET", `/factory/${key}?${filters}`);
-        list.push(...(page[key] ?? []));
-      }
-      return { [key]: list };
+  if (["flow_save", "flow_run", "flow_signal", "flow_cancel"].includes(name)) {
+    const rank = await level();
+    if (rank < 4) {
+      const revision = await approveAssistantFlow(
+        name,
+        caller,
+        rank,
+        name === "flow_save" ? draft : `/factory/flows/${encodeURIComponent(String(rest.flow_id))}`,
+        name === "flow_save" ? { draft_id } : data,
+        signal,
+      );
+      if (name === "flow_run") data.revision = revision;
     }
   }
-  const query = new URLSearchParams();
-  if (name === "flow_catalog" || name === "flow_runs")
-    for (const [k, v] of Object.entries(data)) query.set(k, String(v));
+  if (name === "flow_catalog" || name === "flow_runs") {
+    const key = name === "flow_catalog" ? "flows" : "runs";
+    const list: unknown[] = [];
+    for (const scope of projectId ? [projectId] : (scopes ?? [undefined])) {
+      if (!access.allows(scope)) continue;
+      const filters = new URLSearchParams();
+      if (scope) filters.set("project_id", scope);
+      for (const [k, v] of Object.entries(rest)) filters.set(k, String(v));
+      const page = await orcApi<Record<string, { project_id: string }[]>>(
+        "GET",
+        `/factory/${key}?${filters}`,
+      );
+      list.push(...(page[key] ?? []).filter((row) => access.allows(row.project_id)));
+    }
+    return { [key]: list };
+  }
   switch (name) {
     case "flow_draft":
       return orcApi("GET", draft);
-    case "flow_catalog":
-      return orcApi("GET", `/factory/flows?${query}`);
     case "flow_preview":
       return orcApi("POST", "/factory/drafts", { body: data });
     case "flow_save":
@@ -127,8 +250,6 @@ export async function callFactoryTool(
       return orcApi("POST", "/factory/runs", { body: data });
     case "flow_inspect":
       return orcApi("GET", run);
-    case "flow_runs":
-      return orcApi("GET", `/factory/runs?${query}`);
     case "flow_cancel":
       return orcApi("POST", `${run}/cancel`, { body: {} });
     case "flow_signal":

@@ -661,3 +661,12 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 | Tool         | Description                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `audit_list` | Review audit entries (knowledge, task, job, rule, settings, terminal, auth), optionally by `entity_type` or `session_id` |
+
+### Agent lifecycle
+
+Pass `inventory_agent` to `session_start` to launch a temporary worker with a
+named specialist, for example `studio/reviewer`. The separate `profile` argument
+still selects a composer preset. The worker receives the profile instructions
+and must satisfy both inherited and profile tool limits. This operation does
+not install packages. To reach an existing persistent agent instead, use
+`session_send` with the stable address `agent:<id>`. See [Persistent agents](./assistant.md#persistent-agents).

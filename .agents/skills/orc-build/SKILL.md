@@ -23,6 +23,10 @@ Copy and track progress:
 
 ### 1. Explore and align
 
+**Reuse comes first. Chat is the primary control surface.** Trace the user's request through Assistant chat, ordinary session tools, existing services and persisted state. Try the existing path and identify the exact missing capability before designing changes. Use inventory profiles, `session_start` and `session_send` for delegation, flows for repeatable orchestration, and project knowledge for recall. Get explicit direction before introducing another screen, control, API family or store for an existing workflow.
+
+Treat the approved HLD and later user corrections as the scope. For each requirement, record the existing mechanism, intended change, acceptance scenario and evidence. Flag deviations before implementation. A broad issue or competitor comparison does not expand scope.
+
 - Read the issue and trace every affected caller, schema, route, and test before editing.
 - When comparing architectures, interaction models, or edge cases, you may inspect local reference projects in `./.examples/` (see [code-craft.md](code-craft.md#private-local-references-examples) for the strict zero-leak rule).
 - If you hit a blocker, a real design trade-off, or missing approval for creating/deleting files, stop and surface concise options to Nir before writing code.
@@ -43,6 +47,8 @@ Allowed worktree roots: `.orc/worktrees/<name>`, `.claude/worktrees/<name>`, or 
 Follow [code-craft.md](code-craft.md) for package boundaries, Zod/DB/SDK contracts, docs-over-comments, and code quality. If your change touches `packages/web/`, also follow the `orc-ui` skill from the start so desktop, phone, and `DESIGN.md` rules are built in rather than retrofitted.
 
 ### 4. Verify before push
+
+Drive the product as a user following [the user testing procedure](verify.md#user-testing). Record what the user actually saw, what the system did, and anything missing. Reconcile the final diff and test evidence against the HLD and latest direction before calling the work ready.
 
 Follow [verify.md](verify.md):
 - Iterate fast with single-file tests and `bun run ci:changed` (no browser).

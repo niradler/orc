@@ -40,13 +40,13 @@ function Field({
 export function AssistantSettingsForm() {
   const queryClient = useQueryClient();
   const saved = useQuery({ queryKey: assistantSettingsKey, queryFn: api.settings.assistant.get });
-  const providers = useProviders();
   const [draft, setDraft] = useState<AssistantSettings | null>(null);
   const settings = draft ?? saved.data?.settings;
   const save = useMutation({
     mutationFn: api.settings.assistant.save,
     onSuccess: (value) => {
       queryClient.setQueryData(assistantSettingsKey, value);
+      void queryClient.invalidateQueries({ queryKey: ["agent-instances"] });
       setDraft(null);
     },
   });
@@ -57,6 +57,47 @@ export function AssistantSettingsForm() {
       </p>
     );
   if (!settings) return <OrcLoader label="Loading Assistant settings…" />;
+  return (
+    <form
+      data-testid="assistant-settings"
+      className="max-w-xl space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate(settings);
+      }}
+    >
+      <AgentSettingsFields settings={settings} setDraft={setDraft} />
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          data-testid="assistant-settings-save"
+          disabled={!draft || save.isPending}
+        >
+          Save changes
+        </Button>
+        {save.isSuccess && !draft && (
+          <span role="status" className="text-sm">
+            Saved
+          </span>
+        )}
+      </div>
+      {save.isError && (
+        <p role="alert" className="text-sm text-error">
+          {save.error.message}
+        </p>
+      )}
+    </form>
+  );
+}
+
+export function AgentSettingsFields({
+  settings,
+  setDraft,
+}: {
+  settings: AssistantSettings;
+  setDraft: (value: AssistantSettings) => void;
+}) {
+  const providers = useProviders();
   const choices =
     providers.data?.providers.filter(
       (profile) => profile.enabled && ASSISTANT_AGENTS.includes(profile.agent),
@@ -68,18 +109,11 @@ export function AssistantSettingsForm() {
     value: string,
   ) => setDraft({ ...settings, [key]: Number(value) });
   return (
-    <form
-      data-testid="assistant-settings"
-      className="max-w-xl space-y-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        save.mutate(settings);
-      }}
-    >
+    <>
       <Field
         id="assistant-provider"
         label="Provider"
-        help="The enabled Claude or Codex provider that runs the Assistant. Automatic picks the first enabled Claude provider. Pi is not offered: it cannot enforce approval rules."
+        help="Automatic prefers the first enabled Claude provider, then Codex. A restricted tool list requires Claude."
       >
         <select
           id="assistant-provider"
@@ -112,7 +146,7 @@ export function AssistantSettingsForm() {
       <Field
         id="assistant-permission"
         label="Permission mode"
-        help="Claude: sets how far the Assistant may raise jobs and workers; its ORC tools are always allowed. Codex: its approval and shell sandbox; Bypass runs an unsandboxed shell."
+        help="For Claude this limits job and worker permissions. For Codex it controls approvals and shell access. Bypass allows an unsandboxed shell."
       >
         <select
           id="assistant-permission"
@@ -136,7 +170,7 @@ export function AssistantSettingsForm() {
       <Field
         id="assistant-model"
         label="Model"
-        help="Model id for the Assistant. Empty uses the provider's default model."
+        help="Leave blank to use the default model for this provider."
       >
         <Input
           id="assistant-model"
@@ -146,11 +180,11 @@ export function AssistantSettingsForm() {
           onChange={(event) => setDraft({ ...settings, model: event.target.value })}
         />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field
           id="assistant-idle"
           label="Idle seconds"
-          help="After the context passes the handoff percent, the Assistant writes its handoff once the conversation has been idle this long. The next message then starts a fresh session."
+          help="After the context passes the handoff percent, the agent writes its handoff once the conversation has been idle this long. The next message then starts a fresh session."
         >
           <Input
             id="assistant-idle"
@@ -166,7 +200,7 @@ export function AssistantSettingsForm() {
         <Field
           id="assistant-handoff"
           label="Handoff %"
-          help="Context use, as a percent of the model's window, at which an idle Assistant hands off to a fresh session."
+          help="Context use, as a percent of the model's window, at which an idle agent hands off to a fresh session."
         >
           <Input
             id="assistant-handoff"
@@ -182,7 +216,7 @@ export function AssistantSettingsForm() {
         <Field
           id="assistant-burst"
           label="Burst %"
-          help="Context use at which the Assistant hands off right after the current turn, without waiting for idle time."
+          help="Context use at which the agent hands off right after the current turn, without waiting for idle time."
         >
           <Input
             id="assistant-burst"
@@ -212,25 +246,6 @@ export function AssistantSettingsForm() {
           />
         </Field>
       </div>
-      <div className="flex items-center gap-3">
-        <Button
-          type="submit"
-          data-testid="assistant-settings-save"
-          disabled={!draft || save.isPending}
-        >
-          Save changes
-        </Button>
-        {save.isSuccess && !draft && (
-          <span role="status" className="text-sm">
-            Saved
-          </span>
-        )}
-      </div>
-      {save.isError && (
-        <p role="alert" className="text-sm text-error">
-          {save.error.message}
-        </p>
-      )}
-    </form>
+    </>
   );
 }

@@ -8,10 +8,12 @@ export function HelpPopover({
   label,
   children,
   testId = "view-help",
+  side = "bottom",
 }: {
   label: string;
   children: ReactNode;
   testId?: string;
+  side?: "top" | "bottom";
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -46,7 +48,7 @@ export function HelpPopover({
         </TooltipTrigger>
         <Portal>
           <TooltipContent
-            side="bottom"
+            side={side}
             align="start"
             collisionPadding={16}
             onEscapeKeyDown={dismiss}

@@ -27,6 +27,16 @@ export function installChat(sqlite: Database): void {
     "CREATE TABLE IF NOT EXISTS chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
   );
   sqlite.exec("CREATE INDEX IF NOT EXISTS chat_threads_updated_idx ON chat_threads(updated_at)");
+  sqlite.exec(`CREATE TABLE IF NOT EXISTS assistant_bindings (
+    instance_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL UNIQUE,
+    seeded_jobs TEXT NOT NULL DEFAULT '[]'
+  )`);
+  sqlite.exec(`CREATE TABLE IF NOT EXISTS assistant_rule_presets (
+    project_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    PRIMARY KEY(project_id, rule_id)
+  )`);
 }
 export class ChatStore {
   constructor(private readonly db: Database) {}
@@ -82,36 +92,36 @@ export class ChatStore {
       )
       .all();
   }
-  isAssistant(id: string): boolean {
-    return Boolean(
+  assistantOwner(id: string): string | undefined {
+    return (
       this.db
-        .query(
-          `SELECT 1 FROM chat_threads WHERE id = ? AND CASE WHEN json_valid(data) THEN
-            json_extract(data, '$.assistant.id') = 'assistant' END`,
+        .query<{ owner: string | null }, [string]>(
+          `SELECT CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') END AS owner
+         FROM chat_threads WHERE id = ?`,
         )
-        .get(id),
+        .get(id)?.owner ?? undefined
     );
   }
-  latestAssistant(): ChatThread | null {
+  latestAssistant(instanceId = "assistant"): ChatThread | null {
     const row = this.db
-      .query<{ id: string }, []>(
+      .query<{ id: string }, [string]>(
         `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
-          json_extract(data, '$.assistant.id') = 'assistant' END
+          json_extract(data, '$.assistant.id') = ? END
         ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC LIMIT 1`,
       )
-      .get();
+      .get(instanceId);
     return row ? this.get(row.id) : null;
   }
-  assistantIds(): string[] {
+  assistantIds(instanceId = "assistant"): string[] {
     const rows = this.db
-      .query<{ id: string; runtime: string | null; refs: string | null }, []>(
+      .query<{ id: string; runtime: string | null; refs: string | null }, [string]>(
         `SELECT t.id, json_extract(t.data, '$.runtimeId') AS runtime,
           (SELECT group_concat(json_extract(r.value, '$.runtimeId'), char(31))
              FROM json_each(t.data, '$.providerRefs') r) AS refs
         FROM chat_threads t WHERE CASE WHEN json_valid(t.data) THEN
-          json_extract(t.data, '$.assistant.id') = 'assistant' END`,
+          json_extract(t.data, '$.assistant.id') = ? END`,
       )
-      .all();
+      .all(instanceId);
     const ids = new Set<string>();
     for (const row of rows) {
       ids.add(row.id);
@@ -123,9 +133,9 @@ export class ChatStore {
   saveAssistant(thread: ChatThread, previousId: string | null): ChatThread {
     return this.db
       .transaction(() => {
-        const existing = this.latestAssistant();
-        if (existing && existing.id !== previousId) return existing;
         if (!thread.assistant) throw new Error("Expected an Assistant conversation");
+        const existing = this.latestAssistant(thread.assistant.id);
+        if (existing && existing.id !== previousId) return existing;
         const created: ChatThread = {
           ...thread,
           assistant: {

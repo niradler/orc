@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { backendSupportsToolAllowlist, chatBackendFor, hasBackend } from "@orc/agent-runtime";
+import { agentDefinition } from "@orc/core/agent-instance-files";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import { AssistantSettingsSchema } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
@@ -24,7 +25,8 @@ export function resolveFactoryAgent(node: FlowNode, projectId: string, workspace
   const cwd = workspace ?? project.scope ?? process.cwd();
   const config = loadConfig();
   const assistant = node.agent === "$assistant";
-  const settings = AssistantSettingsSchema.parse(config.assistant ?? {});
+  const definition = assistant ? agentDefinition("assistant") : undefined;
+  const settings = definition?.settings ?? AssistantSettingsSchema.parse(config.assistant ?? {});
   const providers = readProviderSettings().providers.filter(
     (p) => p.enabled && ["claude", "codex"].includes(p.agent),
   );

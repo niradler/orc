@@ -103,7 +103,7 @@ export function monitorOwnerInfo(owner: ResolvedSession) {
   return {
     session_id: owner.canonicalId,
     project_id: project(owner),
-    can_queue: !new ChatStore(getSqlite()).isAssistant(owner.canonicalId),
+    can_queue: !new ChatStore(getSqlite()).assistantOwner(owner.canonicalId),
   };
 }
 
@@ -298,7 +298,7 @@ export async function createMonitor(input: Input, caller?: string) {
     throw new ForbiddenError("This session cannot run unattended commands");
   const canQueue = monitorOwnerInfo(owner).can_queue;
   if (input.delivery === "queue" && !canQueue)
-    throw new ForbiddenError("Use notify for the main Assistant");
+    throw new ForbiddenError("Use notify for persistent agents");
   const prepare = factories[input.source.kind].prepare as Factory<MonitorSource["kind"]>["prepare"];
   const { source, label, launch } = prepare(input.source, owner);
   const store = new MonitorStore(getSqlite());
@@ -378,7 +378,7 @@ function enqueue(monitor: Monitor, event: MonitorEvent) {
   const db = getSqlite();
   const owner = resolveSessionRef(monitor.session_id);
   const valid = owner && project(owner) === monitor.project_id;
-  if (event.wake && valid && !new ChatStore(db).isAssistant(owner.canonicalId)) {
+  if (event.wake && valid && !new ChatStore(db).assistantOwner(owner.canonicalId)) {
     try {
       const message = new SessionMessageStore(db).create(
         {

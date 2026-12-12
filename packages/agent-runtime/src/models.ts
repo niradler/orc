@@ -480,6 +480,8 @@ export async function readOpenCodeCommands(
     child.kill();
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
+    // On Windows the catalog process keeps its working directory locked until exit.
+    if (process.platform === "win32" && host.kind === "local") await child.proc.exited;
   }
 }
 
@@ -579,6 +581,8 @@ export async function readTextModelCatalog(
     child.kill();
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
+    // On Windows the catalog process keeps its working directory locked until exit.
+    if (process.platform === "win32" && host.kind === "local") await child.proc.exited;
   }
 }
 

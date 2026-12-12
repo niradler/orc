@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -203,6 +203,45 @@ describe("agent session control", () => {
       if (turns.length === before) break;
     }
   });
+  test("should launch an inventory specialist as a temporary child without rebinding its parent", async () => {
+    const parent = await startParent("inventory-parent: check patch", repo);
+    const directory = join(repo, ".apm", "agents");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      join(directory, "specialist.agent.md"),
+      "---\ndescription: Specialist\n---\nReview invariants independently.",
+    );
+    const launch = await req(
+      app,
+      "POST",
+      "/sessions/live/spawn",
+      { prompt: "specialist: review", inventory_agent: "specialist", notify: false },
+      as(parent.id),
+    );
+    expect(launch.status).toBe(200);
+    const child = await launch.json<SessionStatus>();
+    const turn = await turnFor("specialist: review");
+    const store = new ChatStore(getSqlite());
+    expect(store.get(child.session_id)?.config.system).toContain(
+      "Review invariants independently.",
+    );
+    expect(store.get(child.session_id)?.assistant).toBeUndefined();
+    expect(store.get(parent.id)?.config.system).not.toContain("Review invariants independently.");
+    expect(
+      (
+        await req(
+          app,
+          "POST",
+          "/sessions/live/spawn",
+          { prompt: "bad", inventory_agent: "missing-specialist" },
+          as(parent.id),
+        )
+      ).status,
+    ).toBe(400);
+    turn.release();
+    (await turnFor("inventory-parent:")).release();
+  });
+
   test("a managed build wakes its busy owner once only after the current turn finishes", async () => {
     const owner = await startParent("working while building", repo, {
       permissionMode: "bypassPermissions",

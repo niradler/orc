@@ -8,21 +8,27 @@ import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { useChat } from "@/hooks/useChat";
 
-export function AssistantPanel(panel: Parameters<typeof ChatPanel>[0]) {
+export function AssistantPanel({
+  instance,
+  ...panel
+}: Parameters<typeof ChatPanel>[0] & { instance: string }) {
   const { thread, streaming, openThread } = useChat();
-  const selected = thread?.assistant ? thread : null;
+  const selected = thread?.assistant?.id === instance ? thread : null;
   const latest = useQuery({
-    queryKey: ["sessions", "assistant-thread"],
-    queryFn: api.chat.assistantThread,
+    queryKey: ["sessions", "assistant-thread", instance],
+    queryFn:
+      instance === "assistant"
+        ? api.chat.assistantThread
+        : () => api.agentInstances.thread(instance),
     enabled: panel.open,
     retry: false,
   });
   const behind =
     !!selected?.assistant?.handoff && !!latest.data && latest.data.id !== selected.id && !streaming;
   useEffect(() => {
-    if (!panel.open || !latest.data || (selected && !behind)) return;
+    if (!panel.open || latest.data?.assistant?.id !== instance || (selected && !behind)) return;
     openThread(latest.data);
-  }, [behind, latest.data, openThread, panel.open, selected]);
+  }, [behind, instance, latest.data, openThread, panel.open, selected]);
 
   if (!panel.open) return null;
   if (!selected)
@@ -43,8 +49,15 @@ export function AssistantPanel(panel: Parameters<typeof ChatPanel>[0]) {
             <Button type="button" onClick={() => void latest.refetch()}>
               Try again
             </Button>
-            <Link className="ml-3 underline" to="/settings?settingsSection=assistant">
-              Assistant settings
+            <Link
+              className="ml-3 underline"
+              to={
+                instance === "assistant"
+                  ? "/settings?settingsSection=assistant"
+                  : "/packages/agents"
+              }
+            >
+              {instance === "assistant" ? "Assistant settings" : "Agents"}
             </Link>
           </div>
         ) : (

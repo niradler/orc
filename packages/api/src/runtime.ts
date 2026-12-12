@@ -1,4 +1,5 @@
 import { loadConfig } from "@orc/core/config";
+import { installationIdentity } from "@orc/core/installation";
 import { createLogger } from "@orc/core/logger";
 import { RESTART_EXIT_CODE } from "@orc/core/process-supervisor";
 import { initializeAgentPreferences } from "@orc/core/provider-service";
@@ -28,6 +29,7 @@ import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
+import { provisionAgents } from "./routes/agent-instances.js";
 import { drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
@@ -74,6 +76,12 @@ try {
   logger.error("Chat turn lease reconcile failed; the send path will settle them", error);
 }
 try {
+  installationIdentity();
+} catch (error) {
+  logger.error("Installation identity needs attention", error);
+}
+try {
+  await provisionAgents((id) => logger.warn("Persistent agent needs attention", { id }));
   rearmAssistantHandoff();
 } catch (error) {
   logger.warn("Assistant handoff timer was not re-armed", error);

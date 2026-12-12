@@ -24,6 +24,8 @@ import {
   validateFactoryAgent,
 } from "@orc/runner/factory-agent";
 import { drainFactory } from "@orc/runner/factory-dispatch";
+import { bootstrapAssistant } from "../sessions/agent-definitions.js";
+import { assistantSettings, saveAssistantSettings } from "../sessions/assistant.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const backend = "factory-fixture";
@@ -408,6 +410,8 @@ test("isolated Assistant classifies and diagnoses idle workers without MCP, appr
     },
   }));
   try {
+    bootstrapAssistant();
+    saveAssistantSettings({ ...assistantSettings().settings, model: "current-router-model" });
     const route = assignment("classify");
     route.node = freezeFactoryAgent(
       { kind: "agent", agent: "$assistant", outcomes: ["ok", "blocked"] },
@@ -425,6 +429,7 @@ test("isolated Assistant classifies and diagnoses idle workers without MCP, appr
     expect(tokens).toBe(7);
     expect(sessions).toHaveLength(2);
     for (const opts of sessions) {
+      expect(opts.model).toBe("current-router-model");
       expect(opts.orcMcp).toBe(false);
       expect(opts.autoApprove).toBe(false);
       expect(opts.toolAllowlist).toEqual([]);

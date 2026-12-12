@@ -276,3 +276,16 @@ orc job run nightly-backup --wait
 orc kb search "rollback procedure" -l 5
 orc --json task list --no-project
 ```
+
+## Installation identity
+
+`orc installation` prints the stable ID stored in
+`<ORC_HOME>/identity/identity.json`. Keep this file with your backup when
+restoring an installation. A new runtime ID is still generated on each daemon
+start. Neither ID is a credential.
+
+For an independent clone, stop the copied daemon, explicitly point
+`ORC_HOME` at the **copy**, then run `orc installation --clone-of <source-id>`
+there before startup. The command checks the old ID and writes a fresh one.
+It does not change or revoke other credentials. A malformed identity file
+requires recovery from backup.

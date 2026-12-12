@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { ChatPermissionModeSchema } from "./chat-options.js";
 import { GithubIssueUrlSchema, GithubPullUrlSchema } from "./github-sync.js";
+export const InventoryProfileSchema = z
+  .string()
+  .max(200)
+  .regex(/^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/);
 
 /** A message chain may cross this many agent sessions before it must be relayed by a human. */
 export const SESSION_MESSAGE_HOP_LIMIT = 3;
@@ -423,6 +427,9 @@ export const SESSION_SPAWN_HOURLY_LIMIT = 10;
 export const SessionSpawnSchema = z
   .object({
     prompt: z.string().trim().min(1).max(100000),
+    inventory_agent: InventoryProfileSchema.optional().describe(
+      "Inventory agent ID for a temporary worker, including package/profile. Use session_send agent:<id> for an established persistent instance.",
+    ),
     profile: z
       .string()
       .trim()

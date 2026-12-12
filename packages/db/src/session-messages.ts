@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError, NotFoundError } from "@orc/core/errors";
+import { ASSISTANT_ID } from "@orc/core/chat";
+import { loadConfig } from "@orc/core/config";
+import { ConflictError, ForbiddenError, NotFoundError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
 import {
   SESSION_MESSAGE_HOP_LIMIT,
@@ -82,6 +84,85 @@ function toMessage(row: MessageRow): SessionMessage {
     state: row.state,
     delivered_via: row.delivered_via,
   });
+}
+
+/** A peer grant authorizes delivery only. A private project belongs to the
+ * persistent thread (including earlier handoffs) and its spawned sessions.
+ * Project selection is not proof of ownership. Unbound operators retain access.
+ */
+export class AgentProjectAccess {
+  private readonly blocked = new Set<string>();
+
+  constructor(db: Database, caller?: string | null) {
+    if (!caller) return;
+    const sessions = new SessionMessageStore(db);
+    let source: string | null = null;
+    try {
+      source = sessions.resolveSender(caller).session_id ?? null;
+    } catch (error) {
+      // Missing or ambiguous identities cannot own private projects.
+      if (!(error instanceof NotFoundError || error instanceof ConflictError)) throw error;
+    }
+    const bindings = db
+      .query<{ project_id: string }, [string | null, string, string | null]>(
+        `WITH RECURSIVE lineage(id,depth) AS (
+        SELECT ?,0
+        UNION ALL
+        SELECT json_extract(t.data,'$.spawnedBy.sessionId'),depth+1
+        FROM lineage l JOIN chat_threads t ON t.id=l.id WHERE depth<8
+      )
+      SELECT project_id FROM (
+        SELECT instance_id, project_id FROM assistant_bindings
+        UNION ALL SELECT ?, ?
+      )
+      WHERE project_id IS NOT NULL AND instance_id IS NOT (
+        SELECT json_extract(t.data,'$.assistant.id') FROM lineage l
+        JOIN chat_threads t ON t.id=l.id
+        WHERE json_extract(t.data,'$.assistant.id') IS NOT NULL
+        ORDER BY depth LIMIT 1
+      )`,
+      )
+      .all(source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null);
+    for (const row of bindings) this.blocked.add(row.project_id);
+  }
+
+  // Only a manager gets its home by default. A worker can have inherited
+  // access through its parent while still working in a different project.
+  static homeProject(db: Database, caller: string) {
+    let id: string | null | undefined;
+    try {
+      id = new SessionMessageStore(db).resolveSender(caller).session_id;
+    } catch (error) {
+      if (error instanceof NotFoundError) return;
+      throw error;
+    }
+    if (!id) return;
+    const row = db
+      .query<{ id: string | null; name: string | null }, [string, string | null, string]>(
+        `SELECT p.id, p.name
+       FROM chat_threads t
+       LEFT JOIN assistant_bindings b ON b.instance_id = json_extract(t.data,'$.assistant.id')
+       LEFT JOIN projects p ON p.id = CASE WHEN json_extract(t.data,'$.assistant.id') = ?
+         THEN ? ELSE b.project_id END
+       WHERE t.id = ? AND json_extract(t.data,'$.assistant.id') IS NOT NULL`,
+      )
+      .get(ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, id);
+    if (!row) return;
+    if (!row.id || !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
+    return { id: row.id, name: row.name };
+  }
+
+  get excludedProjectIds() {
+    return [...this.blocked];
+  }
+
+  allows(projectId: string | null | undefined): boolean {
+    return !projectId || !this.blocked.has(projectId);
+  }
+
+  require(projectId: string | null | undefined): void {
+    if (!this.allows(projectId)) throw new ForbiddenError("Private agent project.");
+  }
 }
 
 export class SessionMessageStore {

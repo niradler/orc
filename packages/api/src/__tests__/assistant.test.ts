@@ -9,19 +9,34 @@ import {
   registerBackend,
   type SessionOpts,
 } from "@orc/agent-runtime";
+import { AgentDefinitionSchema } from "@orc/core/agent-instances";
 import { ASSISTANT_HANDOFF_HEADINGS, type ChatThread } from "@orc/core/chat";
+import { resetConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
+import { createPackage, packageRevision, updatePackage } from "@orc/core/package-service";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { SessionSpawnSchema } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+import { closeDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { MemoryStore } from "@orc/db/memories";
+import { RuleStore } from "@orc/db/rules";
 import { SessionMessageStore } from "@orc/db/session-messages";
-import { drainChatTurns, runAssistantHandoff, spawnChat } from "../routes/chat";
-import type { createApp } from "../server";
+import { provisionAgents } from "../routes/agent-instances";
+import {
+  currentAssistant,
+  drainChatTurns,
+  runAssistantHandoff,
+  seedAssistant,
+  spawnChat,
+} from "../routes/chat";
+import { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
+import { saveDefinition } from "../sessions/agent-definitions";
+import { closeSessionArchive } from "../sessions/archive";
 import {
   assistantLaunch,
+  assistantProject,
   handoffBody,
   handoffEvidence,
   handoffMissing,
@@ -31,7 +46,9 @@ import { sendToSession } from "../sessions/control";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
+const originalPackages = process.env.ORC_PACKAGES_DIR;
 let original: AgentBackend;
+let originalCodex: AgentBackend;
 const provider = "assistant-fixture";
 const PR = "https://github.com/acme/widgets/pull/42";
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -64,8 +81,21 @@ function fixtureSession(id: string, options: SessionOpts): AgentSession {
 }
 
 beforeAll(() => {
-  app = setupTestApp();
+  setupTestApp();
+  process.env.ORC_PACKAGES_DIR = join(orcHome(), "packages");
+  closeDb();
+  process.env.ORC_DB_PATH = join(orcHome(), "instance-test.db");
+  resetConfig();
+  app = createApp();
   original = createBackend("claude");
+  originalCodex = createBackend("codex-cli");
+  registerBackend("codex-cli", () => ({
+    ...originalCodex,
+    name: "codex-cli",
+    preflight: async () => ({ ok: true }),
+    startSession: async (options) => fixtureSession(crypto.randomUUID(), options),
+    resumeSession: async (id, options) => fixtureSession(id, options),
+  }));
   registerBackend("claude", () => ({
     ...original,
     name: "claude",
@@ -87,7 +117,11 @@ beforeAll(() => {
 
 afterAll(async () => {
   await drainChatTurns();
+  await closeSessionArchive();
   registerBackend("claude", () => original);
+  registerBackend("codex-cli", () => originalCodex);
+  if (originalPackages === undefined) delete process.env.ORC_PACKAGES_DIR;
+  else process.env.ORC_PACKAGES_DIR = originalPackages;
   teardownTestApp();
 });
 
@@ -438,10 +472,9 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(new ChatStore(getSqlite()).get(next.id)?.toolAllowlist).toEqual([]);
   const worker = await spawnChat(
     next.id,
-    SessionSpawnSchema.parse({ prompt: "Fix the add function", agent: "codex" }),
-  ).catch((error: Error) => error);
-  if (worker instanceof Error) expect(worker.message).not.toContain("tool allowlist");
-  else expect(worker.toolAllowlist ?? null).toBeNull();
+    SessionSpawnSchema.parse({ prompt: "Fix the add function", agent: "codex", notify: false }),
+  );
+  expect(worker.toolAllowlist ?? null).toBeNull();
 });
 
 test("handoff evidence keeps every task id from a batch, and validation sees the stored text", () => {
@@ -483,3 +516,265 @@ test("the Assistant owns workers and cards on every thread, past 200 rollovers",
   expect(ids.has("old-0")).toBe(true);
   expect(ids.has("rt-0")).toBe(true);
 });
+
+test("two instances of one package isolate state and wake authority across a database restart and 201 rollovers", async () => {
+  await drainChatTurns();
+  const files = [
+    {
+      path: ".apm/agents/architect.agent.md",
+      content:
+        "---\nname: architect\ndescription: Design reviewer\ntools: [Read]\n---\nReview the design.",
+    },
+  ];
+  const manifest = "name: design-team\nversion: 1.0.0\n";
+  const pkg = createPackage("design-team", manifest, files);
+  const sender = (id: string) => ({ kind: "session" as const, session_id: id, label: "agent" });
+  const open = async (id: string) => {
+    const definition = saveDefinition(
+      AgentDefinitionSchema.parse({
+        id,
+        profile: "design-team/architect",
+        settings: { providerId: provider },
+        routines: ["morning-brief", "memory-digest"],
+      }),
+    );
+    const thread = currentAssistant(id);
+    const project = assistantProject(id);
+    await seedAssistant(project, id);
+    new MemoryStore(getSqlite()).create({
+      project_id: project.id,
+      name: "agent-notes",
+      description: "private",
+      content: `note-${id}`,
+    });
+    getSqlite()
+      .query(
+        "INSERT INTO tasks (id, project_id, title, status, origin_session_id,created_at,updated_at) VALUES (?,?,?,'doing',?,unixepoch(),unixepoch())",
+      )
+      .run(`t-${id}`, project.id, `task-${id}`, thread.id);
+    const card = await sendToSession(
+      { session_id: `agent:${id}`, mode: "notify", body: `card-${id}` },
+      { kind: "human", label: "Operator" },
+    );
+    const worker = await spawnChat(
+      thread.id,
+      SessionSpawnSchema.parse({
+        prompt: `worker-${id}`,
+        agent: "claude",
+        provider_id: provider,
+        notify: false,
+      }),
+    );
+    await drainChatTurns();
+    return { definition, thread, project, card, worker };
+  };
+  const a = await open("north");
+  const b = await open("south");
+  const rulesOnly = saveDefinition({
+    ...a.definition,
+    id: "reviewer",
+    routines: [],
+    rules: ["assistant-approve-delete"],
+  });
+  const reviewed = assistantProject(rulesOnly.id);
+  const checks = async (cwd: string) => {
+    const result = await req(app, "POST", "/rules/check", {
+      id: crypto.randomUUID(),
+      session_id: "reviewer",
+      backend: "claude",
+      cwd,
+      phase: "pre_tool",
+      tool: "mcp__orc__tool_invoke",
+      input: { name: "project_delete", arguments: { project: "demo" } },
+    });
+    expect(result.status).toBe(200);
+    return (
+      (await result.json<{ human_requests?: { rule_id: string }[] }>()).human_requests?.map(
+        (item) => item.rule_id,
+      ) ?? []
+    );
+  };
+  expect(await checks(reviewed.scope)).toEqual(["assistant-approve-delete"]);
+  expect(await checks(b.project.scope)).toEqual([]);
+  const rules = new RuleStore(getSqlite());
+  const active = rules.active(reviewed.scope)[0];
+  if (!active?.policy) throw new Error("Missing expected agent policy");
+  const disabled = rules.activate(
+    { ...active.policy, rules: active.policy.rules.map((rule) => ({ ...rule, enabled: false })) },
+    active.id,
+    "Disable starter rule",
+  );
+  expect(a.project.id).not.toBe(b.project.id);
+  expect(a.thread.cwd).not.toBe(b.thread.cwd);
+  const chats = new ChatStore(getSqlite());
+  let latest = a.thread;
+  for (let i = 0; i < 201; i++) {
+    latest = chats.saveAssistant({ ...a.thread, id: crypto.randomUUID() }, latest.id);
+  }
+  expect(latest.assistant?.startedOrder).toBe(202);
+  const request = new HumanRequestStore(getSqlite()).create({
+    origin: { session_id: a.thread.id, backend: "claude", request_id: "approve-north" },
+    kind: "approval",
+    prompt: "Review this action",
+    choices: [],
+    action: {
+      tool: "Read",
+      input: { file_path: "details.txt" },
+      cwd: a.project.scope,
+      host: "local",
+    },
+  });
+  const startCount = launches.length;
+  getSqlite()
+    .query("UPDATE jobs SET enabled=0 WHERE project_id=? AND name='north-memory-digest'")
+    .run(a.project.id);
+  await closeSessionArchive();
+  closeDb();
+  resetConfig();
+  app = createApp();
+  updatePackage(pkg.name, { content: manifest, files, expectedRevision: packageRevision(pkg) });
+  const invalid: string[] = [];
+  await provisionAgents((id) => invalid.push(id));
+  await provisionAgents((id) => invalid.push(id));
+  expect(invalid).toEqual([]);
+  expect(
+    getSqlite()
+      .query("SELECT enabled FROM jobs WHERE project_id=? AND name='north-memory-digest'")
+      .get(a.project.id),
+  ).toEqual({ enabled: 0 });
+  assistantProject(rulesOnly.id);
+  expect(new RuleStore(getSqlite()).active(reviewed.scope)[0]?.id).toBe(disabled.id);
+  expect(await checks(reviewed.scope)).toEqual([]);
+  for (const { project, definition } of [a, b]) {
+    expect(assistantProject(definition.id)).toEqual(project);
+    await seedAssistant(project, definition.id);
+    const jobs = getSqlite()
+      .query<{ name: string }, [string]>("SELECT name FROM jobs WHERE project_id=? ORDER BY name")
+      .all(project.id);
+    expect(jobs.map((row) => row.name)).toEqual([
+      `${definition.id}-memory-digest`,
+      `${definition.id}-morning-brief`,
+    ]);
+    const brief = getSqlite()
+      .query<{ action: string }, [string, string]>(
+        "SELECT action FROM jobs WHERE project_id=? AND name=?",
+      )
+      .get(project.id, `${definition.id}-morning-brief`);
+    expect(brief?.action).toContain(`agent:${definition.id}`);
+  }
+  expect(launches.length).toBe(startCount);
+  const resumed = new ChatStore(getSqlite());
+  expect(currentAssistant("north").id).toBe(latest.id);
+  expect(currentAssistant("south").id).toBe(b.thread.id);
+  const approvals = new HumanRequestStore(getSqlite());
+  expect(approvals.get(request.id).status).toBe("pending");
+  expect(approvals.hasUnresolvedForSession(resumed.assistantIds("north"))).toBe(true);
+  expect(approvals.hasUnresolvedForSession(resumed.assistantIds("south"))).toBe(false);
+  const late = { session_id: a.thread.id, mode: "queue" as const, body: "Late result for north" };
+  await expect(sendToSession(late, sender(b.worker.id))).rejects.toThrow('wake agent "north"');
+  await expect(
+    sendToSession({ ...late, session_id: "agent:north" }, sender(b.thread.id)),
+  ).rejects.toThrow("own workers");
+  await sendToSession(late, sender(a.worker.id));
+  await deliverIdleSessionMessages();
+  await drainChatTurns();
+  expect(prompts.at(-1)).toContain("Late result for north");
+  expect(prompts.at(-1)).toContain("note-north");
+  expect(prompts.at(-1)).toContain("task-north");
+  expect(prompts.at(-1)).not.toContain("south");
+  expect(launches.at(-1)?.toolAllowlist).toEqual(["Read"]);
+  expect(launches.at(-1)?.systemPromptAppend).toContain(
+    'session_start with inventory_agent "design-team/architect"',
+  );
+  expect(resumed.get(latest.id)?.messages.length).toBeGreaterThan(0);
+  expect(resumed.get(b.thread.id)?.messages).toHaveLength(0);
+  await turn(a.thread.id, "Read my pending card");
+  expect(prompts.at(-1)).toContain("card-north");
+  expect(prompts.at(-1)).not.toContain("card-south");
+  const messages = new SessionMessageStore(getSqlite());
+  expect(messages.get(a.card.message.id).state).toBe("delivered");
+  expect(messages.get(b.card.message.id).state).toBe("queued");
+  await turn(b.thread.id, "Read my private context");
+  expect(prompts.at(-1)).toContain("card-south");
+  expect(prompts.at(-1)).toContain("note-south");
+  expect(prompts.at(-1)).not.toContain("north");
+  const grant = saveDefinition({ ...a.definition, allowedPeers: ["south"] }, a.definition);
+  const accepted = await sendToSession(
+    { ...late, session_id: "agent:north", body: "Peer review requested" },
+    sender(b.thread.id),
+  );
+  expect(accepted.target.session_id).toBe(latest.id);
+  await deliverIdleSessionMessages();
+  await drainChatTurns();
+  expect(prompts.at(-1)).toContain("Peer review requested");
+  const restricted = saveDefinition(
+    { ...b.definition, settings: { ...b.definition.settings, permissionMode: "plan" } },
+    b.definition,
+  );
+  await expect(sendToSession(late, sender(b.thread.id))).rejects.toThrow("higher permissions");
+  saveDefinition(b.definition, restricted);
+  const unstarted = await sendToSession(
+    { ...late, session_id: "agent:north", body: "Revoked before delivery" },
+    sender(b.thread.id),
+  );
+  saveDefinition(a.definition, grant);
+  await deliverIdleSessionMessages();
+  await drainChatTurns();
+  expect(messages.get(unstarted.message.id).state).toBe("failed");
+  expect(prompts.at(-1)).not.toContain("Revoked before delivery");
+  saveDefinition(
+    { ...grant, settings: { ...grant.settings, permissionMode: "bypassPermissions" } },
+    a.definition,
+  );
+  await expect(sendToSession(late, sender(b.thread.id))).rejects.toThrow("higher permissions");
+}, 20000);
+
+test("Assistant and Reviewer can use ordinary MCP in both directions with a queued request and a notification back to chat", async () => {
+  const prior = process.env.ORC_API_BASE;
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+  process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
+  try {
+    await provisionAgents(() => {
+      throw Error("invalid agent");
+    });
+    const origin = await current();
+    createPackage("team", "name: team\nversion: 1.0.0\n", [
+      {
+        path: ".apm/agents/review.agent.md",
+        content: "---\nname: review\ndescription: Review changes\n---\nReview.",
+      },
+    ]);
+    saveDefinition(
+      AgentDefinitionSchema.parse({
+        id: "reviewpartner",
+        profile: "team/review",
+        allowedPeers: ["assistant"],
+        settings: { providerId: provider },
+      }),
+    );
+    const reviewer = currentAssistant("reviewpartner");
+    const send = async (session: string, session_id: string, body: string, mode: string) => {
+      const res = await mcp(session, "tools/call", {
+        name: "tool_invoke",
+        arguments: { name: "session_send", arguments: { session_id, mode, prompt: body } },
+      });
+      expect(res.result?.isError ?? false).toBe(false);
+      expect(res.error).toBeUndefined();
+    };
+    await send(origin.id, "agent:reviewpartner", "Please review migration plan 271", "queue");
+    await deliverIdleSessionMessages();
+    await drainChatTurns();
+    expect(prompts.at(-1)).toContain("review migration plan 271");
+    const before = prompts.length;
+    await send(reviewer.id, "agent:assistant", "Check schema version 271", "notify");
+    await deliverIdleSessionMessages();
+    await drainChatTurns();
+    expect(prompts.length).toBe(before);
+    await turn(origin.id, "What did Reviewer say?");
+    expect(prompts.at(-1)).toContain("Check schema version 271");
+  } finally {
+    server.stop(true);
+    if (prior === undefined) delete process.env.ORC_API_BASE;
+    else process.env.ORC_API_BASE = prior;
+  }
+}, 20000);

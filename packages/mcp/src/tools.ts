@@ -1,3 +1,4 @@
+import { agentDefinition, agentDefinitionIds } from "@orc/core/agent-instance-files";
 import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
 import {
   createAgent,
@@ -114,13 +115,13 @@ import {
   tasks,
 } from "@orc/db/schema";
 import { ScratchpadStore } from "@orc/db/scratchpads";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { AgentProjectAccess, SessionMessageStore } from "@orc/db/session-messages";
 import { SkillHistory, type SkillListSort } from "@orc/db/skill-history";
 import { withTaskAudit } from "@orc/db/task-audit";
 import { executeJob } from "@orc/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orc/task-service";
 
-import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi, orcApiBase } from "./api-client.js";
 import { callFactoryTool, factoryTools } from "./factory-tools.js";
@@ -585,7 +586,7 @@ export const toolDefinitions = [
   {
     name: "session_send",
     description:
-      "Send a short note to another live or idle ORC session. Target with an ORC session id (session_start, session_list, session_status) or a unique native session id. mode queue (default) waits for the recipient's next safe point (or starts a turn when idle; unbound connections fall back to human relay); steer explicitly injects it into a running turn when the agent supports it, else queues; interrupt stops the running turn and delivers it as the next turn; notify posts a card (title, summary, body, links) into the conversation at once without starting a turn, and the agent reads it at the start of the user's next turn — use it with session_id assistant to report a routine result to the ORC Assistant. Steer and interrupt require a bound calling session that started the target (or one of its ancestors). The receipt reports queued, steered, resumed, failed, or unsupported — do not poll; completion wakes you. It cannot approve tools or change configuration.",
+      "Send a short note to another live or idle ORC session. Target with agent:<instance-id> for a persistent agent, an ORC session id (session_start, session_list, session_status) or a unique native session id. mode queue (default) waits for the recipient's next safe point (or starts a turn when idle; unbound connections fall back to human relay); steer explicitly injects it into a running turn when the agent supports it, else queues; interrupt stops the running turn and delivers it as the next turn; notify posts a card (title, summary, body, links) into the conversation at once without starting a turn, and the agent reads it at the start of the user's next turn — use it with session_id assistant to report a routine result to the ORC Assistant. Steer and interrupt require a bound calling session that started the target (or one of its ancestors). The receipt reports queued, steered, resumed, failed, or unsupported — do not poll; completion wakes you. It cannot approve tools or change configuration.",
     inputSchema: sessionSendToolSchema,
   },
   {
@@ -598,7 +599,7 @@ export const toolDefinitions = [
     name: "session_start",
     projectDefault: (input) => input.cwd === undefined,
     description:
-      "Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project's checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify (default true; false for coordinators) ORC queues the child's final reply, failure, stop or human question for your next safe point without interrupting your turn.",
+      "Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project's checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify (default true; false for coordinators) ORC queues the child's final reply, failure, stop or human question for your next safe point without interrupting your turn.",
     inputSchema: sessionSpawnToolSchema,
   },
   {
@@ -730,7 +731,7 @@ export const toolDefinitions = [
     name: "memory_list",
     description:
       "List memories (name, description, priority, reads). Pass project to scope to one project; without " +
-      "it, lists every project you can access, grouped by project. Defaults to the 30 most read; " +
+      "it, persistent agents use their private home and unscoped clients list accessible projects. Defaults to the 30 most read; " +
       "q searches name and description. Read one with memory_read. Memories are short project facts; " +
       "procedures and long guidance are skills.",
     inputSchema: z.object({
@@ -759,7 +760,7 @@ export const toolDefinitions = [
   {
     name: "memory_create",
     description:
-      "Save a short project fact worth knowing next session: a name (lowercase-hyphenated, unique in " +
+      "Save a short project fact. Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
       "the project), a description (≤300 chars) saying when it matters, and content (≤800 chars by default). " +
       "Longer guidance or a procedure belongs in a skill (skill_create). Check memory_list first and " +
       "memory_update an existing memory instead of creating a near-duplicate.",
@@ -1330,7 +1331,7 @@ export const toolDefinitions = [
   {
     name: "agent_list",
     description:
-      "Discover shared APM .agent.md role profiles usable across coding backends. Profiles are role definitions, not execution harnesses; session_start's agent parameter lists the harness ids. Includes malformed definitions with validation errors.",
+      "List persistent agent addresses for session_send and APM profiles for session_start with inventory_agent. Profiles are role definitions, not execution harnesses; session_start's agent parameter lists the harness ids. Includes malformed definitions with validation errors.",
     inputSchema: z.object({}),
   },
   {
@@ -1637,6 +1638,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  signal?: AbortSignal;
   denied?: (name: string, args: Record<string, unknown>) => boolean;
   previewScope?: PreviewScope;
   /** Connection default projects: autofill and list defaults, never a permission boundary. */
@@ -1762,6 +1764,17 @@ function padProject(project: string): string {
   return resolved.id;
 }
 
+// The server assigns an unbound operator a coordinator for spawning only.
+function boundSession(options: ToolOptions) {
+  return options.coordinatorSessionId ? undefined : options.agentSessionId;
+}
+
+export function privateProjectDefault(name: string, options: ToolOptions) {
+  const caller = boundSession(options);
+  if (!caller || !(name.startsWith("memory_") || isKbTool(name))) return;
+  return AgentProjectAccess.homeProject(getSqlite(), caller);
+}
+
 /** Memories belong to a project; there is no global memory. */
 function memoryProject(project: string | undefined, options: ToolOptions): string {
   const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
@@ -1778,6 +1791,7 @@ function memoryProject(project: string | undefined, options: ToolOptions): strin
         : "Memories belong to a project: no projects exist yet, so create one with project_create or pass project once it exists.",
     );
   }
+  new AgentProjectAccess(getSqlite(), boundSession(options)).require(resolved.id);
   return resolved.id;
 }
 
@@ -1819,8 +1833,9 @@ function isUniqueNameFailure(error: unknown): boolean {
   return false;
 }
 
-async function findJobId(job: string, project: string | undefined): Promise<string> {
+async function findJob(job: string, project: string | undefined, access: AgentProjectAccess) {
   const target = resolveProjectId(project);
+  access.require(target?.id);
   const rows = await getDb().query.jobs.findMany({
     where: and(
       or(eq(jobs.id, job), eq(jobs.name, job)),
@@ -1829,9 +1844,10 @@ async function findJobId(job: string, project: string | undefined): Promise<stri
   });
   const row = rows.find((candidate) => candidate.id === job) ?? rows[0];
   if (!row) throw new NotFoundError("Job", job);
+  access.require(row.project_id);
   if (row.id !== job && rows.length > 1)
     throw new ValidationError(`Several jobs are named "${job}"; pass project or the job id`);
-  return row.id;
+  return row;
 }
 
 function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => void): string {
@@ -1865,11 +1881,13 @@ function resolveProjectId(projectName?: string): { id: string; name: string } | 
   const name = projectName || loadConfig().activeProject;
   if (!name) return null;
   const sqlite = getSqlite();
-  const row = sqlite
+  const [row, duplicate] = sqlite
     .query<{ id: string; name: string }, string>(
-      "SELECT id, name FROM projects WHERE name = ? COLLATE NOCASE LIMIT 1",
+      "SELECT id, name FROM projects WHERE name = ? COLLATE NOCASE LIMIT 2",
     )
-    .get(name);
+    .all(name);
+  if (duplicate)
+    throw new ConflictError("Ambiguous project name. Rename one of the matching projects.");
   if (!row) throw new NotFoundError("Project", name);
   return row;
 }
@@ -2004,6 +2022,9 @@ async function runTool(
   options: ToolOptions = {},
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
+  const inputArgs = args as Record<string, unknown> | undefined;
+  const home = inputArgs && !inputArgs.project ? privateProjectDefault(name, options) : undefined;
+  if (home) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("flow_")) {
@@ -2017,6 +2038,8 @@ async function runTool(
       },
       async () => (await callerPermission(options)).level,
       options.projectScopes?.map((p) => p.id),
+      boundSession(options),
+      options.signal,
     );
     if (result !== undefined) {
       if (result && typeof result === "object") setData?.(result as Record<string, unknown>);
@@ -2271,6 +2294,8 @@ async function runTool(
       ).toString();
     return JSON.stringify(grant);
   }
+  const bound = boundSession(options);
+  const sessionHeaders = bound ? { headers: { "X-ORC-Session": bound } } : {};
   if (name === "session_search") {
     const input = ArchiveSearchSchema.omit({ project_id: true, project_ids: true })
       .extend({ project: projectParam })
@@ -2291,7 +2316,7 @@ async function runTool(
       ...(input.after ? { after: input.after } : {}),
       ...(input.before ? { before: input.before } : {}),
     });
-    return JSON.stringify(await orcApi("GET", `/sessions/archive?${params}`));
+    return JSON.stringify(await orcApi("GET", `/sessions/archive?${params}`, sessionHeaders));
   }
   if (name === "session_read") {
     const input = z
@@ -2316,6 +2341,7 @@ async function runTool(
         await orcApi(
           "GET",
           `/sessions/archive/${encodeURIComponent(input.id)}/${input.ordinal !== undefined ? "passage" : "transcript"}?${params}`,
+          sessionHeaders,
         ),
       );
     } catch (err) {
@@ -2339,7 +2365,11 @@ async function runTool(
             | { type: "tool_result"; content: string }
           >;
         }[];
-      }>("GET", `/sessions/live/${encodeURIComponent(input.id)}/transcript?${liveParams}`);
+      }>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(input.id)}/transcript?${liveParams}`,
+        sessionHeaders,
+      );
       const turns = transcript.turns.map((turn) => ({
         index: turn.index,
         role: turn.role,
@@ -2368,11 +2398,17 @@ async function runTool(
   if (isKbTool(name)) {
     const input = args as Record<string, unknown>;
     const project = typeof input.project === "string" ? input.project : undefined;
+    const projectId = home?.id ?? resolveProjectId(project)?.id ?? null;
+    const access = bound ? new AgentProjectAccess(getSqlite(), bound) : undefined;
+    access?.require(projectId);
     return executeKbTool(
       name,
       input,
-      resolveProjectId(project)?.id ?? null,
-      options.projectScopes?.map((p) => p.id),
+      projectId,
+      project
+        ? undefined
+        : options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
+      access,
     );
   }
   if (name === "speak") {
@@ -2500,7 +2536,12 @@ async function runTool(
       limit: String(input.limit),
       offset: String(input.offset),
     });
-    if (input.parent) params.set("parent", input.parent);
+    if (
+      options.coordinatorSessionId &&
+      (input.parent === "self" || (!input.parent && scope === "children"))
+    )
+      params.set("parent", options.coordinatorSessionId);
+    else if (input.parent) params.set("parent", input.parent);
     if (input.project === "unassigned") {
       params.set("project_id", "unassigned");
     } else if (input.project && input.project !== "all") {
@@ -2521,9 +2562,7 @@ async function runTool(
     if (input.include_subagents) params.set("include_subagents", "true");
     if (input.sync) params.set("sync", "true");
     const result = SessionListResponseSchema.parse(
-      await orcApi("GET", `/sessions/live/list?${params}`, {
-        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
-      }),
+      await orcApi("GET", `/sessions/live/list?${params}`, sessionHeaders),
     );
     const coordinator = options.coordinatorSessionId ?? null;
     return JSON.stringify(
@@ -2579,6 +2618,8 @@ async function runTool(
     const coordinator = options.coordinatorSessionId ?? null;
     if (name === "session_start") {
       const { project, ...input } = sessionSpawnToolSchema.parse(args);
+      const targetProject = project ? padProject(project) : undefined;
+      if (targetProject && bound) new AgentProjectAccess(getSqlite(), bound).require(targetProject);
       const defaults = providerChatDefaults();
       const defaultsInfo = {
         agent: defaults.agent,
@@ -2592,7 +2633,7 @@ async function runTool(
             body: {
               ...input,
               notify: input.notify ?? !coordinator,
-              ...(project ? { project_id: padProject(project) } : {}),
+              ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),
           }),
@@ -2621,9 +2662,7 @@ async function runTool(
     }
     const scoped = async (id: string) => {
       const current = SessionStatusSchema.parse(
-        await orcApi("GET", `/sessions/live/${encodeURIComponent(id)}/status`, {
-          ...(headers ? { headers } : {}),
-        }),
+        await orcApi("GET", `/sessions/live/${encodeURIComponent(id)}/status`, sessionHeaders),
       );
       return current;
     };
@@ -2658,7 +2697,7 @@ async function runTool(
       const result = await orcApi<{ sessions: unknown[]; timed_out: boolean }>(
         "POST",
         "/sessions/live/wait",
-        { body: wait, ...(headers ? { headers } : {}), timeoutMs: (wait.timeout_s + 30) * 1000 },
+        { body: wait, ...sessionHeaders, timeoutMs: (wait.timeout_s + 30) * 1000 },
       );
       return JSON.stringify(
         input.session_ids
@@ -2710,6 +2749,24 @@ async function runTool(
     return JSON.stringify(handoff);
   }
   const db = getDb();
+  const memoryTarget = (project?: string) => home?.id ?? memoryProject(project, options);
+  let policy: AgentProjectAccess | undefined;
+  const projectAccess = () => (policy ??= new AgentProjectAccess(getSqlite(db), bound));
+  const allowedProjects = (
+    column: typeof tasks.project_id | typeof sessions.project_id | typeof jobs.project_id,
+  ) => {
+    const excluded = projectAccess().excludedProjectIds;
+    return excluded.length ? or(isNull(column), notInArray(column, excluded)) : undefined;
+  };
+  const canAccessTask = (id: string) => {
+    const task = getSqlite(db)
+      .query<{ project_id: string | null }, [string]>("SELECT project_id FROM tasks WHERE id=?")
+      .get(id);
+    return projectAccess().allows(task?.project_id);
+  };
+  const requireTask = (id: string) => {
+    if (!canAccessTask(id)) throw new ForbiddenError("Private agent project.");
+  };
 
   switch (name) {
     case "skill_update": {
@@ -2798,11 +2855,14 @@ async function runTool(
       // fills project with the first one); otherwise project is authoritative.
       const projectIds =
         project !== undefined
-          ? [memoryProject(project, options)]
+          ? [memoryTarget(project)]
           : options.projectScopes
             ? options.projectScopes.map((item) => item.id)
             : undefined;
-      const matched = new MemoryStore(getSqlite(db)).list(projectIds ?? null, { q, sort });
+      const access = projectAccess();
+      const matched = new MemoryStore(getSqlite(db))
+        .list(projectIds ?? null, { q, sort })
+        .filter((memory) => access.allows(memory.project_id));
       const shown = matched.slice(0, limit ?? MEMORY_LIST_LIMIT);
       setData?.({ memories: shown, total: matched.length });
       const projectNames = new Map(
@@ -2831,7 +2891,11 @@ async function runTool(
 
     case "memory_read": {
       const { name: memoryName, project } = args as { name: string; project?: string };
-      const ids = selectedProjectIds(project, options) ?? [memoryProject(project, options)];
+      const access = projectAccess();
+      const ids = (
+        home ? [home.id] : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
+      ).filter((id) => access.allows(id));
+      if (!ids.length) throw new ForbiddenError("Private agent project.");
       const owner = ids.find((id) =>
         getSqlite(db)
           .query("SELECT 1 FROM memories WHERE project_id=? AND name=?")
@@ -2863,7 +2927,7 @@ async function runTool(
       };
       const memory = new MemoryStore(getSqlite(db)).create({
         ...input,
-        project_id: memoryProject(input.project, options),
+        project_id: memoryTarget(input.project),
         ...memoryWriter(options),
       });
       return `Created memory ${memory.name}`;
@@ -2883,7 +2947,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).update(memoryProject(project, options), memoryName, fields, {
+      new MemoryStore(getSqlite(db)).update(memoryTarget(project), memoryName, fields, {
         ...memoryWriter(options),
         reason,
       });
@@ -2900,7 +2964,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).remove(memoryProject(project, options), memoryName, {
+      new MemoryStore(getSqlite(db)).remove(memoryTarget(project), memoryName, {
         ...memoryWriter(options),
         reason,
       });
@@ -2910,10 +2974,7 @@ async function runTool(
     case "memory_history": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       return JSON.stringify({
-        changes: new MemoryStore(getSqlite(db)).history(
-          memoryProject(project, options),
-          memoryName,
-        ),
+        changes: new MemoryStore(getSqlite(db)).history(memoryTarget(project), memoryName),
       });
     }
 
@@ -2926,7 +2987,7 @@ async function runTool(
         project?: string;
       };
       const memory = new MemoryStore(getSqlite(db)).revert(
-        memoryProject(input.project, options),
+        memoryTarget(input.project),
         input.name,
         input.change_id,
         input.expected_change_id,
@@ -3082,7 +3143,7 @@ async function runTool(
         limit?: number;
       };
       const projectIds = selectedProjectIds(project, options);
-      const conditions = [];
+      const conditions = [allowedProjects(tasks.project_id)];
       if (status) {
         conditions.push(eq(tasks.status, status));
       }
@@ -3134,7 +3195,11 @@ async function runTool(
     case "task_get": {
       const { ids } = args as { ids: string[] };
       const rows = await Promise.all(
-        ids.map((id) => db.query.tasks.findFirst({ where: eq(tasks.id, id) })),
+        ids.map((id) =>
+          db.query.tasks.findFirst({
+            where: and(eq(tasks.id, id), allowedProjects(tasks.project_id)),
+          }),
+        ),
       );
       const found = rows.filter((t): t is NonNullable<typeof t> => Boolean(t));
       if (found.length === 0) {
@@ -3246,6 +3311,7 @@ async function runTool(
         max_review_rounds?: number;
       };
       const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
+      projectAccess().require(resolved?.id);
       const id = ulid();
       const now = new Date();
       withTaskAudit(getSqlite(), [id], () => {
@@ -3306,6 +3372,7 @@ async function runTool(
       };
       const existing = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
       if (!existing) throw new NotFoundError("Task", id);
+      projectAccess().require(existing.project_id);
       validateGithubTaskEdit(existing, fields);
       if (status && status !== existing.status) {
         const result = await updateTaskStatus({
@@ -3357,9 +3424,12 @@ async function runTool(
     case "job_list": {
       const { limit, project } = args as { limit?: number; project?: string };
       const projectIds = selectedProjectIds(project, options);
-      const conditions = projectIds ? [inArray(jobs.project_id, projectIds)] : [];
+      if (project) projectAccess().require(projectIds?.[0]);
       const rows = await db.query.jobs.findMany({
-        where: conditions.length > 0 ? and(...conditions) : undefined,
+        where: and(
+          allowedProjects(jobs.project_id),
+          projectIds ? inArray(jobs.project_id, projectIds) : undefined,
+        ),
         limit: limit ?? 20,
       });
       setData?.({
@@ -3387,10 +3457,12 @@ async function runTool(
     case "job_run": {
       const { name, project } = args as { name: string; project?: string };
       const target = resolveProjectId(project);
+      projectAccess().require(target?.id);
       const job = await db.query.jobs.findFirst({
         where: and(eq(jobs.name, name), target ? eq(jobs.project_id, target.id) : undefined),
       });
       if (!job) return `Job not found: ${name}`;
+      projectAccess().require(job.project_id);
       if (job.trigger_type === "task")
         throw new ValidationError("A task trigger needs an eligible task");
       if (
@@ -3415,6 +3487,7 @@ async function runTool(
         project?: string;
       };
       const target = resolveProjectId(project);
+      projectAccess().require(target?.id);
       return jobResult(
         await orcApi("POST", "/jobs", { body: { ...body, project_id: target?.id ?? null } }),
         setData,
@@ -3426,10 +3499,10 @@ async function runTool(
         project?: string;
         job: string;
       };
-      const id = await findJobId(job, project);
-      const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
+      const stored = await findJob(job, project, projectAccess());
+      const { id } = stored;
       const caller = await callerPermission(options);
-      const reason = stored ? privilegedJob(stored, caller.level) : null;
+      const reason = privilegedJob(stored, caller.level);
       if (
         reason &&
         Object.entries(body).some(
@@ -3445,10 +3518,10 @@ async function runTool(
 
     case "job_delete": {
       const { project, job } = args as { project?: string; job: string };
-      const id = await findJobId(job, project);
-      const stored = await getDb().query.jobs.findFirst({ where: eq(jobs.id, id) });
+      const stored = await findJob(job, project, projectAccess());
+      const { id } = stored;
       const caller = await callerPermission(options);
-      const reason = stored ? privilegedJob(stored, caller.level) : null;
+      const reason = privilegedJob(stored, caller.level);
       if (reason)
         throw new ValidationError(
           `This job ${reason}, above this session's ${caller.mode}; delete it on the Jobs page.`,
@@ -3464,10 +3537,19 @@ async function runTool(
         stream?: "stdout" | "stderr";
         log_limit?: number;
       };
-      const run = await db.query.job_runs.findFirst({
-        where: eq(job_runs.id, run_id),
-      });
+      const run = await db
+        .select({
+          project_id: jobs.project_id,
+          status: job_runs.status,
+          exit_code: job_runs.exit_code,
+          error_msg: job_runs.error_msg,
+        })
+        .from(job_runs)
+        .innerJoin(jobs, eq(job_runs.job_id, jobs.id))
+        .where(eq(job_runs.id, run_id))
+        .get();
       if (!run) return `Run not found: ${run_id}`;
+      projectAccess().require(run.project_id);
       const lines = logs
         ? await db.query.job_run_logs.findMany({
             where: stream
@@ -3495,12 +3577,14 @@ async function runTool(
       };
       const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
       if (!task) throw new NotFoundError("Task", id);
+      projectAccess().require(task.project_id);
       if (action === "add") {
         if (!to_task_id || !link_type)
           throw new ValidationError("Adding a link requires to_task_id and link_type");
         if (to_task_id === id) throw new ValidationError("Cannot link a task to itself");
         const target = await db.query.tasks.findFirst({ where: eq(tasks.id, to_task_id) });
         if (!target) throw new NotFoundError("Task", to_task_id);
+        projectAccess().require(target.project_id);
         const existing = await db.query.task_links.findFirst({
           where: and(eq(task_links.from_task_id, id), eq(task_links.to_task_id, to_task_id)),
         });
@@ -3523,15 +3607,20 @@ async function runTool(
         const link = await db.query.task_links.findFirst({ where: eq(task_links.id, link_id) });
         if (!link || (link.from_task_id !== id && link.to_task_id !== id))
           throw new NotFoundError("TaskLink", link_id);
+        requireTask(link.from_task_id === id ? link.to_task_id : link.from_task_id);
         await db.delete(task_links).where(eq(task_links.id, link_id));
         import("@orc/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
       }
-      const rows = await db.query.task_links.findMany({
-        where: sql`${task_links.from_task_id} = ${id} OR ${task_links.to_task_id} = ${id}`,
-      });
+      const rows = (
+        await db.query.task_links.findMany({
+          where: sql`${task_links.from_task_id} = ${id} OR ${task_links.to_task_id} = ${id}`,
+        })
+      ).filter((link) =>
+        canAccessTask(link.from_task_id === id ? link.to_task_id : link.from_task_id),
+      );
       if (rows.length === 0) return `No links for task ${id}.`;
       return rows
         .map((l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`)
@@ -3554,9 +3643,11 @@ async function runTool(
         : resolveProjectId(input.project);
       const scoped = explicitScope || Boolean(resolved);
       const scopeId = resolved?.id ?? null;
-      const scopeIds = options.projectScopes?.map((p) => p.id);
+      const access = projectAccess();
+      access.require(scopeId);
+      const scopeIds = options.projectScopes?.map((p) => p.id).filter((id) => access.allows(id));
 
-      const taskConditions = [];
+      const taskConditions = [allowedProjects(tasks.project_id)];
       if (scopeIds) taskConditions.push(inArray(tasks.project_id, scopeIds));
       else if (scoped) taskConditions.push(sql`${tasks.project_id} IS ${scopeId}`);
       taskConditions.push(notInArray(tasks.status, ["done", "cancelled"]));
@@ -3574,11 +3665,14 @@ async function runTool(
           : [];
 
       const lastSession = await db.query.sessions.findFirst({
-        where: scopeIds
-          ? inArray(sessions.project_id, scopeIds)
-          : scoped
-            ? sql`${sessions.project_id} IS ${scopeId}`
-            : undefined,
+        where: and(
+          allowedProjects(sessions.project_id),
+          scopeIds
+            ? inArray(sessions.project_id, scopeIds)
+            : scoped
+              ? sql`${sessions.project_id} IS ${scopeId}`
+              : undefined,
+        ),
         orderBy: [desc(sessions.created_at)],
       });
 
@@ -3756,6 +3850,7 @@ async function runTool(
         );
       const id = input.project_id ?? resolveProjectId(input.project)?.id;
       if (!id) throw new ValidationError("Pass project (name) or project_id");
+      projectAccess().require(id);
       const row = getSqlite()
         .query<{ id: string; name: string; status: string }, [string]>(
           "SELECT id, name, status FROM projects WHERE id=?",
@@ -3822,6 +3917,7 @@ async function runTool(
         author?: string;
       };
       const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
+      projectAccess().require(resolved?.id);
       const now = new Date();
       const mapping: Record<string, string> = {};
 
@@ -3908,12 +4004,14 @@ async function runTool(
       const lim = limit ?? 10;
       const parts: string[] = [];
       if (!resources || resources.includes("knowledge")) {
+        const access = projectAccess();
+        access.require(resolved?.id);
         try {
           const kbLines = await kbSearchLines(
             query,
             resolved?.id ?? null,
             Math.ceil(lim / 2),
-            scopeIds,
+            scopeIds?.filter((id) => access.allows(id)),
           );
           if (kbLines.length > 0) parts.push("## Knowledge", ...kbLines);
         } catch (error) {
@@ -3922,8 +4020,10 @@ async function runTool(
         }
       }
       if (!resources || resources.includes("memories")) {
+        const access = projectAccess();
         const memResults = new MemoryStore(getSqlite(db))
           .list(scopeIds ?? resolved?.id ?? null, { q: query })
+          .filter((memory) => access.allows(memory.project_id))
           .slice(0, Math.ceil(lim / 2));
         if (memResults.length > 0) {
           // memory_read takes a name plus a project name, so print both.
@@ -3948,6 +4048,10 @@ async function runTool(
           .split(/\s+/)
           .filter((w) => w.length > 0);
         const taskLim = Math.ceil(lim / 2);
+        const excluded = projectAccess().excludedProjectIds;
+        const restriction = excluded.length
+          ? ` AND (t.project_id IS NULL OR t.project_id NOT IN (${excluded.map(() => "?").join(",")}))`
+          : "";
         let taskRows: { id: string; title: string; status: string }[] = [];
 
         if (words.length > 0) {
@@ -3959,14 +4063,14 @@ async function runTool(
               sql += ` AND t.project_id IN (${scopeIds.map(() => "?").join(",")})`;
               params.push(...scopeIds);
             }
-            sql += " ORDER BY rank LIMIT ?";
-            params.push(taskLim);
+            sql += `${restriction} ORDER BY rank LIMIT ?`;
+            params.push(...excluded, taskLim);
             taskRows = sqlite.query(sql).all(...params) as typeof taskRows;
           } catch {
-            const likeSql = `SELECT id, title, status FROM tasks WHERE (title LIKE ? OR body LIKE ?)${scopeIds ? ` AND project_id IN (${scopeIds.map(() => "?").join(",")})` : ""} ORDER BY updated_at DESC LIMIT ?`;
+            const likeSql = `SELECT id, title, status FROM tasks t WHERE (title LIKE ? OR body LIKE ?)${scopeIds ? ` AND project_id IN (${scopeIds.map(() => "?").join(",")})` : ""}${restriction} ORDER BY updated_at DESC LIMIT ?`;
             const likeParams: (string | number)[] = [`%${query}%`, `%${query}%`];
             if (scopeIds) likeParams.push(...scopeIds);
-            likeParams.push(taskLim);
+            likeParams.push(...excluded, taskLim);
             taskRows = sqlite.query(likeSql).all(...likeParams) as typeof taskRows;
           }
         }
@@ -4106,8 +4210,25 @@ async function runTool(
       }
     }
 
-    case "agent_list":
-      return JSON.stringify(discoverAgents());
+    case "agent_list": {
+      const instances = agentDefinitionIds().flatMap((id) => {
+        try {
+          const definition = agentDefinition(id);
+          if (!definition && id !== "assistant") return [];
+          return [
+            {
+              id,
+              profile: definition?.profile ?? "assistant",
+              session_id: id === "assistant" ? id : `agent:${id}`,
+            },
+          ];
+        } catch (error) {
+          if (error instanceof ValidationError) return [];
+          throw error;
+        }
+      });
+      return JSON.stringify({ ...discoverAgents(), instances });
+    }
     case "agent_read": {
       const { id } = args as { id: string };
       const agent = readAgent(id);
@@ -4196,6 +4317,7 @@ async function runTool(
         summary?: string;
         vars?: Record<string, unknown>;
       };
+      requireTask(taskId);
       const { reportNodeOutcome } = await import("@orc/runner/flow-runner");
       const result = await reportNodeOutcome({
         taskId,
@@ -4231,8 +4353,10 @@ async function runTool(
       if (a.task) {
         const owner = await db.query.tasks.findFirst({ where: eq(tasks.id, a.task) });
         if (!owner) return `Task not found: ${a.task}`;
+        projectAccess().require(owner.project_id);
       }
       const resolved = resolveProjectId(a.project ?? options.projectScopes?.[0]?.name);
+      projectAccess().require(resolved?.id);
       const spec = GoalSpecSchema.parse({
         objective: a.objective,
         check: a.check,
@@ -4259,11 +4383,13 @@ async function runTool(
       if (id) {
         const found = await getGoal(id);
         if (!found) return `Goal not found: ${id}`;
+        requireTask(found.goal.task_id);
         return JSON.stringify(found);
       }
       if (task) {
         const owner = await db.query.tasks.findFirst({ where: eq(tasks.id, task) });
         if (!owner) return `Task not found: ${task}`;
+        projectAccess().require(owner.project_id);
         const goal = await getTaskGoal(task);
         return goal ? JSON.stringify(goal) : `No goal on task ${task}.`;
       }
@@ -4275,6 +4401,7 @@ async function runTool(
       const { getGoal, stopGoal } = await import("@orc/runner/goal-service");
       const found = await getGoal(id);
       if (!found) return `Goal not found: ${id}`;
+      requireTask(found.goal.task_id);
       const goal = await stopGoal(id);
       return `Goal ${goal.id} stopped.`;
     }
@@ -4286,6 +4413,7 @@ async function runTool(
         setData?.({ task_id: taskId, found: false, run: null });
         return `Task not found: ${taskId}`;
       }
+      projectAccess().require(owner.project_id);
       const { getLatestFlowRunForTask } = await import("@orc/runner/flow-runner");
       const run = getLatestFlowRunForTask(taskId);
       if (!run) {
@@ -4425,6 +4553,7 @@ async function runTool(
         where: eq(tasks.id, taskId),
       });
       if (!target) return `Task not found: ${taskId}`;
+      projectAccess().require(target.project_id);
       if (start && ["done", "cancelled"].includes(target.status))
         return `Error: task is ${target.status}; move it back to todo before starting a flow on it.`;
 

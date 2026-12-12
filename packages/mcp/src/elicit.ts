@@ -371,38 +371,48 @@ export function createHumanElicit(target: HumanElicitTarget): ElicitFn {
       deliver_to_session: false,
       expires_in_seconds: Math.max(1, Math.ceil(waitMs / 1000)),
     });
-    changes.publish("human-requests", "notifications");
-    const deadline = Date.now() + waitMs;
-    const abandon = () => {
-      try {
-        const latest = store.get(created.id);
-        if (latest.status === "pending") {
-          store.cancel(latest.id, latest.version);
-          changes.publish("human-requests", "notifications");
-        }
-      } catch {}
-    };
-    while (Date.now() < deadline) {
-      if (signal?.aborted) {
-        abandon();
-        return { action: "cancel" };
-      }
-      await sleepUntil(Math.min(POLL_MS, Math.max(1, deadline - Date.now())), signal);
-      if (signal?.aborted) {
-        abandon();
-        return { action: "cancel" };
-      }
-      const request = store.get(created.id);
-      if (request.status === "answered" && request.response) {
-        try {
-          store.acknowledge(request.id, request.version);
-          changes.publish("human-requests", "notifications");
-        } catch {}
-        return answerFrom(request.response, schema, single, keys);
-      }
-      if (FAILED_STATUSES.has(request.status)) return { action: "cancel" };
-    }
-    abandon();
-    return { action: "cancel" };
+    const response = await waitForInlineResponse(store, created.id, waitMs, signal);
+    return response ? answerFrom(response, schema, single, keys) : { action: "cancel" };
   };
+}
+
+export async function waitForInlineResponse(
+  store: HumanRequestStore,
+  id: string,
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<HumanResponse | undefined> {
+  changes.publish("human-requests", "notifications");
+  const deadline = Date.now() + waitMs;
+  const abandon = () => {
+    try {
+      const latest = store.get(id);
+      if (latest.status === "pending") {
+        store.cancel(latest.id, latest.version);
+        changes.publish("human-requests", "notifications");
+      }
+    } catch {}
+  };
+  while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      abandon();
+      return;
+    }
+    await sleepUntil(Math.min(POLL_MS, Math.max(1, deadline - Date.now())), signal);
+    if (signal?.aborted) {
+      abandon();
+      return;
+    }
+    const request = store.get(id);
+    if (request.status === "answered" && request.response) {
+      try {
+        store.acknowledge(request.id, request.version);
+        changes.publish("human-requests", "notifications");
+      } catch {}
+      return request.response;
+    }
+    if (FAILED_STATUSES.has(request.status)) return;
+  }
+  abandon();
+  return;
 }

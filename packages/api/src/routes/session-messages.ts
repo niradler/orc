@@ -17,7 +17,7 @@ import {
 } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { AgentProjectAccess, SessionMessageStore } from "@orc/db/session-messages";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import {
@@ -234,7 +234,11 @@ app.openapi(
     request: { params },
     responses: status,
   }),
-  (c) => c.json(chatStatus(c.req.valid("param").id), 200),
+  (c) => {
+    const current = chatStatus(c.req.valid("param").id);
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
+    return c.json(current, 200);
+  },
 );
 
 app.openapi(
@@ -256,6 +260,7 @@ app.openapi(
   (c) => {
     const id = c.req.valid("param").id;
     const resolved = resolveSessionRef(id);
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
     const ids = new Set<string>([id]);
     if (resolved) {
       for (const candidate of [resolved.chatId, resolved.liveId, resolved.nativeId]) {
@@ -266,7 +271,8 @@ app.openapi(
       {
         sessions: new ChatStore(getSqlite())
           .children([...ids])
-          .map((child) => chatStatus(child.id)),
+          .map((child) => chatStatus(child.id))
+          .filter((child) => access.allows(child.project_id)),
       },
       200,
     );
@@ -318,8 +324,15 @@ function waitFor(
   mode: "all" | "any",
   timeoutSecs: number,
   signal: AbortSignal,
+  callerId: string | undefined,
 ): Promise<{ sessions: SessionStatus[]; timedOut: boolean }> {
-  const initial = ids.map((id) => chatStatus(id));
+  const access = new AgentProjectAccess(getSqlite(), callerId);
+  const read = (id: string) => {
+    const current = chatStatus(id);
+    access.require(current.project_id);
+    return current;
+  };
+  const initial = ids.map(read);
   const done = (current: SessionStatus[]) => {
     const flags = current.map((status, index) =>
       settled(status, initial[index] as SessionStatus, until),
@@ -341,7 +354,7 @@ function waitFor(
     const abort = () => finish(true);
     signal.addEventListener("abort", abort);
     finish = (timedOut) => {
-      const current = ids.map((id) => chatStatus(id));
+      const current = ids.map(read);
       if (!timedOut && !done(current)) return;
       unsubscribe();
       clearTimeout(timer);
@@ -381,6 +394,7 @@ app.openapi(
       "all",
       timeout_s,
       c.req.raw.signal,
+      c.req.header("X-ORC-Session"),
     );
     return c.json({ ...(result.sessions[0] as SessionStatus), timed_out: result.timedOut }, 200);
   },
@@ -407,7 +421,14 @@ app.openapi(
   }),
   async (c) => {
     const { session_ids, until, mode, timeout_s } = c.req.valid("json");
-    const result = await waitFor(session_ids, until, mode, timeout_s, c.req.raw.signal);
+    const result = await waitFor(
+      session_ids,
+      until,
+      mode,
+      timeout_s,
+      c.req.raw.signal,
+      c.req.header("X-ORC-Session"),
+    );
     return c.json({ sessions: result.sessions, timed_out: result.timedOut }, 200);
   },
 );
