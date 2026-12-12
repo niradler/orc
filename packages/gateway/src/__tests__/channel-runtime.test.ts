@@ -2003,7 +2003,7 @@ test("Assistant resolves current settings, isolates private state and recovers a
           chat_id: "chat",
           user_ids: ["nir", "dana"],
           inbound: true,
-          project_ids: ["p1", "p2", "private-owner"],
+          project_ids: ["p1", "p2", "private-owner", "private-agent", "private-sub"],
         },
       ],
       routes: [
@@ -2022,14 +2022,19 @@ test("Assistant resolves current settings, isolates private state and recovers a
     db.query(
       "INSERT INTO tasks (id,project_id,title,body) VALUES ('local','p1','Release plan','PRIVATE_BODY'),('other','p2','Other project','PRIVATE_BODY')",
     ).run();
-    await expect(
-      service.save({
-        ...config,
-        routes: [
-          { ...config.routes[0], action: { type: "assistant", project_id: "private-owner" } },
-        ],
-      }),
-    ).rejects.toThrow("Private agent");
+    for (const [id, scope] of [
+      ["private-agent", join(home, ".orc", "persistents", "developer")],
+      ["private-sub", join(home, ".orc", "persistents", "developer", "src")],
+    ] as const)
+      db.query("INSERT INTO projects (id,name,scope) VALUES (?,?,?)").run(id, id, scope);
+    const privateProjects = ["private-owner", "private-agent", "private-sub"];
+    for (const project_id of privateProjects)
+      await expect(
+        service.save({
+          ...config,
+          routes: [{ ...config.routes[0], action: { type: "assistant", project_id } }],
+        }),
+      ).rejects.toThrow("Private agent");
     await service.save(config);
     let seq = 0;
     const send = (text: string, extra = {}) =>
@@ -2109,8 +2114,10 @@ test("Assistant resolves current settings, isolates private state and recovers a
     await send("/tasks");
     expect(String(sent.at(-1)?.text)).toContain("Release plan");
     expect(String(sent.at(-1)?.text)).not.toMatch(/Other project|PRIVATE_BODY/);
-    await send("/project private-owner");
-    expect(String(sent.at(-1)?.text)).toContain("not allowed");
+    for (const id of privateProjects) {
+      await send(`/project ${id}`);
+      expect(String(sent.at(-1)?.text)).toContain("not allowed");
+    }
     await send("/project p2");
     await send(oldButton, { kind: "action" });
     expect(String(sent.at(-1)?.text)).toContain("conversation changed");

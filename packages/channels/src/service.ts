@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
+import { agentFolder, persistentRoot } from "@orc/core/agent-instance-files";
 import { resolveAssistantSettings } from "@orc/core/assistant-runtime";
 import { changes } from "@orc/core/changes";
 import {
@@ -19,7 +20,6 @@ import {
 } from "@orc/core/channels";
 import { loadConfig } from "@orc/core/config";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { orcHome } from "@orc/core/home";
 import { createLogger } from "@orc/core/logger";
 import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orc/core/secrets";
 import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES, type UploadFile } from "@orc/core/session-file-types";
@@ -599,8 +599,8 @@ export class ChannelService {
     if (!row) return false;
     const scope = row.scope;
     if (!scope) return true;
-    return ["assistant", "assistants"].every((folder) => {
-      const diff = relative(join(orcHome(), folder), scope);
+    return [agentFolder("assistant"), persistentRoot()].every((folder) => {
+      const diff = relative(folder, scope);
       return isAbsolute(diff) || diff === ".." || diff.startsWith(`..${sep}`);
     });
   }
