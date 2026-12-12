@@ -352,8 +352,10 @@ export async function executeKbTool(
   }
   // Connection defaults may be widened only within the permitted projects.
   const defaults = projectIds && args.scope !== "all" && args.scope !== "global";
+  const reading = name === "kb_read" || name === "kb_search" || name === "kb_evidence";
+  const active = reading && defaults && !args.project ? null : projectId;
   const ctx = {
-    ...context(projectId, args.session_id as string | undefined),
+    ...context(active, args.session_id as string | undefined),
     ...(defaults ? { project_ids: projectIds } : {}),
   };
   switch (name) {
@@ -461,10 +463,14 @@ export async function executeKbTool(
       return `${head.join("\n")}\n\n${d.content}`;
     }
     case "kb_documents": {
-      const list = svc.listDocuments(args.kb_id as string, {
-        ...(args.folder ? { folder: args.folder as string } : {}),
-        ...(args.label ? { label: args.label as string } : {}),
-      });
+      const list = svc.listDocuments(
+        args.kb_id as string,
+        {
+          ...(args.folder ? { folder: args.folder as string } : {}),
+          ...(args.label ? { label: args.label as string } : {}),
+        },
+        ctx,
+      );
       if (!list.documents.length) return "No documents.";
       return list.documents
         .map(
@@ -580,7 +586,7 @@ export async function executeKbTool(
           return `Updated ${d.id} "${d.title}" at ${d.path} (revision ${d.revision}).`;
         }
         case "history": {
-          const revs = svc.revisions(id);
+          const revs = svc.revisions(id, ctx);
           return revs
             .map(
               (r) =>

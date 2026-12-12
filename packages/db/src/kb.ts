@@ -24,6 +24,30 @@ export function installKnowledgeBases(sqlite: Database): void {
     CREATE UNIQUE INDEX IF NOT EXISTS knowledge_bases_scope_name_idx
       ON knowledge_bases(coalesce(project_id, ''), name COLLATE NOCASE);
 
+    CREATE TABLE IF NOT EXISTS brain_settings (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL,
+      kb_id TEXT,
+      last_run INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS brain_evidence (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      review_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      kb_id TEXT NOT NULL,
+      source_hash TEXT NOT NULL,
+      finding_hash TEXT,
+      document_id TEXT,
+      revision INTEGER,
+      status TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY(project_id,review_id,kb_id)
+    );
+    CREATE INDEX IF NOT EXISTS brain_document_idx ON brain_evidence(document_id);
+    CREATE INDEX IF NOT EXISTS brain_queue_idx ON brain_evidence(project_id,status,created_at);
+    CREATE INDEX IF NOT EXISTS brain_finding_idx ON brain_evidence(project_id,finding_hash);
+
     CREATE TABLE IF NOT EXISTS kb_sources (
       id TEXT PRIMARY KEY,
       kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,

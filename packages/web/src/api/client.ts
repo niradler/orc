@@ -20,6 +20,9 @@ import type {
   HumanRespondPayload,
 } from "@orc/core/human-requests";
 import type {
+  BrainCaptureResult,
+  BrainSettings,
+  BrainStatus,
   KbBulkAction,
   KbBulkResult,
   KbComment,
@@ -49,6 +52,7 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTaskLesson,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
@@ -1956,6 +1960,15 @@ export const api = {
       req<{ ok: true }>("POST", "/notifications/read", undefined, { project_id: projectId }),
   },
 
+  learning: {
+    get: (project_id: string) => req<BrainStatus>("GET", "/kb/learning", undefined, { project_id }),
+    update: (project_id: string, settings: BrainSettings) =>
+      req<BrainStatus>("PUT", "/kb/learning", settings, { project_id }),
+    run: (project_id: string) =>
+      req<BrainStatus>("POST", "/kb/learning/run", undefined, { project_id }),
+    capture: (project_id: string, input: KbTaskLesson) =>
+      req<BrainCaptureResult>("POST", "/kb/learning/lessons", input, { project_id }),
+  },
   kb: {
     list: (opts: { scope?: KbScope; project_id?: string } = {}) =>
       req<{ knowledge_bases: KnowledgeBase[] }>("GET", "/kb/bases", undefined, opts),

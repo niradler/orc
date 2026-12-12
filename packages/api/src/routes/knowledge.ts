@@ -2,6 +2,9 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import {
+  BrainCaptureResultSchema,
+  BrainSettingsSchema,
+  BrainStatusSchema,
   KB_CALL_SOURCES,
   KB_COMMENT_STATUSES,
   KB_SCOPES,
@@ -18,9 +21,12 @@ import {
   KbEvidenceSchema,
   KbLabelManageSchema,
   KbSearchSchema,
+  KbTaskLessonSchema,
   KbUpdateSchema,
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
+import { getSqlite } from "@orc/db/client";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -52,17 +58,25 @@ app.use("/kb/bases/:id/assets", (c, next) =>
 /**
  * Transport context. The source comes from the caller's transport header (the web UI sends `ui`,
  * the CLI `cli`); everything else is `api`. The source decides what the call may edit; the actor
- * name and session are attribution only.
+ * name is attribution only. Session-bound reads also enforce private project ownership.
  */
 export function kbContext(c: Context): KbCallContext {
   const header = c.req.header("x-orc-source")?.toLowerCase();
   const source: KbCallSource = (KB_CALL_SOURCES as readonly string[]).includes(header ?? "")
     ? (header as KbCallSource)
     : "api";
-  const sessionId = c.req.header("x-orc-session-id")?.slice(0, 200);
+  const bound = c.req.header("x-orc-session");
+  const actor = c.req.header("x-orc-session-id");
+  if (bound !== undefined && actor !== undefined && bound !== actor)
+    throw new ForbiddenError("Conflicting KB session identities.");
+  const sessionId = bound ?? actor;
+  if (sessionId !== undefined && (!sessionId.trim() || sessionId.length > 200))
+    throw new ForbiddenError("Invalid KB session identity.");
   const name = c.req.header("x-orc-actor-name")?.slice(0, 80);
   const backend = c.req.header("x-orc-actor-backend")?.slice(0, 64);
   const project = c.req.header("x-orc-project-id") ?? c.req.query("project_id");
+  if (project && (sessionId || source === "mcp"))
+    new AgentProjectAccess(getSqlite(), sessionId ?? "unbound-mcp").require(project);
   return {
     source,
     actor: {
@@ -175,10 +189,14 @@ app.openapi(
   async (c) => {
     const q = c.req.valid("query");
     return c.json(
-      (await svc()).listDocuments(c.req.valid("param").id, {
-        ...(q.folder ? { folder: q.folder } : {}),
-        ...(q.label ? { label: q.label } : {}),
-      }),
+      (await svc()).listDocuments(
+        c.req.valid("param").id,
+        {
+          ...(q.folder ? { folder: q.folder } : {}),
+          ...(q.label ? { label: q.label } : {}),
+        },
+        kbContext(c),
+      ),
     );
   },
 );
@@ -199,6 +217,92 @@ app.openapi(
     ),
 );
 
+const brainQuery = z.object({ project_id: z.string().min(1).max(100) });
+const brainResponse = <T extends z.ZodType>(schema: T) => ({
+  200: { description: "Private project learning", content: { "application/json": { schema } } },
+});
+app.use("/kb/learning/*", bodyLimit({ maxSize: 16384, onError: (c) => tooLarge(c, 16384) }));
+
+function brainContext(c: Context, project: string) {
+  const ctx = kbContext(c);
+  if (ctx.project_id !== project) throw new ForbiddenError("Project scope does not match");
+  if (
+    c.req.method !== "GET" &&
+    (ctx.source === "mcp" || ctx.actor.session_id || c.req.header("X-ORC-Session") !== undefined)
+  )
+    throw new ForbiddenError("Only the operator can manage project learning.");
+  if (!getSqlite().query("SELECT id FROM projects WHERE id=? AND status='active'").get(project))
+    throw new NotFoundError("Active project", project);
+  return ctx;
+}
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/kb/learning",
+    tags,
+    request: { query: brainQuery },
+    responses: brainResponse(BrainStatusSchema),
+  }),
+  async (c) => {
+    const project = c.req.valid("query").project_id;
+    brainContext(c, project);
+    return c.json((await svc()).brain.status(project), 200);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "put",
+    path: "/kb/learning",
+    tags,
+    request: { query: brainQuery, ...json(BrainSettingsSchema) },
+    responses: brainResponse(BrainStatusSchema),
+  }),
+  async (c) => {
+    const project = c.req.valid("query").project_id;
+    const ctx = brainContext(c, project);
+    return c.json((await svc()).brain.configure(ctx, project, c.req.valid("json")), 200);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/learning/run",
+    tags,
+    request: { query: brainQuery },
+    responses: brainResponse(BrainStatusSchema),
+  }),
+  async (c) => {
+    const project = c.req.valid("query").project_id;
+    brainContext(c, project);
+    const { brain } = await svc();
+    brain.run(project);
+    return c.json(brain.status(project), 200);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/learning/lessons",
+    tags,
+    request: {
+      query: brainQuery.extend({ kb_id: z.string().min(1).max(100).optional() }),
+      ...json(KbTaskLessonSchema),
+    },
+    responses: brainResponse(BrainCaptureResultSchema),
+  }),
+  async (c) => {
+    const project = c.req.valid("query").project_id;
+    const ctx = brainContext(c, project);
+    const service = await svc();
+    const { kb_id } = c.req.valid("query");
+    const input = c.req.valid("json");
+    const saved = kb_id
+      ? { ...service.captureTaskLesson(ctx, kb_id, input), kb_id }
+      : service.brain.capture(ctx, project, input);
+    return c.json(saved, 200);
+  },
+);
 const UploadFormSchema = z.object({
   file: z.any().openapi({ type: "string", format: "binary" }),
   title: z.string().optional(),
@@ -352,7 +456,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    const bundle = (await svc()).exportOkf(c.req.valid("param").id);
+    const bundle = (await svc()).exportOkf(c.req.valid("param").id, kbContext(c));
     return new Response(bundle.bytes, {
       headers: {
         "Content-Type": "application/zip",
@@ -750,7 +854,8 @@ app.openapi(
     request: { params: idParam },
     responses: ok("Revisions"),
   }),
-  async (c) => c.json({ revisions: (await svc()).revisions(c.req.valid("param").id) }),
+  async (c) =>
+    c.json({ revisions: (await svc()).revisions(c.req.valid("param").id, kbContext(c)) }),
 );
 
 app.openapi(
@@ -766,7 +871,7 @@ app.openapi(
   }),
   async (c) => {
     const p = c.req.valid("param");
-    return c.json((await svc()).revisionContent(p.id, p.revision));
+    return c.json((await svc()).revisionContent(p.id, p.revision, kbContext(c)));
   },
 );
 

@@ -51,6 +51,8 @@ import {
   type KbSource,
   type KbSourceScan,
   type KbStatus,
+  type KbTaskLesson,
+  type KbTaskLessonResult,
   type KbUpdate,
   KbUpdateSchema,
   type KbUsageStats,
@@ -59,9 +61,11 @@ import {
 import { PathValidationError, validateCollectionPath } from "@orc/core/validate";
 import { AuditLog } from "@orc/db/audit";
 import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
+import { reviewedSourceHash } from "@orc/db/task-audit";
 import { deleteJob } from "@orc/db/tx";
 import { Cron } from "croner";
 import { strToU8, zipSync } from "fflate";
+import { Brain } from "./brain.js";
 import {
   Catalog,
   DOC_COLUMNS,
@@ -111,6 +115,7 @@ const SOURCE_SELECT = `SELECT s.*,
 const SCANNER = "folder scan";
 const DIGEST_TIMEOUT_SECS = 1800;
 const MAX_COMMENTS = 500;
+const escapeLesson = (text: string) => text.replace(/[\\`*_{}[\]()<>#+\-.!|~]/g, "\\$&");
 export const DEFAULT_SOURCE_PATTERN = "**/*.{md,markdown,txt,pdf,docx,pptx,xlsx,csv,html,htm}";
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -153,6 +158,7 @@ const actorName = (ctx: KbCallContext) => ctx.actor.name ?? ctx.actor.backend ??
 export type DocumentReadOptions = {
   /** Return only one chunk (from a citation) or one heading's section instead of everything. */
   ordinal?: number;
+  citationRevision?: number;
   heading?: string;
   /** false for UI refreshes that should not count as a read. */
   record?: boolean;
@@ -241,6 +247,7 @@ export function digestBackendWarning(backend: string): string | null {
  * carries a KbCallContext (actor + transport) used for authorization and read accounting.
  */
 export class KnowledgeService {
+  readonly brain = new Brain(this);
   readonly engine: Engine;
   readonly jobs: JobRunner;
   readonly searcher: Searcher;
@@ -495,6 +502,9 @@ export class KnowledgeService {
       this.db.run("DELETE FROM kb_links WHERE kb_id = ?", [id]);
       this.db.run("DELETE FROM kb_digests WHERE kb_id = ?", [id]);
       if (jobId) deleteJob(jobId, this.db);
+      // Removing an operator-selected destination pauses intake. Keep the
+      // review ledger so re-enabling does not resurrect purged lessons.
+      this.db.run("UPDATE brain_settings SET mode='none',kb_id=NULL WHERE kb_id=?", [id]);
       this.db.run("DELETE FROM knowledge_bases WHERE id = ?", [id]);
       this.audit(ctx, "kb.deleted", [id], kb.project_id, kb.name);
     })();
@@ -506,11 +516,22 @@ export class KnowledgeService {
 
   // --- Documents: reads ----------------------------------------------------------------------
 
-  listDocuments(kbId: string, filter: { folder?: string; label?: string } = {}): KbDocumentListing {
-    this.kbOrThrow(kbId);
-    const rows = this.db
+  private readableRows(kbId: string, ctx?: KbCallContext) {
+    const all = this.db
       .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
       .all(kbId) as DocRow[];
+    return ctx && (ctx.source === "mcp" || ctx.actor.session_id)
+      ? all.filter((row) => this.brain.retrievable(ctx, row.id))
+      : all;
+  }
+
+  listDocuments(
+    kbId: string,
+    filter: { folder?: string; label?: string } = {},
+    ctx?: KbCallContext,
+  ): KbDocumentListing {
+    this.kbOrThrow(kbId);
+    const rows = this.readableRows(kbId, ctx);
     const folders = new Set<string>();
     const reads = this.usage.documentReads(kbId);
     const labels = new Map<string, KbLabelIndex>();
@@ -548,7 +569,12 @@ export class KnowledgeService {
     id: string,
     opts: DocumentReadOptions = {},
   ): KbDocumentWithContent {
+    this.brain.requireReadable(ctx, id);
     const doc = this.docOrThrow(id);
+    if (opts.citationRevision !== undefined && doc.revision !== opts.citationRevision)
+      throw new ConflictError(
+        `Citation is for revision ${opts.citationRevision}; the document is now at revision ${doc.revision}. Search again.`,
+      );
     const text = documentText(this.engine, doc);
     let content = text?.markdown ?? "";
     const blocks = text?.blocks ?? [];
@@ -596,15 +622,11 @@ export class KnowledgeService {
 
   /** Resolves a citation handle (kb:<doc>@<rev>#<n>) to its passage; stale revisions are refused. */
   readCitation(ctx: KbCallContext, documentId: string, revision: number, ordinal: number) {
-    const doc = this.docOrThrow(documentId);
-    if (doc.revision !== revision)
-      throw new ConflictError(
-        `Citation is for revision ${revision}; the document is now at revision ${doc.revision}. Search again.`,
-      );
-    return this.getDocument(ctx, documentId, { ordinal });
+    return this.getDocument(ctx, documentId, { ordinal, citationRevision: revision });
   }
 
-  revisions(documentId: string): KbRevision[] {
+  revisions(documentId: string, ctx?: KbCallContext): KbRevision[] {
+    if (ctx) this.brain.requireReadable(ctx, documentId);
     this.docOrThrow(documentId);
     return (
       this.db
@@ -613,7 +635,12 @@ export class KnowledgeService {
     ).map(toRevision);
   }
 
-  revisionContent(documentId: string, revision: number): KbRevision & { content: string | null } {
+  revisionContent(
+    documentId: string,
+    revision: number,
+    ctx?: KbCallContext,
+  ): KbRevision & { content: string | null } {
+    if (ctx) this.brain.requireReadable(ctx, documentId);
     const row = this.catalog.revision(documentId, revision);
     if (!row) throw new NotFoundError("Revision", `${documentId}@${revision}`);
     return { ...toRevision(row), content: row.content };
@@ -711,6 +738,88 @@ export class KnowledgeService {
     raw: KbDocumentCreate,
     note?: string,
   ): KbDocument {
+    const doc = this.createAuthoredDocument(ctx, kbId, raw, note);
+    this.afterWrite(doc);
+    return toDoc(doc);
+  }
+
+  captureTaskLesson(ctx: KbCallContext, kbId: string, input: KbTaskLesson): KbTaskLessonResult {
+    this.brain.validate(input);
+    const { doc, created } = this.db
+      .transaction(() => {
+        const kb = this.kbOrThrow(kbId);
+        if (!ctx.project_id || kb.project_id !== ctx.project_id) {
+          throw new ForbiddenError("Select a knowledge base in the task's project");
+        }
+        this.requireEditable(ctx, kb);
+        const task = this.db
+          .query<
+            { status: string; required_review: number; title: string; body: string | null },
+            [string, string]
+          >(
+            "SELECT status, required_review, title, body FROM tasks WHERE id = ? AND project_id = ?",
+          )
+          .get(input.task_id, ctx.project_id);
+        if (!task) throw new NotFoundError("Task", input.task_id);
+        if (task.status !== "done" || !task.required_review) {
+          throw new ValidationError("Complete the task from Review before saving a lesson");
+        }
+        const review = new AuditLog(this.db).findLatest(input.task_id, ["task.status_changed"]);
+        if (!review || review.project_id !== ctx.project_id) {
+          throw new ValidationError("The task's review record is missing or expired");
+        }
+        const transition = review.snapshot;
+        if (
+          !transition ||
+          typeof transition !== "object" ||
+          !("from" in transition) ||
+          transition.from !== "review" ||
+          !("status" in transition) ||
+          transition.status !== "done"
+        ) {
+          throw new ValidationError("Complete the task from Review before saving a lesson");
+        }
+
+        const path = `task-lessons/${review.id}.md`;
+        const note = `Reviewed task ${input.task_id}, audit ${review.id}`;
+        const taskHref = `/tasks/${encodeURIComponent(input.task_id)}?project=${encodeURIComponent(ctx.project_id)}`;
+        const content = `# ${escapeLesson(input.title)}\n\n${escapeLesson(input.lesson)}\n\n[Source task](${taskHref}) · Review record \`${review.id}\`\n`;
+        const original = this.catalog.originalRevisionByPath(kbId, path, note);
+        if (original) {
+          if (original.title !== input.title || original.content !== content) {
+            throw new ConflictError(
+              "This review already has a lesson. Review the task again before saving a replacement.",
+            );
+          }
+          return { doc: this.docOrThrow(original.document_id), created: false };
+        }
+
+        if ("lesson_hash" in transition && transition.lesson_hash !== reviewedSourceHash(task))
+          throw new ConflictError(
+            "Task changed after review. Review the task again before publishing.",
+          );
+        this.brain.checkNew(ctx.project_id, input);
+        const doc = this.createAuthoredDocument(
+          ctx,
+          kbId,
+          { title: input.title, content, path, labels: ["task-lesson"] },
+          note,
+        );
+        this.brain.record(ctx.project_id, kbId, input, review.id, doc.id);
+        return { doc, created: true };
+      })
+      .immediate();
+
+    if (created) this.afterWrite(doc);
+    return { document_id: doc.id, revision: 1, created };
+  }
+
+  private createAuthoredDocument(
+    ctx: KbCallContext,
+    kbId: string,
+    raw: KbDocumentCreate,
+    note?: string,
+  ): DocRow {
     const kb = this.kbOrThrow(kbId);
     this.requireEditable(ctx, kb);
     const input = KbDocumentCreateSchema.parse(raw);
@@ -757,8 +866,7 @@ export class KnowledgeService {
       this.insertRevision(doc, ctx, note ?? input.note ?? "Created", null);
       this.catalog.enqueue(kbId, doc.id, 1, "index", ulid());
     })();
-    this.afterWrite(doc);
-    return toDoc(doc);
+    return doc;
   }
 
   private validDerivedFrom(ids: string[]): string[] {
@@ -1029,11 +1137,9 @@ export class KnowledgeService {
   }
 
   /** A conformant OKF v0.3 bundle: concepts, folder indexes, root index and log. */
-  exportOkf(kbId: string) {
+  exportOkf(kbId: string, ctx?: KbCallContext) {
     const kb = this.kbOrThrow(kbId);
-    const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
-      .all(kbId) as DocRow[];
+    const rows = this.readableRows(kbId, ctx);
     const docs: OkfDocument[] = rows.map((row) => ({
       path: row.path,
       title: row.title,
@@ -1107,6 +1213,7 @@ export class KnowledgeService {
 
   /** Lines of a document's text with their numbers, so a long document can be read in parts. */
   readLines(ctx: KbCallContext, id: string, startLine = 1, endLine?: number) {
+    this.brain.requireReadable(ctx, id);
     const doc = this.docOrThrow(id);
     const text = isEditable(doc)
       ? (doc.content ?? "")
@@ -1660,7 +1767,9 @@ export class KnowledgeService {
   // --- Search --------------------------------------------------------------------------------
 
   async search(ctx: KbCallContext, req: KbSearchRequest): Promise<KbSearchResult> {
-    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id);
+    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id, (id) =>
+      this.brain.retrievable(ctx, id),
+    );
     this.usage.record(
       ctx,
       "search_hit",
@@ -1674,7 +1783,9 @@ export class KnowledgeService {
   }
 
   async evidence(ctx: KbCallContext, req: KbEvidenceRequest): Promise<KbEvidencePack> {
-    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id);
+    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id, (id) =>
+      this.brain.retrievable(ctx, id),
+    );
     const kbOf = new Map<string, string>();
     for (const i of pack.items)
       if (!kbOf.has(i.document_id))
@@ -1716,7 +1827,9 @@ export class KnowledgeService {
     const job = (s: string) => jobs.find((j) => j.status === s)?.n ?? 0;
     const cfg = this.cfg();
     const embedder = this.engine.embedder();
-    const pending = embedder ? this.engine.idx.pendingEmbeddingCount(embedder.profile) : 0;
+    const pending = embedder
+      ? this.engine.idx.pendingEmbeddingCount(embedder.profile, [...this.catalog.brainDocuments()])
+      : 0;
     const embedding: KbStatus["embedding"] = {
       provider: cfg.embedding.provider,
       model: embedder?.model ?? null,
@@ -1842,6 +1955,7 @@ export class KnowledgeService {
       ).map((r) => r.k),
     );
     const retained = new Set(docs.map((doc) => doc.id));
+    const localOnly = this.catalog.brainDocuments();
     // Catalog deletion commits before the separate derived index is cleaned. Recover
     // a crash in that window so removed passages cannot occupy retrieval candidates.
     for (const id of counts.keys()) if (!retained.has(id)) this.engine.idx.deleteDocument(id);
@@ -1863,6 +1977,11 @@ export class KnowledgeService {
         continue;
       }
       if (!ready) continue;
+      if (localOnly.has(d.id)) {
+        if (d.index_state !== "lexical_ready")
+          this.db.run("UPDATE kb_documents SET index_state='lexical_ready' WHERE id=?", [d.id]);
+        continue;
+      }
       if (embedder && !this.engine.idx.fullyEmbedded(embedder.profile, d.id)) {
         this.db.run("UPDATE kb_documents SET index_state = 'semantic_pending' WHERE id = ?", [
           d.id,
@@ -2243,6 +2362,7 @@ export class KnowledgeService {
       this.jobs.recoverExpired();
       this.ensureLearningsKbs();
       this.scanAllSources();
+      this.brain.maintain();
       this.usage.prune(this.cfg().usage_retention_days);
       this.db.run("DELETE FROM kb_jobs WHERE status IN ('done', 'superseded') AND updated_at < ?", [
         Date.now() - 7 * 86_400_000,

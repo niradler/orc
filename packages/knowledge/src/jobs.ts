@@ -240,7 +240,7 @@ export class JobRunner {
       chunks,
     });
     setDocumentLinks(this.e.db, doc, doc.media_type === "text/markdown" ? text.markdown : null);
-    const embedder = this.e.embedder();
+    const embedder = this.e.catalog.isBrainDocument(doc.id) ? null : this.e.embedder();
     const state = embedder && chunks.length ? "semantic_pending" : "lexical_ready";
     this.e.db.run("UPDATE kb_documents SET index_state = ? WHERE id = ? AND revision = ?", [
       state,
@@ -254,7 +254,7 @@ export class JobRunner {
   private async embed(doc: DocRow) {
     for (;;) {
       if (this.e.catalog.doc(doc.id)?.revision !== doc.revision) return;
-      const embedder = this.e.embedder();
+      const embedder = this.e.catalog.isBrainDocument(doc.id) ? null : this.e.embedder();
       if (!embedder) {
         this.e.db.run(
           "UPDATE kb_documents SET index_state = 'lexical_ready' WHERE id = ? AND revision = ?",

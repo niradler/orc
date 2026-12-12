@@ -21,6 +21,7 @@ import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { FormDialog } from "@/components/FormDialog";
 import { GithubSyncFields } from "@/components/GithubSyncFields";
 import { HelpPopover } from "@/components/HelpPopover";
+import { ProjectLearning } from "@/components/ProjectLearning";
 import { ProjectSecretsSettings } from "@/components/ProjectSecretsSettings";
 import { ResponsiveFilters } from "@/components/ResponsiveFilters";
 import { TaskDetailSheet } from "@/components/TaskDetailSheet";
@@ -778,6 +779,7 @@ function EditProjectDialog({
                       className="bg-background border-control-border text-on-surface font-body text-sm"
                     />
                   </div>
+                  <ProjectLearning key={project.id} projectId={project.id} />
                 </FormStepPanel>
                 <FormStepPanel steps={steps} id="configuration">
                   <div className="space-y-1.5">

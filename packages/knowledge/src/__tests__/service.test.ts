@@ -16,6 +16,7 @@ import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors
 import type { KbCallContext } from "@orc/core/kb";
 import { createTestDb, getSqlite } from "@orc/db";
 import { projectKbCount } from "@orc/db/kb";
+import { withTaskAudit } from "@orc/db/task-audit";
 import { chunkBlocks } from "../chunker.js";
 import { createEmbeddingProvider, type EmbeddingProvider } from "../embeddings.js";
 import type { KnowledgeConfig } from "../engine.js";
@@ -514,6 +515,50 @@ describe("jobs", () => {
     const res = await svc.search(human(), { query: "purr", mode: "semantic" });
     expect(res.hits[0]?.title).toBe("Cats");
     expect(svc.status().embedding.pending_chunks).toBe(0);
+  });
+
+  test("Reviewed lessons stay local with a configured embedding provider and lexical evidence", async () => {
+    await svc.stop();
+    svc.close();
+    const emb = fakeEmbedder();
+    svc = await open(emb);
+    db.run("INSERT INTO projects(id,name) VALUES('proj','Release')");
+    db.run(
+      "INSERT INTO tasks(id,title,status,body,project_id,required_review) VALUES('task','Release','review','Lesson: Check privateprobe.','proj',1)",
+    );
+    withTaskAudit(db, ["task"], () => db.run("UPDATE tasks SET status='done' WHERE id='task'"));
+    const ctx = { ...human(), project_id: "proj" };
+    const existing = svc.createKb(ctx, { name: "Reviewed lessons", project_id: "proj" });
+    const state = svc.brain.configure(ctx, "proj", { mode: "autonomous", kb_id: null });
+    expect(state.kb_id).not.toBe(existing.id);
+    expect(svc.getKb(state.kb_id ?? "").editable_by).toEqual(["api", "ui"]);
+    svc.brain.run("proj");
+    await svc.jobs.idle();
+    const reader = { ...agent(), project_id: "proj" };
+    const query = { query: "privateprobe", mode: "lexical" as const };
+    const answer = await svc.evidence(reader, query);
+    expect(answer.items[0]?.text).toContain("privateprobe");
+    expect(emb.calls).toBe(0);
+    const id = answer.items[0]?.document_id ?? "";
+    svc.updateDocument(ctx, id, { expected_revision: 1, labels: [] });
+    await svc.jobs.idle();
+    await svc.stop();
+    svc.close();
+    svc = await open(emb);
+    await svc.jobs.idle();
+    expect(svc.status().embedding.pending_chunks).toBe(0);
+    expect((await svc.evidence(reader, query)).items).toEqual([]);
+    expect((await svc.search(reader, query)).hits).toEqual([]);
+    expect(() => svc.readCitation(reader, id, 2, 0)).toThrow(ConflictError);
+    expect(() => svc.getDocument(reader, id)).toThrow(ConflictError);
+    expect(svc.getDocument(ctx, id).content).toContain("privateprobe");
+    expect(emb.calls).toBe(0);
+    svc.createDocument(ctx, existing.id, {
+      title: "Ordinary",
+      content: "Still indexed by configured provider",
+    });
+    await svc.jobs.idle();
+    expect(emb.calls).toBeGreaterThan(0);
   });
 
   test("hybrid search with embeddings; vectors are reused across restarts", async () => {

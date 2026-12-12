@@ -266,6 +266,14 @@ setup.
 
 ### Knowledge bases
 
+For [reviewed task lessons](./desktop-and-web#reviewed-task-lessons), include the active `project_id` query parameter. An operator controls capture. Use the existing search, evidence and citation endpoints to read the resulting documents.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET, PUT | `/kb/learning` | Inspect activity or set `{"mode":"autonomous","kb_id":null}` to enable. Use mode `none` to pause. |
+| POST | `/kb/learning/run` | Check a bounded batch while enabled |
+| POST | `/kb/learning/lessons` | Save a reviewed finding with `task_id`, `title` and `lesson`. An optional `kb_id` query selects an editable project destination. |
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` `POST` | `/kb/bases` | List / create knowledge bases |

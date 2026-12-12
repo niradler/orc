@@ -108,6 +108,7 @@ export class Searcher {
   async search(
     raw: KbSearchRequest,
     projectId: string | readonly string[] | null | undefined,
+    includeDocument: (documentId: string) => boolean,
   ): Promise<KbSearchResult> {
     const req = KbSearchSchema.parse(raw);
     const t0 = performance.now();
@@ -219,6 +220,7 @@ export class Searcher {
 
     const byId = new Map(chunks.map((c) => [c.id, c]));
     const hits: KbSearchHit[] = [...ranked.values()]
+      .filter(({ doc }) => includeDocument(doc.id))
       .sort((a, b) => b.score - a.score)
       .slice(0, req.limit)
       .map((r) => {
@@ -285,6 +287,7 @@ export class Searcher {
   async evidence(
     raw: KbEvidenceRequest,
     projectId: string | readonly string[] | null | undefined,
+    includeDocument: (documentId: string) => boolean,
   ): Promise<KbEvidencePack> {
     const req = KbEvidenceSchema.parse(raw);
     const result = await this.search(
@@ -298,6 +301,7 @@ export class Searcher {
         limit: 50,
       },
       projectId,
+      includeDocument,
     );
     const items: KbEvidencePack["items"] = [];
     const omitted: KbEvidencePack["omitted"] = [];

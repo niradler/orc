@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { withTaskAudit } from "@orc/db/task-audit";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { executeTool } from "../tools.js";
 
@@ -113,6 +114,81 @@ describe("MCP kb tools", () => {
     ).rejects.toThrow(/cannot be edited from mcp/);
     svc.updateDocument(human, docId, { expected_revision: 1, content: "# Rotating\n\nNew steps." });
     expect(await executeTool("kb_maintenance", { kb_id: kbId })).toContain("Stale");
+  });
+
+  test("kb_read checks project and current review before returning any private lesson passage", async () => {
+    const db = getSqlite();
+    const svc = await getKnowledgeService();
+    db.run("INSERT INTO projects(id,name) VALUES ('alpha','First'),('beta','Second')");
+    const ctx = { ...human, project_id: "alpha" };
+    svc.brain.configure(ctx, "alpha", { mode: "autonomous", kb_id: null });
+    async function approve(task: string, lesson: string) {
+      db.run(
+        "INSERT INTO tasks(id,title,status,body,project_id,required_review) VALUES(?,'Deployment','review',?,'alpha',1) ON CONFLICT(id) DO UPDATE SET status='review',body=excluded.body",
+        [task, `Lesson: ${lesson}`],
+      );
+      withTaskAudit(db, [task], () => db.run("UPDATE tasks SET status='done' WHERE id=?", [task]));
+      svc.brain.run("alpha");
+      await svc.jobs.idle();
+    }
+    await approve("migration", "privateprobe initial");
+    const evidence = async (query: string) =>
+      executeTool("kb_evidence", { query, mode: "lexical", project: "First" });
+    const citation = (await evidence("privateprobe")).match(/kb:\S+@1#\d+/)?.[0] ?? "";
+    const id = citation.slice(3).split("@")[0] ?? "";
+    expect(citation).toContain("@1#");
+    const reads = [
+      { citation },
+      { id },
+      { id, heading: "Deployment" },
+      { id, start_line: 1, end_line: 5 },
+    ];
+    for (const read of reads) {
+      expect(await executeTool("kb_read", { ...read, project: "First" })).toContain("privateprobe");
+      await expect(executeTool("kb_read", { ...read, project: "Second" })).rejects.toThrow(
+        /project/i,
+      );
+      await expect(executeTool("kb_read", read)).rejects.toThrow(/project/i);
+    }
+    expect(
+      await executeTool("kb_read", { id }, { projectScopes: [{ name: "First", id: "alpha" }] }),
+    ).toContain("privateprobe");
+    await expect(
+      executeTool(
+        "kb_read",
+        { id, project: "Second" },
+        { projectScopes: [{ name: "First", id: "alpha" }] },
+      ),
+    ).rejects.toThrow(/project/i);
+    await expect(
+      executeTool("kb_read", { citation: citation.replace("@1", "@2"), project: "Second" }),
+    ).rejects.toThrow(/project/i);
+    expect(await executeTool("kb_evidence", { query: "privateprobe", scope: "all" })).not.toContain(
+      citation,
+    );
+    expect(
+      await executeTool("kb_search", { query: "privateprobe", scope: "all", project: "Second" }),
+    ).not.toContain(citation);
+    db.run("UPDATE tasks SET body='New unreviewed content' WHERE id='migration'");
+    for (const read of reads)
+      await expect(executeTool("kb_read", { ...read, project: "First" })).rejects.toThrow(
+        /stale|review/i,
+      );
+    expect(svc.getDocument(ctx, id).content).toContain("privateprobe");
+    expect(svc.readCitation(ctx, id, 1, 0).content).toContain("privateprobe");
+    await approve("migration", "replacementprobe");
+    await expect(executeTool("kb_read", { citation, project: "First" })).rejects.toThrow(
+      /stale|review/i,
+    );
+    const replacement = (await evidence("replacementprobe")).match(/kb:\S+@1#\d+/)?.[0] ?? "";
+    expect(await executeTool("kb_read", { citation: replacement, project: "First" })).toContain(
+      "replacementprobe",
+    );
+    await approve("conflicting", "Conflicting guidance");
+    await expect(
+      executeTool("kb_read", { citation: replacement, project: "First" }),
+    ).rejects.toThrow(/stale|review/i);
+    expect(await evidence("replacementprobe")).not.toContain(replacement);
   });
 
   test("tool errors surface instead of crashing", async () => {

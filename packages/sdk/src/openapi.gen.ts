@@ -24660,6 +24660,211 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/learning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    project_id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Private project learning */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            mode: "none" | "autonomous";
+                            kb_id: string | null;
+                            last_run: number | null;
+                            pending: number;
+                            items: {
+                                task_id: string;
+                                review_id: string;
+                                title: string;
+                                /** @enum {string} */
+                                status: "pending" | "published" | "duplicate" | "review" | "skipped" | "stale" | "failed";
+                                reason: string;
+                                kb_id: string | null;
+                                document_id: string | null;
+                                revision: number | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query: {
+                    project_id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        mode: "none" | "autonomous";
+                        kb_id: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Private project learning */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            mode: "none" | "autonomous";
+                            kb_id: string | null;
+                            last_run: number | null;
+                            pending: number;
+                            items: {
+                                task_id: string;
+                                review_id: string;
+                                title: string;
+                                /** @enum {string} */
+                                status: "pending" | "published" | "duplicate" | "review" | "skipped" | "stale" | "failed";
+                                reason: string;
+                                kb_id: string | null;
+                                document_id: string | null;
+                                revision: number | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/learning/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    project_id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Private project learning */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            mode: "none" | "autonomous";
+                            kb_id: string | null;
+                            last_run: number | null;
+                            pending: number;
+                            items: {
+                                task_id: string;
+                                review_id: string;
+                                title: string;
+                                /** @enum {string} */
+                                status: "pending" | "published" | "duplicate" | "review" | "skipped" | "stale" | "failed";
+                                reason: string;
+                                kb_id: string | null;
+                                document_id: string | null;
+                                revision: number | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/learning/lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    project_id: string;
+                    kb_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        task_id: string;
+                        title: string;
+                        lesson: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Private project learning */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            document_id: string;
+                            revision: number;
+                            created: boolean;
+                            kb_id: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kb/bases/{id}/upload": {
         parameters: {
             query?: never;

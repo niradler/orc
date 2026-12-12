@@ -17,6 +17,9 @@ import type {
   SecretClaimResult,
 } from "@orc/core/human-requests";
 import type {
+  BrainCaptureResult,
+  BrainSettings,
+  BrainStatus,
   KbCallSource,
   KbComment,
   KbCommentClose,
@@ -47,6 +50,7 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTaskLesson,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
@@ -1143,6 +1147,19 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     kb: {
+      learning: {
+        get: (project_id: string) =>
+          c<BrainStatus>("GET", "/kb/learning", undefined, { project_id }),
+        update: (project_id: string, settings: BrainSettings) =>
+          c<BrainStatus>("PUT", "/kb/learning", settings, { project_id }),
+        run: (project_id: string) =>
+          c<BrainStatus>("POST", "/kb/learning/run", undefined, { project_id }),
+        capture: (project_id: string, input: KbTaskLesson, kb_id?: string) =>
+          c<BrainCaptureResult>("POST", "/kb/learning/lessons", input, {
+            project_id,
+            ...(kb_id ? { kb_id } : {}),
+          }),
+      },
       list: (opts: { scope?: KbScope; project_id?: string } = {}) =>
         c<{ knowledge_bases: KnowledgeBase[] }>("GET", "/kb/bases", undefined, opts),
       get: (id: string) => c<KnowledgeBase>("GET", `/kb/bases/${e(id)}`),
