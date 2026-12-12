@@ -11,6 +11,7 @@ import {
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
 import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { monitorPreferenceFields } from "./monitors.js";
 import { PortProxyConfigSchema } from "./port-proxy.js";
 import { StoredProvidersSchema } from "./providers.js";
 import { decryptSecret } from "./secrets.js";
@@ -124,6 +125,7 @@ export const OrcConfigSchema = z.object({
       theme: z.enum(["dark", "light"]).optional(),
       terminal_font: z.string().max(200).optional(),
       attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+      ...monitorPreferenceFields,
       /** Days of finished job, flow and stopped gateway history to keep. */
       job_history_retention_days: z.number().int().min(1).max(3650).optional(),
       /** Days of answered human requests and finished MCP tasks to keep. */

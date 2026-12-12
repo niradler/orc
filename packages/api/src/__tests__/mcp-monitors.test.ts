@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { commandLogRoot, listBackgroundJobs } from "@orc/core/background-jobs";
+import { existsSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { commandLogRoot, listBackgroundJobs, retireCommandLog } from "@orc/core/background-jobs";
 import type { Monitor } from "@orc/core/monitors";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
+import { MonitorStore } from "@orc/db/monitors";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { checkMonitors, interruptMonitors } from "../monitors.js";
-import { setupTestApp, teardownTestApp } from "./helpers.js";
+import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
 let originalFetch: typeof fetch;
@@ -224,3 +227,48 @@ test("a command completed before its deadline wins even before the first poll", 
   await checkMonitors();
   expect(new SessionMessageStore(getSqlite()).queued(owner)[0]?.body).toContain("completed");
 }, 12000);
+
+test("authenticated limits rotate live command output and retire both generations", async () => {
+  const home = process.env.ORC_HOME;
+  if (!home) throw new Error("Expected isolated test home");
+  for (const patch of [
+    { monitor_log_limit_mb: 0 },
+    { monitor_event_limit: 0 },
+    { monitor_retention_days: 3651 },
+  ]) {
+    expect((await req(app, "PATCH", "/settings", patch)).status).toBe(400);
+  }
+  const preferences = {
+    monitor_log_limit_mb: 1,
+    monitor_event_limit: 2,
+    monitor_retention_days: 1,
+  };
+  expect((await req(app, "PATCH", "/settings", preferences)).status).toBe(200);
+  expect(await (await req(app, "GET", "/settings")).json()).toMatchObject(preferences);
+  writeFileSync(
+    join(home, "output.ts"),
+    `process.stdout.write("start"+"a".repeat(2*1024*1024-12)+"before!");
+ console.error("after!");
+ const deadline=Date.now()+7000;
+ while(!await Bun.file("release").exists() && Date.now()<deadline)await Bun.sleep(25);
+ console.log("done");`,
+  );
+  const id = await launch("bun output.ts", { cwd: home, delivery: "notify" });
+  const details = await until(id, (d) => d.command.log_tail.includes("after!"));
+  expect(details.command.status).toBe("running");
+  expect(details.command.log_tail).toContain("before!after!");
+  expect(details.command.log_tail).not.toContain("start");
+  if (details.monitor.source.kind !== "command") throw new Error("Expected command");
+  const directory = join(commandLogRoot(), details.monitor.source.job_id);
+  const bytes = () =>
+    statSync(join(directory, "output.log")).size + statSync(join(directory, "output.log.1")).size;
+  expect(bytes()).toBeLessThanOrEqual(1024 * 1024);
+  writeFileSync(join(home, "release"), "");
+  const done = await until(id, (d) => d.command.status === "completed");
+  expect(done.command.log_tail).toContain("done");
+  await checkMonitors();
+  expect(bytes()).toBeLessThanOrEqual(1024 * 1024);
+  const store = new MonitorStore(getSqlite(), () => Math.floor(Date.now() / 1000) + 2 * 86400);
+  expect(store.prune(retireCommandLog, 1).removed).toBe(1);
+  expect(existsSync(directory)).toBe(false);
+}, 15000);

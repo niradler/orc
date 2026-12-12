@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { NotFoundError, TooManyRequestsError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
-import { type Monitor, MonitorSchema } from "@orc/core/monitors";
+import { type Monitor, MonitorSchema, monitorDefaults } from "@orc/core/monitors";
 
 import { AuditLog } from "./audit.js";
 import { SessionMessageStore } from "./session-messages.js";
@@ -37,6 +37,11 @@ export function installMonitors(db: Database): void {
 
   if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='label'").get())
     db.exec("ALTER TABLE monitors ADD COLUMN label TEXT");
+  if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='cleanup_attempt'").get())
+    db.exec("ALTER TABLE monitors ADD COLUMN cleanup_attempt INTEGER NOT NULL DEFAULT 0");
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS monitors_cleanup ON monitors(cleanup_attempt, coalesce(last_check_at,created_at)) WHERE state IN ('stopped','expired','fired','failed','interrupted')",
+  );
   db.exec("UPDATE monitors SET delivery='queue' WHERE delivery='wake'");
   db.exec(`UPDATE monitors SET state='interrupted',next_check_at=NULL WHERE state='paused';
     UPDATE monitors SET state='interrupted',next_check_at=NULL,source=json_set(source,'$.kind','command'),
@@ -49,6 +54,7 @@ export function installMonitors(db: Database): void {
 }
 
 type Row = Omit<Monitor, "source"> & {
+  cleanup_attempt: number;
   ttl_secs: number;
   max_checks: number;
   source: string;
@@ -60,7 +66,17 @@ type Row = Omit<Monitor, "source"> & {
 };
 
 function view(row: Row): Monitor {
-  const { ttl_secs, max_checks, source_id, failures, baseline, lease, lease_until, ...rest } = row;
+  const {
+    cleanup_attempt,
+    ttl_secs,
+    max_checks,
+    source_id,
+    failures,
+    baseline,
+    lease,
+    lease_until,
+    ...rest
+  } = row;
   return MonitorSchema.parse({ ...rest, timeout_secs: ttl_secs, source: JSON.parse(row.source) });
 }
 
@@ -162,19 +178,55 @@ export class MonitorStore {
       .immediate();
   }
 
-  prune(retire: (jobId: string) => boolean) {
-    const rows = this.db
-      .query<
-        Row,
-        [number]
-      >(`SELECT * FROM monitors WHERE state IN ('stopped','expired','fired','failed','interrupted')
-     AND coalesce(last_check_at,created_at)<? AND NOT EXISTS(SELECT 1 FROM monitor_events WHERE monitor_id=monitors.id AND (receipt IS NULL OR receipt GLOB 'session:*')) LIMIT 100`)
-      .all(this.now() - 7 * 86400);
-    for (const row of rows) {
-      const source = view(row).source;
-      if (source.kind === "command" && !retire(source.job_id)) continue;
-      this.db.query("DELETE FROM monitors WHERE id=?").run(row.id);
+  private trimEvents(id: string, limit: number) {
+    this.db
+      .query(`DELETE FROM monitor_events WHERE rowid IN (
+       SELECT rowid FROM monitor_events WHERE monitor_id=? AND receipt IS NOT NULL AND receipt NOT GLOB 'session:*'
+       ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET ?
+    )`)
+      .run(id, limit);
+  }
+
+  prune(
+    retire: (jobId: string) => boolean,
+    days: number = monitorDefaults.monitor_retention_days,
+    eventLimit: number = monitorDefaults.monitor_event_limit,
+  ) {
+    const now = this.now();
+    const cutoff = now - days * 86400;
+    let removed = 0,
+      deferred = 0;
+    // Rotate failures behind untried rows. Work per sweep stays bounded even
+    // when none of the command files can be retired.
+    const candidates = this.db
+      .query<Row, [number, number]>(`
+      SELECT * FROM monitors WHERE state IN ('stopped','expired','fired','failed','interrupted')
+       AND cleanup_attempt<? AND coalesce(last_check_at,created_at)<?
+       AND NOT EXISTS(SELECT 1 FROM monitor_events WHERE monitor_id=monitors.id AND (receipt IS NULL OR receipt GLOB 'session:*'))
+       ORDER BY cleanup_attempt,coalesce(last_check_at,created_at),rowid LIMIT 1000`)
+      .all(now, cutoff);
+    for (const row of candidates) {
+      try {
+        const source = view(row).source;
+        if (source.kind !== "command" || retire(source.job_id)) {
+          this.db.query("DELETE FROM monitors WHERE id=?").run(row.id);
+          removed++;
+          continue;
+        }
+      } catch {
+        // Keep the record and retry it on a later sweep.
+      }
+      deferred++;
+      this.db.query("UPDATE monitors SET cleanup_attempt=? WHERE id=?").run(now, row.id);
     }
+    // Also apply lower settings to monitors that have stopped receiving events.
+    const over = this.db
+      .query<{ monitor_id: string }, [number]>(`
+      SELECT monitor_id FROM monitor_events WHERE receipt IS NOT NULL AND receipt NOT GLOB 'session:*'
+      GROUP BY monitor_id HAVING count(*)>? LIMIT 1000`)
+      .all(eventLimit);
+    for (const { monitor_id } of over) this.trimEvents(monitor_id, eventLimit);
+    return { removed, deferred };
   }
 
   active() {
@@ -326,17 +378,23 @@ export class MonitorStore {
 
   // Both destinations are SQLite-backed. The queue write and its receipt commit
   // together, so no process can see an enqueued message without the receipt.
-  dispatch(send: (monitor: Monitor, event: MonitorEvent) => string, limit: number) {
+  dispatch(
+    send: (monitor: Monitor, event: MonitorEvent) => string,
+    limit: number,
+    eventLimit: number = monitorDefaults.monitor_event_limit,
+  ) {
+    const touched = new Set<string>();
     // Delivery can fail after the queue accepts a wake (e.g. a backend
     // cannot resume the session). Never retry an uncertain agent turn.
     const receipts = this.db
-      .query<{ id: string; receipt: string; state: string | null }, [number]>(`
-      SELECT e.id,e.receipt,m.state FROM monitor_events e
+      .query<{ id: string; monitor_id: string; receipt: string; state: string | null }, [number]>(`
+      SELECT e.id,e.monitor_id,e.receipt,m.state FROM monitor_events e
       LEFT JOIN session_messages m ON m.id=substr(e.receipt,9)
       WHERE e.receipt GLOB 'session:*' AND (m.state IS NULL OR m.state NOT IN ('queued','delivering'))
       LIMIT ?`)
       .all(limit);
-    for (const { id, receipt, state } of receipts) {
+    for (const { id, monitor_id, receipt, state } of receipts) {
+      touched.add(monitor_id);
       if (state === "delivered" || state === "cancelled") {
         this.db
           .query("UPDATE monitor_events SET receipt=? WHERE id=? AND receipt=?")
@@ -356,6 +414,7 @@ export class MonitorStore {
       .all(this.now(), limit);
     let sent = 0;
     for (const event of pending) {
+      touched.add(event.monitor_id);
       try {
         const handed = this.db
           .transaction(() => {
@@ -387,6 +446,7 @@ export class MonitorStore {
         this.retryDelivery(event);
       }
     }
+    for (const id of touched) this.trimEvents(id, eventLimit);
     return sent;
   }
 

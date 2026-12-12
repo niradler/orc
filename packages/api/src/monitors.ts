@@ -3,11 +3,11 @@ import {
   getBackgroundJob,
   ownsCommandTree,
   readBackgroundJobLog,
-  retireCommandLog,
   startBackgroundJob,
   terminateManagedCommand,
 } from "@orc/core/background-jobs";
 import { changes } from "@orc/core/changes";
+import { loadConfig } from "@orc/core/config";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { githubPullReference } from "@orc/core/github-sync";
 import { ulid } from "@orc/core/ids";
@@ -208,6 +208,7 @@ const factories: { [K in MonitorSource["kind"]]: Factory<K> } = {
             },
             commandLogRoot(),
             job_id,
+            loadConfig().preferences.monitor_log_limit_mb,
           );
           if (job.status === "failed" && !job.pid)
             throw new ValidationError("Command failed to start");
@@ -225,7 +226,7 @@ const factories: { [K in MonitorSource["kind"]]: Factory<K> } = {
         const previous = Number(offset) || 0;
         const now = Math.floor(Date.now() / 1000);
         const canSend = now - (Number(lastAlert) || 0) >= 30;
-        const added = log.size_bytes - previous;
+        const added = log.total_bytes - previous;
         const matches = source.match.filter((term) =>
           log.text.slice(-Math.max(1, added + term.length - 1)).includes(term),
         );
@@ -235,7 +236,7 @@ const factories: { [K in MonitorSource["kind"]]: Factory<K> } = {
             summary: `Command ${source.job_id} matched output filter ${source.match.indexOf(matches[0] ?? "") + 1}. Inspect monitor_status.`,
           };
         }
-        result.baseline = `${log.size_bytes}:${result.event ? now : (lastAlert ?? 0)}`;
+        result.baseline = `${log.total_bytes}:${result.event ? now : (lastAlert ?? 0)}`;
       }
       return result;
     },
@@ -421,7 +422,10 @@ export async function checkMonitors(
   const store = options.store ?? new MonitorStore(getSqlite());
   const signal = options.signal ?? new AbortController().signal;
   const deliver = () => {
-    if (!signal.aborted && store.dispatch(enqueue, 100))
+    if (
+      !signal.aborted &&
+      store.dispatch(enqueue, 100, loadConfig().preferences.monitor_event_limit)
+    )
       changes.publish("session-messages", "notifications");
   };
   const claims = store.claim(100);
@@ -475,22 +479,11 @@ export async function startMonitorScheduler() {
       .finally(() => pending.delete(run));
     pending.add(run);
   };
-  const prune = () => {
-    try {
-      new MonitorStore(getSqlite()).prune(retireCommandLog);
-    } catch {
-      logger.warn("Monitor history cleanup deferred");
-    }
-  };
-  const maintenance = setInterval(prune, 3600000);
-  maintenance.unref();
-  prune();
   const timer = setInterval(tick, 1000);
   timer.unref();
   tick();
   return async () => {
     draining = true;
-    clearInterval(maintenance);
     clearInterval(timer);
     controller.abort();
     await interruptMonitors();
