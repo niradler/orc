@@ -683,6 +683,9 @@ test("two instances of one package isolate state and wake authority across a dat
   expect(prompts.at(-1)).toContain("task-north");
   expect(prompts.at(-1)).not.toContain("south");
   expect(launches.at(-1)?.toolAllowlist).toEqual(["Read"]);
+  expect(launches.at(-1)?.systemPromptAppend).toContain(
+    'session_start with inventory_agent "design-team/architect"',
+  );
   expect(resumed.get(latest.id)?.messages.length).toBeGreaterThan(0);
   expect(resumed.get(b.thread.id)?.messages).toHaveLength(0);
   await turn(a.thread.id, "Read my pending card");

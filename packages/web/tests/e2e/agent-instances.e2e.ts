@@ -63,6 +63,9 @@ test("@sanity persistent inventory opens separate conversations from the same pr
   await dialog.getByTestId("instance-id-help").focus();
   await expect(page.getByRole("tooltip")).toContainText("permanent ID");
   await dialog.getByTestId("instance-id").focus();
+  await expect(dialog.getByRole("checkbox", { name: /morning brief|memory digest/i })).toHaveCount(
+    0,
+  );
   await capture(page, "instance-editor-desktop");
   await dialog.getByTestId("instance-save").click();
   await expect(dialog).toHaveCount(0);
@@ -129,8 +132,10 @@ test("@sanity persistent inventory opens separate conversations from the same pr
   await toggleThemeInPlace(page);
   await capture(page, "instances-phone");
   await row(page, secondary).getByTestId("instance-edit").click();
-  await dialog.getByTestId("instance-routines-help").click();
-  await expect(page.getByRole("tooltip")).toContainText("set up once");
+  await expect(dialog.getByText("Routine presets")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox", { name: /morning brief|memory digest/i })).toHaveCount(
+    0,
+  );
   await dialog.getByTestId("assistant-model").fill("phone-model");
   await capture(page, "instance-editor-phone");
   await dialog.getByTestId("instance-save").click();
