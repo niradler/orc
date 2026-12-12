@@ -1,3 +1,4 @@
+import { chatBackendFor } from "./capabilities.js";
 import { withHumanRequests } from "./human-requests.js";
 import {
   providerSessionOptions,
@@ -31,6 +32,11 @@ function resolveToolAllowlist(name: string, opts: SessionOpts, supported: boolea
       `Backend ${name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
     );
   return { ...opts, toolAllowlist: undefined };
+}
+
+function requireIsolation(name: string, opts: SessionOpts, backend: AgentBackend): void {
+  if (opts.isolation && !backend.isolation?.includes(opts.isolation))
+    throw new Error(`${name} cannot run isolated ${opts.isolation} conversations`);
 }
 
 /**
@@ -68,6 +74,7 @@ export function createBackend(name: AgentBackendName): AgentBackend {
       },
       startSession: async (opts) => {
         opts = withSessionEnv(providerSessionOptions(String(name), opts));
+        requireIsolation(String(name), opts, backend);
         opts = resolveToolAllowlist(
           String(name),
           opts,
@@ -91,6 +98,7 @@ export function createBackend(name: AgentBackendName): AgentBackend {
       },
       resumeSession: async (id, opts) => {
         opts = withSessionEnv(providerSessionOptions(String(name), opts, true));
+        requireIsolation(String(name), opts, backend);
         opts = resolveToolAllowlist(
           String(name),
           opts,
@@ -113,6 +121,7 @@ export function createBackend(name: AgentBackendName): AgentBackend {
         ? {
             forkSession: async (sourceRuntimeId: string, opts: SessionOpts) => {
               opts = withSessionEnv(providerSessionOptions(String(name), opts, true));
+              requireIsolation(String(name), opts, backend);
               opts = resolveToolAllowlist(
                 String(name),
                 opts,
@@ -163,6 +172,18 @@ export function backendSupportsToolAllowlist(name: string): boolean {
   if (!factory) return false;
   try {
     return factory().profileCapabilities?.toolAllowlist === true;
+  } catch {
+    return false;
+  }
+}
+
+export function backendSupportsIsolation(
+  agent: string,
+  isolation: NonNullable<SessionOpts["isolation"]>,
+): boolean {
+  const factory = registry.get(chatBackendFor(agent) as AgentBackendName);
+  try {
+    return !!factory?.().isolation?.includes(isolation);
   } catch {
     return false;
   }

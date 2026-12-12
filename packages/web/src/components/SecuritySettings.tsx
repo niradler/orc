@@ -3,6 +3,7 @@ import { Copy } from "lucide-react";
 import { useState } from "react";
 import { api, getApiUrl } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { TeamSettingsPanel } from "@/components/TeamSettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -220,6 +221,7 @@ export function SecuritySettings({ active }: { active: boolean }) {
           </div>
         )}
       </form>
+      {active && session.data?.required && <TeamSettingsPanel credentials />}
     </section>
   );
 }

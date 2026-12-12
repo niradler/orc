@@ -89,6 +89,12 @@ curl -s -X POST http://127.0.0.1:7700/api/auth/token \
 
 Unauthenticated exceptions: `GET /api/health`, the sign-in routes, `POST /webhooks/{token}` (signed deliveries), `POST /webhooks/github-channels/{id}` (GitHub HMAC), and signed short-lived capability URLs (skill downloads, scratchpad content, session uploads).
 
+### Team and A2A
+
+Owner-authenticated `GET /api/settings/team` reads public settings. `POST /api/settings/team` accepts the discriminated operations in OpenAPI. Only `mint` returns an issued credential, once. API authentication must be configured.
+
+The [ORC Team profile](./assistant.md#team-access) uses A2A 1.0 JSON-RPC over HTTPS with the `A2A-Version: 1.0` header. Use a scoped direct bearer or exchange the enrollment credential at the issuer’s `POST /a2a/token` with `{"destination":"<installation UUID>"}`. Use the resulting token at the destination’s authenticated `GET /a2a/agent-card.json` and `POST /a2a/jsonrpc`. The profile supports `SendMessage` with `configuration.returnImmediately=true`, a UUID message ID, role `ROLE_USER` and a single data part with source and target UUIDs, reported sender, agent, project, action, optional question and hop 1. Poll `GetTask` by ID. Streaming, push and cancellation are outside this profile.
+
 ## Usage
 
 ### Desktop preview
