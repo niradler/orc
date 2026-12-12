@@ -86,6 +86,7 @@ describe("meta mode", () => {
     expect(top("task create")).toBe("task_create");
     expect(top("run job")).toBe("job_run");
     expect(top("save a fact")).toBe("memory_create");
+    expect(top("save flow")).toBe("flow_save");
     expect(top("search the kb")).toBe("kb_search");
     expect(top("report flow progress")).toBe("flow_report");
     expect(top("MEMORY_LIST")).toBe("memory_list");

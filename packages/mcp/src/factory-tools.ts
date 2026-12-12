@@ -37,7 +37,7 @@ export const factoryTools = [
   {
     name: "flow_save",
     description:
-      "Save the exact reviewed draft after confirmation. Does not start a run or enable triggers.",
+      "Commit a reviewed flow draft to the project catalog after user confirmation. Supply the draft_id returned by flow_preview. Returns the definition ID and revision. This operation leaves existing runs and triggers unchanged. Preview again if the draft is stale.",
     inputSchema: draft,
   },
   {
