@@ -152,7 +152,7 @@ async function until(id: string, condition: (d: Details) => boolean) {
     if (condition(d)) return d;
     await Bun.sleep(50);
   }
-  throw new Error("Monitor did not reach expected state: " + (await inspect(id)).monitor.state);
+  throw new Error(`Monitor did not reach expected state: ${(await inspect(id)).monitor.state}`);
 }
 
 for (const exit of [0, 1])

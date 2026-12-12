@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError, NotFoundError, TooManyRequestsError } from "@orc/core/errors";
+import { NotFoundError, TooManyRequestsError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
 import { type Monitor, MonitorSchema } from "@orc/core/monitors";
 
@@ -138,7 +138,7 @@ export class MonitorStore {
             id,
             input.session_id,
             project,
-            key + ":" + id,
+            `${key}:${id}`,
             JSON.stringify(input.source),
             input.delivery,
             input.interval_secs,

@@ -591,7 +591,7 @@ test("projectless sessions have independent capacity and stale history retires s
   const source = { kind: "job_run" as const, run_id: "test" };
   const input = { source, timeout_secs: 30, interval_secs: 30, delivery: "notify" as const };
   for (let i = 0; i < 51; i++)
-    store.create({ ...input, session_id: "unbound-" + Math.floor(i / 10) }, null, "user");
+    store.create({ ...input, session_id: `unbound-${Math.floor(i / 10)}` }, null, "user");
   expect(store.active()).toHaveLength(51);
   const old = store.active()[0];
   if (!old) throw new Error("missing monitor");

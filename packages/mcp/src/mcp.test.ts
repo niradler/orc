@@ -14,7 +14,7 @@ import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
 import { ConflictError } from "@orc/core/errors";
 import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
 import { shortId, ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { closeDb, createTestDb } from "@orc/db/client";
 import { toolListing } from "./server.js";
 import { executeTool, toolDefinitions } from "./tools.js";
 

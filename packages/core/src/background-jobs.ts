@@ -238,7 +238,7 @@ function windowsEnvironment(env: NodeJS.ProcessEnv): Buffer {
     .sort()
     .map((key) => entries.get(key))
     .join("\0");
-  return Buffer.from(block + "\0\0", "utf16le");
+  return Buffer.from(`${block}\0\0`, "utf16le");
 }
 
 function spawnWindowsRunner(
@@ -259,9 +259,9 @@ function spawnWindowsRunner(
   const CREATE_UNICODE_ENVIRONMENT = 0x400;
   const exe =
     process.env.ComSpec ?? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
-  const application = Buffer.from(exe + "\0", "utf16le");
+  const application = Buffer.from(`${exe}\0`, "utf16le");
   const args = Buffer.from(`"${exe}" /d /s /c ""${runner}""\0`, "utf16le");
-  const directory = Buffer.from(cwd + "\0", "utf16le");
+  const directory = Buffer.from(`${cwd}\0`, "utf16le");
   // STARTUPINFOW and PROCESS_INFORMATION on 64-bit Windows (x64 and ARM64).
   const startup = Buffer.alloc(104);
   startup.writeUInt32LE(startup.length);
@@ -337,7 +337,7 @@ function spawnPosixRunner(
   // A pipe held only by this daemon closes even on a crash. The watchdog
   // then terminates the private process group without trusting persisted PIDs.
   const script = managedId
-    ? "exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) & exec 3<&- </dev/null\n" + POSIX_WRAPPER
+    ? `exec 3<&0; ( read -r _ <&3; kill -KILL -$$ ) & exec 3<&- </dev/null\n${POSIX_WRAPPER}`
     : POSIX_WRAPPER;
   const child = spawn("/bin/sh", ["-c", script, "--", command, outputLog, exitFile], {
     cwd,
