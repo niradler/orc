@@ -837,6 +837,7 @@ describe("terminal WebSocket", () => {
 
     const one = connect(info.id, manager.mintTicket(info.id).ticket);
     expect(await one.opened).toBe(true);
+    await until(() => one.text.includes('{"type":"replay-end"}'));
     pty.emit("prompt> ");
     await until(() => one.binary.join("") === "prompt> ");
     expect(one.text.map((frame) => JSON.parse(frame))).toEqual([
@@ -861,13 +862,14 @@ describe("terminal WebSocket", () => {
     // A text frame that is not a control message is dropped, not written to the shell.
     one.ws.send("ls -la\r");
     one.ws.send('{"type":"resize","cols":"wide","rows":25}');
-    await new Promise((r) => setTimeout(r, 50));
+    // A pong confirms the server has processed both preceding frames.
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
     expect(pty.written).toHaveLength(2);
     expect(pty.sizes).toEqual([[90, 25]]);
 
     one.ws.close();
     await one.closed;
-    await new Promise((r) => setTimeout(r, 30));
     expect(pty.killed).toBe(0);
     expect(manager.get(info.id).status).toBe("running");
 

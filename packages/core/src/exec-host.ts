@@ -85,6 +85,8 @@ export interface HostSpawnOptions {
 }
 
 export interface HostExecOptions {
+  /** Stop the local process or transport. The remote command may still have effects. */
+  signal?: AbortSignal | undefined;
   passEnv?: readonly string[] | undefined;
   cwd?: string | undefined;
   env?: Record<string, string> | undefined;
@@ -893,6 +895,7 @@ export async function hostExec(
   argv: readonly string[],
   opts: HostExecOptions = {},
 ): Promise<ExecResult> {
+  opts.signal?.throwIfAborted();
   const input =
     opts.input === undefined
       ? "ignore"
@@ -902,6 +905,7 @@ export async function hostExec(
   if (host.kind === "local") {
     return collect(
       Bun.spawn([...argv], {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         env: { ...process.env, ...opts.env },
         stdin: input,
@@ -915,7 +919,9 @@ export async function hostExec(
   if (opts.passEnv !== undefined) {
     const prepared = await prepareSshSpawn(host, opts);
     try {
+      opts.signal?.throwIfAborted();
       const proc = Bun.spawn(prepared.argv(argv, opts.cwd), {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         env: process.env,
         stdin: input,
         stdout: "pipe",
@@ -934,6 +940,7 @@ export async function hostExec(
   try {
     for (let attempt = 1; ; attempt++) {
       await commandSetup(host, deadline);
+      opts.signal?.throwIfAborted();
       const generation = masterGenerations.get(host.alias);
       const withEnv = opts.env
         ? ["env", ...Object.entries(opts.env).map(([k, v]) => `${k}=${v}`), ...argv]
@@ -954,6 +961,7 @@ export async function hostExec(
         command.splice(1, 0, "-E", diagnosticsPath);
         result = await collect(
           Bun.spawn(command, {
+            ...(opts.signal ? { signal: opts.signal } : {}),
             env: process.env,
             stdin: input,
             stdout: "pipe",
@@ -962,6 +970,7 @@ export async function hostExec(
             ...(remainingTimeoutMs !== undefined ? { timeout: remainingTimeoutMs } : {}),
           }),
         );
+        opts.signal?.throwIfAborted();
         diagnostics = readFileSync(diagnosticsPath, "utf8");
       } finally {
         unlinkSync(diagnosticsPath);

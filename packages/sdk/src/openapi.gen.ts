@@ -20772,14 +20772,14 @@ export interface paths {
                         /**
                          * @default {
                          *       "iterations": 30,
-                         *       "hours": 6
+                         *       "hours": 1
                          *     }
                          */
                         budget?: {
                             /** @default 30 */
                             iterations?: number;
                             tokens?: number;
-                            /** @default 6 */
+                            /** @default 1 */
                             hours?: number;
                         };
                         /** @default 3 */
@@ -32195,14 +32195,14 @@ export interface components {
                 /**
                  * @default {
                  *       "iterations": 30,
-                 *       "hours": 6
+                 *       "hours": 1
                  *     }
                  */
                 budget: {
                     /** @default 30 */
                     iterations: number;
                     tokens?: number;
-                    /** @default 6 */
+                    /** @default 1 */
                     hours: number;
                 };
                 /** @default 3 */

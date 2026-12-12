@@ -187,20 +187,14 @@ export type FlowEdge = z.infer<typeof FlowEdgeSchema>;
 
 export const FlowLimitsSchema = z.strictObject({
   max_node_executions: z.number().int().min(1).max(500).default(24),
-  execution_timeout_secs: z.number().int().min(1).max(604_800).default(14_400),
+  execution_timeout_secs: z.number().int().min(1).max(604_800).default(3_600),
   max_parallel: z.number().int().min(1).max(32).default(4),
   reset_on_revisit: z.boolean().default(true),
   halt_task_status: TaskStatusSchema.default("paused"),
 });
 export type FlowLimits = z.infer<typeof FlowLimitsSchema>;
 
-export const DEFAULT_FLOW_LIMITS: FlowLimits = {
-  max_node_executions: 24,
-  execution_timeout_secs: 14_400,
-  max_parallel: 4,
-  reset_on_revisit: true,
-  halt_task_status: "paused",
-};
+export const DEFAULT_FLOW_LIMITS: FlowLimits = FlowLimitsSchema.parse({});
 
 export const FLOW_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
