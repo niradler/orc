@@ -24,9 +24,13 @@ export type ApiHost = {
   /** Revocable access token sent as `Authorization: Bearer …`. */
   token: string;
   headers: ApiHostHeader[];
+  rememberCredentials: boolean;
 };
 
-export type ApiHostDraft = Omit<ApiHost, "id"> & { id?: string };
+export type ApiHostDraft = Omit<ApiHost, "id" | "rememberCredentials"> & {
+  id?: string;
+  rememberCredentials?: boolean;
+};
 
 export const CURRENT_HOST: ApiHost = {
   id: CURRENT_HOST_ID,
@@ -34,6 +38,7 @@ export const CURRENT_HOST: ApiHost = {
   url: DEFAULT_API_URL,
   token: "",
   headers: [],
+  rememberCredentials: false,
 };
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -200,6 +205,7 @@ function normalizeHost(value: unknown): ApiHost[] {
       url,
       token: text(record.token),
       headers: uniqueHeaders(headers),
+      rememberCredentials: record.rememberCredentials === true,
     },
   ];
 }
@@ -214,17 +220,69 @@ function uniqueHeaders(headers: ApiHostHeader[]): ApiHostHeader[] {
   return [...byName.values()];
 }
 
-/** Saved hosts, excluding the built-in "Local" row. */
-export function readApiHosts(): ApiHost[] {
-  if (typeof window === "undefined") return [];
+const tabCredentialsKey = (id: string): string => `${API_HOSTS_KEY}:tab:${id}`;
+
+function hasCredentials(host: ApiHost): boolean {
+  return Boolean(host.token || host.headers.length);
+}
+
+function withoutCredentials(host: ApiHost): ApiHost {
+  return { ...host, token: "", headers: [] };
+}
+
+function writeTabCredentials(key: string, value: string | null): void {
+  if (value === null) sessionStorage.removeItem(key);
+  else sessionStorage.setItem(key, value);
+}
+
+function clearTabCredentials(id: string): void {
+  try {
+    writeTabCredentials(tabCredentialsKey(id), null);
+  } catch {
+    // The browser may disable tab storage independently of persistent storage.
+  }
+}
+
+function readSavedHosts(): ApiHost[] {
+  if (typeof window === "undefined" || isDesktopShell()) return [];
   try {
     const raw = localStorage.getItem(API_HOSTS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.flatMap(normalizeHost) : [];
+    if (!Array.isArray(parsed)) return [];
+    let migrated = false;
+    const hosts = parsed.flatMap(normalizeHost).map((host) => {
+      if (host.rememberCredentials || !hasCredentials(host)) return host;
+      // Move old saved credentials only after the tab has a copy.
+      try {
+        writeTabCredentials(tabCredentialsKey(host.id), JSON.stringify(host));
+      } catch {
+        return host;
+      }
+      migrated = true;
+      return withoutCredentials(host);
+    });
+    if (migrated && localStorage.getItem(API_HOSTS_KEY) === raw) persist(hosts);
+    return hosts;
   } catch {
     return [];
   }
+}
+
+/** Saved hosts, with credentials selected for this tab. */
+export function readApiHosts(): ApiHost[] {
+  return readSavedHosts().map((host) => {
+    if (host.rememberCredentials || hasCredentials(host)) return host;
+    try {
+      const raw = sessionStorage.getItem(tabCredentialsKey(host.id));
+      if (!raw) return host;
+      const [tab] = normalizeHost(JSON.parse(raw));
+      if (!tab || tab.id !== host.id || !sameApiUrl(tab.url, host.url)) return host;
+      return { ...host, token: tab.token, headers: tab.headers };
+    } catch {
+      return host;
+    }
+  });
 }
 
 export function listApiHosts(): ApiHost[] {
@@ -247,23 +305,34 @@ export function saveApiHost(draft: ApiHostDraft): ApiHost {
     label: draft.label.trim() || canonicalApiUrl(draft.url),
     url: canonicalApiUrl(draft.url),
     token: draft.token.trim(),
+    rememberCredentials: draft.rememberCredentials === true,
     headers: uniqueHeaders(
       draft.headers
         .map((header) => ({ name: header.name.trim(), value: header.value }))
         .filter((header) => header.name && header.value),
     ),
   };
-  const hosts = readApiHosts();
+  const hosts = readSavedHosts();
+  const stored = host.rememberCredentials ? host : withoutCredentials(host);
   const index = hosts.findIndex((item) => item.id === host.id);
-  if (index === -1) hosts.push(host);
-  else hosts[index] = host;
-  if (!persist(hosts)) throw new Error("The host list could not be written to this browser.");
+  if (index === -1) hosts.push(stored);
+  else hosts[index] = stored;
+  const key = tabCredentialsKey(host.id);
+  const needsTab = !host.rememberCredentials && hasCredentials(host);
+  const previousTab = needsTab ? sessionStorage.getItem(key) : null;
+  if (needsTab) writeTabCredentials(key, JSON.stringify(host));
+  if (!persist(hosts)) {
+    if (needsTab) writeTabCredentials(key, previousTab);
+    throw new Error("The host list could not be written to this browser.");
+  }
+  if (!needsTab) clearTabCredentials(host.id);
   return host;
 }
 
 /** Removes a saved host. Returns false when the browser refused the write. */
 export function deleteApiHost(id: string): boolean {
-  if (!persist(readApiHosts().filter((host) => host.id !== id))) return false;
+  if (!persist(readSavedHosts().filter((host) => host.id !== id))) return false;
+  clearTabCredentials(id);
   if (readActiveHostId() === id) writeActiveHostId(null);
   // A stale previous server would offer a target that no longer exists.
   try {
@@ -299,7 +368,7 @@ export function activeApiHost(hosts: ApiHost[] = listApiHosts()): ApiHost | unde
 }
 
 /** Headers sent to the active server: its proxy headers plus the saved token. */
-export function hostHeaders(host: ApiHost): Record<string, string> {
+export function hostHeaders(host: Pick<ApiHost, "token" | "headers">): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const header of host.headers) {
     const name = header.name.trim();

@@ -825,17 +825,13 @@ function BrowserHosts() {
     setTested("");
     try {
       const url = candidate.url.trim().replace(/\/+$/, "");
-      // A stored token belongs to the saved address, so a changed address is tested without it.
+      // Saved credentials belong to the saved address until the edit is committed.
       const saved = candidate.id ? hosts.find((host) => host.id === candidate.id) : undefined;
       const addressChanged = saved ? !sameApiUrl(saved.url, candidate.url) : false;
       const response = await fetch(`${url}/settings`, {
         credentials: "include",
         cache: "no-store",
-        headers: hostHeaders({
-          ...candidate,
-          id: candidate.id ?? "draft",
-          token: addressChanged ? "" : candidate.token,
-        }),
+        headers: addressChanged ? {} : hostHeaders(candidate),
         signal: AbortSignal.timeout(10_000),
       });
       if (!stillEditing()) return;
@@ -967,7 +963,11 @@ function BrowserHosts() {
                 </div>
                 <div className="truncate text-xs text-muted-foreground">
                   {address}
-                  {host.token ? " · token saved" : ""}
+                  {host.token || host.headers.length
+                    ? host.rememberCredentials
+                      ? " · credentials remembered"
+                      : " · credentials in this tab"
+                    : ""}
                   {host.headers.length > 0
                     ? ` · ${host.headers.length} ${host.headers.length === 1 ? "header" : "headers"}`
                     : ""}
@@ -1104,8 +1104,8 @@ function BrowserHosts() {
                   <Label>Headers</Label>
                   <HelpPopover label="server headers" testId="api-host-headers-help">
                     Extra headers for a reverse proxy such as Cloudflare Access. They are sent only
-                    to this address and stored in this browser. Authorization, Cookie and
-                    Content-Type are set by the dashboard; use the token field for a bearer token.
+                    to this address. Authorization, Cookie and Content-Type are set by the
+                    dashboard; use the token field for a bearer token.
                   </HelpPopover>
                 </div>
                 <HeaderFields
@@ -1115,6 +1115,27 @@ function BrowserHosts() {
                     resetMessages();
                   }}
                 />
+              </div>
+              <div className="flex items-center gap-1">
+                <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-8">
+                  <input
+                    type="checkbox"
+                    data-testid="api-host-remember-credentials"
+                    checked={draft.rememberCredentials ?? false}
+                    onChange={(event) => {
+                      setDraft({ ...draft, rememberCredentials: event.target.checked });
+                      resetMessages();
+                    }}
+                  />
+                  Remember credentials in this browser
+                </label>
+                <HelpPopover
+                  label="remember server credentials"
+                  testId="api-host-remember-credentials-help"
+                >
+                  Keeps this server’s token and headers across tabs and browser restarts. Scripts on
+                  this dashboard’s origin can read them. Leave off to keep credentials for this tab.
+                </HelpPopover>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
