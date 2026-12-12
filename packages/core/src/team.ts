@@ -104,6 +104,17 @@ export const TeamChangeSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("connect"), connection, credential: credential.optional() }).strict(),
   z.object({ op: z.literal("disconnect"), peer: z.uuid() }).strict(),
   z.object({ op: z.literal("grant"), grant }).strict(),
+  z
+    .object({
+      op: z.literal("grantAgents"),
+      grant: grant.omit({ agent: true }),
+      agents: z
+        .array(TeamTargetSchema)
+        .min(1)
+        .max(100)
+        .refine((ids) => new Set(ids).size === ids.length, "Select each agent once"),
+    })
+    .strict(),
   z.object({ op: z.literal("deny"), grant }).strict(),
 ]);
 export type TeamChange = z.infer<typeof TeamChangeSchema>;

@@ -191,7 +191,7 @@ Use **Settings → Team** on each ORC to copy its installation ID. Enable API au
 ### Connect two installations directly
 
 1. On Maya’s ORC, open **Settings → Security → Scoped access tokens**. Select **Direct A2A**, enter Nir’s installation ID, name the token and choose its expiry. Copy the credential once.
-2. On Maya’s **Team** page, create a **Team Assistant** if desired. Under **Incoming access**, choose Nir’s direct token, the target agent, the Atlas project and **Project status**. Save the grant. Each token needs its own grant.
+2. On Maya’s **Team** page, create a **Team Assistant** if desired. Under **Incoming access**, choose Nir’s direct token, the Atlas project and **Project status**. Under **Select agents**, check one or more agents. They share the selected permission and project. You can revoke each independently. Save the selection. Each token needs its own grant.
 3. On Nir’s **Team** page, open **Connections**. Enter Maya’s name, URL and installation ID. Choose **Direct token**, paste the credential and save.
 4. In Nir’s private Assistant chat ask “Ask Maya’s Team Assistant for the status of Atlas and tell me what is blocked.” Check the peer name, request and task IDs. Repeat the setup in reverse if Maya also needs access to Nir’s ORC.
 
@@ -205,7 +205,7 @@ Each member enters the manager details and their own enrollment credential under
 
 - **Project status** sends task counts by state and up to ten blocked task titles to the selected local model. No source files or tool calls are required.
 - **Status and messages** also accepts a question up to 4,000 characters. Persistent targets can refer to their last three replies in the same granted conversation. A regular profile starts fresh.
-- **Trusted personal Assistant** accepts questions across all projects. Explicitly use `agent: assistant`, `project: "*"` and `action: message`. The peer can read private project and task details using `project_list`, `task_list` and `task_get`. V1 excludes writes, execution, external connections and onward delegation. Named projects always use their own grant.
+- **Trusted personal Assistant** accepts questions across all projects. Select Personal Assistant alone to enable this option. Explicitly use `agent: assistant`, `project: "*"` and `action: message`. The peer can read private project and task details using `project_list`, `task_list` and `task_get`. V1 excludes writes, execution, external connections and onward delegation. Named projects always use their own grant.
 
 The Team Assistant uses the existing persistent agent settings with a separate home, project, memory and KB. Peer turns never resume your local conversation or automatically load private memory. Only explicitly selected agents are available. The audit log tracks the verified peer, remote request and task references. A cloned installation with a new installation ID requires fresh setup. Disconnecting a connection stops local sends. Revoke incoming access separately.
 

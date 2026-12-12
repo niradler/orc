@@ -251,3 +251,40 @@ for (const broadFirst of [true, false]) {
     expect(getSqlite().query("SELECT * FROM team_tasks").all()).toHaveLength(0);
   });
 }
+
+test("multi-agent grants are atomic, limited to selected agents and individually revocable", async () => {
+  const { credential, settings } = await mint("a2a");
+  const grant = {
+    auth: "direct",
+    peer,
+    credentialId: settings.tokens[0].id,
+    project: "demo",
+    access: "status",
+  };
+  const batch = {
+    op: "grantAgents",
+    grant,
+    agents: ["assistant", "profile:orc-assistant/assistant"],
+  };
+  for (const body of [
+    { ...batch, agents: [] },
+    { ...batch, agents: ["assistant", "assistant"] },
+    { ...batch, agents: ["assistant", "missing"] },
+    { ...batch, grant: { ...grant, project: "*", access: "full" } },
+  ])
+    expect((await req(app, "POST", path, body)).status).toBe(400);
+  expect((await (await req(app, "GET", path)).json()).grants).toHaveLength(0);
+  const result = await change(batch);
+  expect(result.settings.grants).toHaveLength(2);
+  const card = async () => {
+    const response = await app.request("/a2a/agent-card.json", {
+      headers: { Authorization: `Bearer ${credential}` },
+    });
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as { skills: { name: string }[] };
+    return data.skills.map((entry) => entry.name);
+  };
+  expect(await card()).toEqual(batch.agents);
+  await change({ op: "deny", grant: { ...grant, agent: "assistant" } });
+  expect(await card()).toEqual(batch.agents.slice(1));
+});

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import { apiPost, gotoView, toggleThemeInPlace } from "./_helpers";
 
-test("Team settings grant only the selected agent and retain a separate Assistant", async ({
+test("Team settings grant only the selected agents and retain a separate Assistant", async ({
   page,
   request,
 }) => {
@@ -26,15 +26,18 @@ test("Team settings grant only the selected agent and retain a separate Assistan
   const peer = crypto.randomUUID();
   await by("auth").selectOption("team");
   await by("incoming").fill(peer);
-  await by("agent").selectOption("assistant");
+  await expect(by("grant")).toBeDisabled();
+  await by("agents-toggle").click();
+  await by("agent-assistant").check();
   await expect(by("trusted")).not.toBeChecked();
   await by("trusted").check();
   await expect(by("project")).toHaveCount(0);
-  await by("agent").selectOption("team");
+  await by("agent-team").check();
   await expect(by("trusted")).toHaveCount(0);
   await by("project").selectOption(project.id);
+  await expect(by("grant")).toHaveText("Save 2 grants");
   await by("grant").click();
-  await expect(by("grants-toggle")).toContainText("1");
+  await expect(by("grants-toggle")).toContainText("2");
   await by("grants-help").hover();
   await expect(by("grants-help-content")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -43,7 +46,7 @@ test("Team settings grant only the selected agent and retain a separate Assistan
   await page.keyboard.press("Tab");
   await expect(by("grants-help-content")).toBeVisible();
   await page.keyboard.press("Escape");
-  await by("incoming").focus();
+  await by("agents-toggle").focus();
   for (const [name, width, height] of [
     ["desktop", 1440, 920],
     ["light", 1440, 920],
@@ -58,6 +61,11 @@ test("Team settings grant only the selected agent and retain a separate Assistan
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       ),
     ).toBeLessThanOrEqual(0);
+    await by(width === 390 ? "auth" : "settings").evaluate((el) => {
+      el.style.scrollMarginTop = "86px";
+      el.scrollIntoView({ block: "start" });
+      el.style.scrollMarginTop = "";
+    });
     await page.screenshot({
       path: test.info().outputPath(`team-${name}.png`),
       animations: "disabled",

@@ -171,9 +171,11 @@ export function edit(change: TeamChange) {
           subject = change.peer;
           forget("connection", subject);
           break;
+        case "grantAgents":
         case "grant":
         case "deny": {
           const g = change.grant;
+          const agents = change.op === "grantAgents" ? change.agents : [change.grant.agent];
           subject = g.peer;
           if (
             g.auth === "direct" &&
@@ -190,32 +192,31 @@ export function edit(change: TeamChange) {
             throw new ValidationError("Team grants use membership.");
           if (
             (g.access === "full") !== (g.project === "*") ||
-            (g.access === "full" && g.agent !== "assistant")
+            (g.access === "full" && (agents.length !== 1 || agents[0] !== "assistant"))
           )
             throw new ValidationError("Only the personal Assistant supports trusted access.");
           if (change.op === "deny") {
-            forget("grant", grantId(g));
+            forget("grant", grantId(change.grant));
             break;
           }
           if (g.peer === s.installation || (g.auth === "team" && !s.issuer && !s.trust))
             throw new ValidationError("Check team membership and peer ID.");
-          if (g.agent.startsWith("profile:")) requireProfile(g.agent.slice(8), "");
-          else assistantDefinition(g.agent);
           if (
             g.project !== "*" &&
             !getSqlite().query("SELECT 1 FROM projects WHERE id=? AND name<>'*'").get(g.project)
           )
             throw new ValidationError("Unknown project.");
-          save("grant", grantId(g), g, crypto.randomUUID());
-          break;
+          for (const agent of agents) {
+            if (agent.startsWith("profile:")) requireProfile(agent.slice(8), "");
+            else assistantDefinition(agent);
+            const entry = { ...g, agent };
+            save("grant", grantId(entry), entry, crypto.randomUUID());
+            audit("grant", "operator", [subject], entry);
+          }
+          return { settings: settings() };
         }
       }
-      audit(
-        change.op,
-        "operator",
-        [subject],
-        change.op === "grant" || change.op === "deny" ? change.grant : undefined,
-      );
+      audit(change.op, "operator", [subject], change.op === "deny" ? change.grant : undefined);
       return { settings: settings(), ...(credential ? { credential } : {}) };
     })
     .immediate();

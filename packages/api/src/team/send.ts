@@ -14,7 +14,12 @@ export const peerTaskSchema = z.object({
     state: z.enum(["TASK_STATE_WORKING", "TASK_STATE_FAILED", "TASK_STATE_COMPLETED"]),
   }),
   artifacts: z
-    .array(z.object({ parts: z.array(z.object({ text: z.string().max(8000) })).length(1) }))
+    .array(
+      z.object({
+        artifactId: z.string().max(64).optional(),
+        parts: z.array(z.object({ text: z.string().max(8000) })).length(1),
+      }),
+    )
     .length(1)
     .optional(),
 });

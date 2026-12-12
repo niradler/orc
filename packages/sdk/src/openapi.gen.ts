@@ -10118,6 +10118,21 @@ export interface paths {
                         };
                     } | {
                         /** @enum {string} */
+                        op: "grantAgents";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                        agents: (string)[];
+                    } | {
+                        /** @enum {string} */
                         op: "deny";
                         grant: {
                             /** Format: uuid */
@@ -10391,6 +10406,7 @@ export interface paths {
                                     state: "TASK_STATE_WORKING" | "TASK_STATE_FAILED" | "TASK_STATE_COMPLETED";
                                 };
                                 artifacts?: {
+                                    artifactId?: string;
                                     parts: {
                                         text: string;
                                     }[];
@@ -10405,6 +10421,7 @@ export interface paths {
                                         state: "TASK_STATE_WORKING" | "TASK_STATE_FAILED" | "TASK_STATE_COMPLETED";
                                     };
                                     artifacts?: {
+                                        artifactId?: string;
                                         parts: {
                                             text: string;
                                         }[];

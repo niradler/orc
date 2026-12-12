@@ -101,7 +101,7 @@ describe("meta mode", () => {
       const available = [...toolDefinitions, ...specToolDefinitions].filter(
         (tool) =>
           !tool.name.startsWith("preview_") &&
-          !["speak", "session_attach_image"].includes(tool.name),
+          !["speak", "session_attach_image", "team_ask"].includes(tool.name),
       );
       expect(text).toStartWith(`${available.length} tools by toolset:`);
       expect(text).toMatch(/^memory \(\d+\): .*memory_list/m);
@@ -111,6 +111,7 @@ describe("meta mode", () => {
         expect(text).not.toContain(tool.name);
       expect(text).not.toMatch(/\bspeak\b/);
       expect(text).not.toContain("session_attach_image");
+      expect(text).not.toContain("team_ask");
     }
   });
 

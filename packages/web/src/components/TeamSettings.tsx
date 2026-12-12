@@ -154,7 +154,20 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
     queryFn: api.agentInstances.list,
   });
   const profiles = useQuery({ queryKey: ["team-profiles", getApiUrl()], queryFn: api.agents.list });
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const choices = [
+    ...(agents.data?.instances ?? [])
+      .filter((a) => a.id !== "assistant")
+      .map((a) => ({
+        id: a.id,
+        label: a.id === "team" && a.profile === "orc-assistant/assistant" ? "Team Assistant" : a.id,
+      })),
+    { id: "assistant", label: "Personal Assistant" },
+    ...(profiles.data?.agents ?? [])
+      .filter((a) => a.source !== "project")
+      .map((a) => ({ id: `profile:${a.id}`, label: `${a.name} · regular` })),
+  ];
+  const agentName = (id: string) => choices.find((a) => a.id === id)?.label ?? id;
   const [method, setAuthentication] = useState("direct");
   const authentication = data.issuer || data.trust ? method : "direct";
   const [full, setFull] = useState(false);
@@ -173,13 +186,18 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
           key={JSON.stringify(g)}
         >
           <span className="min-w-0 flex-1 break-all">
-            {g.agent} · {projects.data?.find((p) => p.id === g.project)?.name ?? g.project} ·{" "}
-            {g.access}
+            {agentName(g.agent)} ·{" "}
+            {projects.data?.find((p) => p.id === g.project)?.name ?? g.project} ·{" "}
+            {g.access === "full" ? "Project and task reads" : g.access}
             <br />
             {g.credentialId ? data.tokens.find((t) => t.id === g.credentialId)?.name : g.auth} ·{" "}
             {g.peer}
           </span>
-          <Button variant="outline" onClick={() => void submit({ op: "deny", grant: g })}>
+          <Button
+            variant="outline"
+            className="min-h-11 md:min-h-8"
+            onClick={() => void submit({ op: "deny", grant: g })}
+          >
             Revoke
           </Button>
         </div>
@@ -190,7 +208,8 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
           e.preventDefault();
           const form = new FormData(e.currentTarget);
           void submit({
-            op: "grant",
+            op: "grantAgents",
+            agents: selected,
             grant: {
               ...(authentication === "direct"
                 ? {
@@ -199,7 +218,6 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
                   }
                 : { peer: String(form.get("incoming")) }),
               project: full ? "*" : String(form.get("project")),
-              agent: selected,
               auth: authentication === "team" ? "team" : "direct",
               access: full ? "full" : form.get("access") === "message" ? "message" : "status",
             },
@@ -231,43 +249,6 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
           ) : (
             <Field name="incoming" label="Peer installation ID" />
           )}
-          <label className="space-y-1 text-sm">
-            Agent
-            <select
-              className={select}
-              required
-              data-testid="team-agent"
-              value={selected}
-              onChange={(e) => {
-                setSelected(e.target.value);
-                setFull(false);
-              }}
-            >
-              <option value="">Select an agent</option>
-              {agents.data?.instances.some(
-                (a) => a.id === "team" && a.profile === "orc-assistant/assistant",
-              ) && <option value="team">Team Assistant</option>}
-              <option value="assistant">Personal Assistant</option>
-              {agents.data?.instances
-                .filter(
-                  (a) =>
-                    a.id !== "assistant" &&
-                    (a.id !== "team" || a.profile !== "orc-assistant/assistant"),
-                )
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.id}
-                  </option>
-                ))}
-              {profiles.data?.agents
-                .filter((a) => a.source !== "project")
-                .map((a) => (
-                  <option key={a.id} value={`profile:${a.id}`}>
-                    {a.name} · regular
-                  </option>
-                ))}
-            </select>
-          </label>
           {!full && (
             <>
               <Field name="project" label="Project">
@@ -285,7 +266,42 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
             </>
           )}
         </div>
-        {selected === "assistant" && (
+        <details className="border-y border-border text-sm" data-testid="team-agents">
+          <summary className="min-h-11 cursor-pointer py-3" data-testid="team-agents-toggle">
+            {selected.length ? `Agents · ${selected.length}` : "Select agents"}
+            {selected.length > 0 && (
+              <span className="ml-2 break-words text-muted-foreground">
+                {selected.slice(0, 2).map(agentName).join(", ")}
+                {selected.length > 2 ? ` +${selected.length - 2}` : ""}
+              </span>
+            )}
+          </summary>
+          <div className="grid max-h-56 overflow-y-auto sm:grid-cols-2">
+            {choices.map(({ id, label }) => (
+              <label
+                key={id}
+                className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 py-1 md:min-h-9"
+              >
+                <input
+                  type="checkbox"
+                  className="size-4 shrink-0"
+                  data-testid={`team-agent-${id}`}
+                  checked={selected.includes(id)}
+                  onChange={(e) => {
+                    setSelected(
+                      e.target.checked
+                        ? [...selected, id]
+                        : selected.filter((current) => current !== id),
+                    );
+                    setFull(false);
+                  }}
+                />
+                <span className="break-all">{label}</span>
+              </label>
+            ))}
+          </div>
+        </details>
+        {selected.length === 1 && selected[0] === "assistant" && (
           <label className="flex items-start gap-2 py-2 text-sm">
             <input
               type="checkbox"
@@ -297,8 +313,13 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
             tasks.
           </label>
         )}
-        <Button type="submit" data-testid="team-grant">
-          Save grant
+        <Button
+          type="submit"
+          className="min-h-11 md:min-h-8"
+          disabled={!selected.length}
+          data-testid="team-grant"
+        >
+          {selected.length > 1 ? `Save ${selected.length} grants` : "Save grant"}
         </Button>
       </form>
     </Section>
