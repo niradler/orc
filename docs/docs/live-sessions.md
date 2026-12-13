@@ -75,10 +75,15 @@ A session's viewer, **Rename**, stores your name on the ORC row. The agent's
 title still updates underneath, and **Use agent title** in the rename dialog drops
 the override, so a re-sync never resurrects a name you removed. **Hide** keeps the
 session and its transcript and only removes it from the default list; the
-**hidden** toggle above the list brings hidden rows back with a **Hidden** label,
+**Hidden** toggle above the list brings hidden rows back,
 and **Show in list** in the viewer restores one. Both survive a restart and a session
 re-sync. Hiding does not mute notifications, tasks or terminals that already point
 at the session.
+
+Sessions started by flows, jobs, factory runs and knowledge digests are hidden
+by default, including past runs. Turn on **Hidden** to see them alongside your
+own sessions. A robot icon marks automatically started sessions, even after
+you choose **Show in list**.
 
 **Fork in terminal** (in the resume actions on Activity, terminal sessions and task
 session rows) starts a new native session from the session's history when

@@ -40,6 +40,7 @@ export type ChatHistoryEntry = HistorySource & {
   snippets?: string[];
   matched?: string[];
   children?: ChatHistoryEntry[];
+  automatic?: boolean;
   spawned?: boolean;
   subagents?: number;
 };
@@ -235,6 +236,7 @@ export function chatHistoryList(
     };
     if (!existing) entries.push(entry);
     else existing.seenKeys.push(`native:${session.id}`);
+    if (session.automatic) entry.automatic = true;
     entry.provider ??= session.agent;
     entry.projectId =
       entry.projectId ??

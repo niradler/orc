@@ -251,3 +251,47 @@ test("populated workspaces fit desktop and phone", async ({ page, request }) => 
     await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
   }
 });
+
+test("Hidden reveals automatic sessions with a robot on desktop and phone", async ({ page }) => {
+  const now = new Date().toISOString();
+  const sessions = ["Review onboarding copy", "Release checks", "Update search filters"].map(
+    (name, index) => ({
+      id: `example-${index}`,
+      session_id: `native-example-${index}`,
+      agent: index === 0 ? "claude" : "codex",
+      name,
+      automatic: index === 1,
+      hidden: index === 1,
+      status: "idle",
+      cwd: "/demo/workspace",
+      project_id: null,
+      last_activity_at: now,
+      created_at: now,
+      tokens_used: null,
+    }),
+  );
+  await page.route("**/api/sessions/live?**", (route) => {
+    const includeHidden = new URL(route.request().url()).searchParams.has("include_hidden");
+    return route.fulfill({
+      json: { sessions: sessions.filter((row) => includeHidden || !row.hidden) },
+    });
+  });
+  await page.route("**/api/sessions/archive?**", (route) =>
+    route.fulfill({ json: { sessions: [], has_more: false } }),
+  );
+  await gotoView(page, "sessions");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const robot = page.getByTestId("automatic-session");
+    const toggle = page.getByTestId("chat-session-hidden");
+    await expect(page.getByText("Review onboarding copy", { exact: true })).toBeVisible();
+    await expect(page.getByText("Release checks", { exact: true })).toHaveCount(0);
+    await toggle.click();
+    await expect(page.getByText("Release checks", { exact: true })).toBeVisible();
+    await expect(robot).toBeVisible();
+    await expect(page.getByText("Hidden", { exact: true })).toHaveCount(0);
+    await expect(robot).toHaveAccessibleName("Automatically started session");
+    await toggle.click();
+    await expect(robot).toHaveCount(0);
+  }
+});

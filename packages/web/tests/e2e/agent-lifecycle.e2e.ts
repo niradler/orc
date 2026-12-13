@@ -167,7 +167,7 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   await expect(showHidden).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("chat-session-agent").selectOption("claude");
   await expect(row).toBeVisible();
-  await expect(row.getByTestId("chat-session-hidden-badge")).toBeVisible();
+  await expect(row).not.toContainText("Hidden");
 
   // Both survive a reload, which re-reads the database instead of the list state.
   await page.reload();
@@ -177,7 +177,7 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   );
   await expect(reloaded).toBeVisible();
   await expect(reloaded).toContainText("Readable session name");
-  await expect(reloaded.getByTestId("chat-session-hidden-badge")).toBeVisible();
+  await expect(showHidden).toHaveAttribute("aria-pressed", "true");
 
   await page.goto(`/chat?project=all&sessionView=${liveId}`);
   await page.getByTestId("unhide-session").click();
