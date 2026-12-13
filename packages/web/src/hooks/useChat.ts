@@ -1726,12 +1726,12 @@ function useChatStore(desktopViewport: boolean) {
         return;
       }
       const threadId = current.thread.id;
+      update(key, (tab) => ({ config: { ...tab.config, model } }));
       try {
         const saved = await api.chat.configure(threadId, { model });
         update(key, (tab) =>
-          tab.thread?.id === threadId
+          tab.thread?.id === threadId && tab.config.model === model
             ? {
-                config: { ...tab.config, model: saved.config.model },
                 thread: {
                   ...tab.thread,
                   config: { ...tab.thread.config, model: saved.config.model },
@@ -1740,7 +1740,14 @@ function useChatStore(desktopViewport: boolean) {
             : {},
         );
       } catch (cause) {
-        update(key, () => ({ error: message(cause, "The model could not be saved.") }));
+        update(key, (tab) =>
+          tab.thread?.id === threadId && tab.config.model === model
+            ? {
+                config: { ...tab.config, model: current.config.model },
+                error: message(cause, "The model could not be saved."),
+              }
+            : {},
+        );
       }
     },
     [find, setConfig, update],

@@ -346,21 +346,34 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("chat-model-option-next-model")).toBeVisible();
     await page.keyboard.press("Escape");
 
-    await page
-      .getByTestId("chat-input")
-      .filter({ visible: true })
-      .fill("Reply with exactly: First response. after 10000ms");
-    await page.getByTestId("chat-send-button").filter({ visible: true }).click();
+    const input = page.getByTestId("chat-input").filter({ visible: true });
+    const send = page.getByTestId("chat-send-button").filter({ visible: true });
+    await input.fill("Reply with exactly: Session ready.");
+    await send.click();
+    await expect(page.getByText("Session ready", { exact: true }).first()).toBeVisible();
+
+    await input.fill("Reply with exactly: First response. after 10000ms");
+    await send.click();
     await openChatModel(page);
     const next = page.getByTestId("chat-model-option-next-model");
     await expect(next).toBeEnabled();
     await page.screenshot({ path: testInfo.outputPath(`live-model-choices-${width}.png`) });
+    const resumeSave = Promise.withResolvers<void>();
+    await page.route("**/api/chat/threads/*/config", async (route) => {
+      if (route.request().method() === "PATCH") await resumeSave.promise;
+      await route.continue();
+    });
     const patched = page.waitForResponse(
       (response) =>
         response.request().method() === "PATCH" &&
         /\/chat\/threads\/[^/]+\/config$/.test(response.url()),
     );
-    await next.click();
+    try {
+      await next.click();
+      await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+    } finally {
+      resumeSave.resolve();
+    }
     const res = await patched;
     expect(res.ok()).toBe(true);
     const saved = ChatThreadSchema.parse(await res.json());
