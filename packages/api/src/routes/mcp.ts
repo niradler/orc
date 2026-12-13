@@ -1,7 +1,6 @@
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
 import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
 import {
@@ -22,8 +21,6 @@ import { skillDownloads } from "../skill-downloads.js";
 import { teamTool } from "../team/send.js";
 import { reassignSessions } from "./projects.js";
 
-const logger = createLogger("api:mcp");
-
 const RESTRICTED_TOOLS =
   /^(context|search|project_list|skill_read|audit_list|tool_(search|describe|invoke)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
 
@@ -35,10 +32,6 @@ const app = new Hono();
 // than whatever was set when this module was first imported.
 app.use("/mcp", (c, next) => bearerAuth(loadConfig().api.secret)(c, next));
 
-// Stateless mode: the SDK's WebStandardStreamableHTTPServerTransport explicitly
-// rejects reuse when sessionIdGenerator is unset, so we create a fresh
-// server+transport pair per request. This is the pattern recommended in the
-// SDK docs for stateless HTTP MCP.
 app.all("/mcp", async (c) => {
   let mode: McpMode;
   let restricted = false;
@@ -90,52 +83,41 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
-  const server = createMcpServer({
-    publicApiBaseUrl: origin,
-    projectsChanged: reassignSessions,
-    mode,
-    selection: selection.data,
-    teamAsk: restricted ? undefined : teamTool(agentSessionId),
-    requestSignal: c.req.raw.signal,
-    allowCodeExecution: !restricted && !!configuredApiSecret(loadConfig().api.secret),
-    ...(restricted
-      ? {
-          listed: (name: string) => RESTRICTED_TOOLS.test(name),
-          denied: (name: string, args: Record<string, unknown>) =>
-            !RESTRICTED_TOOLS.test(name) ||
-            (name === "session_send" && args.mode !== "notify") ||
-            (name === "kb_document" && args.action === "delete"),
-        }
-      : {}),
-    ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
-    ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
-    ...(preview.sessionId
-      ? { previewScope: { sessionId: preview.sessionId, clientId: preview.clientId } }
-      : {}),
-    ...(projects ? { projects } : {}),
-    skillDownload: (name, ref, projectId) => skillDownloads.mint(name, ref, projectId, origin),
-    padContentUrl: (id, mode, author, ifRevision) =>
-      scratchpadContentUrls.mint(
-        new ScratchpadStore(getSqlite()).at(id, ifRevision),
-        mode,
-        origin,
-        author,
-      ),
-  });
-  const transport = new WebStandardStreamableHTTPServerTransport({});
-  // handleRequest returns while the SSE body is still streaming, so the
-  // per-request server is released on transport close, never in a finally.
-  transport.onclose = () => {
-    void server.close().catch((err) => logger.warn("mcp server close failed", err));
-  };
-  try {
-    await server.connect(transport);
-    return await transport.handleRequest(c.req.raw);
-  } catch (err) {
-    void server.close().catch(() => {});
-    void transport.close().catch(() => {});
-    throw err;
-  }
+  const handler = createMcpHandler(() =>
+    createMcpServer({
+      publicApiBaseUrl: origin,
+      projectsChanged: reassignSessions,
+      mode,
+      selection: selection.data,
+      teamAsk: restricted ? undefined : teamTool(agentSessionId),
+      requestSignal: c.req.raw.signal,
+      allowCodeExecution: !restricted && !!configuredApiSecret(loadConfig().api.secret),
+      ...(restricted
+        ? {
+            listed: (name: string) => RESTRICTED_TOOLS.test(name),
+            denied: (name: string, args: Record<string, unknown>) =>
+              !RESTRICTED_TOOLS.test(name) ||
+              (name === "session_send" && args.mode !== "notify") ||
+              (name === "kb_document" && args.action === "delete"),
+          }
+        : {}),
+      ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
+      ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
+      ...(preview.sessionId
+        ? { previewScope: { sessionId: preview.sessionId, clientId: preview.clientId } }
+        : {}),
+      ...(projects ? { projects } : {}),
+      skillDownload: (name, ref, projectId) => skillDownloads.mint(name, ref, projectId, origin),
+      padContentUrl: (id, mode, author, ifRevision) =>
+        scratchpadContentUrls.mint(
+          new ScratchpadStore(getSqlite()).at(id, ifRevision),
+          mode,
+          origin,
+          author,
+        ),
+    }),
+  );
+  return handler.fetch(c.req.raw);
 });
 
 export { app as mcpRouter };

@@ -1,13 +1,7 @@
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import {
-  ErrorCode,
-  ListResourcesRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode, type Server } from "@modelcontextprotocol/server";
 import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
 import {
   listSkillFiles,
@@ -29,18 +23,9 @@ const CACHE_SCOPE = "private";
 const PAGE_SIZE = 50;
 const MANIFEST_CACHE_MAX = 256;
 
-const SkillsListRequestSchema = z.object({
-  method: z.literal("skills/list"),
-  params: z.object({ cursor: z.string().optional() }).optional(),
-});
-const SkillsGetRequestSchema = z.object({
-  method: z.literal("skills/get"),
-  params: z.object({ uri: z.string().min(1) }),
-});
-const DirectoryReadRequestSchema = z.object({
-  method: z.literal("resources/directory/read"),
-  params: z.object({ uri: z.string().min(1), cursor: z.string().optional() }),
-});
+const SkillsListParams = z.object({ cursor: z.string().optional() }).optional();
+const SkillsGetParams = z.object({ uri: z.string().min(1) });
+const DirectoryReadParams = z.object({ uri: z.string().min(1), cursor: z.string().optional() });
 
 type ManifestFile = { uri: string; digest: string; size: number };
 type SkillEntry = {
@@ -117,7 +102,7 @@ function decodeCursor(cursor: string | undefined): number {
       .parse(JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")));
     return parsed.offset;
   } catch {
-    throw new McpError(ErrorCode.InvalidParams, `Invalid cursor: ${cursor}`);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid cursor: ${cursor}`);
   }
 }
 
@@ -246,13 +231,13 @@ export function registerSkillResources(server: Server, options: SkillResourcesOp
     const resolved = resolveUri(uri, accessibleSkills());
     const entry = resolved ? skillEntry(resolved.meta) : null;
     if (!resolved || !entry || resolved.ref !== "SKILL.md" || entry.uri !== uri)
-      throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown skill: ${uri}`);
     return entry;
   }
 
-  server.setRequestHandler(SkillsListRequestSchema, async (request) => {
+  server.setRequestHandler("skills/list", { params: SkillsListParams }, async (params) => {
     const items = discoverableSkills();
-    const offset = decodeCursor(request.params?.cursor);
+    const offset = decodeCursor(params?.cursor);
     const page = items.slice(offset, offset + PAGE_SIZE);
     const skills = page
       .map((meta) => skillEntry(meta))
@@ -265,12 +250,12 @@ export function registerSkillResources(server: Server, options: SkillResourcesOp
     };
   });
 
-  server.setRequestHandler(SkillsGetRequestSchema, async (request) => ({
+  server.setRequestHandler("skills/get", { params: SkillsGetParams }, async (params) => ({
     ...cacheFields(),
-    skill: entryForUri(request.params.uri),
+    skill: entryForUri(params.uri),
   }));
 
-  server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+  server.setRequestHandler("resources/list", async (request) => {
     const all = discoverableSkills().flatMap((meta) => {
       const entry = skillEntry(meta);
       if (!entry) return [];
@@ -289,11 +274,11 @@ export function registerSkillResources(server: Server, options: SkillResourcesOp
     };
   });
 
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler("resources/read", async (request) => {
     const { uri } = request.params;
     const resolved = resolveUri(uri, accessibleSkills());
     if (!resolved?.ref) {
-      throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${uri}`);
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown resource: ${uri}`);
     }
     // Enforce exact URI paths instead of falling back to legacy references/<name>.
     if (resolved.ref !== "SKILL.md") {
@@ -301,14 +286,15 @@ export function registerSkillResources(server: Server, options: SkillResourcesOp
       try {
         listed = listSkillFiles(dirname(resolved.meta.path));
       } catch {
-        throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${uri}`);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown resource: ${uri}`);
       }
       if (!listed.some((file) => file.name === resolved.ref)) {
-        throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${uri}`);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown resource: ${uri}`);
       }
     }
     const served = servedFile(resolved.meta, resolved.ref);
-    if (!served) throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${uri}`);
+    if (!served)
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown resource: ${uri}`);
     history.recordRead(
       resolved.name,
       scopeFor(resolved.name),
@@ -326,43 +312,48 @@ export function registerSkillResources(server: Server, options: SkillResourcesOp
     };
   });
 
-  server.setRequestHandler(DirectoryReadRequestSchema, async (request) => {
-    const { uri } = request.params;
-    const resolved = resolveUri(uri, accessibleSkills());
-    if (!resolved) throw new McpError(ErrorCode.InvalidParams, `Unknown directory: ${uri}`);
-    const dirRef = uri === `${URI_PREFIX}${resolved.name}` ? "" : resolved.ref;
-    let files: { name: string; path: string }[];
-    try {
-      files = listSkillFiles(dirname(resolved.meta.path));
-    } catch {
-      throw new McpError(ErrorCode.InvalidParams, `Unknown directory: ${uri}`);
-    }
-    const prefix = dirRef ? `${dirRef}/` : "";
-    const children = new Map<string, { uri: string; name: string; mimeType: string }>();
-    const names = ["SKILL.md", ...files.map((f) => f.name)];
-    for (const name of names) {
-      if (!name.startsWith(prefix)) continue;
-      const rest = name.slice(prefix.length);
-      const slash = rest.indexOf("/");
-      const childName = slash === -1 ? rest : rest.slice(0, slash);
-      const childUri = `${URI_PREFIX}${resolved.name}/${prefix}${childName}`;
-      children.set(childName, {
-        uri: childUri,
-        name: childName,
-        mimeType: slash === -1 ? mimeFor(name, "utf8") : "inode/directory",
-      });
-    }
-    if (dirRef && children.size === 0) {
-      throw new McpError(ErrorCode.InvalidParams, `Unknown directory: ${uri}`);
-    }
-    const all = [...children.values()].sort((a, b) => a.name.localeCompare(b.name));
-    const offset = decodeCursor(request.params?.cursor);
-    const page = all.slice(offset, offset + PAGE_SIZE);
-    const nextOffset = offset + PAGE_SIZE;
-    return {
-      ...cacheFields(),
-      resources: page,
-      ...(nextOffset < all.length ? { nextCursor: encodeCursor(nextOffset) } : {}),
-    };
-  });
+  server.setRequestHandler(
+    "resources/directory/read",
+    { params: DirectoryReadParams },
+    async (params) => {
+      const { uri } = params;
+      const resolved = resolveUri(uri, accessibleSkills());
+      if (!resolved)
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown directory: ${uri}`);
+      const dirRef = uri === `${URI_PREFIX}${resolved.name}` ? "" : resolved.ref;
+      let files: { name: string; path: string }[];
+      try {
+        files = listSkillFiles(dirname(resolved.meta.path));
+      } catch {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown directory: ${uri}`);
+      }
+      const prefix = dirRef ? `${dirRef}/` : "";
+      const children = new Map<string, { uri: string; name: string; mimeType: string }>();
+      const names = ["SKILL.md", ...files.map((f) => f.name)];
+      for (const name of names) {
+        if (!name.startsWith(prefix)) continue;
+        const rest = name.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        const childName = slash === -1 ? rest : rest.slice(0, slash);
+        const childUri = `${URI_PREFIX}${resolved.name}/${prefix}${childName}`;
+        children.set(childName, {
+          uri: childUri,
+          name: childName,
+          mimeType: slash === -1 ? mimeFor(name, "utf8") : "inode/directory",
+        });
+      }
+      if (dirRef && children.size === 0) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown directory: ${uri}`);
+      }
+      const all = [...children.values()].sort((a, b) => a.name.localeCompare(b.name));
+      const offset = decodeCursor(params?.cursor);
+      const page = all.slice(offset, offset + PAGE_SIZE);
+      const nextOffset = offset + PAGE_SIZE;
+      return {
+        ...cacheFields(),
+        resources: page,
+        ...(nextOffset < all.length ? { nextCursor: encodeCursor(nextOffset) } : {}),
+      };
+    },
+  );
 }
