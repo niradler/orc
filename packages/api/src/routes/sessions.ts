@@ -1347,6 +1347,8 @@ app.openapi(
         WHERE task_id IN linked_tasks OR id IN (
           SELECT run_id FROM factory_links WHERE task_id IN linked_tasks
           UNION SELECT run_id FROM factory_steps WHERE session_id IN session_ids OR task_id IN linked_tasks
+          UNION SELECT step.run_id FROM factory_agent_turns turn
+            JOIN factory_steps step ON step.id = turn.step_id WHERE turn.session_id IN session_ids
         )
       ) ORDER BY started_at DESC, id DESC LIMIT 20
     `)

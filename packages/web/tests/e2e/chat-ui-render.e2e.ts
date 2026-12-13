@@ -711,6 +711,8 @@ for (const [width, theme] of [
       await page.getByTestId("factory-answer").click();
       await page.getByTestId("confirm-dialog-confirm").click();
       await expect(page.getByTestId("factory-status")).toHaveText("completed");
+      await expect(progress).toHaveAttribute("data-flow-status", "completed");
+      await observer.close();
       await expect(page.getByTestId("factory-decision")).toHaveCount(0);
       const run = await apiPost<{ id: string }>(request, "/factory/runs", {
         flow_id: draft.flow_id,
@@ -829,6 +831,17 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
     await page.getByTestId("flow-save").first().click();
     await expect(page.getByTestId("flow-preview").first()).toContainText("stale");
     await expect(page.getByTestId("factory-run")).toContainText("v1");
+    const observer = await page.context().newPage();
+    await mockApi(
+      observer,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Watch the run.",
+      project_id,
+    );
+    await observer.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const progress = observer.getByTestId("factory-run");
+    await expect(progress).toHaveAttribute("data-flow-status", "running");
     await page.getByTestId("factory-open-run").click();
     await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}`));
     await page.goto(`/notifications?request=${run.steps[0].child_id}`);
@@ -841,6 +854,8 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
     await page.getByTestId("factory-answer").click();
     await page.getByTestId("confirm-dialog-confirm").click();
     await expect(page.getByTestId("factory-status")).toHaveText("completed");
+    await expect(progress).toHaveAttribute("data-flow-status", "completed");
+    await observer.close();
     await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
     await expect(page.getByTestId("factory-stage-detail")).toContainText("approve");
   } finally {

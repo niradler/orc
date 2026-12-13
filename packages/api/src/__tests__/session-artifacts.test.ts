@@ -357,3 +357,34 @@ test("linked pull requests are canonical, persist in session associations and ga
   expect((await req(app, "POST", `${path}/pull-review/comments?${query}`, input)).status).toBe(404);
   expect((await artifacts()).github_pulls).toEqual([{ url: second }]);
 });
+
+test("resumed factory runs remain visible to earlier and current worker sessions", async () => {
+  getDb().insert(projects).values({ id: "workers", name: "Workers" }).run();
+  const sessions = ["worker-first", "worker-next", "worker-unrelated"];
+  for (const id of sessions) {
+    getDb().insert(bridge_chats).values({ id, platform: "telegram", chat_id: id }).run();
+    getDb()
+      .insert(gateway_sessions)
+      .values({ id, chat_id: id, backend: "claude", mode: "terminal" })
+      .run();
+  }
+  getSqlite().exec(`
+    INSERT INTO factory_flows VALUES ('review-flow','workers',1,'{}','Review',1);
+    INSERT INTO factory_runs
+      (id, project_id, flow_id, revision, definition, frozen, state, status, root_id, origin, correlation, cwd, started_at)
+      VALUES ('review-run','workers','review-flow',1,'{"name":"Review"}','{}','{}','running','review-run','manual','review','/',1);
+    INSERT INTO factory_steps (id, run_id, node_id, kind, attempt, status, session_id)
+      VALUES ('review-step','review-run','review','agent',1,'running','worker-next');
+    INSERT INTO factory_agent_turns (session_id, step_id, phase, assistant, activity_at)
+      VALUES ('worker-first','review-step','interrupted',0,1), ('worker-next','review-step','running',0,2);
+  `);
+  for (const id of sessions) {
+    const response = await req(app, "GET", `/sessions/live/${id}/artifacts`);
+    expect(response.status).toBe(200);
+    expect((await response.json()).flow_runs ?? []).toEqual(
+      id === "worker-unrelated"
+        ? []
+        : [{ id: "review-run", task_id: null, name: "Review", status: "running" }],
+    );
+  }
+});
