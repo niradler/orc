@@ -1,5 +1,6 @@
 import {
   type CallToolRequest,
+  PROTOCOL_VERSION_META_KEY,
   Server,
   type ServerContext,
   type Tool,
@@ -393,8 +394,6 @@ export function createMcpServer({
   ]);
   const tasksOptions = { owner: taskOwner, eligibleTools: taskEligibleTools };
   const elicitProjectId = selected?.[0]?.id ?? null;
-  // HTTP/stateless connections ask through a durable human request (webchat,
-  // Telegram); live stdio connections use spec elicitation.
   const humanElicit = (elicitSignal: AbortSignal): ElicitFn =>
     createHumanElicit({
       sessionId: options.agentSessionId,
@@ -403,6 +402,9 @@ export function createMcpServer({
     });
 
   function elicitation(mcpReq: ServerContext["mcpReq"]) {
+    // Only legacy stdio permits unsolicited server-to-client requests.
+    const live =
+      !requestSignal && !(mcpReq.envelope && PROTOCOL_VERSION_META_KEY in mcpReq.envelope);
     const specElicit =
       (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
       (params) => {
@@ -422,9 +424,9 @@ export function createMcpServer({
         );
       };
     const elicitFor = (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
-      requestSignal ? humanElicit(elicitSignal) : specElicit(elicitSignal, related);
+      live ? specElicit(elicitSignal, related) : humanElicit(elicitSignal);
 
-    return { specElicit, elicitFor };
+    return { specElicit: live ? specElicit : undefined, elicitFor };
   }
 
   // Task responses have their own wire schema. Intercept them before the
@@ -468,7 +470,7 @@ export function createMcpServer({
       request,
       liveSignal,
       elicitFor(liveSignal, requestId),
-      requestSignal ? undefined : specElicit(liveSignal, requestId),
+      specElicit?.(liveSignal, requestId),
     );
   });
 

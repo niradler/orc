@@ -13,6 +13,7 @@ import {
   type Server,
 } from "@modelcontextprotocol/server";
 import { ulid } from "@orc/core/ids";
+import { createLogger } from "@orc/core/logger";
 import { getSqlite } from "@orc/db/client";
 import { type McpTaskFlavor, type McpTaskRow, McpTaskStore } from "@orc/db/mcp-tasks";
 import { z } from "zod";
@@ -35,6 +36,7 @@ export { TASKS_EXTENSION_ID };
 
 // Cancellation must reach a running execution even when the cancel arrives on a
 // different (stateless HTTP) server instance, so controllers live per process.
+const logger = createLogger("mcp:tasks");
 const running = new Map<string, AbortController>();
 const inputWaiters = new Map<string, { key: string; resolve: (response: unknown) => void }>();
 const orphansFailedFor = new WeakSet<Database>();
@@ -110,6 +112,36 @@ export type TaskRunContext = {
   flavor: McpTaskFlavor;
   v2Elicit?: ElicitFn | undefined;
 };
+
+function deliverAnswer(taskId: string, responses: Record<string, unknown>) {
+  const waiter = inputWaiters.get(taskId);
+  if (!waiter || !Object.hasOwn(responses, waiter.key)) return;
+  inputWaiters.delete(taskId);
+  waiter.resolve(responses[waiter.key]);
+}
+
+// HTTP and stdio share SQLite but not promises or AbortControllers. Keep the
+// immediate in-process path and observe changes made by other processes.
+function observeTask(store: McpTaskStore, taskId: string, controller: AbortController) {
+  const timer = setInterval(() => {
+    try {
+      const state = store.control(taskId);
+      if (!state || state.status === "cancelled" || state.status === "failed") {
+        clearInterval(timer);
+        controller.abort();
+      } else if (state.input_responses && inputWaiters.has(taskId)) {
+        deliverAnswer(taskId, JSON.parse(state.input_responses));
+      }
+    } catch (err) {
+      if (err instanceof Error && "code" in err && err.code === "SQLITE_BUSY") return;
+      logger.warn("Lost access to task state, aborting execution", { taskId });
+      clearInterval(timer);
+      controller.abort();
+    }
+  }, 250);
+  timer.unref();
+  return timer;
+}
 
 function createV2TaskElicit(
   taskId: string,
@@ -203,6 +235,7 @@ export function maybeAugmentCallTool(
   });
   const controller = new AbortController();
   running.set(row.task_id, controller);
+  const observer = observeTask(store, row.task_id, controller);
   const v2Elicit =
     flavor === "v2" && supportsFormElicitation(clientCaps?.elicitation)
       ? createV2TaskElicit(row.task_id, store, controller.signal)
@@ -226,6 +259,7 @@ export function maybeAugmentCallTool(
         });
       } catch {}
     } finally {
+      clearInterval(observer);
       inputWaiters.delete(row.task_id);
       running.delete(row.task_id);
     }
@@ -328,18 +362,11 @@ export function registerMcpTasks(server: Server, options: McpTasksOptions): void
           `tasks/update applies to extension tasks: ${row.task_id}`,
         );
       if (row.status === "input_required") {
-        const outstanding = JSON.parse(row.input_requests ?? "{}") as Record<string, unknown>;
-        const responses: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(mcpReq.inputResponses ?? params.inputResponses)) {
-          if (Object.hasOwn(outstanding, key)) responses[key] = value;
-        }
-        const applied = store.applyInputResponses(row.task_id, responses);
-        const waiter = inputWaiters.get(row.task_id);
-        if (applied && waiter && Object.hasOwn(responses, waiter.key)) {
-          inputWaiters.delete(row.task_id);
-          store.resumeWorking(row.task_id);
-          waiter.resolve(responses[waiter.key]);
-        }
+        const applied = store.applyInputResponses(
+          row.task_id,
+          mcpReq.inputResponses ?? params.inputResponses,
+        );
+        if (applied) deliverAnswer(row.task_id, applied);
       }
       return { resultType: "complete" as const };
     },

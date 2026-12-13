@@ -47,7 +47,7 @@ Pi shows the form and sends your answer to the running task.
 
 Live MCP elicitations, when an ORC tool needs input mid-call, appear as Pi prompts (a
 selector for choices, a text input for free values, or a confirmation when there is no
-form schema). For synchronous HTTP calls, ORC routes questions to Notifications and your chat
+form schema). For synchronous HTTP and 2026 stdio calls, ORC routes questions to Notifications and your chat
 channels instead.
 
 While Pi is open, porc registers the session in `~/.orc/live-sessions` with Pi's process id,

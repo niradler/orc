@@ -8,9 +8,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { resetConfig } from "@orc/core/config";
 import { createSkill } from "@orc/core/skill-service";
 import { closeDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { OrcMcpClient } from "@orc/pi";
 import { z } from "zod";
-import { TASKS_EXTENSION_ID } from "../mcp-tasks.js";
+import { maybeAugmentCallTool, TASKS_EXTENSION_ID } from "../mcp-tasks.js";
 
 const home = mkdtempSync(join(tmpdir(), "orc-mcp-v2-"));
 const env = {
@@ -152,7 +153,7 @@ function stdioTransport() {
   });
 }
 
-test("opening a second stdio client leaves a running HTTP task intact", async () => {
+test("a second stdio client can answer a running HTTP task", async () => {
   const pi = new OrcMcpClient(httpConfig(), "demo", home, async () => ({ action: "cancel" }));
   const client = new Client(
     { name: "second-client", version: "1" },
@@ -173,14 +174,170 @@ test("opening a second stdio client leaves a running HTTP task intact", async ()
       expect(status()).toBe("input_required");
       await client.connect(transport, { timeout: 8000 });
       expect(status()).toBe("input_required");
+      const pending = await client.request(
+        { method: "tasks/get", params: { taskId: handle.taskId } },
+        z.object({ inputRequests: z.record(z.string(), z.unknown()) }),
+      );
+      const key = Object.keys(pending.inputRequests)[0];
+      if (!key) throw new Error("expected a pending form");
+      await client.request(
+        {
+          method: "tasks/update",
+          params: {
+            taskId: handle.taskId,
+            inputResponses: { [key]: { action: "accept", content: { color: "blue" } } },
+          },
+        },
+        z.object({}),
+      );
+      const finish = Date.now() + 3000;
+      while (status() !== "completed" && Date.now() < finish) await Bun.sleep(20);
+      expect(status()).toBe("completed");
+      expect((await pi.taskResult(handle.taskId)).raw).toMatchObject({
+        structuredContent: { result: { action: "accept", content: { color: "blue" } } },
+      });
     } finally {
       await pi.cancelTask(handle.taskId);
     }
-    expect((await pi.taskStatus(handle.taskId)).status).toBe("cancelled");
   } finally {
     await client.close();
     await transport.close();
     await pi.close();
+  }
+}, 15000);
+
+test("another process can cancel the active executor", async () => {
+  const client = new Client(
+    { name: "cancel-test", version: "1" },
+    { versionNegotiation: { mode: "auto" } },
+  );
+  const transport = stdioTransport();
+  try {
+    await client.connect(transport, { timeout: 8000 });
+    const aborted = Promise.withResolvers<void>();
+    const handle = maybeAugmentCallTool(
+      {
+        method: "tools/call",
+        params: {
+          name: "session_wait",
+          _meta: {
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { [TASKS_EXTENSION_ID]: {} },
+            },
+          },
+        },
+      },
+      async (signal) => {
+        signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+        await aborted.promise;
+        return { content: [] };
+      },
+      { owner: "global", eligibleTools: new Set(["session_wait"]) },
+    );
+    if (!handle || !("taskId" in handle)) throw new Error("expected task");
+    try {
+      await client.request(
+        { method: "tasks/cancel", params: { taskId: handle.taskId } },
+        z.object({}),
+      );
+      await aborted.promise;
+    } finally {
+      aborted.resolve();
+    }
+  } finally {
+    await client.close();
+    await transport.close();
+  }
+}, 15000);
+
+test("an open client observes a stdio executor exiting mid-task", async () => {
+  const client = new Client(
+    { name: "owner", version: "1" },
+    { versionNegotiation: { mode: "auto" } },
+  );
+  const transport = stdioTransport();
+  const pi = new OrcMcpClient(httpConfig(), "demo", home);
+  try {
+    await client.connect(transport, { timeout: 8000 });
+    client.acceptResultType("tools/call", "task");
+    const { taskId } = await client.request(
+      {
+        method: "tools/call",
+        params: {
+          name: "tool_execute",
+          arguments: {
+            code: 'return await tools.elicit("Wait for owner",{type:"object",properties:{choice:{type:"string"}}})',
+          },
+          _meta: {
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { [TASKS_EXTENSION_ID]: {} },
+              elicitation: { form: {} },
+            },
+          },
+        },
+      },
+      z.object({ taskId: z.string() }),
+    );
+    expect(["input_required", "working"]).toContain((await pi.taskStatus(taskId)).status);
+    await client.close();
+    await transport.close();
+    const deadline = Date.now() + 3000;
+    let state = await pi.taskStatus(taskId);
+    while (state.status !== "failed" && Date.now() < deadline) {
+      await Bun.sleep(50);
+      state = await pi.taskStatus(taskId);
+    }
+    expect(state.status).toBe("failed");
+    expect(state.statusMessage).toContain("restarted");
+  } finally {
+    await pi.close();
+    await client.close();
+    await transport.close();
+  }
+}, 15000);
+
+test("modern stdio without Tasks asks once through the durable human request", async () => {
+  const client = new Client(
+    { name: "form-test", version: "1" },
+    { versionNegotiation: { mode: "auto" }, capabilities: { elicitation: { form: {} } } },
+  );
+  const transport = stdioTransport();
+  try {
+    await client.connect(transport, { timeout: 8000 });
+    const call = client.callTool({
+      name: "tool_execute",
+      arguments: {
+        code: 'return await tools.elicit("Pick a planet",{type:"object",properties:{planet:{type:"string"}},required:["planet"]})',
+      },
+    });
+    const store = new HumanRequestStore(getSqlite());
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const pending = store
+        .list()
+        .find(
+          (r) =>
+            r.status === "pending" &&
+            r.input.kind === "question" &&
+            r.input.prompt.includes("Pick a planet"),
+        );
+      if (pending) {
+        store.respond(
+          pending.id,
+          pending.version,
+          { kind: "question", answer: "Mars" },
+          { actor: "test" },
+        );
+        break;
+      }
+      await Bun.sleep(30);
+    }
+    expect((await call).structuredContent).toMatchObject({
+      result: { action: "accept", content: { planet: "Mars" } },
+    });
+  } finally {
+    await client.close();
+    await transport.close();
   }
 }, 15000);
 

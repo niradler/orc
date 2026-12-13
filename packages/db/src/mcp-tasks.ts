@@ -33,6 +33,7 @@ export type McpTaskRow = {
 export const MCP_TASK_DEFAULT_TTL_MS = 3_600_000;
 export const MCP_TASK_MIN_TTL_MS = 60_000;
 export const MCP_TASK_MAX_TTL_MS = 86_400_000;
+const RESTARTED = "ORC restarted before this task finished";
 const TERMINAL: ReadonlySet<McpTaskStatus> = new Set(["completed", "failed", "cancelled"]);
 
 export function installMcpTasks(sqlite: Database): void {
@@ -137,11 +138,31 @@ export class McpTaskStore {
   /** Expired terminal tasks are removed before lookup so IDs stop resolving. */
   get(taskId: string, owner: string): McpTaskRow | null {
     this.prune();
-    return (
-      this.sqlite
-        .query<McpTaskRow, [string, string]>("SELECT * FROM mcp_tasks WHERE task_id=? AND owner=?")
-        .get(taskId, owner) ?? null
+    const query = this.sqlite.query<McpTaskRow, [string, string]>(
+      "SELECT * FROM mcp_tasks WHERE task_id=? AND owner=?",
     );
+    const row = query.get(taskId, owner);
+    // A sibling stdio server can exit after this connection initialized.
+    if (
+      row &&
+      row.terminal_at === null &&
+      row.executor_pid !== null &&
+      row.executor_pid !== process.pid &&
+      !isProcessAlive(row.executor_pid)
+    ) {
+      this.fail(taskId, { code: -32603, message: RESTARTED });
+      return query.get(taskId, owner) ?? null;
+    }
+    return row ?? null;
+  }
+
+  /** Narrow read for the executor. Avoid pruning history or loading result payloads on each tick. */
+  control(taskId: string) {
+    return this.sqlite
+      .query<Pick<McpTaskRow, "status" | "input_responses">, [string]>(
+        "SELECT status,input_responses FROM mcp_tasks WHERE task_id=?",
+      )
+      .get(taskId);
   }
 
   private transition(
@@ -195,7 +216,7 @@ export class McpTaskStore {
     const now = Date.now();
     this.sqlite
       .query(
-        "UPDATE mcp_tasks SET status='input_required', input_requests=?, updated_at=? WHERE task_id=? AND terminal_at IS NULL",
+        "UPDATE mcp_tasks SET status='input_required', input_requests=?, input_responses=NULL, updated_at=? WHERE task_id=? AND terminal_at IS NULL",
       )
       .run(requests === null ? null : JSON.stringify(requests), now, taskId);
   }
@@ -207,20 +228,22 @@ export class McpTaskStore {
     return this.sqlite
       .transaction(() => {
         const row = this.sqlite
-          .query<{ input_responses: string | null }, [string]>(
-            "SELECT input_responses FROM mcp_tasks WHERE task_id=? AND status='input_required' AND terminal_at IS NULL",
+          .query<Pick<McpTaskRow, "input_requests" | "input_responses">, [string]>(
+            "SELECT input_requests,input_responses FROM mcp_tasks WHERE task_id=? AND status='input_required' AND terminal_at IS NULL",
           )
           .get(taskId);
         if (!row) return null;
-        const merged = {
-          ...(JSON.parse(row.input_responses ?? "{}") as Record<string, unknown>),
-          ...responses,
-        };
+        const requests = JSON.parse(row.input_requests ?? "{}") as Record<string, unknown>;
+        const merged = JSON.parse(row.input_responses ?? "{}") as Record<string, unknown>;
+        for (const [key, answer] of Object.entries(responses)) {
+          if (Object.hasOwn(requests, key) && !Object.hasOwn(merged, key)) merged[key] = answer;
+        }
+        if (Object.keys(merged).length === 0) return null;
         this.sqlite
-          .query(
-            "UPDATE mcp_tasks SET input_responses=?, updated_at=? WHERE task_id=? AND status='input_required' AND terminal_at IS NULL",
-          )
+          .query("UPDATE mcp_tasks SET input_responses=?, updated_at=? WHERE task_id=?")
           .run(JSON.stringify(merged), Date.now(), taskId);
+        if (Object.keys(requests).every((key) => Object.hasOwn(merged, key)))
+          this.resumeWorking(taskId);
         return merged;
       })
       .immediate();
@@ -299,7 +322,7 @@ export class McpTaskStore {
         "SELECT task_id, executor_pid FROM mcp_tasks WHERE terminal_at IS NULL",
       )
       .all();
-    const message = "ORC restarted before this task finished";
+    const message = RESTARTED;
     let failed = 0;
     for (const row of pending) {
       if (row.executor_pid !== null && isProcessAlive(row.executor_pid)) continue;

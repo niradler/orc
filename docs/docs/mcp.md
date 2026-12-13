@@ -410,8 +410,9 @@ The server can ask the user for input mid-call using standard MCP [elicitation](
 
 ORC picks the transport that can actually reach the user:
 
-- **Live connections** (local stdio, or a client that keeps the request open and declared the `elicitation` capability) receive a standard `elicitation/create` request. ORC's own `porc` client ([`OrcMcpClient`](./pi.md)) answers it when given an `onElicitation` handler.
-- **Stateless HTTP calls and background tasks without form support** cannot round-trip a server-initiated request. ORC creates a durable [human request](./human-requests.md) instead and delivers it to ORC Notifications, the web UI and configured Telegram/Slack channels. The `tool_execute` sandbox pauses its wall-clock budget while waiting (up to 5 minutes) and the answer resumes the same script. A single-choice schema becomes chat buttons; several fields ask for one JSON reply. Unanswered requests expire; the script receives `cancel`.
+- **Tasks with form support** return the question in `tasks/get`. Send the answer through `tasks/update`. You can reconnect through another client with the same project scope while the executor is running.
+- **2025 stdio** clients with form support receive a standard `elicitation/create` request.
+- **Synchronous HTTP and 2026 stdio calls, and tasks without form support,** cannot round-trip a server-initiated request. ORC creates a durable [human request](./human-requests.md) instead and delivers it to ORC Notifications, the web UI and configured Telegram/Slack channels. The `tool_execute` sandbox pauses its wall-clock budget while waiting (up to 5 minutes) and the answer resumes the same script. A single-choice schema becomes chat buttons; several fields ask for one JSON reply. Unanswered requests expire; the script receives `cancel`.
 
 The durable request is bound to the calling agent session and project scope, so it appears with that session's notifications and expires with it. Set `ORC_MCP_ELICIT_WAIT_MS` to change the wait budget (1s–300s) and `ORC_MCP_ELICIT_NOTIFY` to choose channels (`telegram`, `slack`, `slack-user`; at most two).
 
