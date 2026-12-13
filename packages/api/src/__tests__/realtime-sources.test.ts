@@ -39,7 +39,7 @@ test("should watch a missing resource directory and its later file changes", asy
   }
 }, 10_000);
 
-test("should receive a native process exit notification without polling", async () => {
+test("should detect local process exit", async () => {
   const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 800)"], {
     stdout: "ignore",
     stderr: "ignore",
@@ -48,7 +48,7 @@ test("should receive a native process exit notification without polling", async 
   let stop = (): void => {};
   try {
     await new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error("No native process exit event")), 5000);
+      timeout = setTimeout(() => reject(new Error("No process exit event")), 5000);
       stop = watchProcessExit(LOCAL_HOST, child.pid, resolve);
     });
     expect(await child.exited).toBe(0);

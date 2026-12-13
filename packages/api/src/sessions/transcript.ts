@@ -49,8 +49,13 @@ async function* jsonLines(content: string): AsyncGenerator<Record<string, unknow
       return null;
     }
   };
-  for (const line of content.split("\n")) {
-    const parsed = parse(line);
+  // Large JSONL transcripts can contain millions of lines. Keep only the current slice.
+  let start = 0;
+  while (start < content.length) {
+    const newline = content.indexOf("\n", start);
+    const end = newline < 0 ? content.length : newline;
+    const parsed = parse(content.slice(start, end));
+    start = end + 1;
     if (parsed) yield parsed;
   }
 }
@@ -413,7 +418,10 @@ function pairToolCalls(turns: TranscriptTurn[]): TranscriptTurn[] {
   return turns.filter((turn) => turn.blocks.length > 0).map((turn, index) => ({ ...turn, index }));
 }
 
+// Bound both source text and object count. Large files remain pageable on demand.
 const PARSE_CACHE_SIZE = 4;
+const MAX_CACHED_CODE_UNITS = 2 * 1024 * 1024;
+const MAX_CACHED_BLOCKS = 10_000;
 const parseCache = new Map<string, { stamp: string; turns: TranscriptTurn[] }>();
 
 export async function parseTranscriptContent(
@@ -447,6 +455,11 @@ export async function parseTranscriptContent(
   }
   const paired = pairToolCalls(turns);
   parseCache.delete(cacheKey);
+  if (
+    content.length > MAX_CACHED_CODE_UNITS ||
+    paired.reduce((count, turn) => count + turn.blocks.length, 0) > MAX_CACHED_BLOCKS
+  )
+    return paired;
   parseCache.set(cacheKey, { stamp, turns: paired });
   if (parseCache.size > PARSE_CACHE_SIZE) {
     parseCache.delete(parseCache.keys().next().value as string);
@@ -494,21 +507,61 @@ function transcriptPage(
   };
 }
 
+// The viewer requests successive pages. Keep at most one oversized parse during
+// that transfer, then release it on the last page or if the reader goes away.
+let paging:
+  | {
+      key: string;
+      stamp: string;
+      turns: TranscriptTurn[];
+      expiry: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
+
+function releasePaging(): void {
+  clearTimeout(paging?.expiry);
+  paging = undefined;
+}
+
 export async function readTranscriptBytes(
   bytes: Uint8Array,
   backend: string,
   cacheKey: string,
   opts: { offset?: number; limit?: number; q?: string | undefined } = {},
 ): Promise<TranscriptPage> {
+  const stamp = transcriptStamp(bytes, backend);
+  const turns =
+    paging?.key === cacheKey && paging.stamp === stamp
+      ? paging.turns
+      : await parseBytes(bytes, backend, cacheKey, stamp);
+  const page = transcriptPage(turns, opts);
+  if (paging?.key === cacheKey) releasePaging();
+  if (page.offset + page.turns.length < page.total && parseCache.get(cacheKey)?.turns !== turns) {
+    releasePaging();
+    const expiry = setTimeout(releasePaging, 3000);
+    expiry.unref();
+    paging = { key: cacheKey, stamp, turns, expiry };
+  }
+  return page;
+}
+
+function transcriptStamp(bytes: Uint8Array, backend: string): string {
   if (bytes.byteLength > MAX_TRANSCRIPT_BYTES) throw new Error("Transcript is too large to render");
-  const content = new TextDecoder().decode(bytes);
-  const turns = await parseTranscriptContent(
-    content,
-    backend,
-    cacheKey,
-    `${bytes.byteLength}:${Bun.hash(content)}`,
-  );
-  return transcriptPage(turns, opts);
+  return `${backend}:${bytes.byteLength}:${Bun.hash(bytes)}`;
+}
+
+export async function parseTranscriptBytes(
+  bytes: Uint8Array,
+  backend: string,
+  cacheKey: string,
+): Promise<TranscriptTurn[]> {
+  return parseBytes(bytes, backend, cacheKey, transcriptStamp(bytes, backend));
+}
+
+async function parseBytes(bytes: Uint8Array, backend: string, cacheKey: string, stamp: string) {
+  const cached = parseCache.get(cacheKey);
+  if (cached?.stamp === stamp) return cached.turns;
+  return parseTranscriptContent(new TextDecoder().decode(bytes), backend, cacheKey, stamp);
 }
 
 export async function readTranscript(

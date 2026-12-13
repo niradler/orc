@@ -82,7 +82,15 @@ for (const width of [1440, 390]) {
     await expect(context).toContainText("<nested>Nested guidance</nested>");
     await expect(context.locator("img")).toHaveCount(0);
     await context.locator("summary").click();
+    const searches: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/context-fixture/transcript?")) searches.push(request.url());
+    });
+    await detail.getByTestId("transcript-search").fill("missing text");
+    await expect(detail.getByTestId("transcript-match-count")).toHaveText("no matches");
     await detail.getByTestId("transcript-search").fill("Hidden plugin guidance");
+    await expect(detail.getByTestId("transcript-match-count")).toHaveText("1 / 1");
+    expect(searches).toEqual([]);
     await expect(context.getByTestId("agent-context-content")).toBeVisible();
     await detail.getByTestId("open-chat-resume").click();
     const message = page.getByTestId("chat-message-content").filter({ visible: true });

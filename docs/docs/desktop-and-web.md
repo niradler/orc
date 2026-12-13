@@ -824,6 +824,12 @@ for inactivity. A turn waiting for your answer or approval, or with a command
 still running, is not idle and is not stopped; a 4-hour absolute limit still
 applies so a stuck agent cannot hold a chat worker indefinitely.
 
+After a turn finishes, ORC keeps up to two idle Claude runtimes warm for quick
+follow-ups. A minute-by-minute check releases runtimes idle for at least two
+minutes, along with their private MCP processes. Background work, pending
+approvals and scheduled compaction can keep a runtime alive longer. Your next
+message resumes the saved conversation and may take a little longer to start.
+
 ## Composer controls
 
 The composer groups folder, branch, agent/model and permissions into compact

@@ -212,7 +212,11 @@ import {
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
 import { resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
-import { readTranscriptBytes, type TranscriptTurn } from "../sessions/transcript.js";
+import {
+  parseTranscriptBytes,
+  readTranscriptBytes,
+  type TranscriptTurn,
+} from "../sessions/transcript.js";
 import { loadTranscriptBytes, transcriptCacheKey } from "../sessions/transcript-source.js";
 import { activeTurns, type ChatTarget, registerChatControl, turnKey } from "../sessions/turns.js";
 import { selectedTerminalHost } from "../terminals/host.js";
@@ -320,7 +324,7 @@ const turnLimits = {
   shutdownStopMs: 3_000,
   /** How long a confirmed push waits for the running turn to stop and finalize. */
   confirmBusyGraceMs: 12_000,
-  residentIdleMs: 15 * 60000,
+  residentIdleMs: 2 * 60000,
 };
 export function setChatTurnLimits(limits: Partial<typeof turnLimits>): () => void {
   const previous = { ...turnLimits };
@@ -337,7 +341,7 @@ type ResidentSessionEntry = {
   idleCompaction?: { timer: ReturnType<typeof setTimeout>; dueAt: number };
 };
 
-const MAX_RESIDENT_SESSIONS = 16;
+const MAX_RESIDENT_SESSIONS = 2;
 const residentSessions = new Map<string, ResidentSessionEntry>();
 let residentReaper: ReturnType<typeof setInterval> | null = null;
 let drainingChatTurns = false;
@@ -468,7 +472,7 @@ function parkResidentSession(
     let oldestKey: string | null = null;
     let oldestIdle = Number.POSITIVE_INFINITY;
     for (const [key, candidate] of residentSessions) {
-      if (candidate.session.canStopRuntime?.() === false) continue;
+      if (candidate.idleCompaction || candidate.session.canStopRuntime?.() === false) continue;
       if (candidate.idleSince < oldestIdle) {
         oldestIdle = candidate.idleSince;
         oldestKey = key;
@@ -1935,26 +1939,15 @@ async function importTranscript(thread: ChatThread, source: NativeSource): Promi
     source.transcript_path,
     externalId,
   );
-  let transcript = await readTranscriptBytes(bytes, source.backend, cacheKey, {
-    offset: 0,
-    limit: CHAT_HISTORY_PAGE_SIZE,
-  });
-  if (transcript.total > CHAT_HISTORY_PAGE_SIZE)
-    transcript = await readTranscriptBytes(bytes, source.backend, cacheKey, {
-      offset: transcript.total - CHAT_HISTORY_PAGE_SIZE,
-      limit: CHAT_HISTORY_PAGE_SIZE,
-    });
-  const observedFromTranscript = [...transcript.turns]
+  const turns = await parseTranscriptBytes(bytes, source.backend, cacheKey);
+  const recent = turns.slice(-CHAT_HISTORY_PAGE_SIZE);
+  const observedFromTranscript = [...recent]
     .reverse()
     .find((turn) => turn.role === "assistant" && turn.model)?.model;
   if (observedFromTranscript) thread.runtimeModel = observedFromTranscript;
-  thread.messages = chatHistory(
-    transcript.turns,
-    source.backend,
-    thread.runtimeModel ?? thread.config.model,
-  );
+  thread.messages = chatHistory(recent, source.backend, thread.runtimeModel ?? thread.config.model);
   thread.importedMessages = thread.messages.length;
-  thread.historyBefore = transcript.offset > 0 ? transcript.offset : null;
+  thread.historyBefore = turns.length > recent.length ? turns.length - recent.length : null;
   if (mark) thread.transcriptMark = mark;
   return true;
 }
@@ -2916,29 +2909,19 @@ async function forkPrefix(
     const turns: TranscriptTurn[] = [];
     let start = end;
     let chars = 0;
-    // Walk newest pages backwards so the fork keeps the work nearest the answer.
-    collect: while (start > 0 && turns.length < FORK_HISTORY_MAX_MESSAGES) {
-      const from = Math.max(0, start - CHAT_HISTORY_PAGE_SIZE);
-      const page = await readTranscriptBytes(bytes, source.backend, cacheKey, {
-        offset: from,
-        limit: start - from,
-      });
-      // The stored index says this chat had `end` turns; a transcript with fewer
-      // means it was rewritten or truncated, so a copy would have silent gaps.
-      if (page.total < end) throw new Error("The native transcript shrank.");
-      for (let cursor = page.turns.length - 1; cursor >= 0; cursor--) {
-        const turn = page.turns[cursor];
-        if (!turn) continue;
-        const size = transcriptTurnSize(turn);
-        if (turns.length >= FORK_HISTORY_MAX_MESSAGES || chars + size > FORK_HISTORY_MAX_CHARS) {
-          start = from + cursor + 1;
-          break collect;
-        }
-        turns.unshift(turn);
-        chars += size;
-      }
-      start = from;
+    const transcript = await parseTranscriptBytes(bytes, source.backend, cacheKey);
+    if (transcript.length < end) throw new Error("The native transcript shrank.");
+    // Walk backwards so the fork keeps the work nearest the answer.
+    while (start > 0 && turns.length < FORK_HISTORY_MAX_MESSAGES) {
+      const turn = transcript[start - 1];
+      if (!turn) break;
+      const size = transcriptTurnSize(turn);
+      if (chars + size > FORK_HISTORY_MAX_CHARS) break;
+      turns.push(turn);
+      chars += size;
+      start--;
     }
+    turns.reverse();
     return {
       messages: [
         ...chatHistory(turns, thread.config.agent, thread.runtimeModel ?? thread.config.model),

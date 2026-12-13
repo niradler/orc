@@ -193,6 +193,27 @@ function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
     attention: false,
   };
 }
+// Saved conversations reopen from history. Only keep closed tabs with local work.
+function releasable(tab: ChatTab): boolean {
+  return Boolean(
+    tab.hidden &&
+      (tab.thread || isBlank(tab)) &&
+      !tab.draft &&
+      !tab.files.length &&
+      !tab.queued.length &&
+      !tab.editingQueuedId &&
+      !tab.queuedDraft &&
+      !tab.queueHeld &&
+      !tab.streaming &&
+      !tab.reconnecting &&
+      !tab.refreshing &&
+      !tab.loadingHistory &&
+      !tab.permissions.length &&
+      !tab.questions.length &&
+      !tab.error,
+  );
+}
+
 const isBlank = (tab: ChatTab) =>
   !tab.thread &&
   !tab.messages.length &&
@@ -344,8 +365,27 @@ function useChatStore(desktopViewport: boolean) {
   const defaults = useRef(initials.page.config);
   const awaitingSettings = useRef(new Set<string>());
 
+  // Retain next-turn choices independently of closed tabs and their message graphs.
+  const closedChoices = useRef(
+    new Map<string, Pick<ChatTab, "config" | "providerDrafts"> & { updatedAt: number }>(),
+  );
   const mutate = useCallback((change: (tabs: ChatTab[]) => ChatTab[]) => {
-    tabsRef.current = change(tabsRef.current);
+    tabsRef.current = change(tabsRef.current).filter((tab) => {
+      if (!releasable(tab)) return true;
+      if (
+        tab.thread &&
+        (tab.providerDrafts || JSON.stringify(tab.config) !== JSON.stringify(tab.thread.config))
+      ) {
+        const choices = closedChoices.current;
+        choices.set(tab.thread.id, {
+          updatedAt: tab.thread.updatedAt,
+          config: tab.config,
+          providerDrafts: tab.providerDrafts,
+        });
+        if (choices.size > 20) choices.delete(choices.keys().next().value as string);
+      }
+      return false;
+    });
     setTabs(tabsRef.current);
   }, []);
   const update = useCallback(
@@ -890,6 +930,8 @@ function useChatStore(desktopViewport: boolean) {
     ) => {
       const existing = tabsRef.current.find((tab) => tab.thread?.id === next.id);
       const inferred = next.projectId === undefined ? projectForCwd(next.cwd) : next.projectId;
+      const remembered = closedChoices.current.get(next.id);
+      closedChoices.current.delete(next.id);
       const loaded = {
         projectId:
           options.projectId !== undefined
@@ -900,6 +942,9 @@ function useChatStore(desktopViewport: boolean) {
         thread: next,
         messages: next.messages,
         config: next.config,
+        ...(remembered && remembered.updatedAt === next.updatedAt
+          ? { config: remembered.config, providerDrafts: remembered.providerDrafts }
+          : {}),
         historyBefore: next.historyBefore ?? null,
         loadingHistory: false,
         error: null,
