@@ -303,6 +303,74 @@ describe("session stability (#565, #566, #567)", () => {
     }
   });
 
+  test("large transcript reads remain complete without retaining the parsed graph", async () => {
+    const line = JSON.stringify({ type: "user", message: { content: "x".repeat(16000) } });
+    const input = Array(150).fill(line).join("\n");
+    const read = () => parseTranscriptContent(input, "claude", "large-fixture", "v1");
+    const first = await read();
+    expect(first).toHaveLength(150);
+    const second = await read();
+    expect(second).not.toBe(first);
+    expect(second[149]).toEqual(first[149]);
+  });
+
+  test("a third parked Claude session closes the oldest stoppable runtime and resumes on demand", async () => {
+    const closed: string[] = [];
+    const resumed: string[] = [];
+    let count = 0;
+    const backend: AgentBackend = {
+      name: "claude",
+      preflight: async () => ({ ok: true }),
+      stop: async () => {},
+      startSession: async (opts) => {
+        const id = opts.runtimeSessionId ?? `pool-${++count}`;
+        let alive = true;
+        return {
+          id,
+          reusable: true,
+          alive: () => alive,
+          canStopRuntime: () => id !== "pool-1",
+          send: async () => {},
+          respondPermission: () => {},
+          close: async () => {
+            alive = false;
+            closed.push(id);
+          },
+          async *events(): AsyncIterable<AgentEvent> {
+            yield { type: "text", data: "ok" };
+            yield { type: "result", data: { runtimeSessionId: id, durationMs: 1 } };
+          },
+        };
+      },
+      resumeSession: async (id, opts) => {
+        resumed.push(id);
+        return backend.startSession({ ...opts, runtimeSessionId: id });
+      },
+    };
+    registerBackend("claude", () => backend);
+    try {
+      const run = async (threadId?: string) =>
+        parseSseThreadId(
+          await req("POST", "/chat/stream", {
+            ...(threadId
+              ? { threadId }
+              : { agent: "claude", model: "", workspace: { cwd: workDir } }),
+            messages: [{ role: "user", content: "hello" }],
+          }),
+        );
+      await run();
+      const second = await run();
+      expect(closed).toEqual([]);
+      await run();
+      expect(closed).toEqual(["pool-2"]);
+      await run(second);
+      expect(resumed).toContain("pool-2");
+      expect(closed).not.toContain("pool-1");
+    } finally {
+      registerBackend("claude", () => originalClaude);
+    }
+  });
+
   test("#566: resident session pools across turns, handles unexpected idle exit -> interrupted + recovery note, and lease reconcile preserves lostBackgroundWork", async () => {
     let startCount = 0;
     const promptsReceived: string[] = [];

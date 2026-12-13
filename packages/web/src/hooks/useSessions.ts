@@ -112,17 +112,18 @@ export function useSessionSearch(
 
 const TRANSCRIPT_PAGE = 500;
 
-export function useTranscript(id: string | null, q: string) {
+export function useTranscript(id: string | null) {
   return useQuery({
-    queryKey: ["sessions", "transcript", id, q],
-    queryFn: async (): Promise<TranscriptPage> => {
+    queryKey: ["sessions", "transcript", id],
+    gcTime: 0,
+    queryFn: async ({ signal }): Promise<TranscriptPage> => {
       const first = await api.sessions.transcript(id as string, {
         offset: 0,
         limit: TRANSCRIPT_PAGE,
-        ...(q ? { q } : {}),
       });
       const turns = [...first.turns];
       while (turns.length < first.total) {
+        signal.throwIfAborted();
         const next = await api.sessions.transcript(id as string, {
           offset: turns.length,
           limit: TRANSCRIPT_PAGE,

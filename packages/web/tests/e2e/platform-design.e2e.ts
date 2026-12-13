@@ -304,6 +304,21 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-input")).toHaveValue("Keep my unsent follow-up");
     await expect(pill).toHaveAccessibleName(/retained-model/);
     await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
+    // Once the draft is gone, closing releases the local copy. Reopen from storage.
+    await page.getByTestId("chat-input").fill("");
+    await page.getByTestId("chat-clear-button").click();
+    await openChatHistory(page);
+    await page.getByTestId("chat-session-search").fill(marker);
+    const list = page.getByTestId("chat-session-list");
+    await list.getByTestId("chat-tab-close").click();
+    await expect(list.getByTestId("chat-tab-close")).toHaveCount(0);
+    const reload = page.waitForResponse(
+      (response) => /\/api\/chat\/threads\/[^/?]+$/.test(response.url()) && response.ok(),
+      { timeout: 5000 },
+    );
+    await Promise.all([reload, list.getByTestId("chat-resume-thread").click()]);
+    await waitHistoryClosed(page);
+    await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

@@ -193,6 +193,28 @@ function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
     attention: false,
   };
 }
+// Saved conversations reopen from history. Only keep closed tabs with local work.
+function releasable(tab: ChatTab): boolean {
+  return Boolean(
+    tab.hidden &&
+      (tab.thread || isBlank(tab)) &&
+      !tab.draft &&
+      !tab.files.length &&
+      !tab.queued.length &&
+      !tab.editingQueuedId &&
+      !tab.queuedDraft &&
+      !tab.queueHeld &&
+      !tab.streaming &&
+      !tab.reconnecting &&
+      !tab.refreshing &&
+      !tab.loadingHistory &&
+      !tab.permissions.length &&
+      !tab.questions.length &&
+      !tab.error &&
+      !tab.providerDrafts,
+  );
+}
+
 const isBlank = (tab: ChatTab) =>
   !tab.thread &&
   !tab.messages.length &&
@@ -345,7 +367,7 @@ function useChatStore(desktopViewport: boolean) {
   const awaitingSettings = useRef(new Set<string>());
 
   const mutate = useCallback((change: (tabs: ChatTab[]) => ChatTab[]) => {
-    tabsRef.current = change(tabsRef.current);
+    tabsRef.current = change(tabsRef.current).filter((tab) => !releasable(tab));
     setTabs(tabsRef.current);
   }, []);
   const update = useCallback(
