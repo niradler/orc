@@ -368,6 +368,7 @@ test("persistent agent route runs a side session of that agent bound to its home
           instance_id: "assistant",
           project_id: "p1",
           session: "continue",
+          permissions: "accept_edits",
         },
       },
     ],
@@ -410,13 +411,22 @@ test("persistent agent route runs a side session of that agent bound to its home
   });
   expect(calls.at(-1)?.opts.toolAllowlist).toBeUndefined();
   const record = getSqlite()
-    .query<{ id: string; project_id: string; spawned_from_session_id: string }, []>(
-      "SELECT id,project_id,spawned_from_session_id FROM gateway_sessions WHERE chat_id LIKE '%agent-tg%' ORDER BY created_at DESC LIMIT 1",
+    .query<
+      {
+        id: string;
+        project_id: string;
+        spawned_from_session_id: string;
+        permission_mode: string | null;
+      },
+      []
+    >(
+      "SELECT id,project_id,spawned_from_session_id,permission_mode FROM gateway_sessions WHERE chat_id LIKE '%agent-tg%' ORDER BY created_at DESC LIMIT 1",
     )
     .get();
   expect(record).toMatchObject({
     project_id: "agent-home",
     spawned_from_session_id: "agent-thread",
+    permission_mode: null,
   });
   expect(AgentProjectAccess.homeProject(getSqlite(), record?.id ?? "")).toEqual({
     id: "agent-home",
@@ -430,6 +440,10 @@ test("persistent agent route runs a side session of that agent bound to its home
       )
       .get()?.state,
   ).toBe("accepted");
+  if (!record) throw new Error("Missing Assistant session");
+  getSqlite()
+    .query("UPDATE gateway_sessions SET permission_mode='acceptEdits' WHERE id=?")
+    .run(record.id);
   requirePermission = true;
   const asking = service.receive({ ...dm, message_id: "a2b", text: "save it" });
   let callback = "";
@@ -447,6 +461,9 @@ test("persistent agent route runs a side session of that agent bound to its home
   await service.receive({ ...dm, message_id: "a2c", kind: "action", text: callback });
   await asking;
   expect(approved).toBe(true);
+  expect(
+    getSqlite().query("SELECT permission_mode FROM gateway_sessions WHERE id=?").get(record.id),
+  ).toEqual({ permission_mode: null });
   approved = false;
   const threaded = service.receive({ ...dm, message_id: "a2d", thread: "77", text: "save again" });
   let pending: { id: string; version: number } | undefined;
@@ -546,6 +563,56 @@ test("a worker approval is refused after its project is removed from the target"
   expect(String(sent.at(-1)?.text)).toContain("no longer has access");
   requirePermission = false;
   await service.save({ ...service.connection("narrow-tg"), enabled: false, credentials: {} });
+}, 15000);
+
+test("a worker request outside a narrowed target's projects never reaches its chat", async () => {
+  await service.save({
+    id: "scope-tg",
+    name: "Scope",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "scope-fixture" },
+    targets: [
+      {
+        id: "dm",
+        name: "DM",
+        chat_id: "scope-chat",
+        user_ids: ["nir"],
+        project_ids: ["p2"],
+        inbound: true,
+        outbound: true,
+        attention: true,
+      },
+    ],
+    routes: [],
+  });
+  const store = new HumanRequestStore(getSqlite());
+  const ask = (project: string) =>
+    store.create({
+      origin: {
+        session_id: `worker-${project}`,
+        backend: "claude",
+        request_id: `scope-${project}`,
+        channel: { connection: "scope-tg", target: "dm", chat_id: "scope-chat", sender_id: "nir" },
+      },
+      project_id: project,
+      kind: "question",
+      prompt: `Question from ${project}?`,
+      notify: ["telegram"],
+    });
+  const outside = ask("p1");
+  const inside = ask("p2");
+  const posted = (project: string) =>
+    sent.some(
+      (p) => p.chat_id === "scope-chat" && String(p.text).includes(`Question from ${project}?`),
+    );
+  const deadline = Date.now() + 7000;
+  while (!posted("p2") && Date.now() < deadline) await Bun.sleep(50);
+  expect(posted("p2")).toBe(true);
+  expect(posted("p1")).toBe(false);
+  store.cancel(outside.id, outside.version);
+  store.cancel(inside.id, inside.version);
+  await service.save({ ...service.connection("scope-tg"), enabled: false, credentials: {} });
 }, 15000);
 
 test("native permission request uses durable Attention and a bound button response", async () => {
@@ -863,6 +930,30 @@ test("restart notices skip turns started during startup and replies that recover
   requirePermission = false;
   stop = await startChannelRuntime(service, agentLaunch);
 }, 20000);
+
+test("an interrupted thread answered during startup gets no restart notice", async () => {
+  requirePermission = false;
+  await service.receive({ ...message, message_id: "resume-1", thread: "resumed" });
+  getSqlite().run(`UPDATE gateway_sessions SET status='running' WHERE chat_id LIKE '%"resumed"%'`);
+  await stop();
+  const start = service.start.bind(service);
+  service.start = async () => {
+    await start();
+    await service.receive({ ...message, message_id: "resume-2", thread: "resumed" });
+  };
+  const beforeRestart = sent.length;
+  const editsBefore = edited.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  service.start = start;
+  expect(
+    edited.slice(editsBefore).some((p) => String(p.body.text).includes("Reply received")),
+  ).toBe(true);
+  expect(
+    sent
+      .slice(beforeRestart)
+      .filter((p) => p.text === "ORC restarted before finishing this reply. Send it again."),
+  ).toHaveLength(0);
+}, 15000);
 
 test("stop interrupts a pending agent turn and discards already queued messages", async () => {
   requirePermission = true;
@@ -1458,12 +1549,17 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls).toHaveLength(offset + 3);
 });
 
-test("a thread follow-up continues the route that started it before fresh matching", async () => {
+test("queued thread replies keep the prefix route only for matching senders", async () => {
   requirePermission = false;
   const prefixed = {
     id: "prefixed",
     name: "Prefixed",
-    condition: { field: "text" as const, op: "starts_with" as const, value: "@orc asst" },
+    condition: {
+      all: [
+        { field: "text" as const, op: "starts_with" as const, value: "@orc asst" },
+        { field: "sender" as const, op: "is" as const, value: "nir" },
+      ],
+    },
     action: {
       type: "agent" as const,
       agent: "channels-fixture",
@@ -1495,27 +1591,40 @@ test("a thread follow-up continues the route that started it before fresh matchi
     provider: "slack" as const,
     enabled: true,
     credentials: { bot_token: "fixture", app_token: "fixture" },
-    targets: [{ id: "team", name: "Team", chat_id: "C9", user_ids: ["nir"], inbound: true }],
+    targets: [
+      { id: "team", name: "Team", chat_id: "C9", user_ids: ["nir", "dana"], inbound: true },
+    ],
     routes: [prefixed, followups],
   };
   await service.save(connection);
   const base = { ...message, connection: "slack-continue", chat: "C9", is_direct: false };
   const offset = calls.length;
-  await service.receive({ ...base, message_id: "C9:1", root: "1.0", text: "@orc asst hello" });
+  await Promise.all([
+    service.receive({ ...base, message_id: "C9:1", root: "1.0", text: "@orc asst hello" }),
+    service.receive({ ...base, message_id: "C9:2", thread: "1.0", root: "2.0", text: "more" }),
+    service.receive({
+      ...base,
+      sender: "dana",
+      message_id: "C9:dana",
+      thread: "1.0",
+      root: "2.1",
+      text: "more",
+    }),
+  ]);
   expect(calls[offset]?.opts.model).toBe("prefixed-model");
-  await service.receive({ ...base, message_id: "C9:2", thread: "1.0", root: "2.0", text: "more" });
+  expect(calls[offset + 2]).toMatchObject({ resume: false, opts: { model: "followup-model" } });
   expect(calls[offset + 1]).toMatchObject({ resume: true, opts: { model: "prefixed-model" } });
   await service.receive({ ...base, message_id: "C9:3", root: "3.0", is_mention: true, text: "hi" });
-  expect(calls[offset + 2]?.opts.model).toBe("followup-model");
+  expect(calls[offset + 3]?.opts.model).toBe("followup-model");
   await service.receive({ ...base, message_id: "C9:4", root: "4.0", text: "@orc asst x" });
-  expect(calls[offset + 3]?.opts.model).toBe("prefixed-model");
+  expect(calls[offset + 4]?.opts.model).toBe("prefixed-model");
   await service.save({
     ...service.connection("slack-continue"),
     credentials: { bot_token: "fixture", app_token: "fixture" },
     routes: [{ ...prefixed, action: { ...prefixed.action, model: "changed-model" } }, followups],
   });
   await service.receive({ ...base, message_id: "C9:5", thread: "4.0", root: "5.0", text: "again" });
-  expect(calls[offset + 4]).toMatchObject({ resume: false, opts: { model: "followup-model" } });
+  expect(calls[offset + 5]).toMatchObject({ resume: false, opts: { model: "followup-model" } });
 });
 
 test("joining a Slack thread includes its parent, shares the session, and only adds missing replies", async () => {

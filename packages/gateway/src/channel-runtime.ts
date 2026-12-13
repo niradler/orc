@@ -218,6 +218,7 @@ export async function startChannelRuntime(
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
   const sideSessions = new Set<string>();
+  let turnsStarted: Set<string> | undefined = new Set<string>();
   const activeTurns = new Map<
     string,
     { session: AgentSession; recordId: string; messageId: string; cancelled: boolean }
@@ -450,11 +451,25 @@ export async function startChannelRuntime(
     const record = await ensureChannelSession({
       ...conversation,
       fresh: !!message.retry || action.session === "message",
-      permissionMode: action.permissions === "accept_edits" ? "acceptEdits" : "default",
+      permissionMode: launch
+        ? launch.permissionMode
+        : action.permissions === "accept_edits"
+          ? "acceptEdits"
+          : "default",
     });
-    if (launch && record.spawned_from_session_id !== launch.parentId) {
-      record.spawned_from_session_id = launch.parentId;
-      await updateGatewaySession(record.id, { spawned_from_session_id: launch.parentId });
+    if (launch) {
+      const permissionMode = launch.permissionMode === "default" ? null : launch.permissionMode;
+      if (
+        record.spawned_from_session_id !== launch.parentId ||
+        record.permission_mode !== permissionMode
+      ) {
+        record.spawned_from_session_id = launch.parentId;
+        record.permission_mode = permissionMode;
+        await updateGatewaySession(record.id, {
+          spawned_from_session_id: launch.parentId,
+          permission_mode: permissionMode,
+        });
+      }
     }
     let attachments: SessionFile[] = [];
     if (message.attachments?.length) {
@@ -657,6 +672,7 @@ export async function startChannelRuntime(
       }
     };
     try {
+      turnsStarted?.add(record.id);
       await updateGatewaySession(record.id, { status: "running", last_activity_at: new Date() });
       const run = agentRunSessionOptions(
         {
@@ -1274,7 +1290,7 @@ export async function startChannelRuntime(
       route.action.type !== "agent" ||
       route.action.session === "message"
     ) {
-      return false;
+      return undefined;
     }
     const named = target.user_ids.includes(message.sender);
     const chatKey = channelChatKey(route, message, named);
@@ -1282,9 +1298,14 @@ export async function startChannelRuntime(
       route.action.session === "continue" && named
         ? channelChatKey(route, message, false)
         : chatKey;
-    return !!getSqlite()
-      .query("SELECT 1 FROM bridge_chats WHERE id IN (?, ?) AND session_id IS NOT NULL")
-      .get(chatKey, senderKey);
+    return (
+      getSqlite()
+        .query<{ text: string }, [string, string]>(
+          `SELECT m.text FROM bridge_chats b JOIN bridge_messages m ON m.chat_id=b.id AND m.direction='in'
+ WHERE b.id IN (?, ?) AND b.session_id IS NOT NULL ORDER BY m.rowid LIMIT 1`,
+        )
+        .get(chatKey, senderKey)?.text ?? undefined
+    );
   };
   service.unmatched = async (message, target) => {
     if (service.connection(message.connection).provider === "github") return;
@@ -1303,13 +1324,8 @@ export async function startChannelRuntime(
   for (const row of interrupted) await updateGatewaySession(row.id, { status: "idle" });
   await service.start();
   const recovered = await recoverChannelReplies(service);
-  for (const row of interrupted.filter((row) => !recovered.has(row.id))) {
-    if (
-      getSqlite()
-        .query<{ status: string }, [string]>("SELECT status FROM gateway_sessions WHERE id=?")
-        .get(row.id)?.status !== "idle"
-    )
-      continue;
+  for (const row of interrupted) {
+    if (recovered.has(row.id) || turnsStarted.has(row.id)) continue;
     try {
       const [, connection, chat, thread, sender] = JSON.parse(row.chat_id);
       const c = service.connection(connection);
@@ -1336,6 +1352,7 @@ export async function startChannelRuntime(
         );
     } catch {}
   }
+  turnsStarted = undefined;
   let notificationForwarding: Promise<void> | undefined;
   const timer = setInterval(() => {
     void notify().catch(() => {});
