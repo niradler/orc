@@ -239,10 +239,7 @@ export function SessionView({
   const session: LiveSession | undefined = sessionQuery.data;
   const live = session !== undefined && session.status !== "stopped";
   const search = query.trim().length >= 2 ? query.trim() : "";
-  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useTranscript(
-    sessionId,
-    search,
-  );
+  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useTranscript(sessionId);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const turnsRef = useRef<HTMLDivElement>(null);
@@ -257,7 +254,20 @@ export function SessionView({
   }, []);
   useSearchHighlight(turnsRef, search, data?.turns);
 
-  const matches = data?.matches ?? [];
+  // The viewer already loads every page. Searching must not cache another copy per keystroke.
+  const matches = useMemo(() => {
+    const needle = search.toLowerCase();
+    if (!needle || !data) return [];
+    return data.turns
+      .filter((turn) =>
+        turn.blocks.some((block) =>
+          ("text" in block ? block.text : `${block.name} ${block.input} ${block.result ?? ""}`)
+            .toLowerCase()
+            .includes(needle),
+        ),
+      )
+      .map((turn) => turn.index);
+  }, [data, search]);
   const target = matches[cursor];
 
   useEffect(() => {
