@@ -893,6 +893,7 @@ export async function startChannelRuntime(
           break;
         }
       }
+      if (stopping) return;
       if (turn.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
@@ -978,6 +979,7 @@ export async function startChannelRuntime(
       });
       outcome = "white_check_mark";
     } catch (error) {
+      if (stopping) return;
       if (activeTurns.get(conversationKey(message))?.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");

@@ -728,6 +728,35 @@ test("channel commands manage scoped sessions, custom shortcuts and native slash
   expect(calls.at(-1)?.resume).toBe(true);
 });
 
+test("a graceful stop during a turn leaves one restart notice for that thread", async () => {
+  requirePermission = true;
+  const count = calls.length;
+  const pending = service
+    .receive({ ...message, message_id: "graceful-1", thread: "graceful" })
+    .catch(() => {});
+  const deadline = Date.now() + 3000;
+  while (calls.length === count && Date.now() < deadline) await Bun.sleep(10);
+  expect(calls.length).toBe(count + 1);
+  await stop();
+  await pending;
+  const status = () =>
+    getSqlite()
+      .query<{ status: string }, []>(
+        `SELECT status FROM gateway_sessions WHERE chat_id LIKE '%"graceful"%'`,
+      )
+      .get()?.status;
+  expect(status()).toBe("running");
+  requirePermission = false;
+  const beforeRestart = sent.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  expect(
+    sent
+      .slice(beforeRestart)
+      .filter((p) => p.text === "ORC restarted before finishing this reply. Send it again."),
+  ).toHaveLength(1);
+  expect(status()).toBe("idle");
+}, 15000);
+
 test("stop interrupts a pending agent turn and discards already queued messages", async () => {
   requirePermission = true;
   const sentBefore = sent.length;
