@@ -562,11 +562,14 @@ test("shows a notify card inline at its chronological position and keeps it afte
   ).toBe(false);
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  // Mirror the production lifecycle: a claimed notice stays "delivering" until
+  // the turn settles (settleNotes delivers on send, releases back to queued on
+  // failure), so completing the claim also delivers it.
   const claimed = spawnSync(
     "bun",
     [
       "-e",
-      'import {getSqlite} from "./packages/db/src/client.ts";import {SessionMessageStore} from "./packages/db/src/session-messages.ts";console.log(JSON.stringify(new SessionMessageStore(getSqlite()).claimNotify([process.argv[1]]).map((m)=>m.id)));',
+      'import {getSqlite} from "./packages/db/src/client.ts";import {SessionMessageStore} from "./packages/db/src/session-messages.ts";const store=new SessionMessageStore(getSqlite());const messages=store.claimNotify([process.argv[1]]);store.deliver(messages.map((m)=>m.id),"chat");console.log(JSON.stringify(messages.map((m)=>m.id)));',
       threadId,
     ],
     { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },

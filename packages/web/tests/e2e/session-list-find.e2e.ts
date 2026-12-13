@@ -6,6 +6,9 @@ const ids = (rows: Locator, attribute: string) =>
 
 async function setup(page: Page, request: Parameters<typeof demoProjects>[0]) {
   // The chat page owns the session list; its session view is the Recents tab.
+  // Reduced motion skips the phone Sessions panel's slide-in, so a filter click
+  // right after navigation cannot race the entrance transition.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => localStorage.setItem("orc_chat_history_section_v2", "recents"));
   const projects = await demoProjects(request);
   const sessions = liveRows(projects);
