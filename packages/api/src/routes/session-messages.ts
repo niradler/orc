@@ -352,9 +352,8 @@ app.openapi(
 );
 
 function settled(current: SessionStatus, initial: SessionStatus, until: "idle" | "message") {
-  if (until === "message" && current.last_message !== initial.last_message) return true;
-  if (current.status === "running" || current.status === "queued") return false;
-  return until === "idle" || current.status !== "idle";
+  if (current.status !== "running" && current.status !== "queued") return true;
+  return until === "message" && current.last_message !== initial.last_message;
 }
 
 function waitFor(

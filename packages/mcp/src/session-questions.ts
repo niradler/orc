@@ -66,6 +66,7 @@ export function pendingQuestionSummary(pending: PendingQuestion, link: string) {
       id: item.id,
       header: item.header,
       question: item.question,
+      ...(item.isSecret ? { is_secret: true } : {}),
       ...(item.options?.length ? { options: item.options.map((option) => option.label) } : {}),
     })),
     answer_link: link,

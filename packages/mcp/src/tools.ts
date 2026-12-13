@@ -2654,9 +2654,8 @@ async function runTool(
         answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
       })
       .parse(args);
-    const headers = options.agentSessionId
-      ? { headers: { "X-ORC-Session": options.agentSessionId } }
-      : {};
+    const bound = boundSession(options);
+    const headers = bound ? { headers: { "X-ORC-Session": bound } } : {};
     const pending = await orcApi<PendingQuestion>(
       "GET",
       `/sessions/live/${encodeURIComponent(input.session_id)}/question`,
@@ -2664,6 +2663,8 @@ async function runTool(
     );
     if (pending.question.requestId !== input.request_id)
       throw new ConflictError("This question is no longer pending; call session_wait again.");
+    if (pending.question.questions.some((item) => item.isSecret))
+      throw new ForbiddenError("A secret question is answered by a person in ORC, not over MCP.");
     await orcApi("POST", `/chat/runs/${encodeURIComponent(pending.run_id)}/answer`, {
       body: {
         requestId: input.request_id,
@@ -2777,32 +2778,43 @@ async function runTool(
       const deadline = Date.now() + wait.timeout_s * 1000;
       let result = await waitOnce(wait.timeout_s);
       let pendingQuestion: ReturnType<typeof pendingQuestionSummary> | undefined;
-      while (ids.length === 1 && !result.timed_out) {
-        const current = result.sessions[0];
-        if (current?.waiting_for !== "question") break;
-        const pending = await orcApi<PendingQuestion>(
+      const readQuestion = (id: string) =>
+        orcApi<PendingQuestion>(
           "GET",
-          `/sessions/live/${encodeURIComponent(current.session_id)}/question`,
+          `/sessions/live/${encodeURIComponent(id)}/question`,
           sessionHeaders,
         ).catch(() => null);
+      while (!input.session_ids && !result.timed_out) {
+        const current = result.sessions[0];
+        if (current?.waiting_for !== "question") break;
+        const pending = await readQuestion(current.session_id);
         if (!pending) break;
         const answers = options.askCaller
           ? await askCallerQuestion(pending, options.askCaller, options.signal)
           : null;
-        const answered =
-          answers &&
-          (await orcApi("POST", `/chat/runs/${encodeURIComponent(pending.run_id)}/answer`, {
+        if (answers)
+          await orcApi("POST", `/chat/runs/${encodeURIComponent(pending.run_id)}/answer`, {
             body: { requestId: pending.question.requestId, answers },
             ...sessionHeaders,
-          }).then(
-            () => true,
-            () => false,
-          ));
+          }).catch(() => {});
+        const still = await readQuestion(current.session_id);
         const remaining = Math.ceil((deadline - Date.now()) / 1000);
-        if (!answered || remaining < 1) {
-          if (!answered)
+        if (still?.question.requestId === pending.question.requestId || remaining < 1) {
+          result = {
+            sessions: [
+              SessionStatusSchema.parse(
+                await orcApi(
+                  "GET",
+                  `/sessions/live/${encodeURIComponent(current.session_id)}/status`,
+                  sessionHeaders,
+                ),
+              ),
+            ],
+            timed_out: remaining < 1,
+          };
+          if (still)
             pendingQuestion = pendingQuestionSummary(
-              pending,
+              still,
               new URL(
                 `/chat?chatThread=${encodeURIComponent(current.session_id)}&project=${encodeURIComponent(current.project_id ?? "all")}`,
                 options.publicApiBaseUrl ?? orcApiBase(),
