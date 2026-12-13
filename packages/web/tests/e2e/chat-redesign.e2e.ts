@@ -108,11 +108,12 @@ test("stopping a chunked response preserves partial text and a new send finishes
   await page.getByTestId("chat-agent-model-button").click();
   await expect(
     page.getByTestId("chat-model-option-default").filter({ hasText: /^Agent default$/ }),
-  ).toBeDisabled();
-  await expect(page.getByTestId("chat-model-option-custom")).toBeDisabled();
+  ).toBeEnabled();
+  await expect(page.getByTestId("chat-model-option-custom")).toBeEnabled();
+  await expect(page.getByTestId("chat-effort-option-default")).toBeDisabled();
   await page.getByTestId("chat-agent-model-help").click();
   await expect(page.getByTestId("chat-agent-model-note")).toContainText(
-    "Provider, model and effort changes are available after the current response",
+    "Model changes apply to the next response",
   );
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
