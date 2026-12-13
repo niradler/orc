@@ -271,7 +271,14 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     transcript_pending: true,
   }));
   let sessions = [indexed, ...pending];
-  await page.route("**/api/chat/threads?**", (route) => route.fulfill({ json: { threads: [] } }));
+  await page.route(
+    (url) => url.pathname === "/api/chat/threads",
+    (route) => route.fulfill({ json: { threads: [] } }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/terminals",
+    (route) => route.fulfill({ json: { terminals: [] } }),
+  );
   await page.route("**/api/sessions/archive?**", (route) =>
     route.fulfill({ json: { sessions: [], has_more: false } }),
   );
