@@ -323,6 +323,8 @@ for (const width of [1440, 390]) {
     for (const theme of width === 1440 ? ["dark", "light"] : ["light"]) {
       await page.evaluate((value) => {
         document.documentElement.dataset.theme = value;
+        document.documentElement.classList.toggle("dark", value === "dark");
+        document.documentElement.style.colorScheme = value;
       }, theme);
       await page.getByTestId("first-run-setup").scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`discovery-${width}-${theme}.png`) });
