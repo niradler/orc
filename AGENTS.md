@@ -115,6 +115,9 @@ records) is kept in the repo but not published.
 - A change to user-visible behavior, a CLI command or flag, an MCP tool, a REST
   route, a config key or env var, or install and deploy steps updates the matching
   `docs/docs/` page in the same PR. Verify every name against the code.
+- Customer docs explain how to use ORC. Update them for changes to supported
+  usage or to correct inaccurate instructions. A bug fix that restores intended
+  behavior belongs in the PR and regression tests.
 - A new page is added to the sidebar in `docs/.vitepress/config.ts`. Link pages
   relatively (`./cli.md`); `bun run docs:build` fails on dead links.
 - Screenshots live in `docs/public/screens/` and are captured from a dev server
