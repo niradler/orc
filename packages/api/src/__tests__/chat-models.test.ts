@@ -6,7 +6,31 @@ import { ChatModelsSchema } from "@orc/core/chat";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { setupTestApp, teardownTestApp } from "./helpers";
 
+// Windows keeps the probe executable locked until the process fully exits;
+// Bun ignores rmSync maxRetries, so retry EBUSY like teardownTestApp does.
+async function removeTree(dir: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 30) throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
+
 test("catalogs share in-flight probes, retry busy scopes and keep successful results during failures", async () => {
+  // Ambient ANTHROPIC_* settings would inject extra models into the claude catalog.
+  const ambient = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  ];
+  const savedEnv = ambient.map((name) => [name, process.env[name]] as const);
+  for (const name of ambient) delete process.env[name];
   const app = setupTestApp();
   const root = mkdtempSync(join(tmpdir(), "orc-model-catalog-"));
   const source = join(root, "provider.ts");
@@ -112,7 +136,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     for (const dir of [one, two]) rmSync(join(dir, "hold"), { force: true });
     await Promise.allSettled(requests);
     clock.mockRestore();
+    for (const [name, value] of savedEnv) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     teardownTestApp();
-    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    await removeTree(root);
   }
 }, 45_000);
