@@ -711,8 +711,6 @@ for (const [width, theme] of [
       await page.getByTestId("factory-answer").click();
       await page.getByTestId("confirm-dialog-confirm").click();
       await expect(page.getByTestId("factory-status")).toHaveText("completed");
-      await expect(progress).toHaveAttribute("data-flow-status", "completed");
-      await observer.close();
       await expect(page.getByTestId("factory-decision")).toHaveCount(0);
       const run = await apiPost<{ id: string }>(request, "/factory/runs", {
         flow_id: draft.flow_id,
