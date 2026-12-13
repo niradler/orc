@@ -19,7 +19,7 @@ import { reconcileChatTurnLeases } from "../chat-recovery.js";
 import { chatStatus, drainChatTurns, setChatTurnLimits } from "../routes/chat.js";
 import type { createApp } from "../server.js";
 import { chatHistory } from "../sessions/chat-history.js";
-import { parseTranscriptContent } from "../sessions/transcript.js";
+import { parseTranscriptContent, readTranscriptBytes } from "../sessions/transcript.js";
 import { req as appReq, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let tempDir: string;
@@ -312,6 +312,14 @@ describe("session stability (#565, #566, #567)", () => {
     const second = await read();
     expect(second).not.toBe(first);
     expect(second[149]).toEqual(first[149]);
+
+    const bytes = new TextEncoder().encode(input);
+    const page = (offset: number) =>
+      readTranscriptBytes(bytes, "claude", "large-pages", { offset, limit: 80 });
+    const start = await page(0);
+    const end = await page(70);
+    expect(end.turns[0]).toBe(start.turns[70]);
+    expect((await page(70)).turns[0]).not.toBe(start.turns[70]);
   });
 
   test("a third parked Claude session closes the oldest stoppable runtime and resumes on demand", async () => {

@@ -1,6 +1,12 @@
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { expect, test } from "@playwright/test";
-import { chooseChatModel, openChatHistory, settingsSection, waitHistoryClosed } from "./_chat-ui";
+import {
+  chooseChatAgent,
+  chooseChatModel,
+  openChatHistory,
+  settingsSection,
+  waitHistoryClosed,
+} from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import { API_SECRET, AUTH_HEADERS, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
@@ -258,7 +264,12 @@ for (const width of [1440, 390]) {
     await request.patch("/api/settings", {
       headers: { Authorization: `Bearer ${API_SECRET}` },
       data: {
-        chat: ChatSettingsSchema.parse({ models: [{ agent: "codex", id: "retained-model" }] }),
+        chat: ChatSettingsSchema.parse({
+          models: [
+            { agent: "codex", id: "retained-model" },
+            { agent: "codex", id: "next-model" },
+          ],
+        }),
       },
     });
     await page.route("**/api/chat/models?**", (route) =>
@@ -269,6 +280,10 @@ for (const width of [1440, 390]) {
     await page.goto("/tasks?chat=full");
     if (width === 1440) await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
     const marker = tid("history-draft");
+    if (width === 390) {
+      await chooseChatAgent(page, "claude");
+      await chooseChatAgent(page, "codex");
+    }
     await chooseChatModel(page, "retained-model");
     await page.getByTestId("chat-input").fill(`Reply with exactly: ${marker}.`);
     await page.getByTestId("chat-send-button").click();
@@ -304,6 +319,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-input")).toHaveValue("Keep my unsent follow-up");
     await expect(pill).toHaveAccessibleName(/retained-model/);
     await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
+    await chooseChatModel(page, "next-model");
     // Once the draft is gone, closing releases the local copy. Reopen from storage.
     await page.getByTestId("chat-input").fill("");
     await page.getByTestId("chat-clear-button").click();
@@ -318,6 +334,7 @@ for (const width of [1440, 390]) {
     );
     await Promise.all([reload, list.getByTestId("chat-resume-thread").click()]);
     await waitHistoryClosed(page);
+    await expect(pill).toHaveAccessibleName(/next-model/);
     await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,

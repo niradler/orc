@@ -507,13 +507,47 @@ function transcriptPage(
   };
 }
 
+// The viewer requests successive pages. Keep at most one oversized parse during
+// that transfer, then release it on the last page or if the reader goes away.
+let paging:
+  | {
+      key: string;
+      stamp: string;
+      turns: TranscriptTurn[];
+      expiry: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
+
+function releasePaging(): void {
+  clearTimeout(paging?.expiry);
+  paging = undefined;
+}
+
 export async function readTranscriptBytes(
   bytes: Uint8Array,
   backend: string,
   cacheKey: string,
   opts: { offset?: number; limit?: number; q?: string | undefined } = {},
 ): Promise<TranscriptPage> {
-  return transcriptPage(await parseTranscriptBytes(bytes, backend, cacheKey), opts);
+  const stamp = transcriptStamp(bytes, backend);
+  const turns =
+    paging?.key === cacheKey && paging.stamp === stamp
+      ? paging.turns
+      : await parseBytes(bytes, backend, cacheKey, stamp);
+  const page = transcriptPage(turns, opts);
+  if (paging?.key === cacheKey) releasePaging();
+  if (page.offset + page.turns.length < page.total && parseCache.get(cacheKey)?.turns !== turns) {
+    releasePaging();
+    const expiry = setTimeout(releasePaging, 3000);
+    expiry.unref();
+    paging = { key: cacheKey, stamp, turns, expiry };
+  }
+  return page;
+}
+
+function transcriptStamp(bytes: Uint8Array, backend: string): string {
+  if (bytes.byteLength > MAX_TRANSCRIPT_BYTES) throw new Error("Transcript is too large to render");
+  return `${backend}:${bytes.byteLength}:${Bun.hash(bytes)}`;
 }
 
 export async function parseTranscriptBytes(
@@ -521,8 +555,10 @@ export async function parseTranscriptBytes(
   backend: string,
   cacheKey: string,
 ): Promise<TranscriptTurn[]> {
-  if (bytes.byteLength > MAX_TRANSCRIPT_BYTES) throw new Error("Transcript is too large to render");
-  const stamp = `${bytes.byteLength}:${Bun.hash(bytes)}`;
+  return parseBytes(bytes, backend, cacheKey, transcriptStamp(bytes, backend));
+}
+
+async function parseBytes(bytes: Uint8Array, backend: string, cacheKey: string, stamp: string) {
   const cached = parseCache.get(cacheKey);
   if (cached?.stamp === stamp) return cached.turns;
   return parseTranscriptContent(new TextDecoder().decode(bytes), backend, cacheKey, stamp);
