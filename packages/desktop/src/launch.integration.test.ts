@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { DAEMON_READY_TIMEOUT_MS } from "./daemon.js";
 
 type Snapshot = {
   pid: number;
@@ -138,6 +139,7 @@ await import(${JSON.stringify(main)});
 import {existsSync,writeFileSync} from "node:fs";
 import {setTimeout as sleep} from "node:timers/promises";
 import {app} from "electron";
+export const DAEMON_READY_TIMEOUT_MS = ${DAEMON_READY_TIMEOUT_MS};
 export async function ensureDaemon() {
  app.emit("activate", {}, false);
  writeFileSync(${JSON.stringify(pending)}, "pending");

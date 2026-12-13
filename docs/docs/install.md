@@ -222,8 +222,9 @@ Database migrations run automatically when ORC opens the database. Back up `~/.o
 On macOS, ORC downloads the release disk image, verifies its SHA256, and checks the
 app identity, version, architecture and bundle integrity before stopping its daemon.
 **Restart to update** replaces the installed app and relaunches it, retaining the
-previous app in a hidden sibling update folder for recovery. The installation
-folder must be writable by your user; move the app out of the disk image into
+previous app in a hidden sibling update folder for recovery. The updater gives the
+new app time to start its daemon and restores the previous version if startup fails.
+The installation folder must be writable by your user. Move the app out of the disk image into
 `/Applications` or `~/Applications` first. This updater does not require an Apple
 developer account and does not change Gatekeeper settings. The normal first-open
 approval for an unnotarized app can still apply.
