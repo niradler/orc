@@ -218,6 +218,7 @@ export async function startChannelRuntime(
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
   const sideSessions = new Set<string>();
+  const turnsStarted = new Set<string>();
   const activeTurns = new Map<
     string,
     { session: AgentSession; recordId: string; messageId: string; cancelled: boolean }
@@ -657,6 +658,7 @@ export async function startChannelRuntime(
       }
     };
     try {
+      turnsStarted.add(record.id);
       await updateGatewaySession(record.id, { status: "running", last_activity_at: new Date() });
       const run = agentRunSessionOptions(
         {
@@ -1303,13 +1305,9 @@ export async function startChannelRuntime(
   for (const row of interrupted) await updateGatewaySession(row.id, { status: "idle" });
   await service.start();
   const recovered = await recoverChannelReplies(service);
-  for (const row of interrupted.filter((row) => !recovered.has(row.id))) {
-    if (
-      getSqlite()
-        .query<{ status: string }, [string]>("SELECT status FROM gateway_sessions WHERE id=?")
-        .get(row.id)?.status !== "idle"
-    )
-      continue;
+  for (const row of interrupted.filter(
+    (row) => !recovered.has(row.id) && !turnsStarted.has(row.id),
+  )) {
     try {
       const [, connection, chat, thread, sender] = JSON.parse(row.chat_id);
       const c = service.connection(connection);

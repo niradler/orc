@@ -548,6 +548,56 @@ test("a worker approval is refused after its project is removed from the target"
   await service.save({ ...service.connection("narrow-tg"), enabled: false, credentials: {} });
 }, 15000);
 
+test("a worker request outside a narrowed target's projects never reaches its chat", async () => {
+  await service.save({
+    id: "scope-tg",
+    name: "Scope",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "scope-fixture" },
+    targets: [
+      {
+        id: "dm",
+        name: "DM",
+        chat_id: "scope-chat",
+        user_ids: ["nir"],
+        project_ids: ["p2"],
+        inbound: true,
+        outbound: true,
+        attention: true,
+      },
+    ],
+    routes: [],
+  });
+  const store = new HumanRequestStore(getSqlite());
+  const ask = (project: string) =>
+    store.create({
+      origin: {
+        session_id: `worker-${project}`,
+        backend: "claude",
+        request_id: `scope-${project}`,
+        channel: { connection: "scope-tg", target: "dm", chat_id: "scope-chat", sender_id: "nir" },
+      },
+      project_id: project,
+      kind: "question",
+      prompt: `Question from ${project}?`,
+      notify: ["telegram"],
+    });
+  const outside = ask("p1");
+  const inside = ask("p2");
+  const posted = (project: string) =>
+    sent.some(
+      (p) => p.chat_id === "scope-chat" && String(p.text).includes(`Question from ${project}?`),
+    );
+  const deadline = Date.now() + 7000;
+  while (!posted("p2") && Date.now() < deadline) await Bun.sleep(50);
+  expect(posted("p2")).toBe(true);
+  expect(posted("p1")).toBe(false);
+  store.cancel(outside.id, outside.version);
+  store.cancel(inside.id, inside.version);
+  await service.save({ ...service.connection("scope-tg"), enabled: false, credentials: {} });
+}, 15000);
+
 test("native permission request uses durable Attention and a bound button response", async () => {
   requirePermission = true;
   const pending = service.receive({ ...message, message_id: "m4", thread: "456" });
@@ -863,6 +913,30 @@ test("restart notices skip turns started during startup and replies that recover
   requirePermission = false;
   stop = await startChannelRuntime(service, agentLaunch);
 }, 20000);
+
+test("an interrupted thread answered during startup gets no restart notice", async () => {
+  requirePermission = false;
+  await service.receive({ ...message, message_id: "resume-1", thread: "resumed" });
+  getSqlite().run(`UPDATE gateway_sessions SET status='running' WHERE chat_id LIKE '%"resumed"%'`);
+  await stop();
+  const start = service.start.bind(service);
+  service.start = async () => {
+    await start();
+    await service.receive({ ...message, message_id: "resume-2", thread: "resumed" });
+  };
+  const beforeRestart = sent.length;
+  const editsBefore = edited.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  service.start = start;
+  expect(
+    edited.slice(editsBefore).some((p) => String(p.body.text).includes("Reply received")),
+  ).toBe(true);
+  expect(
+    sent
+      .slice(beforeRestart)
+      .filter((p) => p.text === "ORC restarted before finishing this reply. Send it again."),
+  ).toHaveLength(0);
+}, 15000);
 
 test("stop interrupts a pending agent turn and discards already queued messages", async () => {
   requirePermission = true;

@@ -75,6 +75,24 @@ test("ordered nested AND/OR/NOT routing is first-match and defaults to no route"
   expect(() => route("bad", { field: "text", op: "matches", value: "(a+)+" })).toThrow();
 });
 
+test("a thread continuation never overrides a matching ignore route", () => {
+  const block = ChannelRouteSchema.parse({
+    id: "block-bob",
+    name: "block-bob",
+    condition: { field: "sender", op: "is", value: "bob" },
+    action: { type: "ignore" },
+  });
+  const assistant = route("assistant", { field: "sender", op: "is", value: "nir" });
+  const continues = (r: { id: string }) => r.id === "assistant";
+  const reply = { ...inbound, thread: "t1", is_followup: true };
+  expect(
+    routeMessage([block, assistant], { ...reply, sender: "bob" }, undefined, continues)?.id,
+  ).toBe("block-bob");
+  expect(
+    routeMessage([block, assistant], { ...reply, text: "no prefix" }, undefined, continues)?.id,
+  ).toBe("assistant");
+});
+
 test("Otherwise is explicit, last, optional and does not shadow earlier enabled rules", () => {
   const specific = route("specific", { field: "is_direct", op: "is", value: true });
   const fallback = route("otherwise", { always: true });
