@@ -1369,6 +1369,10 @@ export const api = {
   },
 
   factory: {
+    preview: (project_id: string, definition: FactoryFlow["definition"]) =>
+      req<FactoryDraft>("POST", "/factory/drafts", { project_id, definition }),
+    runs: (project_id: string, flow_id: string) =>
+      req<{ runs: FactoryRun[] }>("GET", "/factory/runs", undefined, { project_id, flow_id }),
     draft: (id: string) => req<FactoryDraft>("GET", `/factory/drafts/${encodeURIComponent(id)}`),
     save: (id: string) =>
       req<{ id: string; revision: number }>(
@@ -1393,7 +1397,8 @@ export const api = {
       flow_id: string;
       revision: number;
       project_id: string;
-      task_id: string;
+      task_id?: string;
+      input?: Record<string, unknown>;
       key: string;
       budget?: { tokens?: number; seconds?: number };
     }) => req<FactoryRun>("POST", "/factory/runs", input),

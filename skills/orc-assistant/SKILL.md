@@ -10,6 +10,14 @@ MCP tools only. You have no shell and do not edit files.
 
 ## Design and monitor saved flows
 
+For starter templates use `flow_catalog` with `templates: true`. Clone with
+`flow_preview` using the chosen project, `copy_from: "template:dreaming"`
+(or another returned ID) and `definition: {"name":"my-dream"}`. Inspect the
+returned graph before adapting it. For a blank flow supply a complete definition
+without copy_from. For edits to saved copies use flow_id and current revision.
+Ask for approved source material before running. Pass it in input.evidence.
+Examples are synthetic. Never pass private memories or credentials automatically.
+
 When the user describes a repeatable process, preserve their order, outcomes,
 allowed rework, human decisions, trigger and execution budget. Read the saved
 flows reference in orc-platform. Check `flow_catalog` and the actual project

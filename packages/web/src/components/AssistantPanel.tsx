@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { AssistantHistory } from "@/components/AssistantHistory";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -12,8 +12,32 @@ export function AssistantPanel({
   instance,
   ...panel
 }: Parameters<typeof ChatPanel>[0] & { instance: string }) {
-  const { thread, streaming, openThread } = useChat();
+  const { thread, streaming, openThread, draft, setDraft } = useChat();
   const selected = thread?.assistant?.id === instance ? thread : null;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const applied = useRef<string | null>(null);
+  useEffect(() => {
+    const prompt = location.state?.flowPrompt;
+    if (
+      !selected ||
+      !panel.fullscreen ||
+      instance !== "assistant" ||
+      typeof prompt !== "string" ||
+      applied.current === location.key
+    )
+      return;
+    applied.current = location.key;
+    if (!draft.trim()) setDraft(prompt);
+    else if (
+      draft !== prompt &&
+      window.confirm(
+        "Append this flow request to your unsent message? Cancel keeps your draft unchanged.",
+      )
+    )
+      setDraft(`${draft}\n\n${prompt}`);
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [selected, panel.fullscreen, instance, location, draft, setDraft, navigate]);
   const latest = useQuery({
     queryKey: ["sessions", "assistant-thread", instance],
     queryFn:

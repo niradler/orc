@@ -2,6 +2,12 @@
 
 ## Saved flow tools
 
+Use `flow_catalog` with `templates: true` to discover starters and example inputs.
+Search with `flow_list` using `source: "template"` and `q`.
+Clone with `flow_preview`, passing a project name, `copy_from: "template:wiki-curator"`
+and `definition: {"name":"release-wiki"}`. Overrides replace whole top-level fields.
+See [Library and flow templates](./task-flows.md#library-and-flow-templates).
+
 Use `flow_catalog` to find saved definitions. Supply the project name and
 definition to `flow_preview`. Reopen a draft with `flow_draft`, explore visit
 outcomes with `flow_simulate`, then commit the reviewed ID with `flow_save`.

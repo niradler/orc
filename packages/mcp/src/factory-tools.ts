@@ -8,6 +8,7 @@ import {
   factorySimulation,
   factoryStart,
 } from "@orc/core/factory";
+import { flowTemplates, templateCatalog } from "@orc/core/flow-templates";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
@@ -24,8 +25,8 @@ export const factoryTools = [
   {
     name: "flow_catalog",
     description:
-      "Read saved flows and their exact definitions across projects, or filter by project. Includes stable IDs and revisions.",
-    inputSchema: z.strictObject({ project: project.optional() }),
+      "List saved flows and revisions, optionally by project. Set templates=true for bundled starters and sample evidence. Clone with flow_preview, copy_from set to the template ID and definition containing a new name.",
+    inputSchema: z.strictObject({ project: project.optional(), templates: z.boolean().optional() }),
     projectDefault: false,
   },
   {
@@ -220,6 +221,21 @@ export async function callFactoryTool(
       );
       if (name === "flow_run") data.revision = revision;
     }
+  }
+  if (name === "flow_catalog") {
+    if (rest.templates) return { templates: templateCatalog() };
+    delete rest.templates;
+  }
+  if (
+    name === "flow_preview" &&
+    typeof rest.copy_from === "string" &&
+    rest.copy_from.startsWith("template:")
+  ) {
+    const source = flowTemplates.find((t) => t.id === rest.copy_from);
+    if (!source || rest.flow_id || rest.revision !== undefined)
+      throw new ValidationError("Choose a bundled template and a new flow");
+    data.definition = { ...source.definition, ...(rest.definition as Record<string, unknown>) };
+    delete data.copy_from;
   }
   if (name === "flow_catalog" || name === "flow_runs") {
     const key = name === "flow_catalog" ? "flows" : "runs";
