@@ -17,6 +17,20 @@ test("should start the actual CLI daemon on an OS-selected port and reuse it sec
     configPath,
     JSON.stringify({ db: { path: dbPath }, agent_loop: { enabled: false } }),
   );
+  const shell = join(home, "slow-shell");
+  const posix = process.platform !== "win32";
+  if (posix) {
+    writeFileSync(join(home, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(
+      shell,
+      `#!/bin/sh
+echo started >> "$HOME/calls"
+while [ ! -f "$HOME/release" ]; do /bin/sleep 0.1; done
+printf '__ORC_PATH__%s__ORC_PATH__' "$HOME:$PATH"
+`,
+      { mode: 0o755 },
+    );
+  }
   const entry = join(home, "launch.ts");
   const cli = join(import.meta.dir, "../../cli/src/index.ts");
   writeFileSync(
@@ -25,6 +39,10 @@ test("should start the actual CLI daemon on an OS-selected port and reuse it sec
 const keep=new Set(["ORC_HOME","ORC_API_SECRET","ORC_DESKTOP_LAUNCH_ID","ORC_SUPERVISED_SERVER"]);
 for(const key of Object.keys(process.env)) if(key.startsWith("ORC_")&&!keep.has(key)) delete process.env[key];
 process.env.HOME=${JSON.stringify(home)};
+if(process.platform!=="win32") {
+  process.env.SHELL=${JSON.stringify(shell)};
+  process.env.PATH="/usr/bin:/bin";
+}
 process.env.USERPROFILE=${JSON.stringify(home)};
 process.env.ORC_DB_PATH=${JSON.stringify(dbPath)};
 process.chdir(${JSON.stringify(home)});
@@ -74,6 +92,17 @@ await import(${JSON.stringify(cli)});
         })
       ).status,
     ).toBe(200);
+    if (posix) {
+      // The API must be usable before a login shell returns. First-run discovery
+      // must wait for its result instead of saving an empty agent list.
+      expect(JSON.parse(readFileSync(configPath, "utf8")).preferences?.agents).toBeUndefined();
+      writeFileSync(join(home, "release"), "");
+      const deadline = Date.now() + 8000;
+      const agents = () => JSON.parse(readFileSync(configPath, "utf8")).preferences?.agents;
+      while (!agents() && Date.now() < deadline) await sleep(50);
+      expect(agents()).toContain("claude");
+      expect(readFileSync(join(home, "calls"), "utf8").trim()).toBe("started");
+    }
     const reused = await ensureDaemon({ ...options, bin: join(home, "missing") });
     expect(reused.owned).toBe(false);
     expect(reused.url).toBe(daemon.url);

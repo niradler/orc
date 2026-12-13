@@ -10,6 +10,35 @@ import {
 } from "../../src/lib/resource-events";
 
 describe("resource events", () => {
+  test("mounted first-run views update after background agent discovery", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
+    });
+    let available = false;
+    const observers = ["setup-status", "workspace-preferences", "provider-settings"].map(
+      (root) => new QueryObserver(client, { queryKey: [root], queryFn: async () => available }),
+    );
+    const cleanup = observers.map((observer) => observer.subscribe(() => {}));
+    try {
+      await Promise.all(observers.map((observer) => observer.refetch()));
+      expect(observers.map((observer) => observer.getCurrentResult().data)).toEqual([
+        false,
+        false,
+        false,
+      ]);
+      available = true;
+      await invalidateResources(client, ["settings", "agents"]);
+      expect(observers.map((observer) => observer.getCurrentResult().data)).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    } finally {
+      for (const unsubscribe of cleanup) unsubscribe();
+      client.clear();
+    }
+  });
+
   test("open history refreshes activity dates and active icons when session work changes", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },

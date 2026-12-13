@@ -1,3 +1,4 @@
+import { changes } from "@orc/core/changes";
 import { loadConfig } from "@orc/core/config";
 import { installationIdentity } from "@orc/core/installation";
 import { createLogger } from "@orc/core/logger";
@@ -19,7 +20,9 @@ import { startGithubIssueSync } from "./git/issue-sync.js";
 import { startHumanRequestDelivery } from "./human-request-delivery.js";
 import { withKbJobHooks } from "./kb-jobs.js";
 import {
+  agentPathReady,
   beginDrain,
+  isDraining,
   registerRestartHandler,
   registerShutdownHandler,
   runShutdownHooks,
@@ -132,7 +135,19 @@ if (server.port === undefined) throw new Error("ORC API did not bind a TCP port"
 config.api.port = server.port;
 process.env.ORC_API_PORT = String(server.port);
 // Persist discovery after publishing the bound port to callers holding this config.
-initializeAgentPreferences();
+if (agentPathReady) {
+  // First-run discovery persists its results. Do not save an incomplete list
+  // while a GUI launch is still resolving the user's agent executables.
+  void agentPathReady
+    .then(() => {
+      if (isDraining()) return;
+      initializeAgentPreferences();
+      changes.publish("settings", "agents");
+    })
+    .catch((error) => logger.warn("Agent discovery failed", error));
+} else {
+  initializeAgentPreferences();
+}
 
 const stopSessionWatcher = startSessionWatcher();
 const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
