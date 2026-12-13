@@ -78,6 +78,7 @@ import {
   SessionMessageModeSchema,
   SessionMessageResultSchema,
   SessionSpawnSchema,
+  type SessionStatus,
   SessionStatusSchema,
   SessionUpdateSchema,
   SessionWaitManySchema,
@@ -122,14 +123,19 @@ import { SkillHistory, type SkillListSort } from "@orc/db/skill-history";
 import { withTaskAudit } from "@orc/db/task-audit";
 import { executeJob } from "@orc/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orc/task-service";
-
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi, orcApiBase } from "./api-client.js";
+import type { ElicitFn } from "./code-mode.js";
 import { callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
 import { executePreviewTool, type PreviewScope, previewToolDefinitions } from "./preview-tools.js";
 import type { McpProject } from "./project-scope.js";
+import {
+  askCallerQuestion,
+  type PendingQuestion,
+  pendingQuestionSummary,
+} from "./session-questions.js";
 
 const logger = createLogger("mcp:tools");
 const SKILL_LIST_LIMIT = 30;
@@ -1674,6 +1680,8 @@ export type ToolOptions = {
    * it; speak stays limited to explicit bindings.
    */
   coordinatorSessionId?: string | null;
+  /** Asks the MCP caller itself (task input or live elicitation), never a human relay. */
+  askCaller?: ElicitFn | undefined;
 };
 
 /** The agent session that launched this process, when the agent exposes it. */
@@ -2711,15 +2719,58 @@ async function runTool(
         until: input.until,
         timeout_s: input.timeout_s,
       });
-      const result = await orcApi<{ sessions: unknown[]; timed_out: boolean }>(
-        "POST",
-        "/sessions/live/wait",
-        { body: wait, ...sessionHeaders, timeoutMs: (wait.timeout_s + 30) * 1000 },
-      );
+      const waitOnce = (timeout_s: number) =>
+        orcApi<{ sessions: SessionStatus[]; timed_out: boolean }>("POST", "/sessions/live/wait", {
+          body: { ...wait, timeout_s },
+          ...sessionHeaders,
+          timeoutMs: (timeout_s + 30) * 1000,
+        });
+      const deadline = Date.now() + wait.timeout_s * 1000;
+      let result = await waitOnce(wait.timeout_s);
+      let pendingQuestion: ReturnType<typeof pendingQuestionSummary> | undefined;
+      while (ids.length === 1 && !result.timed_out) {
+        const current = result.sessions[0];
+        if (current?.waiting_for !== "question") break;
+        const pending = await orcApi<PendingQuestion>(
+          "GET",
+          `/sessions/live/${encodeURIComponent(current.session_id)}/question`,
+          sessionHeaders,
+        ).catch(() => null);
+        if (!pending) break;
+        const answers = options.askCaller
+          ? await askCallerQuestion(pending, options.askCaller, options.signal)
+          : null;
+        const answered =
+          answers &&
+          (await orcApi("POST", `/chat/runs/${encodeURIComponent(pending.run_id)}/answer`, {
+            body: { requestId: pending.question.requestId, answers },
+            ...sessionHeaders,
+          }).then(
+            () => true,
+            () => false,
+          ));
+        const remaining = Math.ceil((deadline - Date.now()) / 1000);
+        if (!answered || remaining < 1) {
+          if (!answered)
+            pendingQuestion = pendingQuestionSummary(
+              pending,
+              new URL(
+                `/chat?chatThread=${encodeURIComponent(current.session_id)}&project=${encodeURIComponent(current.project_id ?? "all")}`,
+                options.publicApiBaseUrl ?? orcApiBase(),
+              ).toString(),
+            );
+          break;
+        }
+        result = await waitOnce(remaining);
+      }
       return JSON.stringify(
         input.session_ids
           ? result
-          : { ...(result.sessions[0] as object), timed_out: result.timed_out },
+          : {
+              ...(result.sessions[0] as object),
+              timed_out: result.timed_out,
+              ...(pendingQuestion ? { pending_question: pendingQuestion } : {}),
+            },
       );
     }
     const { session_id, cascade } = z

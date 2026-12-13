@@ -1,6 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { changes } from "@orc/core/changes";
-import { ValidationError } from "@orc/core/errors";
+import { ChatQuestionSchema } from "@orc/core/chat";
+import { NotFoundError, ValidationError } from "@orc/core/errors";
 import {
   SessionLineageSchema,
   SessionMessageCreateSchema,
@@ -27,6 +28,7 @@ import {
   sessionSubagents,
 } from "../sessions/control.js";
 import { resolveSessionRef } from "../sessions/resolve.js";
+import { chatControl } from "../sessions/turns.js";
 import { chatStatus, spawnChat, stopSession } from "./chat.js";
 
 const app = createRouter();
@@ -238,6 +240,42 @@ app.openapi(
     const current = chatStatus(c.req.valid("param").id);
     new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
     return c.json(current, 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/sessions/live/{id}/question",
+    tags: ["Sessions"],
+    summary:
+      "The question a chat-run session is waiting on; answer it with POST /chat/runs/{run_id}/answer",
+    request: { params },
+    responses: {
+      200: {
+        description: "Pending question",
+        content: {
+          "application/json": {
+            schema: z.object({
+              session_id: z.string(),
+              run_id: z.string(),
+              question: ChatQuestionSchema,
+            }),
+          },
+        },
+      },
+      404: { description: "Session not found or not waiting on a question" },
+    },
+  }),
+  (c) => {
+    const current = chatStatus(c.req.valid("param").id);
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
+    const pending = chatControl().question?.(current.session_id);
+    if (!pending) throw new NotFoundError("Pending question", current.session_id);
+    return c.json(
+      { session_id: current.session_id, run_id: pending.runId, question: pending.question },
+      200,
+    );
   },
 );
 

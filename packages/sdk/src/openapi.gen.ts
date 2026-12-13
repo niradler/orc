@@ -30011,6 +30011,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/live/{id}/question": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The question a chat-run session is waiting on; answer it with POST /chat/runs/{run_id}/answer */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pending question */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            session_id: string;
+                            run_id: string;
+                            question: {
+                                requestId: string;
+                                questions: {
+                                    id: string;
+                                    header: string;
+                                    question: string;
+                                    isSecret?: boolean;
+                                    multiSelect?: boolean;
+                                    options?: {
+                                        label: string;
+                                        description: string;
+                                    }[] | null;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Session not found or not waiting on a question */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/live/{id}/children": {
         parameters: {
             query?: never;

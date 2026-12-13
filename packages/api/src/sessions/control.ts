@@ -31,6 +31,7 @@ import { getSqlite } from "@orc/db/client";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { sessionWaitingForHuman } from "../session-watcher.js";
 import { assistantDefinition, assistantSettings } from "./assistant.js";
+import { isCoordinatorThread } from "./coordinator.js";
 import { subagentToolCalls } from "./subagent-links.js";
 import { chatControl } from "./turns.js";
 
@@ -103,6 +104,7 @@ export function requireAgentWake(instanceId: string, sender: SessionMessageSende
   const owned = new Set(chats.assistantIds(instanceId));
   if (lineage.some((id) => owned.has(id))) return;
   const peer = sourceId ? chats.get(sourceId) : null;
+  if (peer && isCoordinatorThread(peer)) return;
   const destination = assistantDefinition(instanceId);
   if (peer?.assistant && destination?.allowedPeers.includes(peer.assistant.id)) {
     const current = assistantSettings(peer.assistant.id).settings;
@@ -118,8 +120,8 @@ export function requireAgentWake(instanceId: string, sender: SessionMessageSende
   }
   throw new ForbiddenError(
     instanceId === ASSISTANT_ID
-      ? "Only the Assistant's own workers can wake the Assistant unless explicitly allowed as peers. Use notify for a message without a wake."
-      : `Only its own workers and explicitly allowed peers can wake agent "${instanceId}". Use notify for a message without a wake.`,
+      ? "Only the Assistant's own workers, agents listed in its allowed peers, people and external MCP coordinators can wake the Assistant. Use notify for a message without a wake."
+      : `Only its own workers, agents listed in its allowed peers, people and external MCP coordinators can wake agent "${instanceId}". Use notify for a message without a wake.`,
   );
 }
 

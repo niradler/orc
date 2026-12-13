@@ -95,6 +95,18 @@ Coordinator children default `notify` to false — follow them with
 client: `notify: true` only makes ORC run the coordinator session's own turn to
 process the note, which is useful for a self-driving orchestrator and wasteful
 otherwise.
+
+A coordinator can hand work to the Assistant or a persistent agent the same way
+a person can: `session_send {"session_id":"assistant","mode":"queue"}` starts a
+turn when it is idle, and `session_wait {"session_id":"<target>","until":"message"}`
+returns the reply. When the turn stops on a question, `session_wait` asks the
+caller: as `input_required` on its task when the call opted into the tasks
+extension with form elicitation, or as live elicitation on stdio. The answer goes
+back to the agent and the wait continues. A caller that cannot answer, declines,
+or meets a secret question gets `pending_question` (the questions, `run_id`,
+`request_id` and an `answer_link` to the chat) while the question stays open for
+a human in ORC. To limit what an external client can do, give it an expiring
+access token or a `?mode=restricted` connection, which allows only `notify`.
 The coordinator appears in Chat and Sessions like any root conversation, and
 the same ownership guardrails apply: it can steer or stop only its own
 descendants. The coordinator identity does not enable `speak` or desktop

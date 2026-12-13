@@ -5766,6 +5766,11 @@ registerChatControl({
     const run = threadRun(threadId)?.[1];
     return run?.permissions.size ? "approval" : run?.questions.size ? "question" : null;
   },
+  question: (threadId) => {
+    const [runId, run] = threadRun(threadId) ?? [];
+    const question = run && !run.ended ? [...run.questions.values()][0] : undefined;
+    return runId && question ? { runId, question } : null;
+  },
   full: () => runs.size >= 4,
   startPending: startPendingChildren,
   adopt: async (sourceId: string) => {

@@ -328,8 +328,10 @@ and `session_wait`/`session_status`/`session_read` follow them. The client name
 is attribution, not a security boundary: any holder of the shared API secret
 may claim any name, and coordinators are never garbage-collected — each name
 leaves a permanent root session, and unnamed clients share the default `mcp`
-coordinator and its hourly spawn limit. See [MCP →
-Transports](./mcp.md#transports).
+coordinator and its hourly spawn limit. A coordinator can wake the Assistant
+and persistent agents with `queue`, like a person; agent sessions ORC started
+still need to be the target's own workers or listed in its allowed peers. See
+[MCP → Transports](./mcp.md#transports).
 
 Chat and the session detail show the lineage: **Started by** links the parent,
 and **Started N sessions** lists the children, including the worker sessions

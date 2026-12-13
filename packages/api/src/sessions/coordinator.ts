@@ -42,6 +42,11 @@ export function coordinatorSessionId(client: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+export function isCoordinatorThread(thread: Pick<ChatThread, "id" | "title">): boolean {
+  const client = /^MCP coordinator \((.+)\)$/.exec(thread.title)?.[1];
+  return client !== undefined && coordinatorSessionId(client) === thread.id;
+}
+
 /**
  * Children inherit the coordinator thread's config at spawn time while `session_start`
  * reports live Settings defaults, so the creation-time snapshot would otherwise disagree
