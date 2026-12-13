@@ -7,6 +7,14 @@ package. A personal report might need just two Jobs and a notification.
 
 ## Author
 
+Discover bundled templates via `flow_catalog({templates:true})` or
+`flow_list({source:"template"})`. For a new clone use `flow_preview` with
+`copy_from` set to a returned template ID and `definition` containing a unique
+lowercase name. Overrides replace whole top-level fields. Keep all nodes when
+changing one. Inspect, simulate and save before starting. Supply labeled material
+in `input.evidence` or attach a task. These starters classify supplied evidence
+without tools. Inspect the final step summary for recommendations.
+
 Call `flow_preview` with `project` and a definition like this one.
 
 ```json

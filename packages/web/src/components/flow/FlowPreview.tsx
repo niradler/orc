@@ -33,15 +33,24 @@ function DraftPreview({ id }: { id: string }) {
         Draft unavailable. {query.error.message}
       </p>
     );
-  return <Review draft={query.data} />;
+  return <DraftReview draft={query.data} />;
 }
 
-function Review({ draft }: { draft: FactoryDraft }) {
+export function DraftReview({
+  draft,
+  onSaved,
+}: {
+  draft: FactoryDraft;
+  onSaved?: (saved: { id: string; revision: number }) => void;
+}) {
   const qc = useQueryClient();
   const { data: project } = useProject(draft.project_id);
   const save = useMutation({
     mutationFn: () => api.factory.save(draft.id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["factory-flows", draft.project_id] }),
+    onSuccess: async (saved) => {
+      await qc.invalidateQueries({ queryKey: ["factory-flows", draft.project_id] });
+      onSaved?.(saved);
+    },
   });
   const graph = useMemo(() => toFlowDefinition(draft.definition), [draft.definition]);
   const [chosen, choose] = useState<string>();
