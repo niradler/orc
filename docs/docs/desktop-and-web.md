@@ -249,8 +249,11 @@ project, revision, limits, changes and validation errors. Ask the Assistant for
 revisions in the same conversation.
 
 For an executed flow, use `FlowPreview` with `runId` for an Assistant factory run or
-`taskId` for a task flow. The task view shows the latest graph and visit ledger with
-outcomes, summaries and recorded metrics. It refreshes while the run is active.
+`taskId` for the latest task flow. Chat shows recent steps and highlights the
+active step as updates arrive over the event stream. Choose **View flow** for
+that run’s full graph, outcomes, summaries and metrics. **Inspector → Overview →
+Flow runs** links to previews in the conversation and recent runs associated
+with the session or its tasks.
 
 Use **Simulate** to choose outcomes and trace a path, including repeated visits.
 **Restart** lets you try a different branch. Simulation skips external actions.

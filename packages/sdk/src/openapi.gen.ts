@@ -34978,6 +34978,12 @@ export interface components {
         };
         SessionArtifacts: {
             chat_thread_id: string | null;
+            flow_runs?: {
+                id: string;
+                task_id: string | null;
+                name: string;
+                status: string;
+            }[];
             scratchpads: {
                 id: string;
                 title: string;

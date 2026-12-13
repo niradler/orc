@@ -30,8 +30,6 @@ export function useTaskFactoryRuns(taskId: string | null) {
     queryKey: ["task-factory-runs", taskId],
     queryFn: () => api.factory.taskRuns(taskId as string),
     enabled: Boolean(taskId),
-    refetchInterval: ({ state }) =>
-      state.data?.runs?.some((run) => run.status === "running") ? 4000 : 15000,
     retry: false,
   });
 }
@@ -41,8 +39,6 @@ export function useProjectTaskFlowRuns(projectId: string) {
     queryKey: ["project-task-flow-runs", projectId],
     queryFn: () => api.flows.taskRuns(projectId),
     enabled: Boolean(projectId),
-    refetchInterval: ({ state }) =>
-      state.data?.runs.some((run) => run.status === "running") ? 4000 : false,
   });
 }
 
@@ -51,7 +47,6 @@ export function useTaskFlow(taskId: string | null, runId?: string) {
     queryKey: ["task-flow", taskId, runId],
     queryFn: () => api.tasks.flow(taskId as string, runId),
     enabled: Boolean(taskId),
-    refetchInterval: ({ state }) => (state.data?.status === "running" ? 4000 : false),
   });
 }
 

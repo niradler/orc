@@ -84,6 +84,17 @@ test("session artifact links resolve chat, live and native IDs and exclude other
   const task = await req(app, "POST", "/tasks", { title: "Check discounts" }, headers);
   expect(task.status).toBe(201);
   const taskId = (await task.json()).id;
+  const attached = await req(app, "POST", `/tasks/${taskId}/flow`, {
+    start: true,
+    definition: {
+      name: "discount-review",
+      entry: "review",
+      nodes: { review: { kind: "human", prompt: "Check discounts" }, done: { kind: "terminal" } },
+      edges: [{ from: "review", to: "done", when: { outcome: "pass" } }],
+    },
+  });
+  expect(attached.status).toBe(200);
+  const { flow_run_id } = await attached.json();
   const pad = await req(
     app,
     "POST",
@@ -117,6 +128,9 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.chat_thread_id).toBe(chat.id);
+    expect(body.flow_runs).toEqual([
+      { id: flow_run_id, task_id: taskId, name: "discount-review", status: "running" },
+    ]);
     expect(body.scratchpads.map((pad: { title: string }) => pad.title).sort()).toEqual([
       "Agent pad",
       "Chat notes",

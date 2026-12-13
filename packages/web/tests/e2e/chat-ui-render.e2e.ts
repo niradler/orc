@@ -273,9 +273,8 @@ test("@sanity task flow preview reads the task graph and the active run ledger",
     const spec = {
       root: "main",
       elements: {
-        main: { type: "Stack", children: ["task", "wrongKind"] },
+        main: { type: "Stack", children: ["task"] },
         task: { type: "FlowPreview", props: { taskId } },
-        wrongKind: { type: "FlowPreview", props: { runId } },
       },
     };
     await mockApi(
@@ -286,40 +285,69 @@ test("@sanity task flow preview reads the task graph and the active run ledger",
       projectId,
     );
     await page.setViewportSize({ width: 390, height: 900 });
-    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
-    const panel = page.getByTestId("flow-run-panel");
-    const ledger = (id: string) =>
-      panel.getByTestId("flow-ledger-row").and(page.locator(`[data-node-id="${id}"]`));
-    await expect(panel).toHaveAttribute("data-flow-status", "running");
-    await expect(panel.getByTestId("flow-run-name")).toHaveText("kaop-local-demo");
-    await expect(panel.getByTestId("flow-gate-form")).toHaveCount(0);
-    await expect(panel.getByTestId("flow-halt-button")).toHaveCount(0);
-    await expect(page.getByTestId("chat-ui-block").getByRole("alert")).toContainText(
-      `No Assistant factory run ${runId}. Use taskId`,
+    await page.route(`**/api/sessions/live/${THREAD}/artifacts`, (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
     );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("task-run-progress");
+    const step = (id: string) =>
+      panel.getByTestId("flow-progress-step").and(page.locator(`[data-node-id="${id}"]`));
+    await expect(panel).toHaveAttribute("data-flow-status", "running");
+    await expect(panel).toContainText("kaop-local-demo");
+    await expect(page.getByTestId("flow-run-panel")).toHaveCount(0);
     for (const [node, outcome, summary] of [
       ["baseline", "passed", "Baseline recorded"],
       ["coach", "prescribed", "Change reviewed"],
       ["apply", "applied", "Change prepared"],
       ["decide", "discard", "No improvement"],
     ]) {
-      await expect(ledger(node)).toHaveAttribute("data-node-status", "awaiting_human");
+      await expect(step(node)).toHaveAttribute("aria-current", "step");
+      if (node === "apply") {
+        await panel.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath("compact-phone.png") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+        await page.getByTestId("session-inspector-flows-toggle").click();
+        await expect(page.getByTestId("session-inspector-flows")).toContainText("kaop-local-demo");
+        await page.screenshot({ path: testInfo.outputPath("compact-desktop.png") });
+      }
       await apiPost(request, `${route}/resume`, { outcome, summary });
-      await expect(ledger(node)).toHaveAttribute("data-node-outcome", outcome);
-      await expect(ledger(node)).toContainText(summary);
+      await expect(step(node)).toHaveAttribute("data-node-status", "succeeded");
     }
     await expect(panel).toHaveAttribute("data-flow-status", "completed");
-    for (const id of Object.keys(nodes))
-      await expect(
-        panel.getByTestId("flow-graph-node").and(page.locator(`[data-node-id="${id}"]`)),
-      ).toBeAttached();
-    await expect(panel.getByTestId("flow-run-metrics")).toContainText("measure 42");
-    await expect(ledger("not_kept")).toHaveAttribute("data-node-status", "succeeded");
-    await panel.evaluate((node) => node.scrollIntoView({ block: "start" }));
-    await page.screenshot({ path: testInfo.outputPath("task-flow-preview-phone.png") });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await panel.evaluate((node) => node.scrollIntoView({ block: "start" }));
-    await page.screenshot({ path: testInfo.outputPath("task-flow-preview-desktop.png") });
+    for (const id of Object.keys(nodes)) await expect(step(id)).toBeVisible();
+    const href = `/flows/tasks/${taskId}/runs/${runId}`;
+    await expect(page.getByTestId("session-inspector-flows").getByRole("link")).toHaveAttribute(
+      "href",
+      href,
+    );
+    await panel.getByTestId("task-open-run").click();
+    await expect(page).toHaveURL(new RegExp(href));
+    const full = page.getByTestId("flow-run-panel");
+    await expect(full.getByTestId("flow-run-metrics")).toContainText("measure 42");
+    await expect(full.getByTestId("flow-ledger-row")).toHaveCount(6);
+    await expect(full).toContainText("Baseline recorded");
+    await expect(full).toContainText("No improvement");
+    const invalid = { root: "run", elements: { run: { type: "FlowPreview", props: { runId } } } };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(invalid)}\n\`\`\``,
+      "Check the run ID.",
+      projectId,
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    await expect(page.getByTestId("chat-ui-block").getByRole("alert")).toContainText(
+      `No Assistant factory run ${runId}. Use taskId`,
+    );
   } finally {
     await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
   }
