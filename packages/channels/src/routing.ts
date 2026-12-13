@@ -4,6 +4,7 @@ import {
   type ChannelRoute,
   type ChannelTimeWindow,
   channelCommand,
+  isChannelCatchAll,
   validChannelCondition,
 } from "@orc/core/channels";
 
@@ -74,7 +75,7 @@ export function routeMessage(
       validChannelCondition(route.condition) &&
       matchesCondition(route.condition, message, now),
   );
-  if (fresh?.action.type === "ignore") return fresh;
+  if (fresh?.action.type === "ignore" && !isChannelCatchAll(fresh.condition)) return fresh;
   return (
     (opener &&
       routes.find((route) => {

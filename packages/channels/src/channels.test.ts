@@ -101,6 +101,16 @@ test("a thread continuation still applies the route's condition to the current s
   expect(
     routeMessage([block, assistant, worker], { ...reply, sender: "bob" }, undefined, opener)?.id,
   ).toBe("block-bob");
+  const otherwise = ChannelRouteSchema.parse({
+    id: "otherwise",
+    name: "otherwise",
+    condition: { always: true },
+    action: { type: "ignore" },
+  });
+  expect(routeMessage([assistant, otherwise], reply, undefined, opener)?.id).toBe("assistant");
+  expect(
+    routeMessage([assistant, otherwise], { ...reply, sender: "eve" }, undefined, opener)?.id,
+  ).toBe("otherwise");
   const open = route("open", { always: true });
   expect(
     routeMessage([block, open], { ...reply, sender: "bob" }, undefined, (r) =>
