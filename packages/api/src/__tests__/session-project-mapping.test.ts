@@ -91,6 +91,26 @@ test("maps a folder to the most specific project and resolves a worktree to its 
   expect(await projectIdFor(worktreeFolder)).toBe(worktree?.id ?? null);
 });
 
+test("missing local folders still match scopes without launching Git for unmatched paths", async () => {
+  invalidateProjectFolderCache();
+  let calls = 0;
+  const local = hostRuntime(execHostFor(null));
+  const runtime: HostRuntime = {
+    ...local,
+    exec(argv, opts) {
+      calls++;
+      return local.exec(argv, opts);
+    },
+  };
+  const project = await projectIdFor(nestedProjectFolder, runtime);
+  expect(project).toBeTruthy();
+  expect(await projectIdFor(join(nestedProjectFolder, "gone"), runtime)).toBe(project);
+  expect(await projectIdFor(join(worktreeBase, "gone"), runtime)).toBeNull();
+  expect(calls).toBe(0);
+  expect(await projectIdFor(worktreeFolder, runtime)).toBeTruthy();
+  expect(calls).toBeGreaterThan(0);
+});
+
 test("reconciles an existing session and its notifications after a project folder is set", async () => {
   const project = getSqlite()
     .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-nested'")
@@ -349,6 +369,30 @@ test("projectIdFor matches project scopes when targeting the configured default 
     resetConfig();
     invalidateProjectFolderCache();
   }
+});
+
+test("a long session history releases old project and Git root lookups", async () => {
+  invalidateProjectFolderCache();
+  const runtime = stubSshRuntime("history-box");
+  const commands: string[] = [];
+  const exec = runtime.exec;
+  runtime.exec = (argv, opts) => {
+    if (argv[2] === "/history/0") commands.push(argv[3] ?? "");
+    return exec(argv, opts);
+  };
+  const project = await req(app, "POST", "/projects", {
+    name: "history-box",
+    scope: "/workspace",
+    host: "history-box",
+  });
+  expect(project.status).toBe(201);
+  await reconcileSessionProjects();
+  await projectIdFor("/history/0", runtime);
+  await projectIdFor("/history/0", runtime);
+  expect(commands).toEqual(["rev-parse", "remote"]);
+  for (let i = 1; i <= 4096; i++) await projectIdFor(`/history/${i}`, runtime);
+  await projectIdFor("/history/0", runtime);
+  expect(commands).toEqual(["rev-parse", "remote", "rev-parse", "remote"]);
 });
 
 test("project host overrides global default host in API and projectIdFor", async () => {
