@@ -62,7 +62,7 @@ function assistantReply(project_id: string, instance_id = "assistant"): Assistan
     agent: "default",
     instance_id,
     project_id,
-    permissions: "ask",
+    permissions: "read_only",
     session: "continue",
   };
 }
@@ -76,13 +76,17 @@ function changeTarget(current: Reply, target: string): Reply {
   if (target === targetValue(current)) return current;
   const { project_id, session } = current;
   if (target.startsWith("assistant:"))
-    return { ...assistantReply(project_id, target.slice("assistant:".length)), session };
+    return {
+      ...assistantReply(project_id, target.slice("assistant:".length)),
+      session,
+      permissions: current.permissions === "read_only" ? "read_only" : "ask",
+    };
   return {
     type: "agent",
     agent: target,
     project_id,
     session,
-    permissions: isAssistant(current) || current.permissions === "read_only" ? "read_only" : "ask",
+    permissions: current.permissions === "read_only" ? "read_only" : "ask",
   };
 }
 function AssistantOptions({

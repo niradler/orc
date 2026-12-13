@@ -4,7 +4,6 @@ import {
   type ChannelRoute,
   type ChannelTimeWindow,
   channelCommand,
-  isChannelCatchAll,
   validChannelCondition,
 } from "@orc/core/channels";
 
@@ -69,23 +68,13 @@ export function routeMessage(
   now = new Date(),
   opener?: (route: ChannelRoute) => string | undefined,
 ): ChannelRoute | undefined {
-  const fresh = routes.find(
-    (route) =>
-      route.enabled &&
-      validChannelCondition(route.condition) &&
-      matchesCondition(route.condition, message, now),
-  );
-  if (fresh?.action.type === "ignore" && !isChannelCatchAll(fresh.condition)) return fresh;
-  return (
-    (opener &&
-      routes.find((route) => {
-        if (!route.enabled || !validChannelCondition(route.condition)) return false;
-        const text = opener(route);
-        return (
-          text !== undefined &&
-          matchesCondition(route.condition, { ...message, text, is_mention: true }, now)
-        );
-      })) ??
-    fresh
-  );
+  return routes.find((route) => {
+    if (!route.enabled || !validChannelCondition(route.condition)) return false;
+    if (matchesCondition(route.condition, message, now)) return true;
+    const text = opener?.(route);
+    return (
+      text !== undefined &&
+      matchesCondition(route.condition, { ...message, text, is_mention: true }, now)
+    );
+  });
 }

@@ -1310,9 +1310,8 @@ export async function startChannelRuntime(
   for (const row of interrupted) await updateGatewaySession(row.id, { status: "idle" });
   await service.start();
   const recovered = await recoverChannelReplies(service);
-  for (const row of interrupted.filter(
-    (row) => !recovered.has(row.id) && !turnsStarted?.has(row.id),
-  )) {
+  for (const row of interrupted) {
+    if (recovered.has(row.id) || turnsStarted.has(row.id)) continue;
     try {
       const [, connection, chat, thread, sender] = JSON.parse(row.chat_id);
       const c = service.connection(connection);

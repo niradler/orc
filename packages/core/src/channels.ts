@@ -238,49 +238,36 @@ export const ChannelRouteSchema = z
         (value): boolean => validChannelCondition(value),
         "Use field/op/value, a time window, nonempty all/any/not groups (maximum depth 5 and 100 conditions), or a top-level always:true fallback",
       ),
-    action: z
-      .discriminatedUnion("type", [
-        z.object({ type: z.literal("ignore") }).strict(),
-        z
-          .object({
-            type: z.literal("agent"),
-            ...AgentRunSchema.shape,
-            instance_id: AgentInstanceIdSchema.optional(),
-            project_id: z.string().min(1).max(100),
-            session: z.enum(ChannelSessionPolicies).default("continue"),
-          })
-          .strict()
-          .refine((action) => !optionsExceedPermissions(action.options, action.permissions), {
-            path: ["options"],
-            message: "Launch options approve more than the chosen permissions allow",
-          })
-          .refine(
-            (action) => {
-              if (!action.effort || action.agent === "default") return true;
-              const efforts = agentEffortValues(
-                action.agent === "codex-cli" ? "codex" : action.agent,
-              );
-              return !efforts || efforts.includes(action.effort);
-            },
-            {
-              path: ["effort"],
-              message: "This agent does not support that reasoning effort.",
-            },
-          ),
-        z.object({ type: z.literal("job"), job_id: z.string().min(1).max(100) }).strict(),
-      ])
-      .transform((action) =>
-        action.type === "agent" && action.instance_id
-          ? {
-              type: action.type,
-              agent: action.agent,
-              instance_id: action.instance_id,
-              project_id: action.project_id,
-              session: action.session,
-              permissions: "ask" as const,
-            }
-          : action,
-      ),
+    action: z.discriminatedUnion("type", [
+      z.object({ type: z.literal("ignore") }).strict(),
+      z
+        .object({
+          type: z.literal("agent"),
+          ...AgentRunSchema.shape,
+          instance_id: AgentInstanceIdSchema.optional(),
+          project_id: z.string().min(1).max(100),
+          session: z.enum(ChannelSessionPolicies).default("continue"),
+        })
+        .strict()
+        .refine((action) => !optionsExceedPermissions(action.options, action.permissions), {
+          path: ["options"],
+          message: "Launch options approve more than the chosen permissions allow",
+        })
+        .refine(
+          (action) => {
+            if (!action.effort || action.agent === "default") return true;
+            const efforts = agentEffortValues(
+              action.agent === "codex-cli" ? "codex" : action.agent,
+            );
+            return !efforts || efforts.includes(action.effort);
+          },
+          {
+            path: ["effort"],
+            message: "This agent does not support that reasoning effort.",
+          },
+        ),
+      z.object({ type: z.literal("job"), job_id: z.string().min(1).max(100) }).strict(),
+    ]),
   })
   .strict();
 

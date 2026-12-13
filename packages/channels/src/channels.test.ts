@@ -111,38 +111,16 @@ test("a thread continuation still applies the route's condition to the current s
   expect(
     routeMessage([assistant, otherwise], { ...reply, sender: "eve" }, undefined, opener)?.id,
   ).toBe("otherwise");
+  const dana = route("dana", { field: "sender", op: "is", value: "dana" });
+  expect(
+    routeMessage([dana, assistant, otherwise], { ...reply, sender: "dana" }, undefined, opener)?.id,
+  ).toBe("dana");
   const open = route("open", { always: true });
   expect(
     routeMessage([block, open], { ...reply, sender: "bob" }, undefined, (r) =>
       r.id === "open" ? "hi" : undefined,
     )?.id,
   ).toBe("block-bob");
-});
-
-test("a persistent agent route keeps no run settings of its own", () => {
-  const parsed = ChannelRouteSchema.parse({
-    id: "assistant",
-    name: "assistant",
-    condition: { always: true },
-    action: {
-      type: "agent",
-      agent: "default",
-      instance_id: "assistant",
-      project_id: "project",
-      permissions: "read_only",
-      model: "some-model",
-      effort: "high",
-    },
-  });
-  expect(parsed.action).toEqual({
-    type: "agent",
-    agent: "default",
-    instance_id: "assistant",
-    project_id: "project",
-    session: "continue",
-    permissions: "ask",
-  });
-  expect(route("worker", { always: true }).action).toMatchObject({ agent: "codex" });
 });
 
 test("Otherwise is explicit, last, optional and does not shadow earlier enabled rules", () => {

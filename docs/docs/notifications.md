@@ -157,6 +157,13 @@ condition restricts a rule to a window (`days` 0=Sun..6=Sat, `from`, `to`, `tz`,
 overnight ranges allowed; wrap it in `not` for "outside hours"). An optional
 **Otherwise** rule (`condition: {"always": true}`) must be last if present.
 
+For a thread reply, ORC checks rules in order. An existing conversation can also
+match its rule using the opening message text and treating the bot as mentioned.
+The current sender and time still have to qualify. Put sender-specific rules
+above the shared route. For example, a sender's **Ignore** rule above an
+`asst` prefix rule takes priority, while **Otherwise → Ignore** below it
+allows an eligible sender to reply without repeating the prefix.
+
 A rule's action is `ignore`, `agent`, or `job`. An `agent` action names the
 agent and project, and an optional `model` and `profile` — an [agent
 profile](./agent-packages.md) whose instructions, tool allowlist and model
