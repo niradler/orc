@@ -892,8 +892,11 @@ itself is fixed for the session.
 
 <img src="/screens/chat-session-composer-phone.png" alt="Phone composer with folder, branch and permission icons" width="260">
 
-Changing agent after launch starts a separate session. The model picker disables
-changes during a response or when the backend selects its own model. For Codex,
+Changing agent after launch starts a separate session. You can choose a model
+while Claude or Codex is responding. ORC saves the choice for the next response
+in that conversation. Agents that pick their own model control their own
+selection. The picker keeps the last successful model list available during a
+refresh for the same provider, host and workspace. For Codex,
 **Agent default** follows the selected Codex profile’s native configuration.
 Sending a message to an existing Codex session saved with a blank model restores
 its model in the same session. The picker gets model IDs and effort levels from that profile’s Codex executable

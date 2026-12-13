@@ -1716,6 +1716,35 @@ function useChatStore(desktopViewport: boolean) {
     },
     [setConfig, update, find],
   );
+  const changeModel = useCallback(
+    async (surface: ChatSurface, model: string) => {
+      const key = activeKeysRef.current[surface];
+      const current = find(key);
+      if (!current || model === current.config.model) return;
+      if (!current.thread) {
+        setConfig(surface, { ...current.config, model });
+        return;
+      }
+      const threadId = current.thread.id;
+      try {
+        const saved = await api.chat.configure(threadId, { model });
+        update(key, (tab) =>
+          tab.thread?.id === threadId
+            ? {
+                config: { ...tab.config, model: saved.config.model },
+                thread: {
+                  ...tab.thread,
+                  config: { ...tab.thread.config, model: saved.config.model },
+                },
+              }
+            : {},
+        );
+      } catch (cause) {
+        update(key, () => ({ error: message(cause, "The model could not be saved.") }));
+      }
+    },
+    [find, setConfig, update],
+  );
   const changeSendMode = useCallback(
     async (surface: ChatSurface, sendWhileRunning: ChatConfig["sendWhileRunning"]) => {
       const key = activeKeysRef.current[surface];
@@ -1818,6 +1847,7 @@ function useChatStore(desktopViewport: boolean) {
     setWorkspace,
     setConfig,
     changePermissions,
+    changeModel,
     changeSendMode,
     applyAgentOptions,
     ready,
@@ -1950,6 +1980,10 @@ function useChatSurfaceController(
     (next: ChatConfig) => store.changePermissions(surface, next),
     [store.changePermissions, surface],
   );
+  const changeModel = useCallback(
+    (model: string) => store.changeModel(surface, model),
+    [store.changeModel, surface],
+  );
   const changeSendMode = useCallback(
     (sendWhileRunning: ChatConfig["sendWhileRunning"]) =>
       store.changeSendMode(surface, sendWhileRunning),
@@ -2022,6 +2056,7 @@ function useChatSurfaceController(
     config: tab.config,
     setConfig,
     changePermissions,
+    changeModel,
     changeSendMode,
     canSteerLive: steersLive(tab),
     steerAvailable: canSteer(tab),

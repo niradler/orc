@@ -433,7 +433,11 @@ that native conversation on its recorded execution host. It does not switch the
 global execution host. Existing authentication protects both endpoints.
 
 `GET /chat/models` returns each model's `id` and `label`, plus `description` and
-`efforts` (supported effort values) when the agent reports them.
+`efforts` (supported effort values) when the agent reports them. Codex models can
+report `isDefault`. When `refreshing` is true, retry the request to receive the
+updated catalog. The response can include the last successful list during a
+refresh. `PATCH /chat/threads/{id}/config` accepts `model` to save the selection
+for the next turn, including while this daemon is running the current turn.
 It also accepts optional `host` and `cwd` for a job destination.
 Omit `host` to follow the selected host, use `__local__` to pin local, or supply an
 SSH alias. An existing `threadId` owns its host/directory and rejects these overrides.

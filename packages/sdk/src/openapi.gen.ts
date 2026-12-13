@@ -1440,8 +1440,10 @@ export interface paths {
                                 label: string;
                                 description?: string;
                                 efforts?: string[];
+                                isDefault?: boolean;
                             }[];
                             warning: string | null;
+                            refreshing?: boolean;
                             effortChoices?: {
                                 value: string;
                                 label: string;
@@ -5224,6 +5226,7 @@ export interface paths {
                                 args: string[];
                             };
                         };
+                        model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
                     };

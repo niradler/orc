@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema, ChatThreadSchema } from "@orc/core/chat";
 import { expect, test } from "@playwright/test";
 import {
   chooseChatAgent,
@@ -313,3 +313,68 @@ test("a selected model missing from the catalog keeps the full effort list", asy
   for (const value of ["low", "medium", "high", "xhigh", "max"])
     await expect(page.getByTestId(`chat-effort-option-${value}`)).toBeVisible();
 });
+
+for (const width of [390, 1440]) {
+  test(`@sanity a model choice survives the running turn and reload at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "first-model" }) },
+    });
+    let released = false;
+    const catalog = [
+      { id: "first-model", label: "First model", isDefault: true },
+      { id: "next-model", label: "Next model" },
+    ];
+    await page.route("**/api/chat/models?**", (route) =>
+      route.fulfill({
+        json: released
+          ? { models: catalog, warning: null }
+          : { models: catalog.slice(0, 1), warning: null, refreshing: true },
+      }),
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await gotoView(page, "activity");
+    await page.goto("/?chat=open");
+    await openChatModel(page);
+    await expect(page.getByTestId("chat-model-option-first-model")).toBeVisible();
+    await expect(page.getByTestId("chat-model-select")).toContainText("Loading models");
+    released = true;
+    await expect(page.getByTestId("chat-model-option-next-model")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page
+      .getByTestId("chat-input")
+      .filter({ visible: true })
+      .fill("Reply with exactly: First response. after 10000ms");
+    await page.getByTestId("chat-send-button").filter({ visible: true }).click();
+    await openChatModel(page);
+    const next = page.getByTestId("chat-model-option-next-model");
+    await expect(next).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`live-model-choices-${width}.png`) });
+    const patched = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        /\/chat\/threads\/[^/]+\/config$/.test(response.url()),
+    );
+    await next.click();
+    const res = await patched;
+    expect(res.ok()).toBe(true);
+    const saved = ChatThreadSchema.parse(await res.json());
+    expect(saved.config.model).toBe("next-model");
+    await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+    await expect(page.getByText("First response", { exact: true }).first()).toBeVisible({
+      timeout: 15_000,
+    });
+
+    const reopened = await request.get(`/api/chat/threads/${saved.id}`, {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+    });
+    expect(ChatThreadSchema.parse(await reopened.json()).config.model).toBe("next-model");
+    await page.reload();
+    await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+  });
+}

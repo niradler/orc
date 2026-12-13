@@ -2726,6 +2726,57 @@ describe("native chat runtime", () => {
     waitPermission = false;
   });
 
+  test("a model selected during a turn persists and applies to the next turn", async () => {
+    waitPermission = true;
+    const response = await request("/chat/stream", {
+      model: "first-model",
+      messages: [{ role: "user", content: "Wait for approval" }],
+    });
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("No stream");
+    try {
+      let text = "";
+      const decoder = new TextDecoder();
+      while (!text.includes('"type":"permission_request"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error("Ended before permission");
+        text += decoder.decode(part.value, { stream: true });
+      }
+      const opened = text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => JSON.parse(line.slice(5)))
+        .find((event) => event.type === "thread") as Extract<ChatEvent, { type: "thread" }>;
+      const path = `/chat/threads/${opened.thread.id}`;
+      const changed = await app.request(`/api${path}/config`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ model: "second-model" }),
+      });
+      expect(changed.status).toBe(200);
+      expect(ChatThreadSchema.parse(await changed.json()).config.model).toBe("second-model");
+      expect(calls.at(-1)?.opts.model).toBe("first-model");
+      await request(`/chat/runs/${opened.runId}/permission-mode`, { mode: "bypassPermissions" });
+      while (!(await reader.read()).done) {}
+      const saved = ChatThreadSchema.parse(await (await request(path)).json());
+      expect(saved.config.model).toBe("second-model");
+      expect(saved.messages.findLast((entry) => entry.role === "assistant")?.model).toBe(
+        "first-model",
+      );
+      waitPermission = false;
+      const next = await turn({
+        threadId: saved.id,
+        messages: [{ role: "user", content: "Use the selected model" }],
+      });
+      expect(next.response.status).toBe(200);
+      expect(calls.at(-1)?.opts.model).toBe("second-model");
+    } finally {
+      waitPermission = false;
+      await reader.cancel();
+      reader.releaseLock();
+    }
+  });
+
   test("a send in a mode the agent does not offer is rejected by name", async () => {
     const before = calls.length;
     const response = await request("/chat/stream", {

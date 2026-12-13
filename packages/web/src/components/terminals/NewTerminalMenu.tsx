@@ -30,6 +30,7 @@ import { useRemoveWorktree, useWorktrees } from "@/hooks/useGit";
 import { useSsh } from "@/hooks/useSsh";
 import { agentEffortChoices, type PermissionMode, permissionText } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import {
   CWD_KEY,
@@ -80,8 +81,7 @@ function LaunchOptions({
   const catalog = useQuery({
     queryKey: ["chat-models", agent, providerId, undefined, host],
     queryFn: () => api.chat.models(agent, undefined, host, undefined, providerId),
-    staleTime: 120_000,
-    retry: false,
+    ...modelCatalogQuery,
   });
   const models = catalog.data?.models ?? [];
   const efforts = TERMINAL_LAUNCH_SUPPORT[agent]?.effort

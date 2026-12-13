@@ -38,6 +38,7 @@ export interface AgentModel {
   label: string;
   description?: string;
   efforts?: string[];
+  isDefault?: boolean;
 }
 
 /** Live effort levels for a new OpenCode chat; null when the agent exposes none. */
@@ -301,6 +302,7 @@ export function parseAgentModels(
       label,
       ...(description ? { description } : {}),
       ...(efforts.length ? { efforts } : {}),
+      ...(row.isDefault === true ? { isDefault: true } : {}),
     });
   }
   return [...models.values()];
