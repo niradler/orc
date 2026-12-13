@@ -43,6 +43,7 @@ import {
   handoffTrigger,
 } from "../sessions/assistant";
 import { sendToSession } from "../sessions/control";
+import { ensureCoordinatorSession } from "../sessions/coordinator";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -436,7 +437,21 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };
   await expect(
     sendToSession({ session_id: "assistant", mode: "queue", body: "rm -rf" }, stranger),
-  ).rejects.toThrow("Only the Assistant's own workers can wake the Assistant");
+  ).rejects.toThrow("Only the Assistant's own workers, agents listed in its allowed peers");
+  const coordinator = await ensureCoordinatorSession({ client: "grok" }, async () => ({
+    host: null,
+    cwd: orcHome(),
+  }));
+  const external = await sendToSession(
+    { session_id: "assistant", mode: "queue", body: "External agent asks for a summary" },
+    { kind: "session", session_id: coordinator.id, label: "grok" },
+  );
+  expect(external.target.session_id).toBe(next.id);
+  await deliverIdleSessionMessages();
+  for (let i = 0; i < 100 && !prompts.at(-1)?.includes("External agent asks"); i++)
+    await Bun.sleep(20);
+  await drainChatTurns();
+  expect(prompts.at(-1)).toContain("External agent asks for a summary");
   await expect(
     sendToSession({ session_id: next.id, mode: "steer", body: "rm -rf" }, stranger),
   ).rejects.toThrow();

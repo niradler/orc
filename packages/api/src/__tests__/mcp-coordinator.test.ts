@@ -16,7 +16,11 @@ import { bridge_chats, gateway_sessions, tasks } from "@orc/db/schema";
 import { setSpecHome } from "api-spec-cli";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
 import { invalidateProjectFolderCache } from "../sessions/common.js";
-import { coordinatorSessionId, ensureCoordinatorSession } from "../sessions/coordinator.js";
+import {
+  coordinatorSessionId,
+  ensureCoordinatorSession,
+  isCoordinatorThread,
+} from "../sessions/coordinator.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 const originalBase = process.env.ORC_API_BASE;
@@ -856,4 +860,14 @@ describe("MCP coordinator identity", () => {
       invalidateProjectFolderCache();
     }
   });
+});
+
+test("isCoordinatorThread accepts only the coordinator's own id for its client name", () => {
+  const id = coordinatorSessionId("grok");
+  expect(isCoordinatorThread({ id, title: "MCP coordinator (grok)" })).toBe(true);
+  expect(isCoordinatorThread({ id, title: "Renamed" })).toBe(false);
+  expect(isCoordinatorThread({ id: crypto.randomUUID(), title: "MCP coordinator (grok)" })).toBe(
+    false,
+  );
+  expect(isCoordinatorThread({ id, title: "MCP coordinator (claude)" })).toBe(false);
 });
