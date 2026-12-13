@@ -634,7 +634,7 @@ export const toolDefinitions = [
   {
     name: "session_wait",
     description:
-      "Block until one or several sessions stop running or wait for a human (until=idle), or post a new reply (until=message). Pass session_ids with mode all or any to wait on several sessions at once. Returns status and timed_out. Prefer notify on session_start when you have other work to do.",
+      "Block until one or several sessions stop running or wait for a human (until=idle), or post a new reply (until=message). Pass session_ids with mode all or any to wait on several sessions at once. Returns status and timed_out. With one session, a question the session asks goes to you as task input or elicitation when your client supports it, then the wait continues; otherwise the result carries pending_question with an answer_link for a human. Prefer notify on session_start when you have other work to do.",
     inputSchema: SessionWaitSchema.extend({
       session_id: z.string().min(1).max(200).optional().describe("One session to wait on"),
       session_ids: z
