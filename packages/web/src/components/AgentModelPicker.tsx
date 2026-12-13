@@ -164,6 +164,8 @@ export function AgentModelPicker({
   ready = true,
   streaming = false,
   modelsDisabled = false,
+  defaultModelLabel = "Agent default",
+  onOpen,
   fetching = false,
   warning,
   note,
@@ -197,6 +199,8 @@ export function AgentModelPicker({
   ready?: boolean;
   streaming?: boolean;
   modelsDisabled?: boolean;
+  defaultModelLabel?: string;
+  onOpen?: () => void;
   fetching?: boolean;
   warning?: string | null | undefined;
   note?: string | undefined;
@@ -233,11 +237,11 @@ export function AgentModelPicker({
   const effortList = useRef<HTMLDivElement>(null);
   const name = agentName ?? agentLabel(agent);
   const modelName =
-    displayModelLabel || choices.get(selectedModel) || selectedModel || "Agent default";
+    displayModelLabel || choices.get(selectedModel) || selectedModel || defaultModelLabel;
   const effortChoices = efforts ?? [];
   const shown = tab === "effort" && !effortChoices.length ? "model" : tab;
   const effortLabel = effortChoices.find((choice) => choice.value === (effort ?? ""))?.label;
-  const modelRows = [["", "Agent default"] as const, ...choices]
+  const modelRows = [["", defaultModelLabel] as const, ...choices]
     .filter(([id, label]) =>
       `${id} ${label} ${descriptions?.get(id) ?? ""}`
         .toLowerCase()
@@ -342,8 +346,10 @@ export function AgentModelPicker({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (next) setTab("model");
-          else reset();
+          if (next) {
+            setTab("model");
+            onOpen?.();
+          } else reset();
         }}
       >
         <PopoverTrigger asChild>{trigger}</PopoverTrigger>
@@ -619,7 +625,7 @@ export function AgentModelPicker({
                       data-chip-option
                       aria-checked={(effort ?? "") === choice.value}
                       data-testid={`${testIdPrefix}-effort-option-${choice.value || "default"}`}
-                      disabled={modelsDisabled}
+                      disabled={modelsDisabled || streaming}
                       onClick={() => {
                         onEffort?.(choice.value);
                         if (phone) setOpen(false);

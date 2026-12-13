@@ -253,6 +253,10 @@ test("populated workspaces fit desktop and phone", async ({ page, request }) => 
 });
 
 test("Hidden reveals automatic sessions with a robot on desktop and phone", async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === "/api/chat/threads",
+    (route) => route.fulfill({ json: { threads: [] } }),
+  );
   const now = new Date().toISOString();
   const sessions = ["Review onboarding copy", "Release checks", "Update search filters"].map(
     (name, index) => ({

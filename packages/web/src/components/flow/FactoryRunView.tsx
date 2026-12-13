@@ -2,7 +2,7 @@ import type { FactoryRun, FactoryStep } from "@orc/core/factory";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,8 @@ import {
 } from "@/lib/flow-graph";
 import { cn } from "@/lib/utils";
 import { FlowGraph, type GraphState } from "./FlowGraph";
+
+import { RunProgress } from "./RunProgress";
 
 const live = new Set(["running", "queued", "waiting", "uncertain"]);
 export function activeStages(run: FactoryRun) {
@@ -49,13 +51,14 @@ export function FactoryRunView({ runId, inline = false }: { runId: string; inlin
     queryKey: ["factory-run", runId],
     queryFn: () => api.factory.run(runId),
     retry: false,
-    refetchInterval: ({ state }) => (state.data?.status === "running" ? 4000 : false),
   });
   if (query.isPending) return <p role="status">Loading run…</p>;
   if (!query.data)
     return (
       <p className="text-error" role="alert">
-        Run unavailable. {query.error?.message}
+        {query.error instanceof ApiError && query.error.status === 404
+          ? `No Assistant factory run ${runId}.${inline ? " Use taskId to preview a task flow run." : ""}`
+          : `Factory run unavailable. ${query.error?.message ?? ""}`}
       </p>
     );
   return (
@@ -65,25 +68,26 @@ export function FactoryRunView({ runId, inline = false }: { runId: string; inlin
           Unable to refresh this run. {query.error.message}
         </p>
       )}
-      <RunDetails
-        key={`${runId}:${stepId}`}
-        run={query.data}
-        stepId={stepId}
-        inline={inline}
-        stale={!!query.error}
-      />
+      {inline ? (
+        <RunProgress run={query.data} />
+      ) : (
+        <RunDetails
+          key={`${runId}:${stepId}`}
+          run={query.data}
+          stepId={stepId}
+          stale={!!query.error}
+        />
+      )}
     </>
   );
 }
 
 function RunDetails({
   run,
-  inline,
   stale,
   stepId,
 }: {
   run: FactoryRun;
-  inline: boolean;
   stale: boolean;
   stepId: string | null;
 }) {
@@ -148,15 +152,6 @@ function RunDetails({
           </div>
         </div>
         <div className="flex gap-2 flex-wrap items-center">
-          {inline && (
-            <Link
-              className="inline-flex items-center underline max-sm:min-h-11"
-              data-testid="factory-open-run"
-              to={runPath(run.id)}
-            >
-              Open run
-            </Link>
-          )}
           {!stale && run.status === "running" && <CancelRun run={run} />}
         </div>
       </div>

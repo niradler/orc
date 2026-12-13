@@ -220,6 +220,7 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `POST` | `/projects/{id}/restore` | Restore an archived project and cancel its scheduled deletion |
 | `GET` | `/projects/by-name/{name}` | Look up by name (case-insensitive) |
 | `GET` | `/projects/{id}/summary` | Task, memory and job counts |
+| `GET` | `/projects/{projectId}/task-flow-runs` | Up to five recent task runs per custom flow name and source |
 | `GET` `POST` | `/projects/{id}/comments` | Project comments |
 | `GET` | `/workspaces` | Prepared workspaces (`project_id`, `path`) |
 | `GET` `POST` | `/tasks` | List (`project_id`, `status`, `tag`, `limit`) / create |
@@ -231,7 +232,7 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `GET` `POST` | `/flows` | List / create flow graphs |
 | `GET` | `/flows/{name}` | Read a flow |
 | `POST` | `/flows/validate` | Validate without saving |
-| `GET` `POST` | `/tasks/{id}/flow` | Get a task's run / attach a flow |
+| `GET` `POST` | `/tasks/{id}/flow` | Get a task's latest run or select one with `run_id` / attach a flow |
 | `POST` | `/tasks/{id}/flow/resume` | Resolve a human node |
 | `POST` | `/tasks/{id}/flow/halt` | Stop a running flow |
 | `GET` `POST` | `/goals` | List goals / start a goal (worker + external check loop) |
@@ -433,7 +434,11 @@ that native conversation on its recorded execution host. It does not switch the
 global execution host. Existing authentication protects both endpoints.
 
 `GET /chat/models` returns each model's `id` and `label`, plus `description` and
-`efforts` (supported effort values) when the agent reports them.
+`efforts` (supported effort values) when the agent reports them. Codex models can
+report `isDefault`. When `refreshing` is true, retry the request to receive the
+updated catalog. The response can include the last successful list during a
+refresh. `PATCH /chat/threads/{id}/config` accepts `model` to save the selection
+for the next turn, including while this daemon is running the current turn.
 It also accepts optional `host` and `cwd` for a job destination.
 Omit `host` to follow the selected host, use `__local__` to pin local, or supply an
 SSH alias. An existing `threadId` owns its host/directory and rejects these overrides.
@@ -442,6 +447,11 @@ SSH alias. An existing `threadId` owns its host/directory and rejects these over
 folder under the working directory; both take the same `threadId`, `host` and `cwd`.
 
 ### Sessions, chat and terminals
+
+Live session rows can report `transcript_pending` when ORC sees a native process
+before indexing its transcript. Such a row can show when the process is working
+or waiting. A completed chat or archived transcript still counts as history.
+
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -452,7 +462,7 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 | `PATCH` | `/sessions/live/{id}` | Attach or detach a task, GitHub issue or pull request, rename (`display_title`) or hide (`hidden`) a live session |
 | `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
 | `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
-| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub issues and pull requests associated with the session |
+| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub links and up to 20 recent associated flow runs (`flow_runs`) |
 | `GET` | `/sessions/live/{id}/pull-status?url=PR_URL` | Linked PR state, branch, head, checks and review decision |
 | `GET` | `/sessions/live/{id}/pull-review?url=PR_URL` | Linked PR diff, reviews and discussion |
 | `POST` | `/sessions/live/{id}/pull-review/comments?url=PR_URL` | Post a discussion comment, inline comment or reply to a linked PR at the supplied head |

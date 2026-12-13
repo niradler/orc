@@ -60,6 +60,12 @@ The global catalog stores each definition with a project and revision in
 SQLite. Copy a flow to another project to change its agents, Jobs or channel.
 The copy evolves independently. Existing file flows and task overrides still work.
 
+**Flows → Saved** also lists local flow definitions and custom flows that have
+run on tasks in the selected project. Open a flow to see its five most recent
+runs in that project. Select a run to
+inspect the exact graph and ledger recorded at launch, including previous
+versions of the same flow. Open its linked task to act on a running flow.
+
 Start a saved flow in Assistant, on a task, through another flow or with a
 Job. Open the live graph from chat, task detail or the main inbox. A step can
 be queued, working, waiting for a timer, event or human, or awaiting evidence

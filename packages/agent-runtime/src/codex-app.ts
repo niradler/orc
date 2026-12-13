@@ -1,5 +1,6 @@
 import {
   ChatAnswersSchema,
+  ChatModelSchema,
   type ChatQuestion,
   ChatQuestionSchema,
   type ChatSubagentPayload,
@@ -402,7 +403,13 @@ export class CodexAppSession implements AgentSession {
       this.turnQueued = false;
       for (const ready of this.readyWaiters) ready();
     }
-    if (method === "thread/tokenUsage/updated") {
+    if (method === "model/rerouted") {
+      const model = ChatModelSchema.safeParse(params.toModel);
+      if (model.success && model.data) {
+        this.nativeModel = model.data;
+        this.push({ type: "model", data: model.data });
+      }
+    } else if (method === "thread/tokenUsage/updated") {
       this.usage = params.tokenUsage;
     } else if (method === "turn/plan/updated") {
       const plan = Array.isArray(params.plan) ? params.plan : [];
@@ -765,10 +772,15 @@ export class CodexAppSession implements AgentSession {
       await this.call("thread/compact/start", { threadId: this.runtimeId });
       return;
     }
+    const model = this.opts.model || this.recoveredModel;
+    if (model && this.nativeModel !== model) {
+      this.nativeModel = model;
+      this.push({ type: "model", data: model });
+    }
     const started = await this.call("turn/start", {
       threadId: this.runtimeId,
-      ...(this.recoveredModel ? { model: this.recoveredModel } : {}),
-      ...this.collaborationMode(),
+      ...(model ? { model } : {}),
+      ...this.collaborationMode(model),
       input: [
         { type: "text", text: prompt },
         ...(images ?? []).map((image) => ({
@@ -792,7 +804,7 @@ export class CodexAppSession implements AgentSession {
     throw new Error("Codex did not report a default model. Select a model in the composer.");
   }
 
-  private collaborationMode(): Record<string, unknown> {
+  private collaborationMode(model = this.nativeModel): Record<string, unknown> {
     const live = this.liveMode ?? this.threadMode;
     const preset = live && CODEX_PERMISSION_PRESETS[live];
     const policy =
@@ -816,14 +828,14 @@ export class CodexAppSession implements AgentSession {
         : {};
     this.threadMode = live;
     const mode = live === "plan" ? "plan" : "default";
-    if (mode === (this.nativeMode ?? "default") || !this.nativeModel) return policy;
+    if (mode === (this.nativeMode ?? "default") || !model) return policy;
     this.nativeMode = mode;
     return {
       ...policy,
       collaborationMode: {
         mode,
         settings: {
-          model: this.nativeModel,
+          model,
           reasoning_effort: this.nativeReasoningEffort,
           developer_instructions: null,
         },

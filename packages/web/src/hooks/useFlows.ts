@@ -30,16 +30,22 @@ export function useTaskFactoryRuns(taskId: string | null) {
     queryKey: ["task-factory-runs", taskId],
     queryFn: () => api.factory.taskRuns(taskId as string),
     enabled: Boolean(taskId),
-    refetchInterval: ({ state }) =>
-      state.data?.runs?.some((run) => run.status === "running") ? 4000 : 15000,
     retry: false,
   });
 }
 
-export function useTaskFlow(taskId: string | null) {
+export function useProjectTaskFlowRuns(projectId: string) {
   return useQuery({
-    queryKey: ["task-flow", taskId],
-    queryFn: () => api.tasks.flow(taskId as string),
+    queryKey: ["project-task-flow-runs", projectId],
+    queryFn: () => api.flows.taskRuns(projectId),
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useTaskFlow(taskId: string | null, runId?: string) {
+  return useQuery({
+    queryKey: ["task-flow", taskId, runId],
+    queryFn: () => api.tasks.flow(taskId as string, runId),
     enabled: Boolean(taskId),
   });
 }
@@ -56,6 +62,7 @@ function useFlowMutation<TVars extends { taskId: string }, TData>(
       qc.invalidateQueries({ queryKey: ["task", vars.taskId] });
       qc.invalidateQueries({ queryKey: ["task-comments", vars.taskId] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["project-task-flow-runs"] });
     },
   });
 }

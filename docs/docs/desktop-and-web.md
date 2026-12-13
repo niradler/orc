@@ -214,7 +214,10 @@ has:
 - `KeyValue` — a compact definition list for up to eight labelled values.
 - `Callout` — an info, warn, error or done note. A small icon carries the tone
   and the text stays readable.
-- `Html` — a short inline HTML snippet inside a sandboxed frame. The frame runs
+- `Html` — a short inline HTML snippet inside a sandboxed frame. It follows the
+  active webchat theme, including text in SVGs without an explicit fill. Use
+  `--orc-bg`, `--orc-fg`, `--orc-muted` and `--orc-border` in custom styles so
+  the snippet stays readable in both themes. The frame runs
   on an opaque origin with no ORC storage, credentials, API or parent access, and
   the injected CSP blocks scripted requests (fetch, network images, fonts and
   forms), so it can run its own inline scripts and styles and show `data:` or
@@ -229,6 +232,11 @@ talks about: the latest request's input tokens and the share served from the
 provider's cache, with the same explanation. A session that records no usage yet
 says so; the figures are left out rather than shown as zero.
 
+In the Sessions list, **Done** counts finished activity that this browser has
+yet to see. A native process observed before its transcript is available can
+appear in the list and show live activity. It contributes to **Done** after the
+transcript is indexed or matched to a saved conversation or archive.
+
 ### Review a flow in chat
 
 Tell the Assistant which project to use, what starts the work, who performs each step
@@ -239,6 +247,15 @@ The **FlowPreview** component loads the saved draft by ID. Select a step to insp
 its settings and routes. Narrow panels show the same routes in a list. Check the
 project, revision, limits, changes and validation errors. Ask the Assistant for
 revisions in the same conversation.
+
+For an executed flow, use `FlowPreview` with `runId` for an Assistant factory run or
+`taskId` for the latest task flow. Chat shows recent steps and highlights the
+active step as updates arrive over the event stream. A human step can show
+**Rejected** or **Changes requested** even when the run completes successfully,
+for example after following a rollback branch. Choose **View flow** for
+that run’s full graph, outcomes, summaries and metrics. **Inspector → Overview →
+Flow runs** links to previews in the conversation and recent runs associated
+with the session or its tasks.
 
 Use **Simulate** to choose outcomes and trace a path, including repeated visits.
 **Restart** lets you try a different branch. Simulation skips external actions.
@@ -898,8 +915,11 @@ itself is fixed for the session.
 
 <img src="/screens/chat-session-composer-phone.png" alt="Phone composer with folder, branch and permission icons" width="260">
 
-Changing agent after launch starts a separate session. The model picker disables
-changes during a response or when the backend selects its own model. For Codex,
+Changing agent after launch starts a separate session. You can choose a model
+while Claude or Codex is responding. ORC saves the choice for the next response
+in that conversation. Agents that pick their own model control their own
+selection. The picker keeps the last successful model list available during a
+refresh for the same provider, host and workspace. For Codex,
 **Agent default** follows the selected Codex profile’s native configuration.
 Sending a message to an existing Codex session saved with a blank model restores
 its model in the same session. The picker gets model IDs and effort levels from that profile’s Codex executable

@@ -170,6 +170,7 @@ import type {
   SkillVisibility,
   SystemAbout,
   Task,
+  TaskFlowRunSummary,
   TaskLink,
   TranscriptPage,
   UpdateJobInput,
@@ -546,7 +547,8 @@ export function createOrcClient(options?: OrcClientOptions) {
 
       deleteLink: (id: string, linkId: string) => c<null>("DELETE", `/tasks/${id}/links/${linkId}`),
 
-      flow: (id: string) => c<FlowRun>("GET", `/tasks/${id}/flow`),
+      flow: (id: string, runId?: string) =>
+        c<FlowRun>("GET", `/tasks/${id}/flow`, undefined, { run_id: runId }),
 
       attachFlow: (id: string, input: AttachFlowInput) =>
         c<{
@@ -930,6 +932,12 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     flows: {
+      taskRuns: (projectId: string) =>
+        c<{ runs: TaskFlowRunSummary[] }>(
+          "GET",
+          `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
+        ),
+
       list: (params?: { q?: string; source?: FlowSource; reload?: boolean }) =>
         c<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
           "GET",

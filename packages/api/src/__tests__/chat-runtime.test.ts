@@ -79,6 +79,7 @@ let failedTurn = false;
 let resultIdentity: string | undefined;
 let resultDurationMs: number | undefined;
 let narrateBeforeTool = false;
+let reportedModel: string | undefined;
 let planUpdate: { status: "pending" | "in_progress" | "completed" | "failed"; content: string }[] =
   [];
 let noResumable = false;
@@ -178,6 +179,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         return;
       }
       if (hangTurn === "tool") {
+        if (reportedModel) yield { type: "model", data: reportedModel };
         yield { type: "thinking", data: "Visible provider reasoning summary" };
         if (narrateBeforeTool) yield { type: "text", data: "First I will inspect the workspace." };
         yield {
@@ -2726,6 +2728,57 @@ describe("native chat runtime", () => {
     waitPermission = false;
   });
 
+  test("a model selected during a turn persists and applies to the next turn", async () => {
+    waitPermission = true;
+    const response = await request("/chat/stream", {
+      model: "first-model",
+      messages: [{ role: "user", content: "Wait for approval" }],
+    });
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("No stream");
+    try {
+      let text = "";
+      const decoder = new TextDecoder();
+      while (!text.includes('"type":"permission_request"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error("Ended before permission");
+        text += decoder.decode(part.value, { stream: true });
+      }
+      const opened = text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => JSON.parse(line.slice(5)))
+        .find((event) => event.type === "thread") as Extract<ChatEvent, { type: "thread" }>;
+      const path = `/chat/threads/${opened.thread.id}`;
+      const changed = await app.request(`/api${path}/config`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ model: "second-model" }),
+      });
+      expect(changed.status).toBe(200);
+      expect(ChatThreadSchema.parse(await changed.json()).config.model).toBe("second-model");
+      expect(calls.at(-1)?.opts.model).toBe("first-model");
+      await request(`/chat/runs/${opened.runId}/permission-mode`, { mode: "bypassPermissions" });
+      while (!(await reader.read()).done) {}
+      const saved = ChatThreadSchema.parse(await (await request(path)).json());
+      expect(saved.config.model).toBe("second-model");
+      expect(saved.messages.findLast((entry) => entry.role === "assistant")?.model).toBe(
+        "first-model",
+      );
+      waitPermission = false;
+      const next = await turn({
+        threadId: saved.id,
+        messages: [{ role: "user", content: "Use the selected model" }],
+      });
+      expect(next.response.status).toBe(200);
+      expect(calls.at(-1)?.opts.model).toBe("second-model");
+    } finally {
+      waitPermission = false;
+      await reader.cancel();
+      reader.releaseLock();
+    }
+  });
+
   test("a send in a mode the agent does not offer is rejected by name", async () => {
     const before = calls.length;
     const response = await request("/chat/stream", {
@@ -3662,8 +3715,10 @@ for (const scenario of ["plain", "secret", "dismissed"] as const) {
 test("a steer splits the turn so the transcript keeps chronological order", async () => {
   hangTurn = "tool";
   narrateBeforeTool = true;
+  reportedModel = "effective-model";
   const response = await request("/chat/stream", {
     agent: "codex",
+    model: "requested-model",
     messages: [{ role: "user", content: "working" }],
   });
   const reader = response.body?.getReader();
@@ -3716,10 +3771,15 @@ test("a steer splits the turn so the transcript keeps chronological order", asyn
     expect(saved.messages[1]?.content).toBe("First I will inspect the workspace.");
     expect(saved.messages[2]?.id).toBe(steeringId);
     expect(saved.messages[2]?.content).toBe("focus on tests");
+    expect(saved.config.model).toBe("requested-model");
+    expect(
+      saved.messages.filter((entry) => entry.role === "assistant").map((entry) => entry.model),
+    ).toEqual(["effective-model", "effective-model"]);
     expect(saved.messages.at(-1)?.turn?.outcome).toBe("stopped");
   } finally {
     hangTurn = undefined;
     narrateBeforeTool = false;
+    reportedModel = undefined;
     await request(`/chat/runs/${started.runId}/cancel`, {});
     await reader.cancel();
     await Bun.sleep(10);

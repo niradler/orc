@@ -11,8 +11,9 @@ See [Library and flow templates](./task-flows.md#library-and-flow-templates).
 Use `flow_catalog` to find saved definitions. Supply the project name and
 definition to `flow_preview`. Reopen a draft with `flow_draft`, explore visit
 outcomes with `flow_simulate`, then commit the reviewed ID with `flow_save`.
-Show the returned ID in a web chat `FlowPreview` with either `draftId` or
-`runId`. See [saved flows](./task-flows.md#saved-flows-in-assistant).
+Show a draft with `FlowPreview {draftId}` and an Assistant factory run with
+`FlowPreview {runId}`. For the task flow shown by `flow_status`, pass that task's ID
+as `FlowPreview {taskId}`. See [saved flows](./task-flows.md#saved-flows-in-assistant).
 
 Use `flow_run` with a stable key, `flow_runs` for history, `flow_inspect` for
 live evidence, `flow_signal` for correlated events and `flow_cancel` to stop.

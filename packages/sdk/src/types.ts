@@ -291,6 +291,7 @@ export type LiveSession = {
   summary: string | null;
   tokens_used: number | null;
   tokens_estimated: boolean;
+  transcript_pending?: boolean;
   model?: string | null;
   permission_mode?: string | null;
   cwd: string | null;
@@ -725,6 +726,11 @@ export type FlowRun = {
   definition: Record<string, unknown> | null;
   nodes: FlowNodeRun[];
 };
+
+export type TaskFlowRunSummary = Pick<
+  FlowRun,
+  "id" | "task_id" | "flow_name" | "flow_source" | "status" | "started_at"
+> & { task_title: string };
 
 export type CreateFlowInput = {
   definition: Record<string, unknown>;

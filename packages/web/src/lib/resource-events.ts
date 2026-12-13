@@ -31,6 +31,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
     "project-comments",
     "task-links",
     "task-flow",
+    "project-task-flow-runs",
     "task-goal",
     "goal",
     "goals",
@@ -81,7 +82,15 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
   // Only lists rank by reads; refreshing an open memory would count another read.
   "memory-usage": ["memories"],
   agents: ["agents", "agent", "agent-packages", "setup-components"],
-  flows: ["flows", "flow"],
+  flows: [
+    "flows",
+    "flow",
+    "project-task-flow-runs",
+    "factory-run",
+    "factory-flows",
+    "library-runs",
+    "task-factory-runs",
+  ],
   rules: ["rules"],
   "human-requests": [
     "human-requests",
@@ -160,6 +169,12 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
           String(key[1]),
         ));
     return pending.changes.some(({ resource, sessions }) => {
+      if (
+        (resource === "flows" || resource === "scratchpads") &&
+        root === "sessions" &&
+        key[1] === "artifacts"
+      )
+        return true;
       if (!QUERY_ROOTS[resource].includes(root)) return false;
       if (sessions && own)
         return key.some((part) => typeof part === "string" && sessions.includes(part));

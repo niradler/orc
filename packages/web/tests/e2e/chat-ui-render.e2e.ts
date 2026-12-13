@@ -3,7 +3,7 @@ import type { FactoryRun } from "@orc/core/factory";
 import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import { CHAT_DASHBOARD_HTML } from "../fixtures/chat-dashboard";
 import { chatUiGalleryMessage } from "../fixtures/chat-ui-gallery";
-import { API_SECRET, apiDelete, apiGet, apiPost, tid } from "./_helpers";
+import { API_SECRET, apiDelete, apiGet, apiPost, tid, toggleThemeInPlace } from "./_helpers";
 import {
   checkHtmlKit,
   checkHtmlKitElements,
@@ -231,6 +231,127 @@ for (const width of [1280, 390]) {
     await checkHtmlKit(page, "chat-ui-scratchpad-html", info);
   });
 }
+
+test("@sanity task flow preview reads the task graph and the active run ledger", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { id: projectId } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("preview-task-flow"),
+  });
+  try {
+    const { id: taskId } = await apiPost<{ id: string }>(request, "/tasks", {
+      title: "Compare the baseline",
+      project_id: projectId,
+      status: "todo",
+      priority: "normal",
+    });
+    const nodes = {
+      baseline: { kind: "human", prompt: "Record the baseline." },
+      coach: { kind: "human", prompt: "Review the proposed changes." },
+      apply: { kind: "human", prompt: "Confirm the changes." },
+      measure: { kind: "command", command: "echo score=42", metric_pattern: "score=([0-9]+)" },
+      decide: { kind: "human", prompt: "Keep or discard the change." },
+      not_kept: { kind: "terminal", task_status: "done" },
+    };
+    const route = `/tasks/${taskId}/flow`;
+    const { flow_run_id: runId } = await apiPost<{ flow_run_id: string }>(request, route, {
+      start: true,
+      definition: {
+        name: "kaop-local-demo",
+        entry: "baseline",
+        nodes,
+        edges: [
+          { from: "baseline", to: "coach", when: { outcome: "passed" } },
+          { from: "coach", to: "apply", when: { outcome: "prescribed" } },
+          { from: "apply", to: "measure", when: { outcome: "applied" } },
+          { from: "measure", to: "decide", when: { outcome: "passed" } },
+          { from: "decide", to: "not_kept", when: { outcome: "discard" } },
+        ],
+      },
+    });
+    const spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", children: ["task"] },
+        task: { type: "FlowPreview", props: { taskId } },
+      },
+    };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Show the task flow.",
+      projectId,
+    );
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.route(`**/api/sessions/live/${THREAD}/artifacts`, (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("task-run-progress");
+    const step = (id: string) =>
+      panel.getByTestId("flow-progress-step").and(page.locator(`[data-node-id="${id}"]`));
+    await expect(panel).toHaveAttribute("data-flow-status", "running");
+    await expect(panel).toContainText("kaop-local-demo");
+    await expect(page.getByTestId("flow-run-panel")).toHaveCount(0);
+    for (const [node, outcome, summary] of [
+      ["baseline", "passed", "Baseline recorded"],
+      ["coach", "prescribed", "Change reviewed"],
+      ["apply", "applied", "Change prepared"],
+      ["decide", "discard", "No improvement"],
+    ]) {
+      await expect(step(node)).toHaveAttribute("aria-current", "step");
+      if (node === "apply") {
+        await panel.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath("compact-phone.png") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+        await page.getByTestId("session-inspector-flows-toggle").click();
+        await expect(page.getByTestId("session-inspector-flows")).toContainText("kaop-local-demo");
+        await page.screenshot({ path: testInfo.outputPath("compact-desktop.png") });
+      }
+      await apiPost(request, `${route}/resume`, { outcome, summary });
+      await expect(step(node)).toHaveAttribute("data-node-status", "succeeded");
+    }
+    await expect(panel).toHaveAttribute("data-flow-status", "completed");
+    for (const id of Object.keys(nodes)) await expect(step(id)).toBeVisible();
+    const href = `/flows/tasks/${taskId}/runs/${runId}`;
+    await expect(page.getByTestId("session-inspector-flows").getByRole("link")).toHaveAttribute(
+      "href",
+      href,
+    );
+    await panel.getByTestId("task-open-run").click();
+    await expect(page).toHaveURL(new RegExp(href));
+    const full = page.getByTestId("flow-run-panel");
+    await expect(full.getByTestId("flow-run-metrics")).toContainText("measure 42");
+    await expect(full.getByTestId("flow-ledger-row")).toHaveCount(6);
+    await expect(full).toContainText("Baseline recorded");
+    await expect(full).toContainText("No improvement");
+    const invalid = { root: "run", elements: { run: { type: "FlowPreview", props: { runId } } } };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(invalid)}\n\`\`\``,
+      "Check the run ID.",
+      projectId,
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    await expect(page.getByTestId("chat-ui-block").getByRole("alert")).toContainText(
+      `No Assistant factory run ${runId}. Use taskId`,
+    );
+  } finally {
+    await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
+  }
+});
 
 for (const width of [1440, 390, 320]) {
   test(`HTML dashboard is interactive and isolated at ${width}px`, async ({ page }, testInfo) => {
@@ -656,7 +777,7 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
       name: "notes-review",
       entry: "review",
       nodes: { review: { kind: "human", prompt: "Review changelog" }, done: { kind: "terminal" } },
-      edges: [{ from: "review", to: "done", when: { outcome: "approve" } }],
+      edges: [{ from: "review", to: "done", when: { outcome: "request_changes" } }],
     };
     const draft = (data: object) =>
       apiPost<{ id: string; flow_id: string }>(request, "/factory/drafts", { project_id, ...data });
@@ -708,6 +829,17 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
     await page.getByTestId("flow-save").first().click();
     await expect(page.getByTestId("flow-preview").first()).toContainText("stale");
     await expect(page.getByTestId("factory-run")).toContainText("v1");
+    const observer = await page.context().newPage();
+    await mockApi(
+      observer,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Watch the run.",
+      project_id,
+    );
+    await observer.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const progress = observer.getByTestId("factory-run");
+    await expect(progress).toHaveAttribute("data-flow-status", "running");
     await page.getByTestId("factory-open-run").click();
     await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}`));
     await page.goto(`/notifications?request=${run.steps[0].child_id}`);
@@ -716,12 +848,15 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
       .getByTestId("attention-open-flow")
       .click();
     await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}\\?step=${run.steps[0].id}`));
-    await page.getByTestId("factory-outcome").selectOption("approve");
+    await page.getByTestId("factory-outcome").selectOption("request_changes");
     await page.getByTestId("factory-answer").click();
     await page.getByTestId("confirm-dialog-confirm").click();
     await expect(page.getByTestId("factory-status")).toHaveText("completed");
+    await expect(progress).toHaveAttribute("data-flow-status", "completed");
+    await expect(progress).toContainText("Changes requested");
+    await observer.close();
     await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
-    await expect(page.getByTestId("factory-stage-detail")).toContainText("approve");
+    await expect(page.getByTestId("factory-stage-detail")).toContainText("request_changes");
   } finally {
     await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
   }
@@ -1244,6 +1379,57 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("inline HTML and unstyled SVG text follow the webchat theme in place", async ({
+  page,
+}, testInfo) => {
+  const spec = {
+    root: "preview",
+    elements: {
+      preview: {
+        type: "Html",
+        props: {
+          title: "Service readiness",
+          html: `<!doctype html>
+            <main style="border:1px solid var(--orc-border);border-radius:8px;padding:16px">
+              <p style="color:var(--orc-muted)">Service readiness</p>
+              <svg width="100%" height="112" viewBox="0 0 360 112" role="img" aria-label="Deployment summary">
+                <text data-testid="svg-heading" x="0" y="36" font-size="24" font-weight="600">All services ready</text>
+                <text data-testid="svg-details" x="0" y="66" font-size="14">12 checks complete · 0 pending</text>
+                <g fill="#46835e"><text data-testid="svg-accent" x="0" y="94" font-size="14">Passing</text></g>
+              </svg>
+            </main>`,
+        },
+      },
+    },
+  };
+  await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const iframe = page.getByTestId("chat-ui-html");
+  const frame = page.frameLocator('[data-testid="chat-ui-html"]');
+  if ((await page.locator("html").getAttribute("data-theme")) !== "dark")
+    await toggleThemeInPlace(page);
+  for (const theme of ["dark", "light"] as const) {
+    const tokens = await page.locator("html").evaluate((root) => {
+      const style = getComputedStyle(root);
+      return ["background", "foreground", "muted-foreground", "border"].map(
+        (name) => `rgb(${style.getPropertyValue(`--${name}`).trim().split(/\s+/).join(", ")})`,
+      );
+    });
+    const [background, foreground, muted, border] = tokens as [string, string, string, string];
+    await expect(frame.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(frame.locator("html")).toHaveCSS("color-scheme", theme);
+    await expect(frame.locator("body")).toHaveCSS("background-color", background);
+    await expect(frame.getByTestId("svg-heading")).toHaveCSS("fill", foreground);
+    await expect(frame.getByTestId("svg-details")).toHaveCSS("fill", foreground);
+    await expect(frame.getByTestId("svg-accent")).toHaveCSS("fill", "rgb(70, 131, 94)");
+    await expect(frame.getByText("Service readiness")).toHaveCSS("color", muted);
+    await expect(frame.locator("main")).toHaveCSS("border-top-color", border);
+    await iframe.screenshot({ path: testInfo.outputPath(`inline-html-${theme}.png`) });
+    if (theme === "dark") await toggleThemeInPlace(page);
+  }
+});
+
 test("inline HTML runs on an opaque origin with no ORC access and no scripted requests", async ({
   page,
 }) => {
@@ -1364,4 +1550,138 @@ test("charts stay still under reduced motion", async ({ page }) => {
   await chart.locator(".recharts-wrapper").hover({ position: { x: 120, y: 90 } });
   await expect(chart.locator(".recharts-tooltip-wrapper")).toContainText("Chat");
   expect(errors).toEqual([]);
+});
+
+test("long rollout keeps the inspector name and distinguishes rejection from a failed run", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("Storefront"),
+  });
+  try {
+    const { id: taskId } = await apiPost<{ id: string }>(request, "/tasks", {
+      title: "Review staged checkout rollout",
+      project_id,
+      status: "todo",
+      priority: "normal",
+    });
+    const name = "storefront-checkout-progressive-rollout-multi-region-validation";
+    const approval = "approve_production_rollout_for_all_regions";
+    const collect = "collect_regional_latency_samples";
+    const compare = "compare_against_previous_release";
+    const verify = "verify_regional_checkout_performance";
+    const stages = [
+      "intake",
+      "scope",
+      "checkout_audit",
+      "baseline",
+      "build",
+      "unit_tests",
+      "integration_suite",
+      "package",
+      "staging",
+      "smoke_tests",
+      "canary",
+      collect,
+      compare,
+      "adjust_cache",
+      verify,
+      approval,
+      "deploy",
+      "monitor",
+      "release_notes",
+    ];
+    const nodes = Object.fromEntries(
+      stages.map((id) => [
+        id,
+        { kind: "human", max_visits: 3, prompt: `Review ${id.replaceAll("_", " ")}` },
+      ]),
+    );
+    const edge = (from: string, to: string, outcome: string) => ({ from, to, when: { outcome } });
+    const edges = stages.map((id, i) => edge(id, stages[i + 1] ?? "released", "pass"));
+    edges.push(
+      edge(compare, verify, "within_budget"),
+      edge("adjust_cache", collect, "resample"),
+      edge(approval, "rollback", "reject"),
+      edge("monitor", "rollback", "degraded"),
+    );
+    const route = `/tasks/${taskId}/flow`;
+    await apiPost(request, route, {
+      start: true,
+      definition: {
+        name,
+        entry: "intake",
+        nodes: {
+          ...nodes,
+          released: { kind: "terminal", task_status: "done" },
+          rollback: { kind: "terminal", task_status: "done" },
+        },
+        edges,
+      },
+    });
+    const advance = (outcome: string, summary: string) =>
+      apiPost(request, `${route}/resume`, { outcome, summary });
+    for (const stage of stages.slice(0, stages.indexOf("adjust_cache")))
+      await advance("pass", `${stage} reviewed`);
+    await advance("resample", "Cache adjusted");
+    await advance("pass", "New regional sample collected");
+    await advance("within_budget", "Latency back within budget");
+    const spec = { root: "task", elements: { task: { type: "FlowPreview", props: { taskId } } } };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "How far along is the checkout rollout?",
+      project_id,
+    );
+    await page.route(`**/api/sessions/live/${THREAD}/artifacts`, (r) =>
+      r.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("task-run-progress");
+    const current = panel.locator('[aria-current="step"]');
+    await expect(current).toHaveAttribute("data-node-id", verify);
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    await page.getByTestId("session-inspector-flows-toggle").click();
+    await advance(
+      "pass",
+      "P95 dropped from 410 ms to 185 ms after the second canary. All six regions are within budget.",
+    );
+    await expect(current).toHaveAttribute("data-node-id", approval);
+    const label = page.getByTestId("inspector-flow-name");
+    await expect(label).toHaveText(name);
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("long-inspector.png") });
+    await advance(
+      "reject",
+      "Rollout declined. The canary was rolled back to the previous release.",
+    );
+    await expect(panel).toHaveAttribute("data-flow-status", "completed");
+    const decision = panel
+      .getByTestId("flow-progress-step")
+      .filter({ hasText: "approve production" });
+    await expect(decision).toContainText("Rejected");
+    await expect(panel.getByTestId("flow-progress-step")).toHaveCount(6);
+    await page.screenshot({ path: testInfo.outputPath("rejected-desktop.png") });
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(decision.getByText("Rejected")).toBeInViewport();
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`rejected-${width}.png`) });
+    }
+  } finally {
+    await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+  }
 });

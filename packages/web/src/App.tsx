@@ -503,6 +503,7 @@ function AppShell({
                       path="/flows"
                       element={<Flows key={projectId} projectId={projectId} />}
                     />
+                    <Route path="/flows/tasks/:taskId/runs/:runId" element={<FlowRun />} />
                     <Route path="/flows/runs/:runId" element={<FlowRun />} />
                     <Route path="/terminals" element={<Terminals />} />
                     <Route path="/terminals/:terminalId" element={<Terminals />} />

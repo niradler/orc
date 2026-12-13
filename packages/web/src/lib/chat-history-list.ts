@@ -40,6 +40,7 @@ export type ChatHistoryEntry = HistorySource & {
   snippets?: string[];
   matched?: string[];
   children?: ChatHistoryEntry[];
+  durableActivityAt?: number;
   automatic?: boolean;
   spawned?: boolean;
   subagents?: number;
@@ -288,6 +289,10 @@ export function chatHistoryList(
           : undefined,
     );
   const rollup = (entry: ChatHistoryEntry) => {
+    entry.durableActivityAt =
+      entry.kind === "native" && entry.session.transcript_pending
+        ? (entry.durableActivityAt ?? 0)
+        : entry.updatedAt;
     if (!entry.children) return;
     for (const child of entry.children) rollup(child);
     entry.children.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
@@ -298,9 +303,14 @@ export function chatHistoryList(
     );
     if (busy) observe(entry, busy);
     entry.updatedAt = Math.max(entry.updatedAt, ...entry.children.map((child) => child.updatedAt));
-    entry.seenKeys.push(...entry.children.flatMap((child) => child.seenKeys));
+    entry.durableActivityAt = Math.max(
+      entry.durableActivityAt,
+      ...entry.children.map((child) => child.durableActivityAt ?? 0),
+    );
+    entry.seenKeys.push(
+      ...entry.children.flatMap((child) => (child.durableActivityAt ? child.seenKeys : [])),
+    );
   };
-  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const terminal of terminals) {
     // A plain shell terminal is a workspace pane, not a conversation; only
     // coding-agent terminals belong in session history.
@@ -354,10 +364,13 @@ export function chatHistoryList(
       updatedAt: date,
     };
     if (!existing) entries.push(entry);
+    else entry.seenKeys.push(`archive:${session.id}`);
     entry.provider ??= session.agent;
     if (session.automatic) entry.automatic = true;
     if (entry.projectId === undefined) entry.projectId = session.project_id;
     entry.updatedAt = Math.max(entry.updatedAt, date);
+    if (entry.kind === "native" && entry.session.transcript_pending)
+      entry.durableActivityAt = Math.max(entry.durableActivityAt ?? 0, date);
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
     if (hit.passages?.length) entry.snippets = hit.passages.map((passage) => passage.snippet);
     // A full-text archive hit must still reveal its canonical conversation, even if the title differs.
@@ -367,6 +380,7 @@ export function chatHistoryList(
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
     );
   }
+  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const entry of entries) {
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
@@ -456,7 +470,11 @@ export function historyEntryState(
           : "ended";
   const state = entry.observedState ? moreUrgent(own, entry.observedState) : own;
   if (selected || entry.kind === "terminal" || entry.id.startsWith("draft:")) return state;
-  return unseenState(state, entry.updatedAt, lastSeen(seen, entry.seenKeys));
+  return unseenState(
+    state,
+    entry.durableActivityAt ?? entry.updatedAt,
+    lastSeen(seen, entry.seenKeys),
+  );
 }
 
 export function entryCwd(entry: ChatHistoryEntry): string | null {

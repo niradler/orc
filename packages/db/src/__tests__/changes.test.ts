@@ -218,6 +218,7 @@ describe("database change notifications", () => {
       clearTimeout(timeout);
       unsubscribe();
       writer.close();
+      stopChangeTracking(sqlite);
       sqlite.close();
     }
   });

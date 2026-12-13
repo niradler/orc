@@ -173,11 +173,16 @@ export const chatUiCatalog = defineCatalog(schema, {
     },
     FlowPreview: {
       props: z
-        .strictObject({ draftId: EntityId.optional(), runId: EntityId.optional() })
-        .refine(({ draftId, runId }) => Boolean(draftId) !== Boolean(runId), {
-          message: "Choose one draftId or runId",
+        .strictObject({
+          draftId: EntityId.optional(),
+          runId: EntityId.optional(),
+          taskId: EntityId.optional(),
+        })
+        .refine((props) => Object.values(props).filter(Boolean).length === 1, {
+          message: "Choose exactly one of draftId, runId or taskId",
         }),
-      description: "Review a draft or follow a run. Supply one ID.",
+      description:
+        "Choose one: draftId for drafts, runId for Assistant factory runs only, taskId for the latest task run.",
     },
   },
   actions: {
@@ -414,11 +419,10 @@ export function chatUiCatalogText(detail: "lean" | "full" = "full"): string {
   if (detail === "lean")
     return `# ORC chat UI components (webchat only)
 
-Use only when <orc-context> says source: webchat and live monitoring, direct interaction or a saved
-scratchpad artifact adds value; otherwise Markdown. Resolve real ids with ORC tools first. Reply with
-an orc-ui fence; text outside it is Markdown. Only Stack takes children; actions need a Button press.
-Metric, Progress, Table, Sparkline, Chart, KeyValue, Callout and Html only show data you pass.
-Html runs sandboxed with no ORC access or scripted requests.
+Use only for source: webchat in <orc-context>. Prefer Markdown unless live data, actions or saved
+artifacts help. Resolve ids with ORC tools. Use an orc-ui fence. Only Stack takes children.
+Actions require a Button press. Presentation blocks show supplied data. Html is sandboxed.
+FlowPreview runId is for Assistant factory runs only. Use taskId for task flows.
 ${example}
 
 Components:

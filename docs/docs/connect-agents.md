@@ -41,6 +41,13 @@ The examples below assume the secret is exported as `ORC_API_SECRET`. Without a 
 
 ### Claude Code
 
+If the webchat model list differs from your Claude terminal, check the executable
+in **Settings → Agents → Providers**. An explicit executable path takes precedence
+over the desktop app's PATH. On macOS, the [native Claude Code install](https://code.claude.com/docs/en/overview)
+updates automatically. Point ORC at its launcher, typically `~/.local/bin/claude`,
+and run that executable with `--version` to verify which version ORC will use.
+
+
 CLI:
 
 ```bash

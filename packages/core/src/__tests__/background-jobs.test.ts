@@ -178,7 +178,12 @@ describe("background-jobs detached runner", () => {
         return true;
       }
     });
-    expect(getBackgroundJob(id, root)?.status).not.toBe("running");
+    // The runner records the exit after the managed process disappears.
+    const status = await waitFor(() => {
+      const job = getBackgroundJob(id, root);
+      return job && job.status !== "running" ? job.status : null;
+    });
+    expect(status).not.toBe("running");
   }, 15000);
 
   test("records non-zero exit code distinctly as failed", async () => {

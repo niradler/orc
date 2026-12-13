@@ -172,6 +172,7 @@ describe("native model discovery", () => {
       {
         id: "gpt-6.1-sol",
         label: "GPT-6.1-Sol",
+        isDefault: true,
         description: "Latest workhorse model for coding and everyday work.",
         efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
       },

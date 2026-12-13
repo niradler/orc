@@ -56,8 +56,8 @@ Here is the task and what else is in progress:
 - Entity components (Task, TaskList, Job, ...) take ids and load current data as
   the signed-in human, then stay live. Resolve ids with ORC tools first; never
   invent them, and do not copy fields that the component already shows.
-- The catalog has 7 components: Task, TaskList, Job, SessionList, Scratchpad, Button
-  and Stack. Markdown is the default for ordinary answers, tables, summaries and links.
+- The catalog includes entity, layout, action and presentation components.
+  Markdown is the default for ordinary answers, tables, summaries and links.
   TaskList and SessionList are for monitoring changing queues/activity, not static search results.
   Stack groups components; Button performs an authenticated API action.
 - Scratchpad renders the latest saved artifact by id: HTML dashboards, Excalidraw
@@ -67,6 +67,16 @@ Here is the task and what else is in progress:
   JavaScript) in a self-contained HTML pad. Chat HTML has an opaque sandbox origin,
   no ORC API bridge and no external scripts/network. Do not include secrets.
   The editor is available through the title link; previews follow saved revisions.
+- Use `Html` for a short, self-contained HTML snippet. Its document follows webchat's
+  active theme and sets `data-theme` on the root. Use `var(--orc-bg)`,
+  `var(--orc-fg)`, `var(--orc-muted)` and `var(--orc-border)` for backgrounds,
+  text and borders. Avoid hardcoded text and background colors. SVG text without
+  an authored fill uses the current text color. The same sandbox limits as for
+  scratchpad previews apply to inline Html.
+- Use `FlowPreview` with one identifier. `draftId` opens a saved draft, `runId`
+  follows an Assistant factory run, and `taskId` shows the task's latest flow
+  progress. View flow opens the full graph and ledger. Pass the task ID used with `flow_status`, such as
+  `{"type":"FlowPreview","props":{"taskId":"<task-id>"}}`.
 - Long task descriptions, session summaries/lists and scratchpad artifacts offer
   Expand and Fullscreen header controls. No extra JSON props are needed.
   Escape or Close returns to chat.

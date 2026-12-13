@@ -209,6 +209,7 @@ import {
   issueSessionIds,
   issueStarterPrompt,
 } from "../sessions/issue-start.js";
+import { ModelCatalogCache } from "../sessions/model-catalog.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
 import { resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
@@ -1075,8 +1076,7 @@ function writeThroughRuntimeId(
   persistProviderRef(thread, runId);
 }
 const params = z.object({ id });
-const modelCatalogs = new Map<string, { at: number; result: Promise<ChatModels> }>();
-let modelRequests = 0;
+const modelCatalogs = new ModelCatalogCache();
 
 export function requireThread(id: string): ChatThread {
   const thread = store().get(id);
@@ -1429,17 +1429,17 @@ app.openapi(
     const thread = threadId ? requireThread(threadId) : null;
     if (thread && thread.config.agent !== agent)
       throw new ValidationError("The agent does not match this conversation.");
-    // A conversation may ask for another profile of the same adapter so the
-    // picker can preview models before switching accounts in place.
-    const selectedProvider = providerId ?? thread?.config.providerId;
-    providerForAgent(agent, selectedProvider, true);
+    const profile = providerForAgent(agent, providerId ?? thread?.config.providerId, true);
+    const selectedProvider = profile?.id ?? providerId ?? thread?.config.providerId;
     if (thread && (requestedHost !== undefined || requestedCwd !== undefined))
       throw new ValidationError("A conversation owns its execution host and working directory.");
     if (!supportsModelDiscovery(agent)) return c.json({ models: [], warning: null });
     const { host, cwd } = await chatTarget(thread, requestedHost, requestedCwd);
     const options =
-      agent === "codex" && thread && selectedProvider === thread.config.providerId
-        ? thread.config.agentOptions.codex
+      agent === "codex"
+        ? ((thread && selectedProvider === thread.config.providerId
+            ? thread.config.agentOptions.codex
+            : undefined) ?? profile?.options)
         : undefined;
     const key = JSON.stringify([
       agent,
@@ -1449,46 +1449,32 @@ app.openapi(
       providerRevision(),
       options,
     ]);
-    const cached = modelCatalogs.get(key);
-    if (cached && Date.now() - cached.at < 120_000) return c.json(await cached.result);
-    if (modelRequests >= 2)
-      return c.json({
-        models: [],
-        warning: "Model discovery is busy. Saved and custom models are still available.",
-      });
-    modelRequests++;
-    const result = discoverAgentModels(agent, host, cwd, selectedProvider, options)
-      .then(async (models): Promise<ChatModels> => {
-        // OpenCode's effort levels are model-dependent and only readable over a
-        // live ACP handshake; probe them alongside the catalog for a new chat.
-        const effortChoices =
-          agent === "opencode"
-            ? await discoverOpenCodeEffortChoices(host, cwd, selectedProvider).catch(() => null)
-            : null;
-        return {
-          models,
-          warning: models.length
-            ? null
-            : "No models were reported. Choose a saved or custom model.",
-          ...(effortChoices ? { effortChoices } : {}),
-        };
-      })
-      .catch((error): ChatModels => {
-        logger.warn("Model discovery failed", { agent, providerId: selectedProvider, error });
-        return {
-          models: [],
-          warning: "Models could not be loaded from this agent. Choose a saved or custom model.",
-        };
-      })
-      .finally(() => {
-        modelRequests--;
-      });
-    if (modelCatalogs.size >= 32) {
-      const oldest = modelCatalogs.keys().next().value;
-      if (oldest !== undefined) modelCatalogs.delete(oldest);
-    }
-    modelCatalogs.set(key, { at: Date.now(), result });
-    return c.json(await result);
+    const result = await modelCatalogs.read(key, () =>
+      discoverAgentModels(agent, host, cwd, selectedProvider, options)
+        .then(async (models): Promise<ChatModels> => {
+          // OpenCode's effort levels are model-dependent and only readable over a
+          // live ACP handshake; probe them alongside the catalog for a new chat.
+          const effortChoices =
+            agent === "opencode"
+              ? await discoverOpenCodeEffortChoices(host, cwd, selectedProvider).catch(() => null)
+              : null;
+          return {
+            models,
+            warning: models.length
+              ? null
+              : "No models were reported. Choose a saved or custom model.",
+            ...(effortChoices ? { effortChoices } : {}),
+          };
+        })
+        .catch((error): ChatModels => {
+          logger.warn("Model discovery failed", { agent, providerId: selectedProvider, error });
+          return {
+            models: [],
+            warning: "Models could not be loaded from this agent. Choose a saved or custom model.",
+          };
+        }),
+    );
+    return c.json(result);
   },
 );
 
@@ -2660,12 +2646,13 @@ app.openapi(
             schema: z
               .object({
                 agentOptions: ChatAgentOptionsMapSchema.optional(),
+                model: ChatModelSchema.optional(),
                 sendWhileRunning: z.enum(["steer", "queue"]).optional(),
               })
               .strict()
               .refine(
-                (body) => body.agentOptions !== undefined || body.sendWhileRunning !== undefined,
-                "Provide agentOptions or sendWhileRunning",
+                (body) => Object.values(body).some((value) => value !== undefined),
+                "Provide model, agentOptions or sendWhileRunning",
               ),
           },
         },
@@ -2689,9 +2676,22 @@ app.openapi(
       thread.config.agentOptions = body.agentOptions;
     }
     if (body.sendWhileRunning !== undefined) thread.config.sendWhileRunning = body.sendWhileRunning;
+    const run = threadRun(thread.id)?.[1];
+    if (body.model !== undefined) {
+      const key = thread.runtimeId
+        ? turnKey(thread.host, thread.backend, thread.runtimeId)
+        : thread.id;
+      const busy = busyTurnFor(thread, key);
+      if (busy && busy.kind !== "local")
+        throw new ConflictError(
+          "This conversation is running on another process. Try again when the turn ends.",
+        );
+      thread.config.model = body.model;
+    }
     // A send preference is not conversation activity, so it does not reorder recents.
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();
     store().save(thread);
+    if (run && body.model !== undefined) run.thread.config.model = body.model;
     return c.json(thread);
   },
 );
@@ -3798,6 +3798,7 @@ async function beginTurn(
     throw new ConflictError("This message was already sent.");
   if (JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length > 5000000)
     throw new ValidationError("This chat reached its history size limit. Start a new chat.");
+  const turnModel = thread.config.model;
   const mock = chatMockEnabled();
   const backend = createBackend(thread.backend);
   let attachments: SessionFile[] = [];
@@ -3939,20 +3940,20 @@ async function beginTurn(
   const startedAt = Date.now();
   run.startedAt = startedAt;
   run.lastActivityAt = startedAt;
-  const newSegment = (): ChatMessage => ({
-    id: crypto.randomUUID(),
-    role: "assistant",
-    content: "",
-    timestamp: Date.now(),
-    agent: thread.config.agent,
-    ...(thread.runtimeModel
-      ? { model: thread.runtimeModel }
-      : thread.config.model
-        ? { model: thread.config.model }
-        : {}),
-    activity: [],
-    turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
-  });
+  let observedTurnModel: string | undefined;
+  const newSegment = (): ChatMessage => {
+    const model = observedTurnModel ?? turnModel;
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: "",
+      timestamp: Date.now(),
+      agent: thread.config.agent,
+      ...(model ? { model } : {}),
+      activity: [],
+      turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
+    };
+  };
   let assistant: ChatMessage = newSegment();
   // A human interjection splits the turn: the prose so far becomes its own
   // message before the human's, and later events stream into a fresh segment.
@@ -4128,10 +4129,11 @@ async function beginTurn(
       const model = observed?.trim();
       if (!model || model === "<synthetic>") return;
       const changed = thread.runtimeModel !== model;
+      observedTurnModel = model;
       thread.runtimeModel = model;
       assistant.model = model;
       for (const seg of sealedSegments) {
-        if (!seg.model || seg.model === thread.config.model) seg.model = model;
+        if (!seg.model || seg.model === turnModel) seg.model = model;
       }
       if (changed) {
         if (thread.sourceId) {
@@ -4224,7 +4226,7 @@ async function beginTurn(
           permissionMode: createBackend(thread.backend).capabilities?.permissionModes
             ? thread.config.permissionMode
             : undefined,
-          model: thread.config.model,
+          model: turnModel,
           // Always offered: system-slot sessions re-apply the append every turn;
           // prompt-riding sessions skip it once the delivery mark is set.
           systemPromptAppend:
@@ -4343,7 +4345,7 @@ async function beginTurn(
             ? await takeResidentSession(
                 thread.id,
                 sessionFingerprint,
-                thread.config.model ?? "",
+                turnModel ?? "",
                 setup.idleCompaction?.entry,
               )
             : null;
@@ -4809,7 +4811,7 @@ async function beginTurn(
         !drainingChatTurns &&
         (turnOutcome === "completed" || (stopped && run.idleCompactionPending));
       if (canParkResident && run.session && sessionFingerprint) {
-        parkResidentSession(thread.id, run.session, sessionFingerprint, thread.config.model ?? "");
+        parkResidentSession(thread.id, run.session, sessionFingerprint, turnModel ?? "");
       } else {
         await run.session?.close().catch(() => {});
       }

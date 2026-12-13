@@ -193,9 +193,11 @@ export const ChatModelsSchema = z.object({
       label: z.string().max(120),
       description: z.string().max(300).optional(),
       efforts: z.array(z.string().min(1).max(64)).max(16).optional(),
+      isDefault: z.boolean().optional(),
     }),
   ),
   warning: z.string().nullable(),
+  refreshing: z.boolean().optional(),
   /** Live effort levels for the agent's default model, when it exposes them. */
   effortChoices: z
     .array(z.object({ value: z.string().min(1).max(64), label: z.string().min(1).max(120) }))
