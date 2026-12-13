@@ -83,7 +83,17 @@ export function normalizeApiUrl(url: string): string {
 
 /** Stored form of an address: no trailing slash, so `${url}${path}` never doubles the separator. */
 function canonicalApiUrl(url: string): string {
-  return (url.trim() || DEFAULT_API_URL).replace(/\/+$/, "");
+  const trimmed = url.trim() || DEFAULT_API_URL;
+  // Protocol-relative values would make every request inherit the page's scheme and a foreign
+  // host; pin them to the absolute address the comparison normalizer already uses.
+  if (trimmed.startsWith("//")) {
+    try {
+      return new URL(trimmed, baseUrl()).href.replace(/\/+$/, "");
+    } catch {
+      return DEFAULT_API_URL;
+    }
+  }
+  return trimmed.replace(/\/+$/, "") || DEFAULT_API_URL;
 }
 
 export function isDesktopShell(): boolean {
@@ -337,7 +347,7 @@ export function apiHostWarning(draft: Pick<ApiHost, "url">): string | null {
 export function apiHostError(draft: Pick<ApiHost, "url" | "headers">): string | null {
   const url = draft.url.trim();
   if (!url) return "Enter the server URL.";
-  if (!url.startsWith("/") && !/^https?:\/\//i.test(url))
+  if (!/^\/(?![/\\])/.test(url) && !/^https?:\/\//i.test(url))
     return "Use a relative API path or an http(s) server URL.";
   if (url === "/") return "Enter the API path, for example /api.";
   try {
