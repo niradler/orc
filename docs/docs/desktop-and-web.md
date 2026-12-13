@@ -214,7 +214,10 @@ has:
 - `KeyValue` — a compact definition list for up to eight labelled values.
 - `Callout` — an info, warn, error or done note. A small icon carries the tone
   and the text stays readable.
-- `Html` — a short inline HTML snippet inside a sandboxed frame. The frame runs
+- `Html` — a short inline HTML snippet inside a sandboxed frame. It follows the
+  active webchat theme, including text in SVGs without an explicit fill. Use
+  `--orc-bg`, `--orc-fg`, `--orc-muted` and `--orc-border` in custom styles so
+  the snippet stays readable in both themes. The frame runs
   on an opaque origin with no ORC storage, credentials, API or parent access, and
   the injected CSP blocks scripted requests (fetch, network images, fonts and
   forms), so it can run its own inline scripts and styles and show `data:` or

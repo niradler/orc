@@ -3,7 +3,7 @@ import type { FactoryRun } from "@orc/core/factory";
 import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import { CHAT_DASHBOARD_HTML } from "../fixtures/chat-dashboard";
 import { chatUiGalleryMessage } from "../fixtures/chat-ui-gallery";
-import { API_SECRET, apiDelete, apiGet, apiPost, tid } from "./_helpers";
+import { API_SECRET, apiDelete, apiGet, apiPost, tid, toggleThemeInPlace } from "./_helpers";
 import {
   checkHtmlKit,
   checkHtmlKitElements,
@@ -1243,6 +1243,57 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+test("inline HTML and unstyled SVG text follow the webchat theme in place", async ({
+  page,
+}, testInfo) => {
+  const spec = {
+    root: "preview",
+    elements: {
+      preview: {
+        type: "Html",
+        props: {
+          title: "Service readiness",
+          html: `<!doctype html>
+            <main style="border:1px solid var(--orc-border);border-radius:8px;padding:16px">
+              <p style="color:var(--orc-muted)">Service readiness</p>
+              <svg width="100%" height="112" viewBox="0 0 360 112" role="img" aria-label="Deployment summary">
+                <text data-testid="svg-heading" x="0" y="36" font-size="24" font-weight="600">All services ready</text>
+                <text data-testid="svg-details" x="0" y="66" font-size="14">12 checks complete · 0 pending</text>
+                <g fill="#46835e"><text data-testid="svg-accent" x="0" y="94" font-size="14">Passing</text></g>
+              </svg>
+            </main>`,
+        },
+      },
+    },
+  };
+  await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const iframe = page.getByTestId("chat-ui-html");
+  const frame = page.frameLocator('[data-testid="chat-ui-html"]');
+  if ((await page.locator("html").getAttribute("data-theme")) !== "dark")
+    await toggleThemeInPlace(page);
+  for (const theme of ["dark", "light"] as const) {
+    const tokens = await page.locator("html").evaluate((root) => {
+      const style = getComputedStyle(root);
+      return ["background", "foreground", "muted-foreground", "border"].map(
+        (name) => `rgb(${style.getPropertyValue(`--${name}`).trim().split(/\s+/).join(", ")})`,
+      );
+    });
+    const [background, foreground, muted, border] = tokens as [string, string, string, string];
+    await expect(frame.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(frame.locator("html")).toHaveCSS("color-scheme", theme);
+    await expect(frame.locator("body")).toHaveCSS("background-color", background);
+    await expect(frame.getByTestId("svg-heading")).toHaveCSS("fill", foreground);
+    await expect(frame.getByTestId("svg-details")).toHaveCSS("fill", foreground);
+    await expect(frame.getByTestId("svg-accent")).toHaveCSS("fill", "rgb(70, 131, 94)");
+    await expect(frame.getByText("Service readiness")).toHaveCSS("color", muted);
+    await expect(frame.locator("main")).toHaveCSS("border-top-color", border);
+    await iframe.screenshot({ path: testInfo.outputPath(`inline-html-${theme}.png`) });
+    if (theme === "dark") await toggleThemeInPlace(page);
+  }
+});
 
 test("inline HTML runs on an opaque origin with no ORC access and no scripted requests", async ({
   page,
