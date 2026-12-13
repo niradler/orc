@@ -483,6 +483,71 @@ test("persistent agent route runs a side session of that agent bound to its home
   await service.save({ ...current, enabled: false, credentials: {} });
 }, 15000);
 
+test("a worker approval is refused after its project is removed from the target", async () => {
+  requirePermission = true;
+  approved = false;
+  const narrow = {
+    id: "narrow-tg",
+    name: "Narrow",
+    provider: "telegram" as const,
+    enabled: true,
+    credentials: { token: "narrow-fixture" },
+    targets: [
+      {
+        id: "dm",
+        name: "DM",
+        chat_id: "narrow-chat",
+        user_ids: ["nir"],
+        project_ids: ["p1", "p2"],
+        inbound: true,
+        outbound: true,
+        attention: true,
+      },
+    ],
+    routes: [
+      {
+        id: "worker",
+        name: "Worker",
+        condition: { field: "is_direct" as const, op: "is" as const, value: true },
+        action: { type: "agent" as const, agent: "channels-fixture", project_id: "p1" },
+      },
+    ],
+  };
+  await service.save(narrow);
+  const dm = { ...message, connection: "narrow-tg", chat: "narrow-chat" };
+  void service.receive({ ...dm, message_id: "n1", text: "do it" }).catch(() => {});
+  let callback = "";
+  const deadline = Date.now() + 7000;
+  while (!callback && Date.now() < deadline) {
+    const ask = sent.find(
+      (p) => p.chat_id === "narrow-chat" && String(p.text).includes("harmless fixture action"),
+    ) as
+      | { reply_markup?: { inline_keyboard: Array<Array<{ callback_data: string }>> } }
+      | undefined;
+    callback = ask?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    if (!callback) await Bun.sleep(50);
+  }
+  expect(callback).toMatch(/^orc_action:/);
+  await service.save({
+    ...service.connection("narrow-tg"),
+    credentials: { token: "narrow-fixture" },
+    targets: narrow.targets.map((t) => ({ ...t, project_ids: ["p2"] })),
+  });
+  const request = new HumanRequestStore(getSqlite())
+    .list()
+    .find((r) => r.status === "pending" && r.input.origin.channel?.chat_id === "narrow-chat");
+  if (!request) throw new Error("Worker approval was not recorded");
+  await service.receive({
+    ...dm,
+    message_id: "n2",
+    text: `/attention ${request.id} ${request.version} approve`,
+  });
+  expect(approved).toBe(false);
+  expect(String(sent.at(-1)?.text)).toContain("no longer has access");
+  requirePermission = false;
+  await service.save({ ...service.connection("narrow-tg"), enabled: false, credentials: {} });
+}, 15000);
+
 test("native permission request uses durable Attention and a bound button response", async () => {
   requirePermission = true;
   const pending = service.receive({ ...message, message_id: "m4", thread: "456" });
@@ -756,6 +821,48 @@ test("a graceful stop during a turn leaves one restart notice for that thread", 
   ).toHaveLength(1);
   expect(status()).toBe("idle");
 }, 15000);
+
+test("restart notices skip turns started during startup and replies that recovery delivered", async () => {
+  requirePermission = false;
+  await service.receive({ ...message, message_id: "recover-1", thread: "recovered" });
+  getSqlite().run(
+    `UPDATE gateway_sessions SET status='running' WHERE chat_id LIKE '%"recovered"%'`,
+  );
+  getSqlite().run(
+    `UPDATE bridge_messages SET metadata=json_set(metadata,'$.channelDelivery.state','queued') WHERE rowid=(SELECT max(rowid) FROM bridge_messages WHERE role='assistant' AND direction='out' AND chat_id LIKE '%"recovered"%')`,
+  );
+  await stop();
+  requirePermission = true;
+  const count = calls.length;
+  const start = service.start.bind(service);
+  let backlog: Promise<unknown> | undefined;
+  service.start = async () => {
+    await start();
+    backlog = service
+      .receive({ ...message, message_id: "backlog-1", thread: "backlog" })
+      .catch(() => {});
+    const deadline = Date.now() + 3000;
+    while (calls.length === count && Date.now() < deadline) await Bun.sleep(10);
+  };
+  const beforeRestart = sent.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  service.start = start;
+  const notices = sent
+    .slice(beforeRestart)
+    .filter((p) => p.text === "ORC restarted before finishing this reply. Send it again.");
+  expect(notices).toHaveLength(0);
+  expect(
+    getSqlite()
+      .query<{ status: string }, []>(
+        `SELECT status FROM gateway_sessions WHERE chat_id LIKE '%"backlog"%'`,
+      )
+      .get()?.status,
+  ).toBe("running");
+  await stop();
+  await backlog;
+  requirePermission = false;
+  stop = await startChannelRuntime(service, agentLaunch);
+}, 20000);
 
 test("stop interrupts a pending agent turn and discards already queued messages", async () => {
   requirePermission = true;

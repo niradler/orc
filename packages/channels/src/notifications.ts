@@ -74,9 +74,14 @@ export async function forwardChannelNotifications(
           store.finish(claim, "skipped", "Producer did not select this provider");
           continue;
         }
+        const source = payload.origin?.channel;
         if (
-          payload.origin?.channel?.connection === connection.id &&
-          payload.origin.channel.target === target.id
+          target.attention &&
+          source?.connection === connection.id &&
+          source.target === target.id &&
+          source.chat_id === target.chat_id &&
+          target.user_ids.includes(source.sender_id) &&
+          (!target.thread_id || target.thread_id === source.thread_id)
         ) {
           store.finish(claim, "skipped", "Posted in the originating conversation");
           continue;

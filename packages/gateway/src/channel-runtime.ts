@@ -217,6 +217,7 @@ export async function startChannelRuntime(
 ): Promise<() => Promise<void>> {
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
+  const sideSessions = new Set<string>();
   const activeTurns = new Map<
     string,
     { session: AgentSession; recordId: string; messageId: string; cancelled: boolean }
@@ -758,6 +759,7 @@ export async function startChannelRuntime(
               .slice(-6000)
           : "";
       sessions.add(session);
+      if (launch) sideSessions.add(session.id);
       const turn = {
         session,
         recordId: record.id,
@@ -862,9 +864,11 @@ export async function startChannelRuntime(
           if (!canReplay(error) || turn.cancelled) throw error;
           await active.close();
           sessions.delete(active);
+          sideSessions.delete(active.id);
           session = await replacementSession();
           turn.session = session;
           sessions.add(session);
+          if (launch) sideSessions.add(session.id);
           if (!turn.cancelled) yield* sendEvents(session);
         }
       };
@@ -1029,6 +1033,7 @@ export async function startChannelRuntime(
         if (activeTurns.get(conversationKey(message))?.session === session)
           activeTurns.delete(conversationKey(message));
         sessions.delete(session);
+        sideSessions.delete(session.id);
         await session.close();
       }
     }
@@ -1078,7 +1083,10 @@ export async function startChannelRuntime(
               source.target === t.id &&
               source.chat_id === t.chat_id &&
               t.user_ids.includes(source.sender_id) &&
-              (!t.thread_id || t.thread_id === source.thread_id)
+              (!t.thread_id || t.thread_id === source.thread_id) &&
+              (!t.project_ids.length ||
+                sideSessions.has(request.input.origin.session_id) ||
+                (!!request.input.project_id && t.project_ids.includes(request.input.project_id)))
             );
           });
           if (t.notifications?.enabled && !origin.length) continue;
@@ -1104,7 +1112,10 @@ export async function startChannelRuntime(
                   return `/stop ${turn.messageId}`;
               },
               new Set(
-                origin.map((request) => request.input.project_id).filter((id) => id !== null),
+                origin
+                  .filter((request) => sideSessions.has(request.input.origin.session_id))
+                  .map((request) => request.input.project_id)
+                  .filter((id) => id !== null),
               ),
             ),
           );
@@ -1223,7 +1234,7 @@ export async function startChannelRuntime(
             text,
             connectionId: `${message.connection}:${target.id}`,
           },
-          target,
+          { ...target, sideSessions },
         );
       if (answer) await reply(message, target, answer, "plain");
       else {
@@ -1239,9 +1250,9 @@ export async function startChannelRuntime(
     };
     if (!named) return false;
     const answer =
-      human.reply(inbound, target) ??
+      human.reply(inbound, { ...target, sideSessions }) ??
       (target.attention && !message.event && !message.attachments?.length
-        ? human.replyToPendingQuestion(inbound, target)
+        ? human.replyToPendingQuestion(inbound, { ...target, sideSessions })
         : null);
     if (!answer) return false;
     await reply(message, target, answer, "plain");
@@ -1284,14 +1295,21 @@ export async function startChannelRuntime(
       "plain",
     );
   };
-  await service.start();
-  await recoverChannelReplies(service);
-  for (const row of getSqlite()
+  const interrupted = getSqlite()
     .query<{ id: string; chat_id: string }, []>(
       `SELECT id,chat_id FROM gateway_sessions WHERE status='running' AND substr(chat_id,1,10)='["channel"'`,
     )
-    .all()) {
-    await updateGatewaySession(row.id, { status: "idle" });
+    .all();
+  for (const row of interrupted) await updateGatewaySession(row.id, { status: "idle" });
+  await service.start();
+  const recovered = await recoverChannelReplies(service);
+  for (const row of interrupted.filter((row) => !recovered.has(row.id))) {
+    if (
+      getSqlite()
+        .query<{ status: string }, [string]>("SELECT status FROM gateway_sessions WHERE id=?")
+        .get(row.id)?.status !== "idle"
+    )
+      continue;
     try {
       const [, connection, chat, thread, sender] = JSON.parse(row.chat_id);
       const c = service.connection(connection);

@@ -348,32 +348,33 @@ test("should respect human-request producer provider selection without forwardin
   expect(f.payloads).toHaveLength(1);
   expect(JSON.stringify(f.payloads)).not.toContain("PRIVATE");
 });
-test("should leave a request from this destination's own conversation to that conversation", async () => {
+test("should leave a request to its own conversation only when that conversation takes approvals", async () => {
   const f = fixture();
-  f.advance();
-  const own = f.publish("human.request");
-  if (!own) throw new Error("fixture");
-  f.db.query("INSERT INTO human_requests VALUES(?,?)").run(
-    own.source_id,
-    JSON.stringify({
-      notify: ["telegram"],
-      origin: { channel: { connection: "test", target: "me", chat_id: "123", sender_id: "u" } },
-    }),
-  );
-  await f.tick();
-  expect(f.payloads).toHaveLength(0);
-  f.advance();
-  const other = f.publish("human.request");
-  if (!other) throw new Error("fixture");
-  f.db.query("INSERT INTO human_requests VALUES(?,?)").run(
-    other.source_id,
-    JSON.stringify({
-      notify: ["telegram"],
-      origin: { channel: { connection: "test", target: "dm", chat_id: "9", sender_id: "u" } },
-    }),
-  );
+  const request = (chat: string) => {
+    f.advance();
+    const event = f.publish("human.request");
+    if (!event) throw new Error("fixture");
+    f.db.query("INSERT INTO human_requests VALUES(?,?)").run(
+      event.source_id,
+      JSON.stringify({
+        notify: ["telegram"],
+        origin: { channel: { connection: "test", target: "me", chat_id: chat, sender_id: "u" } },
+      }),
+    );
+  };
+  request("123");
   await f.tick();
   expect(f.payloads).toHaveLength(1);
+  const target = f.connection.targets[0];
+  if (!target) throw new Error("fixture");
+  target.attention = true;
+  target.user_ids = ["u"];
+  request("123");
+  await f.tick();
+  expect(f.payloads).toHaveLength(1);
+  request("other");
+  await f.tick();
+  expect(f.payloads).toHaveLength(2);
 });
 
 test("should advance past filtered rows in bounded scans instead of starving later notifications", async () => {

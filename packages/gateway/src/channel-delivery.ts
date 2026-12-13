@@ -139,8 +139,11 @@ export async function recoverChannelReplies(service: ChannelService) {
  OR (json_extract(metadata,'$.channelDelivery.state')='failed' AND json_extract(metadata,'$.channelDelivery.attempt')=0))
  ORDER BY rowid LIMIT 100`)
     .all();
+  const delivered = new Set<string>();
   for (const row of rows) {
     const d = JSON.parse(row.metadata).channelDelivery as Delivery;
-    await deliver(service, row.id, row.chat_id, row.gateway_session_id, row.text, d);
+    if (await deliver(service, row.id, row.chat_id, row.gateway_session_id, row.text, d))
+      delivered.add(row.gateway_session_id);
   }
+  return delivered;
 }
