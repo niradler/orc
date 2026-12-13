@@ -706,7 +706,19 @@ test("channel commands manage scoped sessions, custom shortcuts and native slash
   });
   expect(String(sent.at(-1)?.text)).toContain("Use /session_new");
   await stop();
+  getSqlite().run(`UPDATE gateway_sessions SET status='running' WHERE chat_id LIKE '%"commands"%'`);
+  const beforeRestart = sent.length;
   stop = await startChannelRuntime(service, agentLaunch);
+  expect(sent.slice(beforeRestart).map((p) => p.text)).toContain(
+    "ORC restarted before finishing this reply. Send it again.",
+  );
+  expect(
+    getSqlite()
+      .query<{ n: number }, []>(
+        `SELECT count(*) AS n FROM gateway_sessions WHERE status='running' AND chat_id LIKE '%"commands"%'`,
+      )
+      .get()?.n,
+  ).toBe(0);
   await service.receive({
     ...message,
     message_id: "command-after-restart",
@@ -1308,6 +1320,66 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls[offset + 2]?.resume).toBe(false);
   await service.receive({ ...base, message_id: "C1:4", root: "4.0", text: "no mention" });
   expect(calls).toHaveLength(offset + 3);
+});
+
+test("a thread follow-up continues the route that started it before fresh matching", async () => {
+  requirePermission = false;
+  const prefixed = {
+    id: "prefixed",
+    name: "Prefixed",
+    condition: { field: "text" as const, op: "starts_with" as const, value: "@orc asst" },
+    action: {
+      type: "agent" as const,
+      agent: "channels-fixture",
+      model: "prefixed-model",
+      project_id: "p1",
+      session: "thread" as const,
+    },
+  };
+  const followups = {
+    id: "followups",
+    name: "Followups",
+    condition: {
+      any: [
+        { field: "is_mention" as const, op: "is" as const, value: true },
+        { field: "is_followup" as const, op: "is" as const, value: true },
+      ],
+    },
+    action: {
+      type: "agent" as const,
+      agent: "channels-fixture",
+      model: "followup-model",
+      project_id: "p1",
+      session: "thread" as const,
+    },
+  };
+  const connection = {
+    id: "slack-continue",
+    name: "Slack continue",
+    provider: "slack" as const,
+    enabled: true,
+    credentials: { bot_token: "fixture", app_token: "fixture" },
+    targets: [{ id: "team", name: "Team", chat_id: "C9", user_ids: ["nir"], inbound: true }],
+    routes: [prefixed, followups],
+  };
+  await service.save(connection);
+  const base = { ...message, connection: "slack-continue", chat: "C9", is_direct: false };
+  const offset = calls.length;
+  await service.receive({ ...base, message_id: "C9:1", root: "1.0", text: "@orc asst hello" });
+  expect(calls[offset]?.opts.model).toBe("prefixed-model");
+  await service.receive({ ...base, message_id: "C9:2", thread: "1.0", root: "2.0", text: "more" });
+  expect(calls[offset + 1]).toMatchObject({ resume: true, opts: { model: "prefixed-model" } });
+  await service.receive({ ...base, message_id: "C9:3", root: "3.0", is_mention: true, text: "hi" });
+  expect(calls[offset + 2]?.opts.model).toBe("followup-model");
+  await service.receive({ ...base, message_id: "C9:4", root: "4.0", text: "@orc asst x" });
+  expect(calls[offset + 3]?.opts.model).toBe("prefixed-model");
+  await service.save({
+    ...service.connection("slack-continue"),
+    credentials: { bot_token: "fixture", app_token: "fixture" },
+    routes: [{ ...prefixed, action: { ...prefixed.action, model: "changed-model" } }, followups],
+  });
+  await service.receive({ ...base, message_id: "C9:5", thread: "4.0", root: "5.0", text: "again" });
+  expect(calls[offset + 4]).toMatchObject({ resume: false, opts: { model: "followup-model" } });
 });
 
 test("joining a Slack thread includes its parent, shares the session, and only adds missing replies", async () => {

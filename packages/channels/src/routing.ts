@@ -69,20 +69,15 @@ export function routeMessage(
   continues?: (route: ChannelRoute) => boolean,
 ): ChannelRoute | undefined {
   return (
+    (continues &&
+      routes.find(
+        (route) => route.enabled && validChannelCondition(route.condition) && continues(route),
+      )) ??
     routes.find(
       (route) =>
         route.enabled &&
         validChannelCondition(route.condition) &&
         matchesCondition(route.condition, message, now),
-    ) ??
-    (!message.is_mention && continues
-      ? routes.find(
-          (route) =>
-            route.enabled &&
-            validChannelCondition(route.condition) &&
-            matchesCondition(route.condition, { ...message, is_mention: true }, now) &&
-            continues(route),
-        )
-      : undefined)
+    )
   );
 }

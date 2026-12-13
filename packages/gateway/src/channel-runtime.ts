@@ -1284,6 +1284,38 @@ export async function startChannelRuntime(
   };
   await service.start();
   await recoverChannelReplies(service);
+  for (const row of getSqlite()
+    .query<{ id: string; chat_id: string }, []>(
+      `SELECT id,chat_id FROM gateway_sessions WHERE status='running' AND substr(chat_id,1,10)='["channel"'`,
+    )
+    .all()) {
+    await updateGatewaySession(row.id, { status: "idle" });
+    try {
+      const [, connection, chat, thread, sender] = JSON.parse(row.chat_id);
+      const c = service.connection(connection);
+      const target = c.targets.find(
+        (t) =>
+          t.outbound &&
+          (sender
+            ? targetAccepts(t, chat, thread ?? undefined, sender)
+            : t.chat_id === chat && (!t.thread_id || t.thread_id === thread)),
+      );
+      if (c.enabled && target)
+        await service.send(
+          {
+            connection,
+            target: target.id,
+            chat_id: chat,
+            message: {
+              text: "ORC restarted before finishing this reply. Send it again.",
+              format: "plain",
+            },
+            ...(thread ? { thread_id: thread } : {}),
+          },
+          true,
+        );
+    } catch {}
+  }
   let notificationForwarding: Promise<void> | undefined;
   const timer = setInterval(() => {
     void notify().catch(() => {});
