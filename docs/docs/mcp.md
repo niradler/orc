@@ -106,8 +106,8 @@ back to the agent and the wait continues. A caller that cannot answer, declines,
 or meets a secret question gets `pending_question` (the questions, `run_id`,
 `request_id` and an `answer_link` to the chat). An agent client answers it with
 `session_answer {"session_id","request_id","answers":{"q-0":"blue"}}`, or a person
-answers at the link. Claude Code declares form elicitation but not tasks, and shows
-elicitation forms to its user, so as a client it takes the `session_answer` path. To limit what an external client can do, give it an expiring
+answers at the link. ORC speaks MCP 2025-11-25, where Claude Code declares form
+elicitation and no tasks, so a Claude Code client answers with `session_answer`. To limit what an external client can do, give it an expiring
 access token or a `?mode=restricted` connection, which allows only `notify`.
 The coordinator appears in Chat and Sessions like any root conversation, and
 the same ownership guardrails apply: it can steer or stop only its own
