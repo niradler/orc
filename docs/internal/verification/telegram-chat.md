@@ -67,18 +67,18 @@ temporary polling transfer to the isolated source candidate, followed by lab
 restoration. A bounded watchdog guarded restoration, and every transfer checked
 the original configuration and encrypted credential hashes.
 
-| Behavior | Observed result |
-| --- | --- |
-| Telegram command menu | Provider returned `session_new` and `session_list` alongside the main controls. |
-| New session and project paging | Created a session, paged the native project picker and selected a project on its second page. |
-| Agent and model | Selected the default Codex agent and GPT-6.1-Sol through native pickers. |
-| Real model and follow-up | Codex returned the requested marker and recalled the earlier test phrase. |
-| Session switch/resume | Created another session, selected the earlier one, and recalled its phrase with the same native session ID. |
-| Approvals and questions | Approved benign metadata/question calls through Telegram; Blue completed the durable question, was acknowledged, and resumed the agent to `E2E_COLOR:Blue`. |
-| Stop and queued input | Clicked **Stop this turn** on a pending approval; the session stopped and queued input produced no agent response. |
-| Rich content | Bold text, bullets and an HTTPS link rendered in Telegram. |
-| Long reply | A 6,389-character, 90-line reply arrived in two accepted messages and one final control panel. All 90 markers remained present; each displayed chunk matched its source after Telegram's boundary-whitespace trimming. |
-| Restoration | Candidate polling disabled; lab polling enabled and ready with configuration/credential hashes unchanged. |
+| Behavior                       | Observed result                                                                                                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Telegram command menu          | Provider returned `session_new` and `session_list` alongside the main controls.                                                                                                                                        |
+| New session and project paging | Created a session, paged the native project picker and selected a project on its second page.                                                                                                                          |
+| Agent and model                | Selected the default Codex agent and GPT-6.1-Sol through native pickers.                                                                                                                                               |
+| Real model and follow-up       | Codex returned the requested marker and recalled the earlier test phrase.                                                                                                                                              |
+| Session switch/resume          | Created another session, selected the earlier one, and recalled its phrase with the same native session ID.                                                                                                            |
+| Approvals and questions        | Approved benign metadata/question calls through Telegram; Blue completed the durable question, was acknowledged, and resumed the agent to `E2E_COLOR:Blue`.                                                            |
+| Stop and queued input          | Clicked **Stop this turn** on a pending approval; the session stopped and queued input produced no agent response.                                                                                                     |
+| Rich content                   | Bold text, bullets and an HTTPS link rendered in Telegram.                                                                                                                                                             |
+| Long reply                     | A 6,389-character, 90-line reply arrived in two accepted messages and one final control panel. All 90 markers remained present; each displayed chunk matched its source after Telegram's boundary-whitespace trimming. |
+| Restoration                    | Candidate polling disabled; lab polling enabled and ready with configuration/credential hashes unchanged.                                                                                                              |
 
 The initial live pass exposed two improvements included here: retain Stop on the
 current request card, and replace fixed 500-character chunks (13 messages for the

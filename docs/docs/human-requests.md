@@ -140,7 +140,7 @@ Use `-` instead of a file for JSON on stdin. Example question:
 
 ```json
 {
-  "origin": {"session_id": "my-session", "backend": "my-agent", "request_id": "color"},
+  "origin": { "session_id": "my-session", "backend": "my-agent", "request_id": "color" },
   "kind": "question",
   "prompt": "Which color?",
   "choices": ["Blue", "Green"]
@@ -284,16 +284,16 @@ secret. The failure reason is recorded in the ORC logs.
 
 ## Lifecycle and limits
 
-| Situation | Behavior |
-| --- | --- |
-| Browser disconnect/reload | Request and answer remain in SQLite; SSE reconnect fetches the current snapshot. |
-| Native call cancelled | Pending request is cancelled; a late answer is rejected. |
-| Native connection lost | Request becomes unavailable and cannot authorize anything. An abruptly lost waiting owner is detected after its 30-second heartbeat lease. |
-| Rule changed/disabled while waiting | The old review is invalidated. Every matching rule revision must remain active. |
-| Answer saved | Shows answered until delivery is acknowledged; this does not mean a command ran. |
-| Managed daemon dies | Requests remain, but a dead native process is not automatically recreated. Its outstanding owned request becomes unavailable. |
-| Independent CLI/MCP workflow restarts | It can reconnect using its retained request ID and stable origin. |
-| Expired or unavailable request | No approval is granted; unavailable answers remain visible for inspection and can be dismissed. |
+| Situation                             | Behavior                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Browser disconnect/reload             | Request and answer remain in SQLite; SSE reconnect fetches the current snapshot.                                                           |
+| Native call cancelled                 | Pending request is cancelled; a late answer is rejected.                                                                                   |
+| Native connection lost                | Request becomes unavailable and cannot authorize anything. An abruptly lost waiting owner is detected after its 30-second heartbeat lease. |
+| Rule changed/disabled while waiting   | The old review is invalidated. Every matching rule revision must remain active.                                                            |
+| Answer saved                          | Shows answered until delivery is acknowledged; this does not mean a command ran.                                                           |
+| Managed daemon dies                   | Requests remain, but a dead native process is not automatically recreated. Its outstanding owned request becomes unavailable.              |
+| Independent CLI/MCP workflow restarts | It can reconnect using its retained request ID and stable origin.                                                                          |
+| Expired or unavailable request        | No approval is granted; unavailable answers remain visible for inspection and can be dismissed.                                            |
 
 Supported MCP forms contain non-secret primitive fields. URL authentication,
 secret fields and unsupported schema constraints are explicitly cancelled with a

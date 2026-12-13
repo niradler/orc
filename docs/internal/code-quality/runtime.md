@@ -32,38 +32,38 @@ Four kinds of problem stand out:
 
 ## Prioritized findings
 
-| ID | Title | Category | Impact | Effort | Files |
-|---|---|---|---|---|---|
-| R-1 | Telegram handles updates one at a time, so permission buttons deadlock until timeout | Correctness | High | S ⚡ | gateway/src/telegram.ts, manager.ts, agent-runner.ts |
-| R-2 | No `bot.catch`: one thrown error stops the Telegram bot for good | Correctness | High | S ⚡ | gateway/src/telegram.ts |
-| R-3 | Task loop stalls permanently if `job_runs` insert throws | Correctness | High | S ⚡ | runner/src/task-loop.ts |
-| R-4 | No shared process-tree kill: job timeouts and agent `close()` leave orphans | Perf/Correctness | High | M | runner/src/executor.ts, core/src/exec-host.ts, agent-runtime/*, cli daemon.ts |
-| R-5 | Command jobs buffer up to 200 MB, then one giant INSERT | Performance | High | S ⚡ | runner/src/executor.ts |
-| R-6 | #111-class async-module hazard still in the bundled CLI | Correctness | High | S ⚡ | mcp/src/index.ts, knowledge/src/parsers/worker.ts, api/src/routes/mcp.ts |
-| R-7 | Knowledge-base folder sources fully re-read and re-hashed every 60 s, synchronously | Performance | High | M | knowledge/src/service.ts |
-| R-8 | `claude.ts`/`acpx.ts` lose exit/auth errors and report success | Correctness | High | S ⚡ | agent-runtime/src/claude.ts, acpx.ts |
-| R-9 | Agent/task text put into Telegram HTML without escaping | Correctness | High | S ⚡ | gateway/src/agent-runner.ts, manager.ts, direct.ts |
-| R-10 | CLI startup loads the whole platform for every command | Performance | High | M | cli/src/index.ts, commands/*, agent-runtime/src/claude-sdk.ts |
-| R-11 | CLI exits 0 on API errors, `--json` errors print `[object Object]`, 4 helper variants | Reuse/Correctness | High | M | cli/src/commands/*.ts |
-| R-12 | Every live flow node starts its own 5 s timeout sweep over all flows | Performance | Med | S ⚡ | runner/src/flow-runner.ts |
-| R-13 | Watch jobs: no debounce, no concurrency cap; manual/watch can overlap cron | Perf/Correctness | High | S ⚡ | runner/src/watcher.ts, executor.ts, scheduler.ts |
-| R-14 | Session plumbing duplicated across 7 agent backends | Reuse | Med | M | agent-runtime/src/*.ts |
-| R-15 | `send()` race: previous turn's cleanup ends the new turn | Correctness | Med | S | agent-runtime/src/claude-sdk.ts, agentapi.ts |
-| R-16 | "Agent turn with timeout" copied 3× in runner; DB write per streamed event | Reuse/Perf | Med | M | runner/src/job-actions.ts, kb-digest.ts, flow-runner.ts |
-| R-17 | 8+ API base-URL/secret resolvers; SDK ignores `ORC_API_BASE` and breaks on `::` | Reuse/Correctness | High | S ⚡ | sdk/src/client.ts, mcp, core, cli, desktop |
-| R-18 | MCP: switch with 60+ cases, unvalidated `args as` casts, `task_create` drifted from API | Reuse/Flow | Med | L | mcp/src/tools.ts, kb-tools.ts |
-| R-19 | Rule poller re-runs DDL + PRAGMA every 2 s; rule actions run strictly one at a time | Performance | Med | S ⚡ | runner/src/rule-actions.ts, scheduler.ts |
-| R-20 | Gateway session ownership is split: processes orphaned, `activeSessions` leaks | Flow/Leak | Med | M | gateway/src/direct.ts, agent-runner.ts, manager.ts |
-| R-21 | Logger does `existsSync` + `statSync` + `appendFileSync` on every log line | Performance | Med | S ⚡ | core/src/logger.ts |
-| R-22 | One-shot jobs more than 24.8 days out fire immediately; callback has no try | Correctness | Med | S ⚡ | runner/src/scheduler.ts |
-| R-23 | Oversized files (top 15) and suggested splits | Code flow | Med | L | see section |
-| R-24 | Package dependency cycles hidden behind dynamic imports | Code flow | Med | M | task-service, runner, mcp, api |
-| R-25 | Errors swallowed silently, plus floating promises | Best practice | Med | S | many (listed) |
-| R-26 | Desktop overwrites the user's whole `config.json` on a parse error | Correctness | Med | S ⚡ | desktop/src/main.ts |
-| R-27 | Smaller correctness items (short IDs, Windows daemon stop, Codex half-start, prompt in argv, chunking) | Correctness | Med | S–M | various |
-| R-28 | N+1 queries in drain/reconcile; corpus loaded twice at startup | Performance | Low-Med | S | runner/src/flow-runner.ts, knowledge/src/service.ts |
-| R-29 | Type casts on raw SQL; typed `query<Row,Params>` not used | Best practice | Low | S | runner, knowledge |
-| R-30 | Compiled binary re-installs embedded skills on every launch | Performance | Low | S | cli/src/bin-entry.ts, core/src/builtin-skills.ts |
+| ID   | Title                                                                                                  | Category          | Impact  | Effort | Files                                                                         |
+| ---- | ------------------------------------------------------------------------------------------------------ | ----------------- | ------- | ------ | ----------------------------------------------------------------------------- |
+| R-1  | Telegram handles updates one at a time, so permission buttons deadlock until timeout                   | Correctness       | High    | S ⚡   | gateway/src/telegram.ts, manager.ts, agent-runner.ts                          |
+| R-2  | No `bot.catch`: one thrown error stops the Telegram bot for good                                       | Correctness       | High    | S ⚡   | gateway/src/telegram.ts                                                       |
+| R-3  | Task loop stalls permanently if `job_runs` insert throws                                               | Correctness       | High    | S ⚡   | runner/src/task-loop.ts                                                       |
+| R-4  | No shared process-tree kill: job timeouts and agent `close()` leave orphans                            | Perf/Correctness  | High    | M      | runner/src/executor.ts, core/src/exec-host.ts, agent-runtime/*, cli daemon.ts |
+| R-5  | Command jobs buffer up to 200 MB, then one giant INSERT                                                | Performance       | High    | S ⚡   | runner/src/executor.ts                                                        |
+| R-6  | #111-class async-module hazard still in the bundled CLI                                                | Correctness       | High    | S ⚡   | mcp/src/index.ts, knowledge/src/parsers/worker.ts, api/src/routes/mcp.ts      |
+| R-7  | Knowledge-base folder sources fully re-read and re-hashed every 60 s, synchronously                    | Performance       | High    | M      | knowledge/src/service.ts                                                      |
+| R-8  | `claude.ts`/`acpx.ts` lose exit/auth errors and report success                                         | Correctness       | High    | S ⚡   | agent-runtime/src/claude.ts, acpx.ts                                          |
+| R-9  | Agent/task text put into Telegram HTML without escaping                                                | Correctness       | High    | S ⚡   | gateway/src/agent-runner.ts, manager.ts, direct.ts                            |
+| R-10 | CLI startup loads the whole platform for every command                                                 | Performance       | High    | M      | cli/src/index.ts, commands/*, agent-runtime/src/claude-sdk.ts                 |
+| R-11 | CLI exits 0 on API errors, `--json` errors print `[object Object]`, 4 helper variants                  | Reuse/Correctness | High    | M      | cli/src/commands/*.ts                                                         |
+| R-12 | Every live flow node starts its own 5 s timeout sweep over all flows                                   | Performance       | Med     | S ⚡   | runner/src/flow-runner.ts                                                     |
+| R-13 | Watch jobs: no debounce, no concurrency cap; manual/watch can overlap cron                             | Perf/Correctness  | High    | S ⚡   | runner/src/watcher.ts, executor.ts, scheduler.ts                              |
+| R-14 | Session plumbing duplicated across 7 agent backends                                                    | Reuse             | Med     | M      | agent-runtime/src/*.ts                                                        |
+| R-15 | `send()` race: previous turn's cleanup ends the new turn                                               | Correctness       | Med     | S      | agent-runtime/src/claude-sdk.ts, agentapi.ts                                  |
+| R-16 | "Agent turn with timeout" copied 3× in runner; DB write per streamed event                             | Reuse/Perf        | Med     | M      | runner/src/job-actions.ts, kb-digest.ts, flow-runner.ts                       |
+| R-17 | 8+ API base-URL/secret resolvers; SDK ignores `ORC_API_BASE` and breaks on `::`                        | Reuse/Correctness | High    | S ⚡   | sdk/src/client.ts, mcp, core, cli, desktop                                    |
+| R-18 | MCP: switch with 60+ cases, unvalidated `args as` casts, `task_create` drifted from API                | Reuse/Flow        | Med     | L      | mcp/src/tools.ts, kb-tools.ts                                                 |
+| R-19 | Rule poller re-runs DDL + PRAGMA every 2 s; rule actions run strictly one at a time                    | Performance       | Med     | S ⚡   | runner/src/rule-actions.ts, scheduler.ts                                      |
+| R-20 | Gateway session ownership is split: processes orphaned, `activeSessions` leaks                         | Flow/Leak         | Med     | M      | gateway/src/direct.ts, agent-runner.ts, manager.ts                            |
+| R-21 | Logger does `existsSync` + `statSync` + `appendFileSync` on every log line                             | Performance       | Med     | S ⚡   | core/src/logger.ts                                                            |
+| R-22 | One-shot jobs more than 24.8 days out fire immediately; callback has no try                            | Correctness       | Med     | S ⚡   | runner/src/scheduler.ts                                                       |
+| R-23 | Oversized files (top 15) and suggested splits                                                          | Code flow         | Med     | L      | see section                                                                   |
+| R-24 | Package dependency cycles hidden behind dynamic imports                                                | Code flow         | Med     | M      | task-service, runner, mcp, api                                                |
+| R-25 | Errors swallowed silently, plus floating promises                                                      | Best practice     | Med     | S      | many (listed)                                                                 |
+| R-26 | Desktop overwrites the user's whole `config.json` on a parse error                                     | Correctness       | Med     | S ⚡   | desktop/src/main.ts                                                           |
+| R-27 | Smaller correctness items (short IDs, Windows daemon stop, Codex half-start, prompt in argv, chunking) | Correctness       | Med     | S–M    | various                                                                       |
+| R-28 | N+1 queries in drain/reconcile; corpus loaded twice at startup                                         | Performance       | Low-Med | S      | runner/src/flow-runner.ts, knowledge/src/service.ts                           |
+| R-29 | Type casts on raw SQL; typed `query<Row,Params>` not used                                              | Best practice     | Low     | S      | runner, knowledge                                                             |
+| R-30 | Compiled binary re-installs embedded skills on every launch                                            | Performance       | Low     | S      | cli/src/bin-entry.ts, core/src/builtin-skills.ts                              |
 
 ⚡ = quick win.
 
@@ -74,7 +74,7 @@ Four kinds of problem stand out:
 **Evidence**
 - grammY processes polled updates one at a time: `node_modules/grammy/out/bot.js:191-195` (`// handle updates sequentially (!)` … `await this.handleUpdate(update)`).
 - The message handler awaits the whole agent turn: `telegram.ts:178` `await dispatch(...)` → `manager.ts:402` `await this.runAgentTurnWithPreview` → `agent-runner.ts:213` `await ctx.permissionManager.waitFor(requestId)`.
-- The Allow/Deny `callback_query` is the *next* update, so it is only processed after the current turn ends. The turn cannot end until the button is answered, so the permission sits until its 30-minute timeout (`permission-manager.ts:1`) and is then denied.
+- The Allow/Deny `callback_query` is the _next_ update, so it is only processed after the current turn ends. The turn cannot end until the button is answered, so the permission sits until its 30-minute timeout (`permission-manager.ts:1`) and is then denied.
 - Every other chat is blocked meanwhile, and the "still processing" reply (`manager.ts:397`) can never be sent.
 
 **Why it matters:** human-in-the-loop over Telegram does not work for any tool that needs approval.
@@ -93,7 +93,7 @@ Four kinds of problem stand out:
 ## R-3 Task loop stalls permanently if `job_runs` insert throws ⚡
 
 **Evidence:** `runner/src/task-loop.ts:146-166`.
-- `cycleRunning = true` is set at :146. `jobs.findFirst` and `db.insert(job_runs)` then run *before* the `try` at :168.
+- `cycleRunning = true` is set at :146. `jobs.findFirst` and `db.insert(job_runs)` then run _before_ the `try` at :168.
 - `finally { cycleRunning = false }` only covers the `try`.
 - If either call throws (for example SQLITE_BUSY), every later cycle hits the guard at :141 and returns, logging only at debug level.
 
@@ -117,7 +117,7 @@ Related, in the same file: `triggerTaskCheck` (`:236-247`) drops triggers that a
 **Fix:** move it to `@orc/core/process` as one shared helper:
 
 ```ts
-export async function killTree(proc: Subprocess, graceMs = 5000): Promise<void>
+export async function killTree(proc: Subprocess, graceMs = 5000): Promise<void>;
 // POSIX: kill(-pid, SIGTERM) → wait graceMs → kill(-pid, SIGKILL)   (spawn with detached/process group)
 // win32: taskkill /T /PID → wait → taskkill /F /T /PID
 ```
@@ -128,7 +128,7 @@ export async function killTree(proc: Subprocess, graceMs = 5000): Promise<void>
 ## R-5 Command jobs buffer up to 200 MB, then one giant INSERT ⚡
 
 **Evidence:** `runner/src/executor.ts:135` `MAX_STREAM_BYTES = … 100 * 1024 * 1024` per stream.
-- Each line is kept in `stdoutLines`/`stderrLines` *and* in `logEntries`.
+- Each line is kept in `stdoutLines`/`stderrLines` _and_ in `logEntries`.
 - Everything is written in one call: `db.insert(job_run_logs).values(logEntries)` (`:214`).
 - Only 64 KB of stdout is stored on `job_runs` anyway (`:223`).
 - With 4 parameters per row, a large run may also exceed SQLite's bound-parameter limit and lose the whole write. This is unconfirmed for Bun's SQLite build; a test would settle it.
@@ -228,9 +228,16 @@ program.command("daemon").description(...).action(async (...a) => (await import(
 **Fix:** one `cli/src/run.ts`.
 
 ```ts
-export async function run<T>(call: Promise<ApiResult<T>>, render: (d: T) => void, toJson: (d: T) => unknown = (d) => d) {
+export async function run<T>(
+  call: Promise<ApiResult<T>>,
+  render: (d: T) => void,
+  toJson: (d: T) => unknown = (d) => d,
+) {
   const r = await call;
-  if (r.error) { isJson() ? jsonErr(r.error) : console.error(`Error: ${r.error.error}`); process.exit(1); }
+  if (r.error) {
+    isJson() ? jsonErr(r.error) : console.error(`Error: ${r.error.error}`);
+    process.exit(1);
+  }
   isJson() ? jsonOut(toJson(r.data)) : render(r.data);
 }
 ```
@@ -267,13 +274,13 @@ Also share a module-level `client()` instead of 66 `createOrcClient()` calls.
 
 **Evidence**
 
-| Concern | Copies |
-|---|---|
+| Concern                                                           | Copies                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Event queue (`eventQueue`/`push`/`resolveNext`/`async *events()`) | `claude.ts:208-212,357-368`, `codex.ts:275-279,296-307`, `claude-sdk.ts:171-175,541-552`, `acpx.ts:309-313,437-446`, `a2a.ts:66-70,194-203`, `agentapi.ts:180-195`, `codex-app.ts:83-87,577-586`. The "set done + wake reader" sequence appears about 20 times, and R-8 and R-15 are bugs in these copies. |
-| JSON lines | `claude.ts:191-194` and `codex.ts:184-187` both use `try { handle(JSON.parse(line)) } catch {}`, which also hides exceptions thrown by the handler. `models.ts:117-133` re-implements line splitting instead of using `io.ts` `readLines`. |
-| stderr capture | Four different policies: a 200-line ring (`claude.ts:199`), a 100-line ring (`codex.ts:192`), an unbounded string plus one debug log per line (`acpx.ts:424`), and `"ignore"` (`codex-app.ts:406`, so Codex auth errors are never shown). |
-| Grace period then kill | 8 s (`claude.ts:375-390`, `codex.ts:313-327`), 3 s (`codex-app.ts:590-597`), immediate (`acpx.ts:459`). |
-| Environment allow-list | `buildClaudeEnv` (`claude.ts:60-88`) and `buildCodexEnv` (`codex.ts:48-79`) are near copies. |
+| JSON lines                                                        | `claude.ts:191-194` and `codex.ts:184-187` both use `try { handle(JSON.parse(line)) } catch {}`, which also hides exceptions thrown by the handler. `models.ts:117-133` re-implements line splitting instead of using `io.ts` `readLines`.                                                                 |
+| stderr capture                                                    | Four different policies: a 200-line ring (`claude.ts:199`), a 100-line ring (`codex.ts:192`), an unbounded string plus one debug log per line (`acpx.ts:424`), and `"ignore"` (`codex-app.ts:406`, so Codex auth errors are never shown).                                                                  |
+| Grace period then kill                                            | 8 s (`claude.ts:375-390`, `codex.ts:313-327`), 3 s (`codex-app.ts:590-597`), immediate (`acpx.ts:459`).                                                                                                                                                                                                    |
+| Environment allow-list                                            | `buildClaudeEnv` (`claude.ts:60-88`) and `buildCodexEnv` (`codex.ts:48-79`) are near copies.                                                                                                                                                                                                               |
 
 **Fix:** add `agent-runtime/src/session-kit.ts`.
 
@@ -399,53 +406,53 @@ They disagree on three things:
 
 ## R-23 Oversized files (top 15) and suggested splits
 
-| Lines | File | Suggested split |
-|---|---|---|
-| 2254 | mcp/src/tools.ts | Registry plus one file per domain (R-18) |
-| 2091 | runner/src/flow-runner.ts | See below |
-| 2075 | knowledge/src/service.ts | See below |
-| 1350 | core/src/exec-host.ts | `ssh/argv.ts` (quoting, sshArgv, 196-346), `ssh/master.ts` (ControlMaster lifecycle, 347-691), `host-exec.ts` (hostExec/hostSpawn, 692-906), `host-fs.ts` (read/list/stat/mkdir, 953-1305), `ssh-config.ts` (1309+) |
-| 733 | cli/src/commands/kb.ts | `kb/bases.ts`, `kb/docs.ts`, `kb/sources.ts`, `kb/digest.ts`, after R-11 removes the boilerplate |
-| 726 | mcp/src/kb-tools.ts | Folds into the registry (R-18) |
-| 688 | gateway/src/manager.ts | `GatewaySessions` (R-20), `turn-preview.ts`, `attention-scan.ts` |
-| 681 | agent-runtime/src/claude-sdk.ts | Hooks/permissions mapping vs the session driver; shrinks with R-14 |
-| 641 | core/src/skill-service.ts | Fine for now |
-| 628 | core/src/kb.ts | Fine for now |
-| 602 | agent-runtime/src/codex-app.ts | JSON-RPC client (`rpc.ts`) vs session; shrinks with R-14 |
-| 562 | gateway/src/direct.ts | One module per command group (`/task`, `/job`, `/session`, `/mem`) behind a command table |
-| 555 / 546 | core/src/flow.ts, flow-engine.ts | Pure and well-tested; leave as is |
-| 546 | agent-runtime/src/acpx.ts | Shrinks with R-14 |
+| Lines     | File                             | Suggested split                                                                                                                                                                                                     |
+| --------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2254      | mcp/src/tools.ts                 | Registry plus one file per domain (R-18)                                                                                                                                                                            |
+| 2091      | runner/src/flow-runner.ts        | See below                                                                                                                                                                                                           |
+| 2075      | knowledge/src/service.ts         | See below                                                                                                                                                                                                           |
+| 1350      | core/src/exec-host.ts            | `ssh/argv.ts` (quoting, sshArgv, 196-346), `ssh/master.ts` (ControlMaster lifecycle, 347-691), `host-exec.ts` (hostExec/hostSpawn, 692-906), `host-fs.ts` (read/list/stat/mkdir, 953-1305), `ssh-config.ts` (1309+) |
+| 733       | cli/src/commands/kb.ts           | `kb/bases.ts`, `kb/docs.ts`, `kb/sources.ts`, `kb/digest.ts`, after R-11 removes the boilerplate                                                                                                                    |
+| 726       | mcp/src/kb-tools.ts              | Folds into the registry (R-18)                                                                                                                                                                                      |
+| 688       | gateway/src/manager.ts           | `GatewaySessions` (R-20), `turn-preview.ts`, `attention-scan.ts`                                                                                                                                                    |
+| 681       | agent-runtime/src/claude-sdk.ts  | Hooks/permissions mapping vs the session driver; shrinks with R-14                                                                                                                                                  |
+| 641       | core/src/skill-service.ts        | Fine for now                                                                                                                                                                                                        |
+| 628       | core/src/kb.ts                   | Fine for now                                                                                                                                                                                                        |
+| 602       | agent-runtime/src/codex-app.ts   | JSON-RPC client (`rpc.ts`) vs session; shrinks with R-14                                                                                                                                                            |
+| 562       | gateway/src/direct.ts            | One module per command group (`/task`, `/job`, `/session`, `/mem`) behind a command table                                                                                                                           |
+| 555 / 546 | core/src/flow.ts, flow-engine.ts | Pure and well-tested; leave as is                                                                                                                                                                                   |
+| 546       | agent-runtime/src/acpx.ts        | Shrinks with R-14                                                                                                                                                                                                   |
 
 **`runner/src/flow-runner.ts`.** It already has section banners. Keep `flow-runner.ts` as a re-export so `task-loop.ts` and `api` imports keep working:
 
-| Module | Lines | Contents |
-|---|---|---|
-| `flow/live-sessions.ts` | 24-73 | |
-| `flow/store.ts` | 74-215 | Rows, `loadRun`, `saveState`, `parseJson` |
-| `flow/task-lock.ts` | 216-251 | |
-| `flow/prompt.ts` | 252-595 | |
-| `flow/apply.ts` | 596-878 | |
-| `flow/start.ts` | 879-1041 | |
-| `flow/advance.ts` | 1042-1201 | Report and infer outcome |
-| `flow/node-session.ts` | 1202-1632 | |
-| `flow/drain.ts` | 1633-1735 | |
-| `flow/interventions.ts` | 1736-1876 | |
-| `flow/sweeps.ts` | 1877-1997 | Home for R-12 |
-| `flow/views.ts` | 1998-2091 | |
+| Module                  | Lines     | Contents                                  |
+| ----------------------- | --------- | ----------------------------------------- |
+| `flow/live-sessions.ts` | 24-73     |                                           |
+| `flow/store.ts`         | 74-215    | Rows, `loadRun`, `saveState`, `parseJson` |
+| `flow/task-lock.ts`     | 216-251   |                                           |
+| `flow/prompt.ts`        | 252-595   |                                           |
+| `flow/apply.ts`         | 596-878   |                                           |
+| `flow/start.ts`         | 879-1041  |                                           |
+| `flow/advance.ts`       | 1042-1201 | Report and infer outcome                  |
+| `flow/node-session.ts`  | 1202-1632 |                                           |
+| `flow/drain.ts`         | 1633-1735 |                                           |
+| `flow/interventions.ts` | 1736-1876 |                                           |
+| `flow/sweeps.ts`        | 1877-1997 | Home for R-12                             |
+| `flow/views.ts`         | 1998-2091 |                                           |
 
 **`knowledge/src/service.ts`.** Keep `KnowledgeService` as a thin facade over:
 
-| Module | Lines |
-|---|---|
-| `formats.ts` | 87-134, 2016-2075 |
-| `authz.ts` | 302-354 |
-| `bases.ts` | 355-478 |
-| `documents.ts` | 479-915 |
-| `comments.ts` | 916-1037 |
-| `digests.ts` | 1038-1254 |
-| `uploads.ts` | 1255-1438 |
-| `maintenance.ts` | 1485-1672, 1977-2015 |
-| `sources.ts` (home for R-7) | 1673-1976 |
+| Module                      | Lines                |
+| --------------------------- | -------------------- |
+| `formats.ts`                | 87-134, 2016-2075    |
+| `authz.ts`                  | 302-354              |
+| `bases.ts`                  | 355-478              |
+| `documents.ts`              | 479-915              |
+| `comments.ts`               | 916-1037             |
+| `digests.ts`                | 1038-1254            |
+| `uploads.ts`                | 1255-1438            |
+| `maintenance.ts`            | 1485-1672, 1977-2015 |
+| `sources.ts` (home for R-7) | 1673-1976            |
 
 ## R-24 Package dependency cycles hidden behind dynamic imports
 
@@ -461,25 +468,29 @@ They disagree on three things:
 
 ```ts
 // task-service
-export const transitionHooks = { onExternalStatus: async (_id, _s, _a) => {}, onTaskFreed: () => {} };
+export const transitionHooks = {
+  onExternalStatus: async (_id, _s, _a) => {},
+  onTaskFreed: () => {},
+};
 // runner/src/index (at startScheduler/startTaskLoop)
-transitionHooks.onExternalStatus = onTaskStatusChangedExternally; transitionHooks.onTaskFreed = triggerTaskCheck;
+transitionHooks.onExternalStatus = onTaskStatusChangedExternally;
+transitionHooks.onTaskFreed = triggerTaskCheck;
 ```
 
 Then remove `@orc/runner` from task-service's dependencies and turn the api/mcp dynamic imports into static ones. Move the mcp test that needs `@orc/api` into `packages/api`.
 
 ## R-25 Errors swallowed silently, plus floating promises
 
-| Location | Problem |
-|---|---|
-| `runner/src/flow-runner.ts:155-161` | `parseJson` returns the fallback on corrupt JSON, so `loadRun` (`:177-180`) treats a corrupt `active`/`joins` as empty. The run later halts as `stalled` with no trace of the cause. Log the row id. `knowledge/src/catalog.ts:102-108` is a duplicate silent `json()`; share one helper in core. |
-| `flow-runner.ts:662,850` | `catch { // Unique index … }` swallows *every* error. Match `/UNIQUE constraint/` and rethrow the rest. |
-| `knowledge/src/jobs.ts:109` | `this.execute(...).finally(...)` stored without `.catch`. If `finish`/`markFailed` throws (for example `JSON.parse(doc.warnings)` at `:167`), the rejection is unhandled. |
-| `gateway/src/slack.ts:219` | `void handleEnvelope(...)` with no catch: bad JSON or a failing listener becomes an unhandled rejection. |
-| `agent-runtime/src/orc-mcp.ts:77` | `cleanup: () => void removeHostFile(...)`: an unhandled rejection over SSH. |
-| `kb-digest.ts:186` | `void session?.close()` with no catch. |
-| `claude.ts:191-194`, `codex.ts:184-187` | `catch {}` around `JSON.parse` *and* the handler, so handler bugs vanish. |
-| `gateway/manager.ts:145,160`, `human-requests.ts:55`, `slack.ts:140`, `preview-manager.ts:123`; `watcher.ts:31,54`; `flow-runner.ts:62,1434,1481`; `mcp/tools.ts:1612`; `cli daemon.ts:139,192,205,234`; `core/logger.ts:66,79` | Bare `catch {}` / `.catch(() => {})`. Close paths should at least log at debug level. Errors in the attention scan and in adapter stop should log at warn. |
+| Location                                                                                                                                                                                                                        | Problem                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runner/src/flow-runner.ts:155-161`                                                                                                                                                                                             | `parseJson` returns the fallback on corrupt JSON, so `loadRun` (`:177-180`) treats a corrupt `active`/`joins` as empty. The run later halts as `stalled` with no trace of the cause. Log the row id. `knowledge/src/catalog.ts:102-108` is a duplicate silent `json()`; share one helper in core. |
+| `flow-runner.ts:662,850`                                                                                                                                                                                                        | `catch { // Unique index … }` swallows _every_ error. Match `/UNIQUE constraint/` and rethrow the rest.                                                                                                                                                                                           |
+| `knowledge/src/jobs.ts:109`                                                                                                                                                                                                     | `this.execute(...).finally(...)` stored without `.catch`. If `finish`/`markFailed` throws (for example `JSON.parse(doc.warnings)` at `:167`), the rejection is unhandled.                                                                                                                         |
+| `gateway/src/slack.ts:219`                                                                                                                                                                                                      | `void handleEnvelope(...)` with no catch: bad JSON or a failing listener becomes an unhandled rejection.                                                                                                                                                                                          |
+| `agent-runtime/src/orc-mcp.ts:77`                                                                                                                                                                                               | `cleanup: () => void removeHostFile(...)`: an unhandled rejection over SSH.                                                                                                                                                                                                                       |
+| `kb-digest.ts:186`                                                                                                                                                                                                              | `void session?.close()` with no catch.                                                                                                                                                                                                                                                            |
+| `claude.ts:191-194`, `codex.ts:184-187`                                                                                                                                                                                         | `catch {}` around `JSON.parse` _and_ the handler, so handler bugs vanish.                                                                                                                                                                                                                         |
+| `gateway/manager.ts:145,160`, `human-requests.ts:55`, `slack.ts:140`, `preview-manager.ts:123`; `watcher.ts:31,54`; `flow-runner.ts:62,1434,1481`; `mcp/tools.ts:1612`; `cli daemon.ts:139,192,205,234`; `core/logger.ts:66,79` | Bare `catch {}` / `.catch(() => {})`. Close paths should at least log at debug level. Errors in the attention scan and in adapter stop should log at warn.                                                                                                                                        |
 
 **Fix:** add `ignoreError(ns, label)` (logs at debug level) and `logRejection(ns, label)` helpers in `@orc/core/logger`. They make intentional swallowing explicit and searchable, and a Biome `noEmptyBlockStatements` rule then catches regressions.
 

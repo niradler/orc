@@ -22,11 +22,11 @@ output `vars`. Human decisions stay in the authenticated UI or API.
 
 ## Dev-port proxy tools
 
-| Tool | Inputs | Result |
-| --- | --- | --- |
-| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
-| `proxy_list` | Optional `session_id` | Session forwards and available operator capabilities |
-| `proxy_stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
+| Tool           | Inputs                                                                                            | Result                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry                                |
+| `proxy_list`   | Optional `session_id`                                                                             | Session forwards and available operator capabilities              |
+| `proxy_stop`   | `id`, optional `session_id`                                                                       | Stop access and active proxy connections without stopping the app |
 
 `session_id` defaults to the bound calling session. Unbound/coordinator
 connections must supply the target session. Project-scoped connections cannot
@@ -104,8 +104,10 @@ caller: as `input_required` on its task when the call opted into the tasks
 extension with form elicitation, or as live elicitation on stdio. The answer goes
 back to the agent and the wait continues. A caller that cannot answer, declines,
 or meets a secret question gets `pending_question` (the questions, `run_id`,
-`request_id` and an `answer_link` to the chat) while the question stays open for
-a human in ORC. To limit what an external client can do, give it an expiring
+`request_id` and an `answer_link` to the chat). An agent client answers it with
+`session_answer {"session_id","request_id","answers":{"q-0":"blue"}}`, or a person
+answers at the link. Claude Code declares form elicitation but not tasks, and shows
+elicitation forms to its user, so as a client it takes the `session_answer` path. To limit what an external client can do, give it an expiring
 access token or a `?mode=restricted` connection, which allows only `notify`.
 The coordinator appears in Chat and Sessions like any root conversation, and
 the same ownership guardrails apply: it can steer or stop only its own
@@ -234,15 +236,15 @@ With no secret configured, requests are accepted unauthenticated. To avoid handi
 
 ## Query parameters
 
-| Parameter  | Example                    | Effect                                         |
-| ---------- | -------------------------- | ---------------------------------------------- |
-| `mode`     | `/mcp?mode=meta`           | `meta` or `full`. Overrides `mcp.default_mode`. |
-| `include`  | `/mcp?include=task_list,task_get` | Select only these tools from the available catalog. |
-| `exclude`  | `/mcp?exclude=task_create` | Omit these tools, even when also included. |
-| `project`  | `/mcp?project=my-app`      | Default project for tool calls and list views  |
-| `projects` | `/mcp?projects=my-app,api` | Default projects, in priority order (max 50)   |
-| `session`  | `/mcp?session=<id>`        | Bind caller session identity (also accepted via `X-ORC-Session` header) |
-| `client`   | `/mcp?client=grok-bot`     | Name the coordinator for an unbound authenticated connection            |
+| Parameter  | Example                           | Effect                                                                  |
+| ---------- | --------------------------------- | ----------------------------------------------------------------------- |
+| `mode`     | `/mcp?mode=meta`                  | `meta` or `full`. Overrides `mcp.default_mode`.                         |
+| `include`  | `/mcp?include=task_list,task_get` | Select only these tools from the available catalog.                     |
+| `exclude`  | `/mcp?exclude=task_create`        | Omit these tools, even when also included.                              |
+| `project`  | `/mcp?project=my-app`             | Default project for tool calls and list views                           |
+| `projects` | `/mcp?projects=my-app,api`        | Default projects, in priority order (max 50)                            |
+| `session`  | `/mcp?session=<id>`               | Bind caller session identity (also accepted via `X-ORC-Session` header) |
+| `client`   | `/mcp?client=grok-bot`            | Name the coordinator for an unbound authenticated connection            |
 
 By default all otherwise available tools remain available. Pass each filter once with comma-separated, exact ORC tool names. Unknown names and empty entries return HTTP 400. In meta mode the wrappers stay available. The filters apply to the underlying tools in search, descriptions, direct calls, `tool_invoke` and scripts run by `tool_execute`. For example, `/mcp?mode=meta&include=task_list,task_get&exclude=task_get` leaves only `task_list`. External Spec operations are selected by their ORC wrapper names such as `spec_invoke`, not by individual external tool names.
 
@@ -322,14 +324,14 @@ ORC checks each scripted call against the calling session's workspace rules usin
 
 Send `tool_execute` an object with `code` and an optional `timeout_ms`. The code is a JavaScript async function body with `await` and `return`.
 
-| Inside the script                                             | What it returns                                                                                                                                                                                                                                                                       |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `await tools.search(query, { limit, offset, connection })`    | `{ tools, total, connections }` with names, short descriptions and read/write effects. External Spec matches carry `connection` and `external: true`; an empty query pages eligible tools and lists external connections.                                                             |
-| `await tools.describe(name, { connection })`                  | Description, input JSON Schema, read/write effect, and output guidance where available. External tools are labeled `external: true` with their `connection`.                                                                                                                          |
-| `await tools.call(name, args, { connection?, timeout_ms? })`  | Never throws: `{ ok: true, data, text }` on success (`data` is structured data for typed/JSON tools such as `task_list`, `flow_status`, `project_list`, `session_list`, `session_send`, plus raw `text`) or `{ ok: false, error: { code, message } }` on failure or per-call timeout. |
-| `await tools.allSettled(calls, { connection?, timeout_ms? })` | Runs a batch of `{ name, args?, connection?, timeout_ms? }` descriptors or `tools.call(...)` promises concurrently and returns one `{ ok, ... }` envelope per item so a failure or timeout never discards successful results.                                                         |
-| `tools.pick(objOrArray, keys)`                                | Projects an object or array of objects to only the listed keys before returning.                                                                                                                                                                                                      |
-| `await tools.elicit(message, requestedSchema)`                | Ask for input with a form schema and return `{ action, content }` (`action` is `accept`, `decline` or `cancel`). Live connections use spec elicitation; stateless HTTP and background tasks route the question to ORC Notifications and configured chat channels. See [Elicitation](#elicitation). |
+| Inside the script                                             | What it returns                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `await tools.search(query, { limit, offset, connection })`    | `{ tools, total, connections }` with names, short descriptions and read/write effects. External Spec matches carry `connection` and `external: true`; an empty query pages eligible tools and lists external connections.                                                                           |
+| `await tools.describe(name, { connection })`                  | Description, input JSON Schema, read/write effect, and output guidance where available. External tools are labeled `external: true` with their `connection`.                                                                                                                                        |
+| `await tools.call(name, args, { connection?, timeout_ms? })`  | Never throws: `{ ok: true, data, text }` on success (`data` is structured data for typed/JSON tools such as `task_list`, `flow_status`, `project_list`, `session_list`, `session_send`, plus raw `text`) or `{ ok: false, error: { code, message } }` on failure or per-call timeout.               |
+| `await tools.allSettled(calls, { connection?, timeout_ms? })` | Runs a batch of `{ name, args?, connection?, timeout_ms? }` descriptors or `tools.call(...)` promises concurrently and returns one `{ ok, ... }` envelope per item so a failure or timeout never discards successful results.                                                                       |
+| `tools.pick(objOrArray, keys)`                                | Projects an object or array of objects to only the listed keys before returning.                                                                                                                                                                                                                    |
+| `await tools.elicit(message, requestedSchema)`                | Ask for input with a form schema and return `{ action, content }` (`action` is `accept`, `decline` or `cancel`). Live connections use spec elicitation; stateless HTTP and background tasks route the question to ORC Notifications and configured chat channels. See [Elicitation](#elicitation).  |
 
 ```js
 const [tasks, jobs, missing] = await tools.allSettled([
@@ -416,13 +418,13 @@ Start each session with `context`.
 
 ### Core
 
-| Tool             | Description                                                                                                                       |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `context`        | Compact context index: active tasks and the project's memories by priority                                                        |
-| `search`         | Search knowledge base documents first, then memories and tasks                                                                    |
-| `project_list`   | List all projects with id, status, `scope`, execution `host`, description and any scheduled deletion date                          |
+| Tool             | Description                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`        | Compact context index: active tasks and the project's memories by priority                                                                                                            |
+| `search`         | Search knowledge base documents first, then memories and tasks                                                                                                                        |
+| `project_list`   | List all projects with id, status, `scope`, execution `host`, description and any scheduled deletion date                                                                             |
 | `project_create` | Create a project: unique name, optional description, status, tags, `scope`, execution `host` (`"local"` or SSH alias) and `git_remote_url`; returns the stable id, name and a UI link |
-| `project_delete` | Delete safely: archive now, purge after `ttl_days` (default 30). `restore: true` cancels; `ttl_days: 0` deletes immediately       |
+| `project_delete` | Delete safely: archive now, purge after `ttl_days` (default 30). `restore: true` cancels; `ttl_days: 0` deletes immediately                                                           |
 
 #### Reuse or create a project, then store project-scoped data
 
@@ -438,15 +440,15 @@ Deletion always archives first, so a mistake stays recoverable. `project_delete(
 
 ### Memory
 
-| Tool             | Description                                                      |
-| ---------------- | ---------------------------------------------------------------- |
+| Tool             | Description                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------- |
 | `memory_list`    | List memories; without `project`, lists every accessible project grouped by project |
-| `memory_read`    | Read a memory by name                                            |
-| `memory_create`  | Save a short project fact worth knowing next session             |
-| `memory_update`  | Update a memory's description, content or priority               |
-| `memory_delete`  | Delete a memory that is wrong or no longer useful                |
-| `memory_history` | Changes to a memory, newest first, with before/after state       |
-| `memory_revert`  | Restore the state from before a change                           |
+| `memory_read`    | Read a memory by name                                                               |
+| `memory_create`  | Save a short project fact worth knowing next session                                |
+| `memory_update`  | Update a memory's description, content or priority                                  |
+| `memory_delete`  | Delete a memory that is wrong or no longer useful                                   |
+| `memory_history` | Changes to a memory, newest first, with before/after state                          |
+| `memory_revert`  | Restore the state from before a change                                              |
 
 ### Tasks
 
@@ -463,13 +465,13 @@ Deletion always archives first, so a mistake stays recoverable. `project_delete(
 
 See [Task flows](./task-flows.md).
 
-| Tool          | Description                                                                |
-| ------------- | -------------------------------------------------------------------------- |
-| `flow_list`   | List flow graphs (built-in and user)                                       |
-| `flow_read`   | Read a flow definition: nodes, edges, limits, entry point                  |
-| `flow_create` | Create a reusable user flow from JSON                                      |
-| `flow_attach` | Attach a named flow or an inline graph to a task                           |
-| `flow_status` | Active nodes, outcome ledger, visit counts and halt reason of a task's run |
+| Tool          | Description                                                                            |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `flow_list`   | List flow graphs (built-in and user)                                                   |
+| `flow_read`   | Read a flow definition: nodes, edges, limits, entry point                              |
+| `flow_create` | Create a reusable user flow from JSON                                                  |
+| `flow_attach` | Attach a named flow or an inline graph to a task                                       |
+| `flow_status` | Active nodes, outcome ledger, visit counts and halt reason of a task's run             |
 | `flow_report` | Report your outcome with the current prompt's `node_run_id` to identify this execution |
 
 ### Goals
@@ -537,14 +539,14 @@ See [Reusable agent packages](./agent-packages.md).
 
 ### Jobs
 
-| Tool           | Description                                                                                                     |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| `job_list`     | List jobs with enabled state, trigger, run count and ID                                                         |
-| `job_run`      | Trigger a job by name                                                                                           |
-| `job_create`   | Create a job: `POST /jobs` fields plus `project`                                                                |
-| `job_update`   | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields                                               |
-| `job_delete`   | Delete a job by `job` (id or name) with its runs                                                                |
-| `job_status`   | Run status, exit code and error; `logs: true` adds output                                                       |
+| Tool         | Description                                                       |
+| ------------ | ----------------------------------------------------------------- |
+| `job_list`   | List jobs with enabled state, trigger, run count and ID           |
+| `job_run`    | Trigger a job by name                                             |
+| `job_create` | Create a job: `POST /jobs` fields plus `project`                  |
+| `job_update` | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields |
+| `job_delete` | Delete a job by `job` (id or name) with its runs                  |
+| `job_status` | Run status, exit code and error; `logs: true` adds output         |
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:
 
@@ -583,19 +585,31 @@ from the job API unchanged.
 Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each `monitor_create` call.
 
 ```json
-{"type":"command","command":"bun run build","timeout_secs":1800}
+{ "type": "command", "command": "bun run build", "timeout_secs": 1800 }
 ```
 
 ```json
-{"type":"command","command":"bun run dev","timeout_secs":900,"match":["Listening on"],"events":["failed","timeout"],"label":"Local preview"}
+{
+  "type": "command",
+  "command": "bun run dev",
+  "timeout_secs": 900,
+  "match": ["Listening on"],
+  "events": ["failed", "timeout"],
+  "label": "Local preview"
+}
 ```
 
 ```json
-{"type":"github_pr","url":"https://github.com/example/repo/pull/42","events":["checks_failed","review","closed"],"timeout_secs":3600}
+{
+  "type": "github_pr",
+  "url": "https://github.com/example/repo/pull/42",
+  "events": ["checks_failed", "review", "closed"],
+  "timeout_secs": 3600
+}
 ```
 
 ```json
-{"type":"job_run","run_id":"build-id","timeout_secs":600}
+{ "type": "job_run", "run_id": "build-id", "timeout_secs": 600 }
 ```
 
 Command monitors require the session's unrestricted command permission, as for command jobs. Commands run locally in the session directory or supplied `cwd`, using cmd.exe on Windows and /bin/sh elsewhere. They default to `delivery: "queue"` for the owning agent. The main Assistant accepts only inbox delivery (`notify`). Matching samples recent output for literal strings and sends at most one progress hint per 30 seconds. Command events default to `completed`, `failed` and `timeout`.
@@ -617,24 +631,25 @@ contains `id`, `name`, `agent`, `enabled`, and `model`. Select a row with `enabl
 for `session_start`; disabled providers must first be enabled in Settings → Agents → Providers.
 The `enabled` flag reflects configuration, not CLI installation or login health.
 
-| Tool              | Description                                                                                                                                                                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_handoff` | Move a Claude Code or Codex session to ORC                                                                                                                                                                                                    |
-| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (next safe point), `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). Target `assistant` reaches the current ORC Assistant conversation |
-| `speak`           | Say a short line to the user: posted to the chat and spoken when voice mode is on. Needs a conversation-bound connection; auto-approved                                                                                                       |
-| `session_start`   | Start a headless child session with a prompt; `project` (inherits its folder and configured `host`), `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running` configure where and how it runs; returns its id at once |
-| `session_status`  | Status of an ORC chat or discovered native session: last reply, queue, parent and children                                                                                                                                                    |
-| `session_wait`    | Block until one or several sessions stop running, wait for a human, or reply                                                                                                                                                                  |
-| `session_list`    | Unified, deduplicated, paginated list of ORC chats and discovered native sessions (`scope: all\|children\|chats\|native`, `project`, `parent`, `agent`, `status`, `host`, `include_hidden`, `q`, `sync`, `limit`, `offset`). Hidden sessions are omitted unless `include_hidden` is set |
-| `session_update` | Update title, visibility, project, or chat settings. |
-| `session_associate` | Attach or detach a task, GitHub issue or pull request. Set `target` to `{ "kind": "task", "id": "task-id" }`, `{ "kind": "github_issue", "url": "issue-url" }` or `{ "kind": "github_pr", "url": "pull-request-url" }`. A chat connection defaults to its current session. |
-| `session_attach_image` | Attach a saved PNG, JPEG, GIF, WebP or BMP image up to 800 KB from the current session's workspace. In chat, the result appears in the message and Inspector image gallery. |
-| `session_delete`  | Hide a failed, stopped or finished session you started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript stays readable                                                                                       |
-| `session_options` | Inspect effective session defaults, configured hosts, provider accounts, composer profiles, and (with `agent` or `include_models`) discovered models, efforts, and capabilities                                                               |
-| `session_stop`    | Stop a started session's turn and, by default, the sessions it started                                                                                                                                                                        |
-| `session_search`  | Search archived passages by archive `session` ID and turn time. ISO timestamps `after` (inclusive) and `before` (exclusive) exclude undated passages; `agent` accepts any supported harness id (`claude`, `codex`, `opencode`, `pi`, `cursor`, `gemini`, `copilot`, `qwen`, `droid`, `kimi`, `kiro`)                                                |
-| `session_read`    | Read a cited archived-session passage or a page of turns; unarchived ORC chats and discovered native sessions fall back to their live transcript                                                                                              |
-| `session_sync`    | Request a one-hour upload capability for local session sync                                                                                                                                                                                   |
+| Tool                   | Description                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_handoff`      | Move a Claude Code or Codex session to ORC                                                                                                                                                                                                                                                                                                                                                                                |
+| `session_send`         | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (next safe point), `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). Target `assistant` reaches the current ORC Assistant conversation |
+| `speak`                | Say a short line to the user: posted to the chat and spoken when voice mode is on. Needs a conversation-bound connection; auto-approved                                                                                                                                                                                                                                                                                   |
+| `session_start`        | Start a headless child session with a prompt; `project` (inherits its folder and configured `host`), `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running` configure where and how it runs; returns its id at once                                                                                                                                 |
+| `session_status`       | Status of an ORC chat or discovered native session: last reply, queue, parent and children                                                                                                                                                                                                                                                                                                                                |
+| `session_wait`         | Block until one or several sessions stop running, wait for a human, or reply                                                                                                                                                                                                                                                                                                                                              |
+| `session_answer`       | Answer the question a session waits on (`pending_question` from `session_wait`)                                                                                                                                                                                                                                                                                                                                           |
+| `session_list`         | Unified, deduplicated, paginated list of ORC chats and discovered native sessions (`scope: all\|children\|chats\|native`, `project`, `parent`, `agent`, `status`, `host`, `include_hidden`, `q`, `sync`, `limit`, `offset`). Hidden sessions are omitted unless `include_hidden` is set                                                                                                                                   |
+| `session_update`       | Update title, visibility, project, or chat settings.                                                                                                                                                                                                                                                                                                                                                                      |
+| `session_associate`    | Attach or detach a task, GitHub issue or pull request. Set `target` to `{ "kind": "task", "id": "task-id" }`, `{ "kind": "github_issue", "url": "issue-url" }` or `{ "kind": "github_pr", "url": "pull-request-url" }`. A chat connection defaults to its current session.                                                                                                                                                |
+| `session_attach_image` | Attach a saved PNG, JPEG, GIF, WebP or BMP image up to 800 KB from the current session's workspace. In chat, the result appears in the message and Inspector image gallery.                                                                                                                                                                                                                                               |
+| `session_delete`       | Hide a failed, stopped or finished session you started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript stays readable                                                                                                                                                                                                          |
+| `session_options`      | Inspect effective session defaults, configured hosts, provider accounts, composer profiles, and (with `agent` or `include_models`) discovered models, efforts, and capabilities                                                                                                                                                                                                                                           |
+| `session_stop`         | Stop a started session's turn and, by default, the sessions it started                                                                                                                                                                                                                                                                                                                                                    |
+| `session_search`       | Search archived passages by archive `session` ID and turn time. ISO timestamps `after` (inclusive) and `before` (exclusive) exclude undated passages; `agent` accepts any supported harness id (`claude`, `codex`, `opencode`, `pi`, `cursor`, `gemini`, `copilot`, `qwen`, `droid`, `kimi`, `kiro`)                                                                                                                      |
+| `session_read`         | Read a cited archived-session passage or a page of turns; unarchived ORC chats and discovered native sessions fall back to their live transcript                                                                                                                                                                                                                                                                          |
+| `session_sync`         | Request a one-hour upload capability for local session sync                                                                                                                                                                                                                                                                                                                                                               |
 
 On a coordinator connection, `session_start` and `session_list` also return
 `coordinator_session_id`, and `session_start` adds the effective Settings
@@ -646,12 +661,12 @@ configured execution `host`, `session_start` infers it automatically unless
 
 ### Scratchpads
 
-| Tool         | Description                                                      |
-| ------------ | ---------------------------------------------------------------- |
-| `pad_list`   | List scratchpads: Markdown docs, Excalidraw diagrams, HTML pages |
-| `pad_get`    | Read a scratchpad's header and raw file                          |
-| `pad_create` | Create a scratchpad                                              |
-| `pad_update` | Update a scratchpad                                              |
+| Tool         | Description                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| `pad_list`   | List scratchpads: Markdown docs, Excalidraw diagrams, HTML pages                                   |
+| `pad_get`    | Read a scratchpad's header and raw file                                                            |
+| `pad_create` | Create a scratchpad                                                                                |
+| `pad_update` | Update a scratchpad                                                                                |
 | `pad_delete` | Delete a scratchpad; archives first, purges after `ttl_days` (default 30), `restore: true` cancels |
 
 Deleting a scratchpad follows the same recoverable-delete rule as projects: the pad

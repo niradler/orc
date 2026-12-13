@@ -634,7 +634,7 @@ export const toolDefinitions = [
   {
     name: "session_wait",
     description:
-      "Block until one or several sessions stop running or wait for a human (until=idle), or post a new reply (until=message). Pass session_ids with mode all or any to wait on several sessions at once. Returns status and timed_out. With one session, a question the session asks goes to you as task input or elicitation when your client supports it, then the wait continues; otherwise the result carries pending_question with an answer_link for a human. Prefer notify on session_start when you have other work to do.",
+      "Block until one or several sessions stop running or wait for a human (until=idle), or post a new reply (until=message). Pass session_ids with mode all or any to wait on several sessions at once. Returns status and timed_out. With one session, a question the session asks goes to you as task input or elicitation when your client supports it, then the wait continues; otherwise the result carries pending_question: answer it with session_answer, or a person answers at answer_link. Prefer notify on session_start when you have other work to do.",
     inputSchema: SessionWaitSchema.extend({
       session_id: z.string().min(1).max(200).optional().describe("One session to wait on"),
       session_ids: z
@@ -648,6 +648,26 @@ export const toolDefinitions = [
         .default("all")
         .describe("With session_ids: return when all of them, or the first one, settle"),
     }),
+  },
+  {
+    name: "session_answer",
+    description:
+      "Answer the question a session is waiting on, when session_wait returned pending_question. Pass its request_id and one answer per question id (an option label, or text). The session continues; call session_wait again for its reply.",
+    inputSchema: z
+      .object({
+        session_id: z.string().min(1).max(200).describe("Session that asked"),
+        request_id: z.string().min(1).max(256).describe("pending_question.request_id"),
+        answers: z
+          .record(
+            z.string().min(1).max(256),
+            z.union([
+              z.string().min(1).max(20000),
+              z.array(z.string().min(1).max(20000)).min(1).max(20),
+            ]),
+          )
+          .describe('Question id to answer, e.g. {"q-0": "blue"}'),
+      })
+      .strict(),
   },
   {
     name: "session_list",
@@ -2625,6 +2645,35 @@ async function runTool(
     const query = new URLSearchParams({ session_id: session, target: path });
     const result = await orcApi("GET", `/desktop-preview/image?${query}`);
     return JSON.stringify({ session_id: session, status: "completed", result });
+  }
+  if (name === "session_answer") {
+    const input = z
+      .object({
+        session_id: z.string(),
+        request_id: z.string(),
+        answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+      })
+      .parse(args);
+    const headers = options.agentSessionId
+      ? { headers: { "X-ORC-Session": options.agentSessionId } }
+      : {};
+    const pending = await orcApi<PendingQuestion>(
+      "GET",
+      `/sessions/live/${encodeURIComponent(input.session_id)}/question`,
+      headers,
+    );
+    if (pending.question.requestId !== input.request_id)
+      throw new ConflictError("This question is no longer pending; call session_wait again.");
+    await orcApi("POST", `/chat/runs/${encodeURIComponent(pending.run_id)}/answer`, {
+      body: {
+        requestId: input.request_id,
+        answers: Object.fromEntries(
+          Object.entries(input.answers).map(([id, value]) => [id, [value].flat()]),
+        ),
+      },
+      ...headers,
+    });
+    return JSON.stringify({ session_id: pending.session_id, answered: input.request_id });
   }
   if (
     name === "session_start" ||

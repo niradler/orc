@@ -131,10 +131,10 @@ contract and allow webhook setup while disabled.
 
 ### Two ways to run the web UI
 
-| Mode                           | When                                                   | How                                                                                                                                      |
-| ------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Production (single server)** | After `bun build` or from a published `orc-ai` install | `orc daemon start` (or `orc api`). The API serves the built dashboard at `/`. API endpoints are under `/api`. |
-| **Vite dev server**            | Local frontend development with hot reload             | `bun run --filter @orc/web dev` (port `ORC_WEB_PORT`, default 3077). Vite proxies `/api/*` → `http://localhost:$ORC_API_PORT/*`.         |
+| Mode                           | When                                                   | How                                                                                                                              |
+| ------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Production (single server)** | After `bun build` or from a published `orc-ai` install | `orc daemon start` (or `orc api`). The API serves the built dashboard at `/`. API endpoints are under `/api`.                    |
+| **Vite dev server**            | Local frontend development with hot reload             | `bun run --filter @orc/web dev` (port `ORC_WEB_PORT`, default 3077). Vite proxies `/api/*` → `http://localhost:$ORC_API_PORT/*`. |
 
 The CLI build (`packages/cli`) runs `bun run --filter @orc/web build` first and copies `packages/web/dist/` into `packages/cli/dist/web/`. The API resolves the dist via `ORC_WEB_DIST` env, then a candidate path list (`packages/web/dist`, `dist/web` next to the bundle, etc.). If no dist is found, the server runs pure-API.
 
@@ -212,17 +212,17 @@ MIME type and host-local path. File bytes are never served as same-origin web as
 
 ## Agent backends
 
-`packages/agent-runtime` registers one backend per way of reaching an agent, and `probeBackends()` reports whether each is usable *right now*. That probe is the single source for `GET /api/backends`, `orc doctor`, the dashboard's backend picker, and the gateway's startup log - they cannot disagree.
+`packages/agent-runtime` registers one backend per way of reaching an agent, and `probeBackends()` reports whether each is usable _right now_. That probe is the single source for `GET /api/backends`, `orc doctor`, the dashboard's backend picker, and the gateway's startup log - they cannot disagree.
 
-| Backend      | Kind         | Needs                                                                  |
-| ------------ | ------------ | ---------------------------------------------------------------------- |
-| `claude`     | `in-process` | `@anthropic-ai/claude-agent-sdk` (a real dependency) + claude CLI credentials or `ANTHROPIC_API_KEY`. The default, and the only one that needs no external tool. |
+| Backend      | Kind         | Needs                                                                                                                                                                                                                                                       |
+| ------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude`     | `in-process` | `@anthropic-ai/claude-agent-sdk` (a real dependency) + claude CLI credentials or `ANTHROPIC_API_KEY`. The default, and the only one that needs no external tool.                                                                                            |
 | `acpx`       | `cli`        | The acpx CLI. An `optionalDependency` of `orc-ai`, so `resolveAcpxCli()` finds it in the package's own `node_modules` when it is not on `PATH`; `ORC_ACPX_PATH` overrides. Not available inside a `bun build --compile` binary unless installed separately. |
-| `agentapi`   | `http`       | An agentapi server (`AGENTAPI_URL`).                                    |
-| `a2a`        | `http`       | An endpoint per session — nothing local.                                |
-| `claude-cli` | `cli`        | The `claude` binary. The pre-SDK implementation.                        |
-| `codex-cli`  | `cli`        | The `codex` binary, driven natively.                                    |
-| `cursor`     | `cli`        | Cursor Agent CLI (`cursor-agent acp`) on the execution host. Chat injects ORC HTTP MCP on the ACP session. `agent_loop.acp_commands.cursor` overrides the command and routes new chats through the generic `acp` backend. |
+| `agentapi`   | `http`       | An agentapi server (`AGENTAPI_URL`).                                                                                                                                                                                                                        |
+| `a2a`        | `http`       | An endpoint per session — nothing local.                                                                                                                                                                                                                    |
+| `claude-cli` | `cli`        | The `claude` binary. The pre-SDK implementation.                                                                                                                                                                                                            |
+| `codex-cli`  | `cli`        | The `codex` binary, driven natively.                                                                                                                                                                                                                        |
+| `cursor`     | `cli`        | Cursor Agent CLI (`cursor-agent acp`) on the execution host. Chat injects ORC HTTP MCP on the ACP session. `agent_loop.acp_commands.cursor` overrides the command and routes new chats through the generic `acp` backend.                                   |
 
 Cursor ACP chats and native terminal CLI conversations use separate stores. New
 Cursor chats use the direct ACP `cursor` backend. Conversations saved on ACPX
@@ -233,7 +233,7 @@ remains distinct from CLI sessions.
 
 Two rules that are easy to get wrong:
 
-- **`createBackend(name)` throws for an unknown name.** It used to substitute acpx, which meant a typo silently ran acpx's *default* agent. Routing an unknown name to acpx-as-agent still happens, but in `resolveBackend()` (session-factory), which sets `acpxAgent` so the right agent actually runs.
+- **`createBackend(name)` throws for an unknown name.** It used to substitute acpx, which meant a typo silently ran acpx's _default_ agent. Routing an unknown name to acpx-as-agent still happens, but in `resolveBackend()` (session-factory), which sets `acpxAgent` so the right agent actually runs.
 - **`pickUsableBackend(names)` preflights**; there is no registered-only "pick" any more. The old `pickAvailableBackend` only checked registration while claiming availability, so it returned backends whose service was down.
 
 A backend may implement the optional `describe()` to report its kind, what it requires, and what it resolved to. Anything without it is still probed, just with less detail.
@@ -255,4 +255,3 @@ inside Jobs; manage all sources from Activity → Webhooks. Keep source secrets
 one-time and encrypted; validate subscription project membership on job writes.
 
 > `repeat` was removed - use `cron` with a 6-field expression for sub-minute intervals (e.g. `*/30 * * * * *` = every 30 s).
-

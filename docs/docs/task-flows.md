@@ -10,13 +10,13 @@ select a starter, name the copy and preview it. Inspect its steps, simulate
 outcomes and save. Each copy has its own revisions. Saving never starts a run.
 Choose **Edit in chat** to adapt it, or **New flow** to start from scratch.
 
-| Starter | Supply | Result to review |
-| --- | --- | --- |
-| Dreaming | Labeled notes, corrections and exceptions | Proposed memory changes with reasons |
-| Wiki Curator | Existing guidance and new findings | Cited topic amendment |
-| Skill Improvement | Current steps, repeated failures and an unchanged control | Two edits, tradeoffs and a suggested test |
-| Company Brain | Project decisions, incidents and current procedure | Combined memory, wiki and procedure recommendations |
-| Project Report | Updates, owners and blockers | Briefing with next actions |
+| Starter           | Supply                                                    | Result to review                                    |
+| ----------------- | --------------------------------------------------------- | --------------------------------------------------- |
+| Dreaming          | Labeled notes, corrections and exceptions                 | Proposed memory changes with reasons                |
+| Wiki Curator      | Existing guidance and new findings                        | Cited topic amendment                               |
+| Skill Improvement | Current steps, repeated failures and an unchanged control | Two edits, tradeoffs and a suggested test           |
+| Company Brain     | Project decisions, incidents and current procedure        | Combined memory, wiki and procedure recommendations |
+| Project Report    | Updates, owners and blockers                              | Briefing with next actions                          |
 
 For example, ask Assistant to clone Wiki Curator as release-wiki, require a
 rollback checklist and show the revision. After saving, open the copy, paste
@@ -67,15 +67,15 @@ about an interrupted action. Inspect the visits, sessions, outputs and linked
 tasks. The task changes status only where the graph specifies a change.
 Finishing a graph alone never closes a GitHub issue.
 
-| Step | How to use it |
-| --- | --- |
-| Agent | Select a configured specialist or use an isolated Assistant for a routing verdict. Rework can resume the same native session. Each visit reports its own outcome and evidence. |
-| Command or Job | Run a fixed command or reuse a project script Job. Map variables to JSON on stdin. Branch on exit status or a captured measurement. |
-| Human | Route a main inbox decision by its declared answer. Approval leaves agent permissions unchanged. |
-| Timer or event | Release the worker. Match a signed delivery to the event name and the active run’s correlation value. Use stable delivery keys and explicit timeout routes. |
-| Task or subflow | Create a linked task before branching, or use a separate child flow for each independent task. Same-project nested definitions freeze at launch. |
-| Notify | Send to a configured channel target and retain the receipt. |
-| Gate or terminal | Choose ordered conditions, fan out to parallel work, join branches or end the run. Inspect the terminal name for the business verdict. |
+| Step             | How to use it                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent            | Select a configured specialist or use an isolated Assistant for a routing verdict. Rework can resume the same native session. Each visit reports its own outcome and evidence. |
+| Command or Job   | Run a fixed command or reuse a project script Job. Map variables to JSON on stdin. Branch on exit status or a captured measurement.                                            |
+| Human            | Route a main inbox decision by its declared answer. Approval leaves agent permissions unchanged.                                                                               |
+| Timer or event   | Release the worker. Match a signed delivery to the event name and the active run’s correlation value. Use stable delivery keys and explicit timeout routes.                    |
+| Task or subflow  | Create a linked task before branching, or use a separate child flow for each independent task. Same-project nested definitions freeze at launch.                               |
+| Notify           | Send to a configured channel target and retain the receipt.                                                                                                                    |
+| Gate or terminal | Choose ordered conditions, fan out to parallel work, join branches or end the run. Inspect the terminal name for the business verdict.                                         |
 
 Saved flows resume the same specialist on rework by default. Set
 `limits.reset_on_revisit` to `true` for fresh sessions. An agent step can
@@ -192,48 +192,52 @@ A **flow** is that shape, declared as data: nodes joined by conditional edges th
 - `packages/core/src/flow-engine.ts` is pure. Given a state and a node result it returns the next state plus a list of actions. No DB, no clock (the caller passes `now`), no agents. Loops, fan-out, joins, and every termination rail are unit-testable without spawning a single LLM.
 - `packages/runner/src/flow-runner.ts` is the impure half. It applies those actions: spawning sessions, writing the ledger, moving task status, killing cancelled work.
 
-An LLM decides *what happened*. Nothing else. Where that verdict leads is code.
+An LLM decides _what happened_. Nothing else. Where that verdict leads is code.
 
 ## Anatomy
 
 ```jsonc
 {
-  "name": "my-flow",             // must match its directory name
+  "name": "my-flow", // must match its directory name
   "description": "...",
   "version": 1,
   "entry": "build",
-  "isolation": "worktree",       // "shared" (default) or a git worktree per agent lane
+  "isolation": "worktree", // "shared" (default) or a git worktree per agent lane
   "limits": {
-    "max_node_executions": 24,        // total node runs before halting
-    "execution_timeout_secs": 3600,   // one hour by default, excluding human waits
-    "max_parallel": 4,                // concurrent nodes per task
-    "reset_on_revisit": true,         // re-entering a node starts a fresh session
-    "halt_task_status": "paused"      // where the task lands when a rail trips
+    "max_node_executions": 24, // total node runs before halting
+    "execution_timeout_secs": 3600, // one hour by default, excluding human waits
+    "max_parallel": 4, // concurrent nodes per task
+    "reset_on_revisit": true, // re-entering a node starts a fresh session
+    "halt_task_status": "paused" // where the task lands when a rail trips
   },
-  "nodes": { /* id → node */ },
-  "edges": [ /* { from, to, when?, label? } */ ]
+  "nodes": {
+    /* id → node */
+  },
+  "edges": [
+    /* { from, to, when?, label? } */
+  ]
 }
 ```
 
 ### Nodes
 
-| Field              | Applies to     | Meaning                                                              |
-| ------------------ | -------------- | -------------------------------------------------------------------- |
-| `kind`             | all            | `agent` \| `command` \| `gate` \| `human` \| `terminal`              |
-| `skill`            | agent          | Skill name, or `$task.skill_name`                                    |
-| `prompt`           | agent, human   | Node-specific instructions appended to the skill                     |
-| `backend`, `model` | agent          | Override the backend/model; `$task.agent_backend` etc. also work     |
-| `role`             | agent          | `worker` (default) or `reviewer` — sets the session role             |
-| `outcomes`         | agent, human   | Declared verdicts. Defaults to whatever the outgoing edges reference  |
-| `on_error`         | agent          | Outcome to route on if the node dies. Without it, the run halts       |
-| `command`          | command        | Shell command to run; exit 0 reports `passed`, anything else `failed` |
-| `metric_pattern`   | command        | Regex with one capture group extracting a number from stdout          |
-| `routing`          | any            | `first` (default, first matching edge wins) or `all` (fan out)        |
-| `join`             | any            | `{ mode: "all" \| "any", from: [...], cancel_siblings? }`             |
-| `max_visits`       | any            | Hard cap on how many times this node may run                          |
-| `reset_on_revisit` | agent          | Per-node override of the run default                                  |
-| `task_status`      | any            | Status to set when the node starts (or, for a terminal, ends in)      |
-| `vars`             | any            | Merged into run vars **on entry** — this is how a loopback resets state |
+| Field              | Applies to   | Meaning                                                                 |
+| ------------------ | ------------ | ----------------------------------------------------------------------- |
+| `kind`             | all          | `agent` \| `command` \| `gate` \| `human` \| `terminal`                 |
+| `skill`            | agent        | Skill name, or `$task.skill_name`                                       |
+| `prompt`           | agent, human | Node-specific instructions appended to the skill                        |
+| `backend`, `model` | agent        | Override the backend/model; `$task.agent_backend` etc. also work        |
+| `role`             | agent        | `worker` (default) or `reviewer` — sets the session role                |
+| `outcomes`         | agent, human | Declared verdicts. Defaults to whatever the outgoing edges reference    |
+| `on_error`         | agent        | Outcome to route on if the node dies. Without it, the run halts         |
+| `command`          | command      | Shell command to run; exit 0 reports `passed`, anything else `failed`   |
+| `metric_pattern`   | command      | Regex with one capture group extracting a number from stdout            |
+| `routing`          | any          | `first` (default, first matching edge wins) or `all` (fan out)          |
+| `join`             | any          | `{ mode: "all" \| "any", from: [...], cancel_siblings? }`               |
+| `max_visits`       | any          | Hard cap on how many times this node may run                            |
+| `reset_on_revisit` | agent        | Per-node override of the run default                                    |
+| `task_status`      | any          | Status to set when the node starts (or, for a terminal, ends in)        |
+| `vars`             | any          | Merged into run vars **on entry** — this is how a loopback resets state |
 
 `gate` nodes run nothing and route immediately: use them for deterministic branching, fan-out points, and joins. `human` nodes wait for `orc flow resume`. `terminal` nodes end the run and decide the task's final status.
 
@@ -245,12 +249,12 @@ the project scope when there is no repository), with the node timeout enforced
 and its output bounded. It holds **no worker slot**, so a saturated agent pool
 cannot starve a check. Each run writes run vars named after the node:
 
-| Var                | Meaning                                                        |
-| ------------------ | -------------------------------------------------------------- |
-| `<node>_exit`      | Exit code                                                      |
-| `<node>_output`    | Bounded stdout/stderr tail                                     |
-| `<node>_metric`    | Number captured by `metric_pattern`, when it parses            |
-| `<node>_stall`     | Consecutive checks with an unchanged metric; 0 without a metric |
+| Var             | Meaning                                                         |
+| --------------- | --------------------------------------------------------------- |
+| `<node>_exit`   | Exit code                                                       |
+| `<node>_output` | Bounded stdout/stderr tail                                      |
+| `<node>_metric` | Number captured by `metric_pattern`, when it parses             |
+| `<node>_stall`  | Consecutive checks with an unchanged metric; 0 without a metric |
 
 The verdict is an ordinary outcome — `passed` on exit 0, `failed` otherwise — so
 edges route it like any agent verdict, and `{ "var": "<node>_stall", "gte": 3 }`
@@ -271,17 +275,17 @@ Edges are evaluated **in order** and the first match wins (unless the node sets 
 { "from": "verify", "to": "escalated", "when": { "always": true } }
 ```
 
-Conditions are **data, never code** — a definition is JSON that a user or an agent authored, so it must not be able to execute anything. There is no `eval`, no expression language. Every condition object is *strict*: an unknown key is rejected rather than stripped, because a silently stripped key is what turns a guarded loopback into an unguarded one.
+Conditions are **data, never code** — a definition is JSON that a user or an agent authored, so it must not be able to execute anything. There is no `eval`, no expression language. Every condition object is _strict_: an unknown key is rejected rather than stripped, because a silently stripped key is what turns a guarded loopback into an unguarded one.
 
-| Condition      | Example                                                       |
-| -------------- | ------------------------------------------------------------- |
-| `always`       | `{ "always": true }`                                          |
-| `outcome`      | `{ "outcome": "fail" }` or `{ "outcome": ["fail", "error"] }`  |
-| `visits`       | `{ "visits": { "node": "build", "lt": 4 } }` (omit `node` = self) |
-| `executions`   | `{ "executions": { "gte": 10 } }`                             |
-| `elapsed_secs` | `{ "elapsed_secs": { "gt": 3600 } }`                          |
-| `var`          | `{ "var": "tests_ok", "eq": true }`, also `ne`/`lt`/`gte`/`contains`/`exists` |
-| `all`/`any`/`not` | `{ "all": [ ..., ... ] }`                                  |
+| Condition         | Example                                                                       |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `always`          | `{ "always": true }`                                                          |
+| `outcome`         | `{ "outcome": "fail" }` or `{ "outcome": ["fail", "error"] }`                 |
+| `visits`          | `{ "visits": { "node": "build", "lt": 4 } }` (omit `node` = self)             |
+| `executions`      | `{ "executions": { "gte": 10 } }`                                             |
+| `elapsed_secs`    | `{ "elapsed_secs": { "gt": 3600 } }`                                          |
+| `var`             | `{ "var": "tests_ok", "eq": true }`, also `ne`/`lt`/`gte`/`contains`/`exists` |
+| `all`/`any`/`not` | `{ "all": [ ..., ... ] }`                                                     |
 
 Numeric comparators take a number **or** `{ "var": "name" }`. That indirection is what lets a shipped flow say "loop while under the task's own budget" instead of baking in a constant.
 
@@ -291,7 +295,7 @@ Three layers keep a mistyped guard from quietly becoming an unconditional edge:
 - a `var` with no predicate at all is **rejected**, since it would match whenever it was evaluated;
 - a `visits: { node: … }` naming a node that does not exist is **rejected**, since a missing node reads as 0 visits and would always satisfy an `lt` guard.
 
-What remains is the *resolvable* case: a `{ var }` operand whose var is absent or non-numeric at runtime makes the comparison **false** — fail closed, so an unresolvable budget shortens a loop rather than unbounding it.
+What remains is the _resolvable_ case: a `{ var }` operand whose var is absent or non-numeric at runtime makes the comparison **false** — fail closed, so an unresolvable budget shortens a loop rather than unbounding it.
 
 Definitions are bounded in shape too — nesting depth, value count, node and edge counts, prompt length, and each `limits` field all have caps — and parsing is total: `parseFlowDefinition` returns errors and never throws, so one unusable definition cannot abort the loop cycle for every other task.
 
@@ -309,7 +313,7 @@ Injected at start: `task_id`, `task_title`, `project_id`, `skill_name`, `require
 ```
 
 - `mode: "all"` waits for every listed source. `mode: "any"` fires on the first arrival and, by default, cancels its siblings — that is the race/first-answer-wins pattern.
-- Arrival state resets once a join fires, so joins work correctly inside loops. Arrivals are also stamped with their source's visit count, so a branch that loops back *past* a join cannot leave an arrival behind that satisfies it on the next round.
+- Arrival state resets once a join fires, so joins work correctly inside loops. Arrivals are also stamped with their source's visit count, so a branch that loops back _past_ a join cannot leave an arrival behind that satisfies it on the next round.
 - Fan-**in** to a node that is not a join is refused (`concurrent_reentry`): two copies of one node cannot be told apart by a reporting agent, so a join is the construct for converging branches.
 - Fan-out never exceeds capacity. Extra nodes sit as `pending` rows and drain as worker slots free up, honouring `agent_loop.max_workers`, the project's `max_workers`, and the flow's `max_parallel`. A single-worker install runs the branches one after another instead of failing.
 - Reaching **any** terminal ends the whole run and cancels branches still in flight.
@@ -389,13 +393,13 @@ The node's prompt lists exactly the outcomes its outgoing edges can route, and a
 
 **Fallback inference.** Skills written against the old protocol drive the task status instead of the flow. If a node's session ends without a report, the outcome is inferred from the status the agent left behind:
 
-| Task status         | Candidate outcomes (first routable wins)                   |
-| ------------------- | ---------------------------------------------------------- |
-| `blocked`           | `blocked`                                                  |
-| `review`            | `submitted`, `reviewed`, `milestone`, `ready`              |
-| `done`              | `approved`, `pass`, `verified`, `complete`, `submitted`     |
-| `changes_requested` | `changes_requested`, `fail`, `reject`                      |
-| `cancelled`         | `blocked`                                                  |
+| Task status         | Candidate outcomes (first routable wins)                |
+| ------------------- | ------------------------------------------------------- |
+| `blocked`           | `blocked`                                               |
+| `review`            | `submitted`, `reviewed`, `milestone`, `ready`           |
+| `done`              | `approved`, `pass`, `verified`, `complete`, `submitted` |
+| `changes_requested` | `changes_requested`, `fail`, `reject`                   |
+| `cancelled`         | `blocked`                                               |
 
 If nothing matches and the node has exactly one declared outcome, that one is used. Otherwise the run halts for a human — an ambiguous guess is worse than a pause.
 
@@ -407,12 +411,12 @@ This is the durable-communication idea from the octopus-skill loop-graph pattern
 
 ## Where flows live
 
-| Source    | Location                             | Notes                                                    |
-| --------- | ------------------------------------ | -------------------------------------------------------- |
-| `builtin` | `packages/core/src/flows/builtin.ts` | Compiled in — the published package ships only `dist/index.js`, so a filesystem-only default flow would leave npm installs with nothing to run |
+| Source    | Location                             | Notes                                                                                                                                              |
+| --------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `builtin` | `packages/core/src/flows/builtin.ts` | Compiled in — the published package ships only `dist/index.js`, so a filesystem-only default flow would leave npm installs with nothing to run     |
 | `user`    | `~/.orc/flows/<name>/flow.json`      | Shadows a builtin of the same name — which `flow_create` requires you to ask for explicitly, since shadowing `orc-default` re-pipelines every task |
-| `project` | `./.orc/flows/<name>/flow.json`      | Shadows user and builtin                                 |
-| `task`    | `tasks.flow_override` (JSON column)  | An inline graph for one task; beats all of the above     |
+| `project` | `./.orc/flows/<name>/flow.json`      | Shadows user and builtin                                                                                                                           |
+| `task`    | `tasks.flow_override` (JSON column)  | An inline graph for one task; beats all of the above                                                                                               |
 
 Precedence mirrors config loading. Shadowing by name is how you customise `orc-default` without patching orc.
 
@@ -426,11 +430,11 @@ ORC ships three versioned workflow templates. Choose one in the task's Workflow
 picker and use View flow to inspect it before creating work. No plugin installation
 or separate flow per development task type is needed. CLI/MCP use the same catalog.
 
-| Built-in workflow | Use it for |
-| --- | --- |
-| `orc-default` | Development: understand, plan as needed, implement, verify and independently review; bounded rework. `required_review: false` explicitly skips agent review. |
-| `orc-human-review` | The same development process plus human sign-off. Agent review and human approval are always required, even if `required_review` is false. |
-| `orc-review-only` | Review existing work; approve, request changes, or pause when evidence is insufficient. |
+| Built-in workflow  | Use it for                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `orc-default`      | Development: understand, plan as needed, implement, verify and independently review; bounded rework. `required_review: false` explicitly skips agent review. |
+| `orc-human-review` | The same development process plus human sign-off. Agent review and human approval are always required, even if `required_review` is false.                   |
+| `orc-review-only`  | Review existing work; approve, request changes, or pause when evidence is insufficient.                                                                      |
 
 
 Development uses the task's assigned skill, defaulting to `orc-sdlc` when omitted.
@@ -456,12 +460,12 @@ for workers; reviewers receive authored reviewer/knowledge instructions instead.
 Supplements identify scope/change and refresh on resume. Unmodified retired playbooks
 are not injected, and conflicting authored instructions must be surfaced explicitly.
 
-| Moment | Responsibility |
-| --- | --- |
-| Start/resume/rework | Call context, read task/ledger/feedback, read relevant memories, search knowledge bases, and verify guidance against current code. |
-| Meaningful progress | Update task comments/session events. Save short durable project facts as memories; check memory_list before writing. |
-| Before any outcome | Review this work unit's memory changes, reconcile contradictions, and record verified reusable knowledge in the project Learnings KB. |
-| Delivery/handoff | Log the work unit and include Knowledge in the outcome summary: sources reused, discoveries, KB updates or no durable learning, and unavailable tools. |
+| Moment              | Responsibility                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Start/resume/rework | Call context, read task/ledger/feedback, read relevant memories, search knowledge bases, and verify guidance against current code.                     |
+| Meaningful progress | Update task comments/session events. Save short durable project facts as memories; check memory_list before writing.                                   |
+| Before any outcome  | Review this work unit's memory changes, reconcile contradictions, and record verified reusable knowledge in the project Learnings KB.                  |
+| Delivery/handoff    | Log the work unit and include Knowledge in the outcome summary: sources reused, discoveries, KB updates or no durable learning, and unavailable tools. |
 
 Tasks/sessions track progress; memories hold short project facts and decisions; KB
 documents hold verified lessons and procedures; skills hold reusable procedures. A
@@ -580,7 +584,7 @@ Human gates are first-class rather than bolted on:
 
 - A `human` node parks the run, sets the task status, and posts a comment saying exactly how to resolve it.
 - `orc flow resume <task> --outcome <x>` (or `POST /tasks/{id}/flow/resume`, or `flow_report`) continues the graph.
-- A human moving the task **out of band** always wins, whatever the nodes are doing. Authority is decided by *who* made the change, not by what the graph is up to: a change authored by a human stops the run (or, if a gate is waiting and can route the verdict, answers it), while one authored by an agent or by the flow itself is the normal in-flow protocol and is left alone. Guessing from node status meant a human closing a task whose node was merely queued got silently ignored — and an agent was then spawned on work they had closed.
+- A human moving the task **out of band** always wins, whatever the nodes are doing. Authority is decided by _who_ made the change, not by what the graph is up to: a change authored by a human stops the run (or, if a gate is waiting and can route the verdict, answers it), while one authored by an agent or by the flow itself is the normal in-flow protocol and is left alone. Guessing from node status meant a human closing a task whose node was merely queued got silently ignored — and an agent was then spawned on work they had closed.
 - `done`, `cancelled`, `changes_requested`, `blocked` and `paused` all reach the flow, not just the three that end a task.
 - **Execution defaults to one hour per run.** A flow or task override can specify a different `limits.execution_timeout_secs`. Queue time counts toward the limit. Time spent `awaiting_human` is excluded. Runs already in progress keep their original limit.
 - Only a `human` node pages a human. Agent reviewer nodes also move a task to `review`, and notifying on those meant one task sent "ready for review" once per review round, each time asking for an approval the flow would immediately override.

@@ -455,11 +455,11 @@ Specs in `packages/web/tests/e2e/` cover: chat, dashboard, jobs, kanban, memorie
 
 ### Fixed This Session
 
-| #   | Area       | Fix                                                                                   |
-| --- | ---------- | ------------------------------------------------------------------------------------- |
-| 2   | CLI        | Removed `--dry-run` flag and all related code (was never fully implemented)           |
-| 3   | Tags API   | `GET /tags` - removed nonexistent `prompts` table from `RESOURCE_TABLES`              |
-| 4   | Skills     | `skill create` - validate frontmatter before writing file to disk                     |
+| #   | Area     | Fix                                                                         |
+| --- | -------- | --------------------------------------------------------------------------- |
+| 2   | CLI      | Removed `--dry-run` flag and all related code (was never fully implemented) |
+| 3   | Tags API | `GET /tags` - removed nonexistent `prompts` table from `RESOURCE_TABLES`    |
+| 4   | Skills   | `skill create` - validate frontmatter before writing file to disk           |
 
 ---
 

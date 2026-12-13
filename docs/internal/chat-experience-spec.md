@@ -164,8 +164,8 @@ Paging is two-level and both levels stay honest:
   every item, including failures beyond the window.
 
 Acceptance: a 500-message thread opens without loading all of it; a turn with
->80 items expands in one click without rendering all of them; provider rows
-survive a re-save and are visible; no existing e2e selector changes meaning.
+> 80 items expands in one click without rendering all of them; provider rows
+> survive a re-save and are visible; no existing e2e selector changes meaning.
 
 ### W3b — context compaction (#354)
 
@@ -281,7 +281,7 @@ had to decide. Do not merge the PR; the owner merges.
 
 You are implementing session S3 ("session surface") of ORC's chat-experience wave
 1. Read `AGENTS.md`, `DESIGN.md` and `docs/internal/chat-experience-spec.md`
-first.
+   first.
 
 Context: `ChatPanel.tsx` owns the chat header (phone two-line header, desktop
 single line, `headerWide` breakpoint, actions popover). `ChatConversationInfo`

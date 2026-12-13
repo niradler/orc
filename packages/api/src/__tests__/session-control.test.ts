@@ -392,6 +392,16 @@ describe("agent session control", () => {
     const waited = await (await waiting).json<SessionStatus & { timed_out: boolean }>();
     expect(waited).toMatchObject({ status: "idle", timed_out: false });
     expect(waited.last_message).toContain("done: child: fix the flaky");
+    const idleNoReply = await (
+      await req(
+        app,
+        "POST",
+        `/sessions/live/${child.session_id}/wait`,
+        { until: "message", timeout_s: 1 },
+        as(parent.id),
+      )
+    ).json<SessionStatus & { timed_out: boolean }>();
+    expect(idleNoReply).toMatchObject({ status: "idle", timed_out: true });
 
     const queuedNotice = await until(
       async () =>
