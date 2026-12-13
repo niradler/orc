@@ -22,13 +22,13 @@ A memory is a short project fact worth knowing next session. What you save deter
 
 ### What to save
 
-| Kind        | Example                                                                |
-| ----------- | ---------------------------------------------------------------------- |
-| Ports       | "API listens on 7700; e2e uses 7799"                                   |
-| Conventions | "All API responses use camelCase keys"                                 |
-| Gotchas     | "The token refresh endpoint has a 2-second race window under load"     |
-| Decisions   | "Use PostgreSQL over SQLite for the main app - need concurrent writes" |
-| Pointers    | "Release procedure: see the release skill"                             |
+| Kind        | Example                                                                 |
+| ----------- | ----------------------------------------------------------------------- |
+| Ports       | "API listens on 7700; e2e uses 7799"                                    |
+| Conventions | "All API responses use camelCase keys"                                  |
+| Gotchas     | "The token refresh endpoint has a 2-second race window under load"      |
+| Decisions   | "Use PostgreSQL over SQLite for the main app - need concurrent writes"  |
+| Pointers    | "Release procedure: see the release skill"                              |
 
 Each memory has a lowercase-hyphenated `name` (unique per project), a `description` that says when it matters, `content` up to 800 characters by default, and an optional `priority` 0-100 (how important and broadly relevant it is). Procedures and long guidance belong in skills; keep at most a short memory pointing to the skill.
 

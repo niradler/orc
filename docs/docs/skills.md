@@ -25,16 +25,16 @@ When an upgrade changes that directory, ORC automatically rebuilds its discovery
 cache so effective reads use the new bundled files. Authored instruction history
 and user skills are preserved.
 
-| Skill          | Use for                                                                                                                                                                                                                                                                | References                                                                                                                                                                                            |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skill | Use for | References |
+| --- | --- | --- |
 | `orc-platform` | Operating ORC: CLI/API/MCP, auth and settings, projects, tasks and flows, memory, knowledge bases and digests, sessions and handoff, terminals and chat, jobs, channels and gateway, human requests, agents and packages, Git/GitHub/SSH, rules and hooks, scratchpads | `setup`, `work`, `memory`, `knowledge`, `execution`, `session-archive`, `channels`, `chat-ui`, `web`, `packages`, `rules`, `scratchpads`, `html-kit`; scripts `upload-session.py`, `sync-sessions.py` |
-| `orc-sdlc`     | Engineering work on ORC-backed projects: proportional planning, implementation, debugging, validation and review, preserving an assigned flow node's role and outcomes                                                                                                 | `planning`, `development`, `review-and-delivery`                                                                                                                                                      |
+| `orc-sdlc` | Engineering work on ORC-backed projects: proportional planning, implementation, debugging, validation and review, preserving an assigned flow node's role and outcomes | `planning`, `development`, `review-and-delivery` |
 
 Two more built-in skills serve the ORC Assistant:
 
-| Skill           | Use for                                                                                                                                                                                                                                                                                                                       |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `orc-assistant` | The Assistant's operating guide: ORC MCP tools only, repo work through worker sessions, where each kind of learning is stored, routines that report with `session_send` mode `notify`, the handoff headings and recall by `session_search` plus `session_read`                                                                |
+| Skill | Use for |
+| --- | --- |
+| `orc-assistant` | The Assistant's operating guide: ORC MCP tools only, repo work through worker sessions, where each kind of learning is stored, routines that report with `session_send` mode `notify`, the handoff headings and recall by `session_search` plus `session_read` |
 | `memory-digest` | One project's memory upkeep, run by a scheduled agent job: merge duplicates, reconcile corrections, move settled, oversized or long-unread memories into the project's `Project knowledge` KB document, then delete them. It skips a run when `audit_list` shows no memory change since the marker pad `memory-digest marker` |
 
 Retired names such as `orc-coder` and `orc-reviewer` still resolve for saved tasks and older flows; they map onto `orc-sdlc` and do not appear in discovery.
@@ -46,11 +46,11 @@ and chat previews and follows the dashboard theme.
 
 ## Where skills live
 
-| Source   | Location                                        |
-| -------- | ----------------------------------------------- |
-| Built-in | `skills/` in the ORC install                    |
-| User     | `~/.orc/skills/<name>/SKILL.md`                 |
-| Package  | `~/.orc/packages/<package>/.apm/skills/<name>/` |
+| Source | Location |
+| --- | --- |
+| Built-in | `skills/` in the ORC install |
+| User | `~/.orc/skills/<name>/SKILL.md` |
+| Package | `~/.orc/packages/<package>/.apm/skills/<name>/` |
 
 A skill is a whole folder:
 
@@ -78,11 +78,11 @@ orc skill history my-workflow
 orc skill export my-workflow ./exported/my-workflow
 ```
 
-| Limit                      | Value  |
-| -------------------------- | ------ |
-| Supporting files per skill | 512    |
-| Size per file              | 8 MiB  |
-| Size per skill             | 16 MiB |
+| Limit | Value |
+| --- | --- |
+| Supporting files per skill | 512 |
+| Size per file | 8 MiB |
+| Size per skill | 16 MiB |
 
 Instruction edits (`skill_update`, `orc skill update`) are audited and can be scoped to a project with `--project-id`; revert with `orc skill revert`. Supporting-file writes (`skill_file_write`, `orc skill file`) require the current file text, so stale edits are rejected.
 
@@ -105,26 +105,26 @@ orc skill sync web-design-guidelines
 orc skill origin web-design-guidelines
 ```
 
-| Rule        | Detail                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------- |
+| Rule | Detail |
+| --- | --- |
 | Credentials | `gh auth token` on the execution host, then `ORC_GITHUB_TOKEN` / `github.token`; public repos need none |
-| Per import  | 1-16 skills, 64 MiB total                                                                               |
-| Name clash  | Existing skills are never overwritten                                                                   |
-| Sync        | Keeps local edits on files upstream did not change; pauses on conflicts for review                      |
-| Backups     | `~/.orc/skill-sync-backups/`; provenance in `~/.orc/skill-imports/`                                     |
+| Per import | 1-16 skills, 64 MiB total |
+| Name clash | Existing skills are never overwritten |
+| Sync | Keeps local edits on files upstream did not change; pauses on conflicts for review |
+| Backups | `~/.orc/skill-sync-backups/`; provenance in `~/.orc/skill-imports/` |
 
 Dashboard: **Skills → Import from GitHub**.
 
 ## Move skills between ORC and local agents
 
-| Agent ID   | Global folder               | Project folder                             |
-| ---------- | --------------------------- | ------------------------------------------ |
-| `claude`   | `~/.claude/skills`          | `.claude/skills`                           |
-| `codex`    | `~/.codex/skills`           |                                            |
-| `agents`   | `~/.agents/skills`          | `.agents/skills` (Codex and shared agents) |
-| `gemini`   | `~/.gemini/skills`          | `.gemini/skills`                           |
-| `cursor`   | `~/.cursor/skills`          | `.cursor/skills`                           |
-| `opencode` | `~/.config/opencode/skills` | `.opencode/skills`                         |
+| Agent ID | Global folder | Project folder |
+| --- | --- | --- |
+| `claude` | `~/.claude/skills` | `.claude/skills` |
+| `codex` | `~/.codex/skills` | |
+| `agents` | `~/.agents/skills` | `.agents/skills` (Codex and shared agents) |
+| `gemini` | `~/.gemini/skills` | `.gemini/skills` |
+| `cursor` | `~/.cursor/skills` | `.cursor/skills` |
+| `opencode` | `~/.config/opencode/skills` | `.opencode/skills` |
 
 ```bash
 orc skill local                                   # scan every agent folder
@@ -167,12 +167,12 @@ Stored as `skills.hidden_skills` in `~/.orc/config.json`. API: `GET`/`PUT /api/s
 
 Agent profiles describe a specialist in [APM's `.agent.md` format](https://microsoft.github.io/apm/producer/author-primitives/instructions-and-agents/); a backend picks the coding agent that runs it. Packages bundle profiles, skills and instructions.
 
-| Item              | Location                                                                     |
-| ----------------- | ---------------------------------------------------------------------------- |
-| Shared profiles   | `~/.orc/agents/`                                                             |
-| Project profiles  | `.apm/agents/` in the project (override shared IDs)                          |
-| Packages          | `~/.orc/packages/<name>/` (OpenAPM `apm.yml` or Agent Plugins `plugin.json`) |
-| Package agent IDs | `<package>/<file-stem>`                                                      |
+| Item | Location |
+| --- | --- |
+| Shared profiles | `~/.orc/agents/` |
+| Project profiles | `.apm/agents/` in the project (override shared IDs) |
+| Packages | `~/.orc/packages/<name>/` (OpenAPM `apm.yml` or Agent Plugins `plugin.json`) |
+| Package agent IDs | `<package>/<file-stem>` |
 
 ```bash
 orc agent-package import ./team-agents
@@ -184,12 +184,7 @@ orc agent create reviewer --file ./reviewer.agent.md
 Use a profile in a flow node independently of its backend:
 
 ```json
-{
-  "kind": "agent",
-  "agent": "team-agents/reviewer",
-  "backend": "codex-cli",
-  "outcomes": ["pass", "fail"]
-}
+{ "kind": "agent", "agent": "team-agents/reviewer", "backend": "codex-cli", "outcomes": ["pass", "fail"] }
 ```
 
 Import never resolves dependencies or runs lifecycle scripts. Full guide: [Reusable agent packages](./agent-packages.md).

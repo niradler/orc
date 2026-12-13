@@ -5,17 +5,17 @@
 All endpoints use the authenticated `/api/factory` prefix. See
 [saved flows](./task-flows.md#saved-flows-in-assistant) for behavior.
 
-| Method and path                    | Operation                                                                                                                                                                                |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /flows`, `GET /flows/{id}`    | Browse by optional `project_id` or read a revision.                                                                                                                                      |
-| `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors.                                          |
-| `POST /drafts/{id}/simulate`       | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs.                                                                                                     |
-| `POST /drafts/{id}/save`           | Save the reviewed draft. Preview again after a revision conflict.                                                                                                                        |
-| `POST /runs`                       | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
-| `GET /runs`, `GET /runs/{id}`      | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage.                                       |
-| `POST /runs/{id}/answer`           | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`.                                                                  |
-| `POST /runs/{id}/cancel`           | Cancel an active run and its children.                                                                                                                                                   |
-| `POST /events`                     | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`.                                  |
+| Method and path | Operation |
+| --- | --- |
+| `GET /flows`, `GET /flows/{id}` | Browse by optional `project_id` or read a revision. |
+| `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors. |
+| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs. |
+| `POST /drafts/{id}/save` | Save the reviewed draft. Preview again after a revision conflict. |
+| `POST /runs` | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
+| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. |
+| `POST /runs/{id}/answer` | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`. |
+| `POST /runs/{id}/cancel` | Cancel an active run and its children. |
+| `POST /events` | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`. |
 
 ## Proxy settings
 
@@ -30,11 +30,11 @@ all active forwards immediately, with no daemon restart. See
 
 These authenticated routes share the inspector and MCP lease manager:
 
-| Method | Route                                          | Behavior                                                                                   |
-| ------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| GET    | `/api/sessions/{sessionId}/port-forwards`      | List forwards and operator capabilities                                                    |
-| POST   | `/api/sessions/{sessionId}/port-forwards`      | Create with `port`, `mode` (`hostname` or `path`), and optional `ttl_minutes` (default 60) |
-| DELETE | `/api/sessions/{sessionId}/port-forwards/{id}` | Revoke access and active connections; keep dev server running                              |
+| Method | Route | Behavior |
+| --- | --- | --- |
+| GET | `/api/sessions/{sessionId}/port-forwards` | List forwards and operator capabilities |
+| POST | `/api/sessions/{sessionId}/port-forwards` | Create with `port`, `mode` (`hostname` or `path`), and optional `ttl_minutes` (default 60) |
+| DELETE | `/api/sessions/{sessionId}/port-forwards/{id}` | Revoke access and active connections; keep dev server running |
 
 A forward returns `id`, canonical `session_id`, `port`, `mode`, authenticated
 `launch_url`, `preview_url`, and `expires_at` in Unix seconds. Open or share the
@@ -54,14 +54,14 @@ The ORC HTTP API: base URL, auth, the OpenAPI spec, the TypeScript SDK and the r
 
 ## Base URL
 
-| Item             | Value                                                                                 |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| Base URL         | `http://127.0.0.1:7700` (`api.host` / `api.port`, or `ORC_API_HOST` / `ORC_API_PORT`) |
-| Route prefix     | `/api`                                                                                |
-| OpenAPI 3.1 spec | `GET /openapi.json`                                                                   |
-| Swagger UI       | `GET /docs`                                                                           |
-| Health (no auth) | `GET /api/health`                                                                     |
-| MCP endpoint     | `/mcp` (see [MCP](./mcp.md))                                                          |
+| Item | Value |
+| --- | --- |
+| Base URL | `http://127.0.0.1:7700` (`api.host` / `api.port`, or `ORC_API_HOST` / `ORC_API_PORT`) |
+| Route prefix | `/api` |
+| OpenAPI 3.1 spec | `GET /openapi.json` |
+| Swagger UI | `GET /docs` |
+| Health (no auth) | `GET /api/health` |
+| MCP endpoint | `/mcp` (see [MCP](./mcp.md)) |
 
 Errors return `{ "error": "<message>", "code": "<CODE>" }` with a matching status, for example `VALIDATION_ERROR` (400).
 
@@ -69,11 +69,11 @@ Errors return `{ "error": "<message>", "code": "<CODE>" }` with a matching statu
 
 When `api.secret` (or `ORC_API_SECRET`) is set, every `/api/*` route, `/openapi.json` and `/docs` require one of:
 
-| Credential      | How                                                         |
-| --------------- | ----------------------------------------------------------- |
-| API secret      | `Authorization: Bearer <secret>`                            |
-| Access token    | `Authorization: Bearer <token>` from `POST /api/auth/token` |
-| Browser session | Cookie set by `POST /api/auth/session` (web dashboard)      |
+| Credential | How |
+| --- | --- |
+| API secret | `Authorization: Bearer <secret>` |
+| Access token | `Authorization: Bearer <token>` from `POST /api/auth/token` |
+| Browser session | Cookie set by `POST /api/auth/session` (web dashboard) |
 
 With no secret, the API is open. ORC logs a security warning when it binds a non-loopback host without a secret.
 
@@ -193,20 +193,17 @@ curl -s -H "$H" -H "Content-Type: application/json" -X POST http://127.0.0.1:770
 ```ts
 import { createOrcClient } from "@orc/sdk";
 
-const orc = createOrcClient({
-  baseUrl: "http://127.0.0.1:7700",
-  secret: process.env.ORC_API_SECRET,
-});
+const orc = createOrcClient({ baseUrl: "http://127.0.0.1:7700", secret: process.env.ORC_API_SECRET });
 const { data, error } = await orc.tasks.list({ status: "doing" });
 ```
 
-| Option       | Purpose                                                           |
-| ------------ | ----------------------------------------------------------------- |
-| `baseUrl`    | API origin, without `/api`                                        |
-| `secret`     | Bearer secret or access token                                     |
-| `project_id` | Active project for knowledge scope                                |
-| `actor`      | `{ name, session_id }` attribution for knowledge reads and writes |
-| `source`     | Call source for knowledge edit rights (`api` by default)          |
+| Option | Purpose |
+| --- | --- |
+| `baseUrl` | API origin, without `/api` |
+| `secret` | Bearer secret or access token |
+| `project_id` | Active project for knowledge scope |
+| `actor` | `{ name, session_id }` attribution for knowledge reads and writes |
+| `source` | Call source for knowledge edit rights (`api` by default) |
 
 Every method returns `{ data, error }`; `error` is `{ error, code }` and never throws. Types generated from the OpenAPI spec live in `packages/sdk/src/openapi.gen.ts` (regenerate with `bun run generate` in `packages/sdk`).
 
@@ -216,33 +213,34 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 
 ### Projects, tasks, flows and goals
 
-| Method                 | Path                         | Purpose                                                                          |
-| ---------------------- | ---------------------------- | -------------------------------------------------------------------------------- |
-| `GET` `POST`           | `/projects`                  | List (`status`, `tag`, `limit`, `offset`) / create                               |
-| `GET` `PATCH` `DELETE` | `/projects/{id}`             | Read / update / delete (archives first; `?ttl_days=30` default, `0` deletes now) |
-| `POST`                 | `/projects/{id}/restore`     | Restore an archived project and cancel its scheduled deletion                    |
-| `GET`                  | `/projects/by-name/{name}`   | Look up by name (case-insensitive)                                               |
-| `GET`                  | `/projects/{id}/summary`     | Task, memory and job counts                                                      |
-| `GET` `POST`           | `/projects/{id}/comments`    | Project comments                                                                 |
-| `GET`                  | `/workspaces`                | Prepared workspaces (`project_id`, `path`)                                       |
-| `GET` `POST`           | `/tasks`                     | List (`project_id`, `status`, `tag`, `limit`) / create                           |
-| `POST`                 | `/tasks/batch`               | Create tasks with dependency links atomically                                    |
-| `GET` `PATCH` `DELETE` | `/tasks/{id}`                | Read / update / delete                                                           |
-| `GET` `POST`           | `/tasks/{id}/comments`       | Task comments                                                                    |
-| `GET` `POST`           | `/tasks/{id}/links`          | Task links, both directions                                                      |
-| `DELETE`               | `/tasks/{id}/links/{linkId}` | Remove a link                                                                    |
-| `GET` `POST`           | `/flows`                     | List / create flow graphs                                                        |
-| `GET`                  | `/flows/{name}`              | Read a flow                                                                      |
-| `POST`                 | `/flows/validate`            | Validate without saving                                                          |
-| `GET` `POST`           | `/tasks/{id}/flow`           | Get a task's run / attach a flow                                                 |
-| `POST`                 | `/tasks/{id}/flow/resume`    | Resolve a human node                                                             |
-| `POST`                 | `/tasks/{id}/flow/halt`      | Stop a running flow                                                              |
-| `GET` `POST`           | `/goals`                     | List goals / start a goal (worker + external check loop)                         |
-| `GET`                  | `/goals/{id}`                | Live goal status and check history                                               |
-| `POST`                 | `/goals/{id}/stop`           | Stop a goal's flow                                                               |
-| `GET`                  | `/tasks/{id}/goal`           | The goal attached to a task, or null                                             |
-| `GET`                  | `/tags`                      | Unique tags across resources                                                     |
-| `GET`                  | `/search`                    | Search all projects and resources                                                |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/projects` | List (`status`, `tag`, `limit`, `offset`) / create |
+| `GET` `PATCH` `DELETE` | `/projects/{id}` | Read / update / delete (archives first; `?ttl_days=30` default, `0` deletes now) |
+| `POST` | `/projects/{id}/restore` | Restore an archived project and cancel its scheduled deletion |
+| `GET` | `/projects/by-name/{name}` | Look up by name (case-insensitive) |
+| `GET` | `/projects/{id}/summary` | Task, memory and job counts |
+| `GET` | `/projects/{projectId}/task-flow-runs` | Up to five recent task runs per custom flow name and source |
+| `GET` `POST` | `/projects/{id}/comments` | Project comments |
+| `GET` | `/workspaces` | Prepared workspaces (`project_id`, `path`) |
+| `GET` `POST` | `/tasks` | List (`project_id`, `status`, `tag`, `limit`) / create |
+| `POST` | `/tasks/batch` | Create tasks with dependency links atomically |
+| `GET` `PATCH` `DELETE` | `/tasks/{id}` | Read / update / delete |
+| `GET` `POST` | `/tasks/{id}/comments` | Task comments |
+| `GET` `POST` | `/tasks/{id}/links` | Task links, both directions |
+| `DELETE` | `/tasks/{id}/links/{linkId}` | Remove a link |
+| `GET` `POST` | `/flows` | List / create flow graphs |
+| `GET` | `/flows/{name}` | Read a flow |
+| `POST` | `/flows/validate` | Validate without saving |
+| `GET` `POST` | `/tasks/{id}/flow` | Get a task's latest run or select one with `run_id` / attach a flow |
+| `POST` | `/tasks/{id}/flow/resume` | Resolve a human node |
+| `POST` | `/tasks/{id}/flow/halt` | Stop a running flow |
+| `GET` `POST` | `/goals` | List goals / start a goal (worker + external check loop) |
+| `GET` | `/goals/{id}` | Live goal status and check history |
+| `POST` | `/goals/{id}/stop` | Stop a goal's flow |
+| `GET` | `/tasks/{id}/goal` | The goal attached to a task, or null |
+| `GET` | `/tags` | Unique tags across resources |
+| `GET` | `/search` | Search all projects and resources |
 
 Projects accept an optional `workspace` object with `setup_script`, `dev_script`,
 `setup_timeout_secs`, `port_base`, `port_count` and `env`. `env` is the same
@@ -263,79 +261,75 @@ setup.
 
 ### Memory
 
-| Method                 | Path                                                                | Purpose                                            |
-| ---------------------- | ------------------------------------------------------------------- | -------------------------------------------------- |
-| `GET` `POST`           | `/memories`                                                         | List (`project_id`, `q`, `sort`, `limit`) / create |
-| `GET` `PATCH` `DELETE` | `/memories/{name}`                                                  | Read / update / delete                             |
-| `GET`                  | `/memories/{name}/history`                                          | Change history                                     |
-| `POST`                 | `/memories/{name}/revert`                                           | Revert a change                                    |
-| `GET`                  | `/memory-limits`                                                    | Size limits                                        |
-| `GET`                  | `/memory-transfer/sources`                                          | Native memory folders                              |
-| `POST`                 | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files                |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/memories` | List (`project_id`, `q`, `sort`, `limit`) / create |
+| `GET` `PATCH` `DELETE` | `/memories/{name}` | Read / update / delete |
+| `GET` | `/memories/{name}/history` | Change history |
+| `POST` | `/memories/{name}/revert` | Revert a change |
+| `GET` | `/memory-limits` | Size limits |
+| `GET` | `/memory-transfer/sources` | Native memory folders |
+| `POST` | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files |
 
 ### Knowledge bases
 
-| Method                 | Path                           | Purpose                                                                                                                                         |
-| ---------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET` `POST`           | `/kb/bases`                    | List / create knowledge bases                                                                                                                   |
-| `GET` `PATCH` `DELETE` | `/kb/bases/{id}`               | Read / update / delete                                                                                                                          |
-| `GET` `POST`           | `/kb/bases/{id}/documents`     | List / create Markdown documents                                                                                                                |
-| `POST`                 | `/kb/bases/{id}/upload`        | Upload a file                                                                                                                                   |
-| `POST`                 | `/kb/bases/{id}/bulk`          | Label, move or delete the selected documents                                                                                                    |
-| `POST`                 | `/kb/bases/{id}/labels/manage` | Rename, merge or delete a label                                                                                                                 |
-| `POST`                 | `/kb/bases/{id}/assets`        | Store a pasted image; returns its same-origin URL (`GET /kb/assets/{id}/{file}`)                                                                |
-| `GET`                  | `/kb/bases/{id}/export/okf`    | Download a conformant OKF v0.3 bundle                                                                                                           |
-| `GET` `PATCH` `DELETE` | `/kb/documents/{id}`           | Read / update / delete a document                                                                                                               |
-| `POST`                 | `/kb/documents/{id}/edit`      | Partial edit against `expected_revision`                                                                                                        |
-| `GET`                  | `/kb/documents/{id}/revisions` | Revision history                                                                                                                                |
-| `POST`                 | `/kb/search`                   | Search (exact, full-text, vector, fused)                                                                                                        |
-| `POST`                 | `/kb/evidence`                 | Budgeted evidence pack with citations                                                                                                           |
-| `GET`                  | `/kb/citations/{handle}`       | Resolve `kb:<doc>@<rev>#<n>`                                                                                                                    |
-| `GET` `POST`           | `/kb/bases/{id}/comments`      | Comments                                                                                                                                        |
-| `GET` `PUT` `DELETE`   | `/kb/bases/{id}/digest`        | Digest agent (`PUT` accepts any backend; one that cannot enforce a tool whitelist runs the digest without it); `POST .../digest/run` starts one |
-| `GET` `POST`           | `/kb/bases/{id}/sources`       | Synced local folders                                                                                                                            |
-| `GET` `PATCH`          | `/kb/settings`                 | Parser and embedding settings                                                                                                                   |
-| `GET`                  | `/kb/status`                   | Counts, jobs, embeddings, parsers                                                                                                               |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/kb/bases` | List / create knowledge bases |
+| `GET` `PATCH` `DELETE` | `/kb/bases/{id}` | Read / update / delete |
+| `GET` `POST` | `/kb/bases/{id}/documents` | List / create Markdown documents |
+| `POST` | `/kb/bases/{id}/upload` | Upload a file |
+| `POST` | `/kb/bases/{id}/bulk` | Label, move or delete the selected documents |
+| `POST` | `/kb/bases/{id}/labels/manage` | Rename, merge or delete a label |
+| `POST` | `/kb/bases/{id}/assets` | Store a pasted image; returns its same-origin URL (`GET /kb/assets/{id}/{file}`) |
+| `GET` | `/kb/bases/{id}/export/okf` | Download a conformant OKF v0.3 bundle |
+| `GET` `PATCH` `DELETE` | `/kb/documents/{id}` | Read / update / delete a document |
+| `POST` | `/kb/documents/{id}/edit` | Partial edit against `expected_revision` |
+| `GET` | `/kb/documents/{id}/revisions` | Revision history |
+| `POST` | `/kb/search` | Search (exact, full-text, vector, fused) |
+| `POST` | `/kb/evidence` | Budgeted evidence pack with citations |
+| `GET` | `/kb/citations/{handle}` | Resolve `kb:<doc>@<rev>#<n>` |
+| `GET` `POST` | `/kb/bases/{id}/comments` | Comments |
+| `GET` `PUT` `DELETE` | `/kb/bases/{id}/digest` | Digest agent (`PUT` accepts any backend; one that cannot enforce a tool whitelist runs the digest without it); `POST .../digest/run` starts one |
+| `GET` `POST` | `/kb/bases/{id}/sources` | Synced local folders |
+| `GET` `PATCH` | `/kb/settings` | Parser and embedding settings |
+| `GET` | `/kb/status` | Counts, jobs, embeddings, parsers |
 
 ### Skills, agents and packages
 
-| Method               | Path                                 | Purpose                                                                          |
-| -------------------- | ------------------------------------ | -------------------------------------------------------------------------------- |
-| `GET` `POST`         | `/skills`                            | List (`q`, `project_id`, `source`, `limit`, `offset`, `include_hidden`) / create |
-| `GET` `DELETE`       | `/skills/{name}`                     | Read / delete                                                                    |
-| `PUT`                | `/skills/{name}/instructions`        | Audited instruction edit                                                         |
-| `PUT`                | `/skills/{name}/file`                | Edit or add a supporting file                                                    |
-| `GET`                | `/skills/{name}/history`             | Instruction history; `POST .../revert` reverts                                   |
-| `GET` `PUT`          | `/skills/{name}/projects`            | Project assignments                                                              |
-| `POST`               | `/skills/{name}/download`            | Mint a ten-minute signed file download                                           |
-| `POST`               | `/skills/discover`, `/skills/import` | Discover / import GitHub skills                                                  |
-| `POST`               | `/skills/{name}/sync`                | Sync an imported skill                                                           |
-| `GET`                | `/skills/local-agents`               | Skills in local agent folders; `POST .../import` copies them in                  |
-| `POST`               | `/skills/export` (+ `/preview`)      | Export as native skill folders                                                   |
-| `GET` `PUT`          | `/skills/settings/visibility`        | Discovery visibility                                                             |
-| `GET` `POST`         | `/agents`                            | List / create agent profiles                                                     |
-| `GET` `PUT` `DELETE` | `/agents/{id}`                       | Read / update / delete                                                           |
-| `GET` `POST`         | `/agent-packages`                    | List / import packages                                                           |
-| `GET` `PUT` `DELETE` | `/agent-packages/{name}`             | Read / update / delete                                                           |
-| `POST`               | `/agent-packages/{name}/export`      | Export a package                                                                 |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/skills` | List (`q`, `project_id`, `source`, `limit`, `offset`, `include_hidden`) / create |
+| `GET` `DELETE` | `/skills/{name}` | Read / delete |
+| `PUT` | `/skills/{name}/instructions` | Audited instruction edit |
+| `PUT` | `/skills/{name}/file` | Edit or add a supporting file |
+| `GET` | `/skills/{name}/history` | Instruction history; `POST .../revert` reverts |
+| `GET` `PUT` | `/skills/{name}/projects` | Project assignments |
+| `POST` | `/skills/{name}/download` | Mint a ten-minute signed file download |
+| `POST` | `/skills/discover`, `/skills/import` | Discover / import GitHub skills |
+| `POST` | `/skills/{name}/sync` | Sync an imported skill |
+| `GET` | `/skills/local-agents` | Skills in local agent folders; `POST .../import` copies them in |
+| `POST` | `/skills/export` (+ `/preview`) | Export as native skill folders |
+| `GET` `PUT` | `/skills/settings/visibility` | Discovery visibility |
+| `GET` `POST` | `/agents` | List / create agent profiles |
+| `GET` `PUT` `DELETE` | `/agents/{id}` | Read / update / delete |
+| `GET` `POST` | `/agent-packages` | List / import packages |
+| `GET` `PUT` `DELETE` | `/agent-packages/{name}` | Read / update / delete |
+| `POST` | `/agent-packages/{name}/export` | Export a package |
 
 ### Session monitors
 
 Authenticated routes under `/api` use the owner session. A session-bound caller may also manage descendants.
 
-| Method | Path                      | Result                                                                                     |
-| ------ | ------------------------- | ------------------------------------------------------------------------------------------ |
-| POST   | `/monitors`               | Start a command or observe a linked PR or job. Returns `{monitor}` (201).                  |
-| GET    | `/monitors?session_id=ID` | Owner and up to 100 monitors, active first                                                 |
-| GET    | `/monitors/{id}`          | Monitor, elapsed seconds and optional command status, exit code, log path and bounded tail |
-| POST   | `/monitors/{id}/stop`     | Stop the monitor, cancel pending messages and terminate its owned command                  |
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/monitors` | Start a command or observe a linked PR or job. Returns `{monitor}` (201). |
+| GET | `/monitors?session_id=ID` | Owner and up to 100 monitors, active first |
+| GET | `/monitors/{id}` | Monitor, elapsed seconds and optional command status, exit code, log path and bounded tail |
+| POST | `/monitors/{id}/stop` | Stop the monitor, cancel pending messages and terminate its owned command |
 
 ```json
-{
-  "session_id": "owner",
-  "source": { "kind": "command", "command": "bun run build", "label": "Build" },
-  "timeout_secs": 1800
-}
+{"session_id":"owner","source":{"kind":"command","command":"bun run build","label":"Build"},"timeout_secs":1800}
 ```
 
 For [MCP examples](./mcp.md#session-monitors), move `type` to `source.kind` and put command, PR or job fields inside `source`. Keep `timeout_secs`, optional `delivery` and optional external polling `interval_secs` at the top level. Timeouts range from one second to 30 days. External polling defaults to 60 seconds with a minimum of 30. Each session can run 10 monitors, each project 50. Independent monitors may follow the same source.
@@ -351,26 +345,26 @@ For [channel replies](./assistant#channel-replies), use a route action such as
 The instance's side session runs in its home project with its own provider, model, tools, permission mode and rules. Run settings such as `permissions`, `model` and `options` belong to worker routes and do not override a persistent agent’s settings.
 Without `instance_id`, the route starts a project worker. Preview only checks rule matching.
 
-| Method                 | Path                                         | Purpose                                                                                                                                                                                                                                  |
-| ---------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET` `POST`           | `/jobs`                                      | List (`enabled`, `project_id`, `limit`, `offset`) / create                                                                                                                                                                               |
-| `GET` `PATCH` `DELETE` | `/jobs/{id}`                                 | Read / update / delete. A knowledge base digest's job takes only `enabled`, `trigger_type`, `cron_expr` and `timeout_secs`; enabling it is allowed for any backend, warning when that backend cannot enforce the digest's tool whitelist |
-| `POST`                 | `/jobs/{id}/trigger`                         | Run now; `?sync=true` waits and returns output                                                                                                                                                                                           |
-| `GET`                  | `/jobs/{id}/runs`                            | Run history                                                                                                                                                                                                                              |
-| `GET`                  | `/jobs/{id}/runs/{runId}/logs`               | Run logs                                                                                                                                                                                                                                 |
-| `GET`                  | `/jobs/{id}/runs/{runId}/session`            | Resolve this run's native conversation; returns `{ session_id }` for the session viewer, or `null` if unavailable                                                                                                                        |
-| `GET` `POST`           | `/webhooks`                                  | List / create webhooks                                                                                                                                                                                                                   |
-| `PATCH` `DELETE`       | `/webhooks/{id}`                             | Update / delete                                                                                                                                                                                                                          |
-| `POST`                 | `/webhooks/{token}` (no `/api`)              | Receive a signed job webhook                                                                                                                                                                                                             |
-| `POST`                 | `/webhooks/github-channels/{id}` (no `/api`) | Verify and queue a GitHub channel comment                                                                                                                                                                                                |
-| `GET`                  | `/channels/{id}/retries`                     | List retryable GitHub comments                                                                                                                                                                                                           |
-| `POST`                 | `/channels/{id}/retries/{retryId}`           | Queue a retry for a failed GitHub agent startup                                                                                                                                                                                          |
-| `GET`                  | `/channels`, `/channels/providers`           | Channels and providers                                                                                                                                                                                                                   |
-| `POST`                 | `/channels/{id}/route-test`                  | Preview the first matching inbound rule, without invoking an agent                                                                                                                                                                       |
-| `POST`                 | `/channels/messages`                         | Send a message to a fixed destination; `*` (any chat) destinations only carry replies and refuse API sends                                                                                                                               |
-| `GET` `PUT`            | `/channels/notification-policy`              | Read/save global forwarding opt-in and ORC link origin                                                                                                                                                                                   |
-| `POST`                 | `/channels/notification-preview`             | Test draft type/category/severity/outcome/project filters without sending                                                                                                                                                                |
-| `GET`                  | `/channels/notification-deliveries`          | Recent delivery status and safe errors; `limit` 1–100                                                                                                                                                                                    |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/jobs` | List (`enabled`, `project_id`, `limit`, `offset`) / create |
+| `GET` `PATCH` `DELETE` | `/jobs/{id}` | Read / update / delete. A knowledge base digest's job takes only `enabled`, `trigger_type`, `cron_expr` and `timeout_secs`; enabling it is allowed for any backend, warning when that backend cannot enforce the digest's tool whitelist |
+| `POST` | `/jobs/{id}/trigger` | Run now; `?sync=true` waits and returns output |
+| `GET` | `/jobs/{id}/runs` | Run history |
+| `GET` | `/jobs/{id}/runs/{runId}/logs` | Run logs |
+| `GET` | `/jobs/{id}/runs/{runId}/session` | Resolve this run's native conversation; returns `{ session_id }` for the session viewer, or `null` if unavailable |
+| `GET` `POST` | `/webhooks` | List / create webhooks |
+| `PATCH` `DELETE` | `/webhooks/{id}` | Update / delete |
+| `POST` | `/webhooks/{token}` (no `/api`) | Receive a signed job webhook |
+| `POST` | `/webhooks/github-channels/{id}` (no `/api`) | Verify and queue a GitHub channel comment |
+| `GET` | `/channels/{id}/retries` | List retryable GitHub comments |
+| `POST` | `/channels/{id}/retries/{retryId}` | Queue a retry for a failed GitHub agent startup |
+| `GET` | `/channels`, `/channels/providers` | Channels and providers |
+| `POST` | `/channels/{id}/route-test` | Preview the first matching inbound rule, without invoking an agent |
+| `POST` | `/channels/messages` | Send a message to a fixed destination; `*` (any chat) destinations only carry replies and refuse API sends |
+| `GET` `PUT` | `/channels/notification-policy` | Read/save global forwarding opt-in and ORC link origin |
+| `POST` | `/channels/notification-preview` | Test draft type/category/severity/outcome/project filters without sending |
+| `GET` | `/channels/notification-deliveries` | Recent delivery status and safe errors; `limit` 1–100 |
 
 A Job with `action: {"type":"flow","flow_id":"…"}` starts a saved flow in the
 Job's project. Its result includes `flow_run_id`. Job success confirms dispatch.
@@ -440,7 +434,11 @@ that native conversation on its recorded execution host. It does not switch the
 global execution host. Existing authentication protects both endpoints.
 
 `GET /chat/models` returns each model's `id` and `label`, plus `description` and
-`efforts` (supported effort values) when the agent reports them.
+`efforts` (supported effort values) when the agent reports them. Codex models can
+report `isDefault`. When `refreshing` is true, retry the request to receive the
+updated catalog. The response can include the last successful list during a
+refresh. `PATCH /chat/threads/{id}/config` accepts `model` to save the selection
+for the next turn, including while this daemon is running the current turn.
 It also accepts optional `host` and `cwd` for a job destination.
 Omit `host` to follow the selected host, use `__local__` to pin local, or supply an
 SSH alias. An existing `threadId` owns its host/directory and rejects these overrides.
@@ -450,45 +448,50 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 
 ### Sessions, chat and terminals
 
-| Method                 | Path                                                  | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`                  | `/sessions`                                           | Recorded agent sessions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `GET`                  | `/sessions/{id}`                                      | Session detail with events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `GET`                  | `/sessions/live`                                      | Top-level coding-agent sessions seen by the file watcher; `include_hidden=true` also returns hidden ones, `include_children=true` adds the subagent sessions of the listed ones at any depth (Claude Code, Codex, Cursor, OpenCode), each with `parent_id` set to its parent's id. `spawned_from_id` is the id of the session that started a top-level session as an independent one (Claude Desktop `start_session`). `model` is the model the transcript last reported and `permission_mode` the latest permission mode (Claude `permissionMode`, Codex `approval_policy/sandbox_policy`, OpenCode agent such as `build` or `plan`); both are `null` when unknown. `waiting_for` says why a session waits for a human (`permission`, `question` or `dialog`) and which `tool` waits (Claude permissions and questions; Codex `request_user_input` questions; OpenCode questions, with `tool` `null`); `background_work` is `true` while a session idles between turns with background work still running (Claude Code background shells); `working_children` and `waiting_children` count child sessions and native subagents with a turn in flight or parked on a human question or approval, so a parent whose own turn ended still reads as working while its children work — its `status` itself stays turn-truth |
-| `GET`                  | `/sessions/live/{id}`                                 | One discovered session, for the read-only viewer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `PATCH`                | `/sessions/live/{id}`                                 | Attach or detach a task, GitHub issue or pull request, rename (`display_title`) or hide (`hidden`) a live session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `GET`                  | `/sessions/live/{id}/transcript`                      | Paged transcript                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `GET`                  | `/sessions/live/{id}/analytics`                       | Analytics for the chat that owns this session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `GET`                  | `/sessions/live/{id}/artifacts`                       | Scratchpads, tasks, GitHub issues and pull requests associated with the session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `GET`                  | `/sessions/live/{id}/pull-status?url=PR_URL`          | Linked PR state, branch, head, checks and review decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `GET`                  | `/sessions/live/{id}/pull-review?url=PR_URL`          | Linked PR diff, reviews and discussion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `POST`                 | `/sessions/live/{id}/pull-review/comments?url=PR_URL` | Post a discussion comment, inline comment or reply to a linked PR at the supplied head                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `GET`                  | `/sessions/live/{id}/cache`                           | Recorded prompt-cache usage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `GET`                  | `/sessions/live/{id}/subagents`                       | The subagents a session ran at any depth, in start order, each with `tool_call_id`: the tool call that started it (null for Cursor, which records none), and `parent_id`: the subagent that spawned it, or null when the session itself did                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `GET`                  | `/sessions/live/{id}/children`                        | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `GET` `POST`           | `/sessions/live/{id}/messages`                        | Read or queue a message for a live session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `POST`                 | `/session-messages`                                   | Queue a message from an agent session (`X-ORC-Session`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `POST`                 | `/session-messages/{id}/cancel`                       | Cancel a queued message                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `POST`                 | `/session-messages/{id}/move`                         | Reorder a queued message                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `GET`                  | `/sessions/live/search`                               | Search sessions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `GET`                  | `/sessions/live/{id}/send-preview`                    | What a Send to host move would carry, and whether the session is eligible                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `POST`                 | `/sessions/live/{id}/send-to`                         | Move a session to another ORC installation (destination URL, token, headers and project in the body; credentials are used for the request only). Orchestration failures return the recorded send with `status: error`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `GET`                  | `/sessions/live/{id}/sends`                           | The session's send history, newest first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `GET`                  | `/sessions/archive`                                   | Search archived session passages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `POST`                 | `/session-handoffs`                                   | Start a session handoff                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `GET` `POST`           | `/chat/threads`                                       | Chat threads; each carries `workingChildren` / `waitingChildren` (child work rollup) and `stopping` (a Stop was requested and the turn has not ended yet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `GET`                  | `/chat/threads/{id}/session`                          | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `GET`                  | `/chat/threads/by-message/{id}`                       | Find the thread holding a user message id (send recovery)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `POST`                 | `/chat/threads/{id}/fork`                             | Fork a chat at an assistant response                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `GET` `PUT`            | `/settings/assistant`                                 | ORC Assistant provider, model and handoff thresholds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `POST`                 | `/chat/assistant/thread`                              | The current ORC Assistant session, created on first use                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `GET`                  | `/chat/threads/{id}/analytics`                        | Chat, tool, turn, context and compaction analytics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `POST`                 | `/chat/stream`                                        | Stream a chat turn                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `GET` `POST`           | `/terminals`                                          | List / start terminals                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `GET` `PATCH` `DELETE` | `/terminals/{id}`                                     | Read / rename / kill                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `GET`                  | `/terminals/{id}/git/status`                          | Git status of a terminal or chat-session checkout                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `GET`                  | `/git/worktrees`                                      | Checkouts of a repo                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `GET`                  | `/git/branches`                                       | Local, remote and default branches of a repo                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+Live session rows can report `transcript_pending` when ORC sees a native process
+before indexing its transcript. Such a row can show when the process is working
+or waiting. A completed chat or archived transcript still counts as history.
+
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/sessions` | Recorded agent sessions |
+| `GET` | `/sessions/{id}` | Session detail with events |
+| `GET` | `/sessions/live` | Top-level coding-agent sessions seen by the file watcher; `include_hidden=true` also returns hidden ones, `include_children=true` adds the subagent sessions of the listed ones at any depth (Claude Code, Codex, Cursor, OpenCode), each with `parent_id` set to its parent's id. `spawned_from_id` is the id of the session that started a top-level session as an independent one (Claude Desktop `start_session`). `model` is the model the transcript last reported and `permission_mode` the latest permission mode (Claude `permissionMode`, Codex `approval_policy/sandbox_policy`, OpenCode agent such as `build` or `plan`); both are `null` when unknown. `waiting_for` says why a session waits for a human (`permission`, `question` or `dialog`) and which `tool` waits (Claude permissions and questions; Codex `request_user_input` questions; OpenCode questions, with `tool` `null`); `background_work` is `true` while a session idles between turns with background work still running (Claude Code background shells); `working_children` and `waiting_children` count child sessions and native subagents with a turn in flight or parked on a human question or approval, so a parent whose own turn ended still reads as working while its children work — its `status` itself stays turn-truth |
+| `GET` | `/sessions/live/{id}` | One discovered session, for the read-only viewer |
+| `PATCH` | `/sessions/live/{id}` | Attach or detach a task, GitHub issue or pull request, rename (`display_title`) or hide (`hidden`) a live session |
+| `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
+| `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
+| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub links and up to 20 recent associated flow runs (`flow_runs`) |
+| `GET` | `/sessions/live/{id}/pull-status?url=PR_URL` | Linked PR state, branch, head, checks and review decision |
+| `GET` | `/sessions/live/{id}/pull-review?url=PR_URL` | Linked PR diff, reviews and discussion |
+| `POST` | `/sessions/live/{id}/pull-review/comments?url=PR_URL` | Post a discussion comment, inline comment or reply to a linked PR at the supplied head |
+| `GET` | `/sessions/live/{id}/cache` | Recorded prompt-cache usage |
+| `GET` | `/sessions/live/{id}/subagents` | The subagents a session ran at any depth, in start order, each with `tool_call_id`: the tool call that started it (null for Cursor, which records none), and `parent_id`: the subagent that spawned it, or null when the session itself did |
+| `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |
+| `GET` `POST` | `/sessions/live/{id}/messages` | Read or queue a message for a live session |
+| `POST` | `/session-messages` | Queue a message from an agent session (`X-ORC-Session`) |
+| `POST` | `/session-messages/{id}/cancel` | Cancel a queued message |
+| `POST` | `/session-messages/{id}/move` | Reorder a queued message |
+| `GET` | `/sessions/live/search` | Search sessions |
+| `GET` | `/sessions/live/{id}/send-preview` | What a Send to host move would carry, and whether the session is eligible |
+| `POST` | `/sessions/live/{id}/send-to` | Move a session to another ORC installation (destination URL, token, headers and project in the body; credentials are used for the request only). Orchestration failures return the recorded send with `status: error` |
+| `GET` | `/sessions/live/{id}/sends` | The session's send history, newest first |
+| `GET` | `/sessions/archive` | Search archived session passages |
+| `POST` | `/session-handoffs` | Start a session handoff |
+| `GET` `POST` | `/chat/threads` | Chat threads; each carries `workingChildren` / `waitingChildren` (child work rollup) and `stopping` (a Stop was requested and the turn has not ended yet) |
+| `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers |
+| `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
+| `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
+| `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model and handoff thresholds |
+| `POST` | `/chat/assistant/thread` | The current ORC Assistant session, created on first use |
+| `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
+| `POST` | `/chat/stream` | Stream a chat turn |
+| `GET` `POST` | `/terminals` | List / start terminals |
+| `GET` `PATCH` `DELETE` | `/terminals/{id}` | Read / rename / kill |
+| `GET` | `/terminals/{id}/git/status` | Git status of a terminal or chat-session checkout |
+| `GET` | `/git/worktrees` | Checkouts of a repo |
+| `GET` | `/git/branches` | Local, remote and default branches of a repo |
 
 Chat streams include `turn` events with `startedAt` (Unix milliseconds), followed
 at completion by `finishedAt`, `durationMs` and `outcome` (`completed`, `stopped`,
@@ -618,43 +621,43 @@ live records that have no backing chat thread.
 
 ### Human requests, rules and scratchpads
 
-| Method                 | Path                                                      | Purpose                                                                                                                                                        |
-| ---------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET` `POST`           | `/human-requests`                                         | List / create (`question`, `approval`, `command`, `secret`)                                                                                                    |
-| `GET`                  | `/human-requests/{id}`                                    | Agent read; marks non-secret answered responses seen (never returns raw secret values)                                                                         |
-| `GET`                  | `/human-requests/{id}/view`                               | Human review without delivery/read side effects                                                                                                                |
-| `POST`                 | `/human-requests/{id}/claim`                              | One-time secret delivery claim (`secret: true`); clears ephemeral values immediately                                                                           |
-| `POST`                 | `/human-requests/{id}/respond`, `/acknowledge`, `/cancel` | Answer and close                                                                                                                                               |
-| `GET` `POST`           | `/projects/{id}/secrets`                                  | List project secret metadata (never values) / create or rotate                                                                                                 |
-| `PUT` `DELETE`         | `/projects/{id}/secrets/{name}`                           | Rotate or update metadata / delete a project secret                                                                                                            |
-| `POST`                 | `/projects/{id}/secrets/{name}/check`                     | Validate a project secret reference without revealing its value                                                                                                |
-| `GET`                  | `/rules`                                                  | Rule history; `?cwd=` scopes to current policies covering a directory (hook clients), `?workspace=` exact match; `history_truncated` marks a full 200-row page |
-| `GET`                  | `/rules/catalog`                                          | Rule templates                                                                                                                                                 |
-| `POST`                 | `/rules/check`, `/rules/activate`, `/rules/revert`        | Validate / activate / revert                                                                                                                                   |
-| `GET` `POST`           | `/scratchpads`                                            | List / create                                                                                                                                                  |
-| `GET` `PATCH` `DELETE` | `/scratchpads/{id}`                                       | Read / update / delete (archives first; `?ttl_days=30` default, `0` deletes now)                                                                               |
-| `POST`                 | `/scratchpads/{id}/restore`                               | Cancel a scheduled deletion                                                                                                                                    |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` `POST` | `/human-requests` | List / create (`question`, `approval`, `command`, `secret`) |
+| `GET` | `/human-requests/{id}` | Agent read; marks non-secret answered responses seen (never returns raw secret values) |
+| `GET` | `/human-requests/{id}/view` | Human review without delivery/read side effects |
+| `POST` | `/human-requests/{id}/claim` | One-time secret delivery claim (`secret: true`); clears ephemeral values immediately |
+| `POST` | `/human-requests/{id}/respond`, `/acknowledge`, `/cancel` | Answer and close |
+| `GET` `POST` | `/projects/{id}/secrets` | List project secret metadata (never values) / create or rotate |
+| `PUT` `DELETE` | `/projects/{id}/secrets/{name}` | Rotate or update metadata / delete a project secret |
+| `POST` | `/projects/{id}/secrets/{name}/check` | Validate a project secret reference without revealing its value |
+| `GET` | `/rules` | Rule history; `?cwd=` scopes to current policies covering a directory (hook clients), `?workspace=` exact match; `history_truncated` marks a full 200-row page |
+| `GET` | `/rules/catalog` | Rule templates |
+| `POST` | `/rules/check`, `/rules/activate`, `/rules/revert` | Validate / activate / revert |
+| `GET` `POST` | `/scratchpads` | List / create |
+| `GET` `PATCH` `DELETE` | `/scratchpads/{id}` | Read / update / delete (archives first; `?ttl_days=30` default, `0` deletes now) |
+| `POST` | `/scratchpads/{id}/restore` | Cancel a scheduled deletion |
 
 ### System
 
-| Method                | Path                        | Purpose                                                                                                                                                                                                    |
-| --------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`                 | `/health`                   | Health, version, uptime (no auth)                                                                                                                                                                          |
-| `POST`                | `/auth/token`               | Create an access token                                                                                                                                                                                     |
-| `GET` `POST` `DELETE` | `/auth/session`             | Web UI sign-in                                                                                                                                                                                             |
-| `GET` `PATCH`         | `/settings`                 | Workspace preferences                                                                                                                                                                                      |
-| `GET` `PATCH`         | `/settings/mcp`             | MCP defaults and prompts                                                                                                                                                                                   |
-| `GET`                 | `/backends`                 | Agent backends and whether each can run, plus `tool_allowlist` for each: whether a session there can be restricted to an explicit tool whitelist (a knowledge base digest prefers one but runs without it) |
-| `GET`                 | `/setup`                    | First-run status: detected agents (installed / signed in / version / fix command), projects suggested from their session history, and the default agent                                                    |
-| `GET`                 | `/events`                   | Resource-change event stream                                                                                                                                                                               |
-| `GET` `PUT`           | `/ssh`                      | SSH execution host                                                                                                                                                                                         |
-| `GET`                 | `/system/about`             | Server version, platform, runtime, data folder, start time                                                                                                                                                 |
-| `GET`                 | `/system/logs`              | Recent structured daemon and worker logs (`lines`, `level`, `ns`, `q`, `source=orc\|daemon\|all`)                                                                                                          |
-| `POST`                | `/system/restart`           | Restart ORC                                                                                                                                                                                                |
-| `POST`                | `/system/shutdown`          | Stop ORC gracefully: refuse new chat turns, drain the active ones, persist their session identity, then exit                                                                                               |
-| `POST`                | `/mcp/tool`                 | Run any MCP tool: `{ "name", "args" }`                                                                                                                                                                     |
-| `GET`                 | `/audit`                    | Central lifecycle and knowledge audit log                                                                                                                                                                  |
-| `GET` `POST`          | `/integrations/connections` | spec-cli connections                                                                                                                                                                                       |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | Health, version, uptime (no auth) |
+| `POST` | `/auth/token` | Create an access token |
+| `GET` `POST` `DELETE` | `/auth/session` | Web UI sign-in |
+| `GET` `PATCH` | `/settings` | Workspace preferences |
+| `GET` `PATCH` | `/settings/mcp` | MCP defaults and prompts |
+| `GET` | `/backends` | Agent backends and whether each can run, plus `tool_allowlist` for each: whether a session there can be restricted to an explicit tool whitelist (a knowledge base digest prefers one but runs without it) |
+| `GET` | `/setup` | First-run status: detected agents (installed / signed in / version / fix command), projects suggested from their session history, and the default agent |
+| `GET` | `/events` | Resource-change event stream |
+| `GET` `PUT` | `/ssh` | SSH execution host |
+| `GET` | `/system/about` | Server version, platform, runtime, data folder, start time |
+| `GET` | `/system/logs` | Recent structured daemon and worker logs (`lines`, `level`, `ns`, `q`, `source=orc\|daemon\|all`) |
+| `POST` | `/system/restart` | Restart ORC |
+| `POST` | `/system/shutdown` | Stop ORC gracefully: refuse new chat turns, drain the active ones, persist their session identity, then exit |
+| `POST` | `/mcp/tool` | Run any MCP tool: `{ "name", "args" }` |
+| `GET` | `/audit` | Central lifecycle and knowledge audit log |
+| `GET` `POST` | `/integrations/connections` | spec-cli connections |
 
 `/events` sends `ready`, then `change` events with `{ "resources": [...] }`.
 `sessions` means a session's listed fields changed (status, title, model, project
@@ -669,11 +672,11 @@ transcripts moved, and `usage` with ids means their usage was indexed.
 
 All paths below use the `/api` prefix and the normal API authentication.
 
-| Method  | Path                  | Purpose                                                                                                                  |
-| ------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `GET`   | `/notifications`      | Current history, `has_more` and the unread count for the same scope; optional `project_id` (or `unassigned`) scopes both |
-| `PATCH` | `/notifications/{id}` | Shared `{read?: boolean, dismissed?: boolean}`                                                                           |
-| `POST`  | `/notifications/read` | Mark current notifications read; optional `project_id` (or `unassigned`) scopes it                                       |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/notifications` | Current history, `has_more` and the unread count for the same scope; optional `project_id` (or `unassigned`) scopes both |
+| `PATCH` | `/notifications/{id}` | Shared `{read?: boolean, dismissed?: boolean}` |
+| `POST` | `/notifications/read` | Mark current notifications read; optional `project_id` (or `unassigned`) scopes it |
 
 Listing accepts `limit` (1–100, default50), `offset` (default0) and
 `unread=true|false` (defaultfalse). Each notification includes a generic `type`,
@@ -804,11 +807,11 @@ of it.
 Authenticated operator endpoints under `/api` share the definition contract used
 by boot and the Agents view. Sessions use the scoped delivery tools.
 
-| Method and path                    | Use                                                                                                       |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| GET`/agent-instances`              | List definitions, local folders and invalid entries                                                       |
-| PUT `/agent-instances/{id}`        | Supply `definition` and, for edits, the complete prior definition in `previous`. A stale edit returns 409 |
-| POST`/agent-instances/{id}/thread` | Open or resume the current conversation                                                                   |
-| GET`/agent-instances/{id}/export`  | Read a portable definition without runtime state or grants                                                |
+| Method and path | Use |
+| --- | --- |
+| GET `/agent-instances` | List definitions, local folders and invalid entries |
+| PUT `/agent-instances/{id}` | Supply `definition` and, for edits, the complete prior definition in `previous`. A stale edit returns 409 |
+| POST `/agent-instances/{id}/thread` | Open or resume the current conversation |
+| GET `/agent-instances/{id}/export` | Read a portable definition without runtime state or grants |
 
 The SDK exposes `agentInstances`. See [Persistent agents](./assistant.md#persistent-agents).

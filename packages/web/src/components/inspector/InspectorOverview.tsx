@@ -1,8 +1,9 @@
 import type { ChatThread } from "@orc/core/chat";
+import { parseChatUiSpec } from "@orc/core/chat-ui";
 import { displayPath } from "@orc/core/display-path";
 import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
 import type { SessionArtifacts } from "@orc/sdk/types";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
   ExternalLink,
@@ -18,6 +19,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
+import { flowRunPath, RunProgress } from "@/components/flow/RunProgress";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
 import { SessionActions } from "@/components/SessionActions";
 import type { SessionContext } from "@/components/SessionHome";
@@ -28,8 +30,10 @@ import {
   workspacePortRange,
   workspaceSetupLabel,
 } from "@/components/WorkspaceStatus";
+
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { useSessionArtifacts, useSessionAssociation } from "@/hooks/useSessions";
+import { splitUiBlocks } from "@/lib/agent-message";
 import { sessionImages } from "@/lib/chat-tools";
 import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
@@ -418,9 +422,43 @@ function InspectorArtifacts({
   const thread = activeThread ?? linkedThread.data;
   const messages = thread?.messages;
   const gallery = useMemo(() => sessionImages(messages ?? []), [messages]);
+  const runs = data?.flow_runs ?? [];
+  const previews = useMemo(() => {
+    const refs = new Map<string, { taskId?: string; runId?: string }>();
+    for (const message of messages ?? []) {
+      if (message.role !== "assistant" || !message.content.includes("FlowPreview")) continue;
+      for (const part of splitUiBlocks(message.content)) {
+        if (part.kind !== "ui" || !part.complete) continue;
+        const parsed = parseChatUiSpec(part.source);
+        if (!parsed.ok) continue;
+        for (const element of Object.values(parsed.spec.elements)) {
+          if (element.type !== "FlowPreview") continue;
+          const { taskId, runId } = element.props;
+          if (typeof taskId === "string") refs.set(`task:${taskId}`, { taskId });
+          if (typeof runId === "string") refs.set(`run:${runId}`, { runId });
+        }
+      }
+    }
+    return [...refs.entries()].reverse();
+  }, [messages]);
+  const refs = previews.filter(
+    ([, ref]) =>
+      !runs.some((run) =>
+        ref.taskId ? run.task_id === ref.taskId : !run.task_id && run.id === ref.runId,
+      ),
+  );
+  const resolved = useQueries({
+    queries: refs.slice(0, 20).map(([, ref]) => ({
+      queryKey: ref.taskId ? ["task-flow", ref.taskId, undefined] : ["factory-run", ref.runId],
+      queryFn: async () =>
+        ref.taskId ? api.tasks.flow(ref.taskId) : api.factory.run(ref.runId ?? ""),
+      retry: false,
+    })),
+  });
+  const extra = resolved.flatMap((query) => (query.data ? [query.data] : []));
   const galleryCount = gallery.images.length + gallery.attachments.length;
   const failed = (error && !data) || linkedThread.isError;
-  if (!galleryCount && !data && !failed) return null;
+  if (!galleryCount && !extra.length && !data && !failed) return null;
   const issues = data?.github_issues ?? [];
   const explicitIssueUrls = new Set(issues.map(({ reference }) => reference));
   return (
@@ -429,6 +467,26 @@ function InspectorArtifacts({
       className="px-3 pt-2"
       data-testid="session-inspector-artifacts"
     >
+      {(runs.length > 0 || extra.length > 0) && (
+        <ArtifactSection label="Flow runs" kind="flows" count={runs.length + extra.length}>
+          {runs.map((run) => (
+            <Link
+              key={flowRunPath(run.id, run.task_id)}
+              to={flowRunPath(run.id, run.task_id)}
+              className="flex min-h-9 items-center gap-2 rounded px-2 text-xs hover:bg-surface-high max-sm:min-h-11"
+            >
+              <span className="min-w-0 flex-1 py-1">
+                <span className="block font-medium [overflow-wrap:anywhere]">{run.name}</span>
+                <span className="block text-muted-foreground">{run.status}</span>
+              </span>
+              <span className="shrink-0 font-mono">{run.id}</span>
+            </Link>
+          ))}
+          {extra.map((run) => (
+            <RunProgress key={run.id} run={run} row />
+          ))}
+        </ArtifactSection>
+      )}
       {failed ? (
         <div className="flex items-center justify-between gap-2 px-3 text-xs">
           <span role="alert" className="text-error">

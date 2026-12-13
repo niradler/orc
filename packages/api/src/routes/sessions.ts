@@ -121,6 +121,9 @@ const LiveSessionSchema = z
     summary: z.string().nullable(),
     tokens_used: z.number().nullable(),
     tokens_estimated: z.boolean(),
+    transcript_pending: z.boolean().optional().openapi({
+      description: "A native session was discovered before its transcript was indexed",
+    }),
     model: z.string().nullable().default(null),
     permission_mode: z.string().nullable().default(null),
     cwd: z.string().nullable(),
@@ -145,6 +148,7 @@ const LiveSessionSchema = z
     waiting_children: z.number().int().default(0).openapi({
       description: "Child sessions parked on a human question or approval",
     }),
+    automatic: z.boolean().optional(),
     hidden: z.boolean().default(false),
     renamed: z.boolean().default(false),
     project_id: z.string().nullable(),
@@ -614,6 +618,9 @@ async function toLiveDtos(rows: GatewayRow[]) {
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
       tokens_estimated: r.backend === "cursor" && r.tokens_used != null,
+      ...(!r.transcript_path && NATIVE_CHAT_AGENTS.includes(r.backend)
+        ? { transcript_pending: true }
+        : {}),
       model: r.model ?? null,
       permission_mode: r.permission_mode ?? null,
       cwd: r.cwd ?? null,
@@ -623,6 +630,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,
+      automatic: r.automatic,
       hidden: r.hidden_at != null,
       renamed: r.display_title != null,
       project_id: r.project_id ?? null,
@@ -1245,6 +1253,16 @@ app.openapi(
             schema: z
               .object({
                 chat_thread_id: z.string().nullable(),
+                flow_runs: z
+                  .array(
+                    z.object({
+                      id: z.string(),
+                      task_id: z.string().nullable(),
+                      name: z.string(),
+                      status: z.string(),
+                    }),
+                  )
+                  .optional(),
                 scratchpads: z.array(SessionArtifactLink),
                 github_pulls: z.array(z.object({ url: z.string().url() })),
                 github_issues: z.array(
@@ -1314,6 +1332,29 @@ app.openapi(
       )
       .orderBy(desc(tasks.updated_at), desc(tasks.id))
       .all();
+    const flowRuns = getSqlite()
+      .query<
+        { id: string; task_id: string | null; name: string; status: string },
+        [string, string]
+      >(`
+      WITH linked_tasks AS (SELECT value FROM json_each(?)),
+           session_ids AS (SELECT value FROM json_each(?))
+      SELECT id, task_id, name, status FROM (
+        SELECT id, task_id, flow_name AS name, status, started_at FROM flow_runs
+        WHERE task_id IN linked_tasks OR id IN (
+          SELECT flow_run_id FROM flow_node_runs WHERE gateway_session_id IN session_ids
+        )
+        UNION ALL
+        SELECT id, NULL, json_extract(definition, '$.name'), status, started_at FROM factory_runs
+        WHERE task_id IN linked_tasks OR id IN (
+          SELECT run_id FROM factory_links WHERE task_id IN linked_tasks
+          UNION SELECT run_id FROM factory_steps WHERE session_id IN session_ids OR task_id IN linked_tasks
+          UNION SELECT step.run_id FROM factory_agent_turns turn
+            JOIN factory_steps step ON step.id = turn.step_id WHERE turn.session_id IN session_ids
+        )
+      ) ORDER BY started_at DESC, id DESC LIMIT 20
+    `)
+      .all(JSON.stringify(sessionTasks.map((task) => task.id)), JSON.stringify(ids));
     const tasksByIssue = new Map<string, { id: string; title: string }>();
     for (const task of sessionTasks) {
       const reference = task.github_issue && githubIssueReference(task.github_issue);
@@ -1347,6 +1388,7 @@ app.openapi(
     return c.json(
       {
         chat_thread_id: session.chatId,
+        ...(flowRuns.length ? { flow_runs: flowRuns } : {}),
         scratchpads,
         github_pulls: associations
           .filter(({ kind }) => kind === "github_pr")

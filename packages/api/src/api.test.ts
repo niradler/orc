@@ -279,9 +279,7 @@ describe("Sessions", () => {
 });
 
 describe("Sessions - job_run_id filter", () => {
-  let runId: string;
-
-  test("POST /jobs/:id/trigger creates a run and auto-logs a session", async () => {
+  test("GET /sessions?job_run_id= returns the session logged by a triggered job", async () => {
     const jobRes = await req("POST", "/jobs", {
       name: "session-link-test-job",
       command: "echo session-link",
@@ -292,28 +290,24 @@ describe("Sessions - job_run_id filter", () => {
 
     const triggerRes = await req("POST", `/jobs/${job.id}/trigger`);
     expect(triggerRes.status).toBe(202);
-    const trig = (await triggerRes.json()) as { run_id: string };
-    runId = trig.run_id;
+    const { run_id: runId } = (await triggerRes.json()) as { run_id: string };
 
-    await Bun.sleep(600);
-  }, 10_000);
-
-  test("GET /sessions?job_run_id= returns auto-logged session from executor", async () => {
-    const res = await req("GET", `/sessions?job_run_id=${runId}`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      sessions: {
-        agent: string;
-        job_run_id: string | null;
-        summary: string | null;
-      }[];
-    };
-    expect(body.sessions.length).toBeGreaterThanOrEqual(1);
-    const sess = body.sessions[0];
+    type RunnerSession = { agent: string; job_run_id: string | null; summary: string | null };
+    const deadline = Date.now() + 5_000;
+    let sess: RunnerSession | undefined;
+    do {
+      const res = await req("GET", `/sessions?job_run_id=${runId}`);
+      expect(res.status).toBe(200);
+      const { sessions } = (await res.json()) as { sessions: RunnerSession[] };
+      sess = sessions[0];
+      if (sess) break;
+      await Bun.sleep(50);
+    } while (Date.now() < deadline);
+    expect(sess).toBeDefined();
     expect(sess?.agent).toBe("runner");
     expect(sess?.job_run_id).toBe(runId);
     expect(sess?.summary).toContain("session-link-test-job");
-  });
+  }, 10_000);
 });
 
 describe("Jobs - cron trigger (no repeat_secs)", () => {

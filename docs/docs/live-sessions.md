@@ -75,10 +75,15 @@ A session's viewer, **Rename**, stores your name on the ORC row. The agent's
 title still updates underneath, and **Use agent title** in the rename dialog drops
 the override, so a re-sync never resurrects a name you removed. **Hide** keeps the
 session and its transcript and only removes it from the default list; the
-**hidden** toggle above the list brings hidden rows back with a **Hidden** label,
+**Hidden** toggle above the list brings hidden rows back,
 and **Show in list** in the viewer restores one. Both survive a restart and a session
 re-sync. Hiding does not mute notifications, tasks or terminals that already point
 at the session.
+
+Sessions started by flows, jobs, factory runs and knowledge digests are hidden
+by default, including past runs. Turn on **Hidden** to see them alongside your
+own sessions. A robot icon marks automatically started sessions, even after
+you choose **Show in list**.
 
 **Fork in terminal** (in the resume actions on Activity, terminal sessions and task
 session rows) starts a new native session from the session's history when
@@ -260,12 +265,12 @@ subagents:
 | MCP tool                          | Does                                                                                                                                                                                                                                                                                                                                                      |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_options`                 | Reads effective session defaults, configured hosts, provider accounts, composer profiles, and optional agent models/efforts/capabilities                                                                                                                                                                                                                  |
-| `session_start`                   | Starts a headless ORC chat with a prompt (`profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `project`, `cwd`, `host`, `worktree`) and returns its `session_id` immediately. A failed start still reports the effective `defaults` alongside the error                                                        |
-| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (default), explicit `steer` / `interrupt`, or `notify` (inline card, no turn); `assistant` targets the ORC Assistant                                                                                                         |
+| `session_start`                   | Starts a headless ORC chat with a prompt (`profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `project`, `cwd`, `host`, `worktree`) and returns its `session_id` immediately. A failed start still reports the effective `defaults` alongside the error                                             |
+| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (default), explicit `steer` / `interrupt`, or `notify` (inline card, no turn); `assistant` targets the ORC Assistant                                                                                                       |
 | `session_status` / `session_list` | Unified paginated listing (`GET /api/sessions/live/list`) merging chats and discovered native sessions (`scope: all\|children\|chats\|native`, filters, `total`/`has_more`/`next_offset`) and live status (`queued`, `running`, `waiting`, `idle`, `interrupted`, `failed`, `stopped`, live activity, `background_tasks`, `runtime_model`, `start_error`) |
-| `session_update`                  | Updates title, visibility, project, or chat settings.                                                                                                                                                                                                                                                                                                     |
-| `session_associate`               | Attaches a task, GitHub issue or pull request to the current or specified session. Use `action: "detach"` to remove that association.                                                                                                                                                                                                                     |
-| `session_delete`                  | Hides a failed, stopped or finished session it started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript remains readable, and only the starter or an ancestor may hide it                                                                                       |
+| `session_update` | Updates title, visibility, project, or chat settings. |
+| `session_associate` | Attaches a task, GitHub issue or pull request to the current or specified session. Use `action: "detach"` to remove that association. |
+| `session_delete`                  | Hides a failed, stopped or finished session it started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript remains readable, and only the starter or an ancestor may hide it                                                                                     |
 | `session_wait`                    | Blocks until it stops running, waits for a human, or replies (`until: message`); `session_ids` with `mode: all` or `any` waits on several children                                                                                                                                                                                                        |
 | `session_stop`                    | Stops its current turn (or reconciles a discovery-only live record) and, by default (`cascade`), every session it started; queued children are cancelled; messages still queued for a stopped session are cancelled, and messages sent after the stop deliver normally; sessions stay resumable                                                           |
 
@@ -284,15 +289,15 @@ An enabled provider can still require CLI installation or login.
 
 `session_start` takes `project`, `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running`:
 
-| Input            | Behavior                                                                                                                                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _(none)_         | The caller's folder and host, sharing uncommitted edits                                                                                                                                                       |
-| `project`        | That project's main checkout becomes the folder (and its configured `host`, when set, becomes the execution host)                                                                                             |
-| `cwd`            | That folder on the resolved host; overrides the project/parent folder and auto-detects the matching project from that folder                                                                                  |
+| Input            | Behavior                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| _(none)_         | The caller's folder and host, sharing uncommitted edits                                                                                                      |
+| `project`        | That project's main checkout becomes the folder (and its configured `host`, when set, becomes the execution host)                                            |
+| `cwd`            | That folder on the resolved host; overrides the project/parent folder and auto-detects the matching project from that folder                                 |
 | `host`           | A configured execution host (SSH alias); `null` runs on the ORC server; omitted uses the project's configured `host` if set, else inherits the caller's host (or the Settings default on cross-project start) |
-| `worktree: true` | A new git worktree under `.orc/worktrees/` on a new branch cut from the resolved folder's committed HEAD (uncommitted edits stay behind)                                                                      |
-| `base`           | With `worktree`, the branch it branches from; omitted uses the checkout's current HEAD                                                                                                                        |
-| `profile`        | Composer profile id or name from Settings (`agent`, `provider_id`, `model`, `effort`, `permission_mode`), overridden by any explicit field                                                                    |
+| `worktree: true` | A new git worktree under `.orc/worktrees/` on a new branch cut from the resolved folder's committed HEAD (uncommitted edits stay behind)                     |
+| `base`           | With `worktree`, the branch it branches from; omitted uses the checkout's current HEAD                                                                       |
+| `profile`        | Composer profile id or name from Settings (`agent`, `provider_id`, `model`, `effort`, `permission_mode`), overridden by any explicit field                   |
 
 The resolved folder must exist on the resolved host.
 

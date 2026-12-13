@@ -7,7 +7,7 @@ How to connect Claude Code, Codex, Cursor, Gemini CLI, Pi, OpenCode and other MC
 | Piece                                 | Gives the agent                                                           | Setup                                                            |
 | ------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | [MCP server](#mcp)                    | ORC tools: context, tasks, memories, knowledge, jobs, skills, scratchpads | Register once per agent                                          |
-| [Session tracking](#session-tracking) | The agent's sessions in the chat session list, with resume and search     | Automatic for Claude Code and Codex; hooks for Cursor and Gemini |
+| [Session tracking](#session-tracking) | The agent's sessions in the chat session list, with resume and search | Automatic for Claude Code and Codex; hooks for Cursor and Gemini |
 | [Rule hooks](#rule-hooks)             | ORC rules enforced inside the agent (block, approve, inject context)      | `orc rules install-hook`                                         |
 | [Skills](#skills)                     | ORC's `orc-platform` and `orc-sdlc` skills in the agent                   | `npx skills add` or `orc skill export-to`                        |
 
@@ -40,6 +40,13 @@ Pass `project` or `projects`, not both. Unknown project names are rejected.
 The examples below assume the secret is exported as `ORC_API_SECRET`. Without a secret, drop the header or token line. To use a revocable token instead of the secret, create one under **Settings → Security** (see [Configuration](./configuration.md#authentication)).
 
 ### Claude Code
+
+If the webchat model list differs from your Claude terminal, check the executable
+in **Settings → Agents → Providers**. An explicit executable path takes precedence
+over the desktop app's PATH. On macOS, the [native Claude Code install](https://code.claude.com/docs/en/overview)
+updates automatically. Point ORC at its launcher, typically `~/.local/bin/claude`,
+and run that executable with `--version` to verify which version ORC will use.
+
 
 CLI:
 
@@ -293,20 +300,20 @@ falls back to ACPX, the conservative ACPX capabilities apply.
 
 What each built-in chat agent supports in ORC:
 
-| Capability                   | Claude | Codex  | OpenCode      | Cursor | Pi             |
-| ---------------------------- | ------ | ------ | ------------- | ------ | -------------- |
-| Resume                       | Yes    | Yes    | Yes           | Yes    | Yes            |
-| Approvals                    | Yes    | Yes    | Yes           | Yes ¹  | Yes            |
-| Questions                    | Yes    | Yes    | Yes           | Yes ²  | Yes            |
-| Plan mode                    | Yes    | Yes    | Yes           | Yes    | Yes            |
-| Live permission change       | Yes    | Yes    | No            | No     | Yes            |
-| Steering while it works      | Yes    | Yes    | Yes           | No ³   | Yes            |
-| Stop keeps the session       | Yes    | Yes    | Yes           | Yes    | Yes            |
-| Native fork                  | Yes    | Yes    | If advertised | No     | Yes            |
-| Plan checklist and subagents | Yes    | Yes    | Yes           | Yes    | No             |
-| Agent-profile tool allowlist | Yes    | No     | No            | No     | Yes            |
-| Workspace rules enforced     | Yes    | No     | Yes           | No     | With `@orc/pi` |
-| Separate account directory   | Yes    | Yes    | No            | Yes    | Yes            |
+| Capability                    | Claude | Codex | OpenCode | Cursor | Pi  |
+| ----------------------------- | ------ | ----- | -------- | ------ | --- |
+| Resume                        | Yes    | Yes   | Yes      | Yes    | Yes |
+| Approvals                     | Yes    | Yes   | Yes      | Yes ¹  | Yes |
+| Questions                     | Yes    | Yes   | Yes      | Yes ²  | Yes |
+| Plan mode                     | Yes    | Yes   | Yes      | Yes    | Yes |
+| Live permission change        | Yes    | Yes   | No       | No     | Yes |
+| Steering while it works       | Yes    | Yes   | Yes      | No ³   | Yes |
+| Stop keeps the session        | Yes    | Yes   | Yes      | Yes    | Yes |
+| Native fork                   | Yes    | Yes   | If advertised | No | Yes |
+| Plan checklist and subagents  | Yes    | Yes   | Yes      | Yes    | No  |
+| Agent-profile tool allowlist  | Yes    | No    | No       | No     | Yes |
+| Workspace rules enforced      | Yes    | No    | Yes      | No     | With `@orc/pi` |
+| Separate account directory    | Yes    | Yes   | No       | Yes    | Yes |
 
 ¹ Only for actions Cursor's own approval mode does not already allow.
 ² Through `cursor/ask_question`; Cursor 2026.11.22 asks in its reply text over ACP.

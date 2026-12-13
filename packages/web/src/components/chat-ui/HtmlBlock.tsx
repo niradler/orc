@@ -28,7 +28,7 @@ export function HtmlBlock({
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       loading="lazy"
-      srcDoc={isolatedHtml(withOrcKit(html, theme, darkBackground))}
+      srcDoc={isolatedHtml(withOrcKit(html, theme, darkBackground), theme)}
       className={cn(
         "w-full rounded-md border border-outline-variant bg-background",
         height === "tall" ? "h-[26rem]" : "h-60",

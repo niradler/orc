@@ -47,13 +47,13 @@ This page covers running ORC on a server next to the ORC on your laptop: deployi
 
 A laptop ORC and a server ORC are two independent installations. Each has its own database, config, secret, projects and runner. ORC does not replicate or federate between installations. What moves between them moves through explicit transfers, listed on this page.
 
-|                         | Laptop ORC                             | Server ORC                                             |
-| ----------------------- | -------------------------------------- | ------------------------------------------------------ |
-| Typical install         | Desktop app or `orc daemon start`      | Docker Compose                                         |
-| Address                 | `http://127.0.0.1:7700`                | `https://orc.example.com` behind a reverse proxy       |
-| Data                    | `~/.orc` on the laptop                 | `/data` (`ORC_HOME`) inside the container, on a volume |
-| Agents run on           | The laptop (or its SSH execution host) | The container (or its SSH execution host)              |
-| Sees live sessions from | Agents on the laptop                   | Agents in the container or its SSH host                |
+| | Laptop ORC | Server ORC |
+| --- | --- | --- |
+| Typical install | Desktop app or `orc daemon start` | Docker Compose |
+| Address | `http://127.0.0.1:7700` | `https://orc.example.com` behind a reverse proxy |
+| Data | `~/.orc` on the laptop | `/data` (`ORC_HOME`) inside the container, on a volume |
+| Agents run on | The laptop (or its SSH execution host) | The container (or its SSH execution host) |
+| Sees live sessions from | Agents on the laptop | Agents in the container or its SSH host |
 
 ```mermaid
 flowchart LR
@@ -103,8 +103,8 @@ OPENAI_API_KEY=sk-...
 Add what a server needs to the `environment:` list:
 
 ```yaml
-- ORC_AGENT_LOOP_ENABLED=true # the task loop is off by default
-- ORC_AGENT_LOOP_MAX_WORKERS=2
+      - ORC_AGENT_LOOP_ENABLED=true      # the task loop is off by default
+      - ORC_AGENT_LOOP_MAX_WORKERS=2
 ```
 
 ```bash
@@ -117,12 +117,12 @@ The image includes Node, ACPX, Claude Code and Codex CLI. The default backend is
 
 ### Volumes
 
-| Mount                       | Holds                                                                                                                | Required                                       |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `orc-data:/data`            | `ORC_HOME`: `orc.db`, `secret.key`, `config.json`, knowledge originals, logs, daemon PID/log files                   | Yes                                            |
-| `orc-home:/home/bun`        | Agent CLI logins and session histories; user flows, agents, packages, handoffs and live-session files under `~/.orc` | Optional                                       |
-| `${HOME}/.ssh:/ssh-host:ro` | SSH keys and config, copied into `/home/bun/.ssh` at start                                                           | Only for Git over SSH or an SSH execution host |
-| Your repositories           | Checkouts that projects point at                                                                                     | For any agent work                             |
+| Mount | Holds | Required |
+| --- | --- | --- |
+| `orc-data:/data` | `ORC_HOME`: `orc.db`, `secret.key`, `config.json`, knowledge originals, logs, daemon PID/log files | Yes |
+| `orc-home:/home/bun` | Agent CLI logins and session histories; user flows, agents, packages, handoffs and live-session files under `~/.orc` | Optional |
+| `${HOME}/.ssh:/ssh-host:ro` | SSH keys and config, copied into `/home/bun/.ssh` at start | Only for Git over SSH or an SSH execution host |
+| Your repositories | Checkouts that projects point at | For any agent work |
 
 ::: warning
 The container runs as user `bun` with `HOME=/home/bun`. `ORC_HOME=/data` is the data root, so `docker run` with only `-v orc-data:/data` keeps projects, tasks, settings and encrypted secrets across container replacement. An existing deployment that stored its database in `/home/bun/.orc` has that state moved into `/data` on the first start of the updated image.
@@ -136,20 +136,20 @@ The image sets `ORC_API_HOST=0.0.0.0`. The Compose file publishes the port on `1
 
 `ORC_API_SECRET` turns on authentication. Without it, every endpoint is open, including job execution. The daemon logs a `SECURITY:` warning when it binds a non-loopback address without a secret.
 
-| Path                                                                  | Auth                                                          |
-| --------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `/api/*`, `/openapi.json`, `/docs`, `/mcp`                            | Bearer secret, Bearer access token, or browser session cookie |
-| `/health`, `/api/health`, `/api/auth/session`, `/api/auth/token`      | Public                                                        |
-| Webhook receivers                                                     | Per-source HMAC signature                                     |
-| Handoff upload, session-sync, skill download, scratchpad content URLs | Signed, scoped, expiring capability in the URL                |
+| Path | Auth |
+| --- | --- |
+| `/api/*`, `/openapi.json`, `/docs`, `/mcp` | Bearer secret, Bearer access token, or browser session cookie |
+| `/health`, `/api/health`, `/api/auth/session`, `/api/auth/token` | Public |
+| Webhook receivers | Per-source HMAC signature |
+| Handoff upload, session-sync, skill download, scratchpad content URLs | Signed, scoped, expiring capability in the URL |
 
 Credential options for clients:
 
-| Credential      | How to get it                                                                 | Lifetime                                          |
-| --------------- | ----------------------------------------------------------------------------- | ------------------------------------------------- |
-| The API secret  | `ORC_API_SECRET`                                                              | Until you change it                               |
-| Access token    | `POST /api/auth/token` with `{"secret": "...", "expires_at": <unix seconds>}` | Default `api.session_days` (30), at most 365 days |
-| Browser session | Sign in on the dashboard with the secret                                      | `api.session_days`                                |
+| Credential | How to get it | Lifetime |
+| --- | --- | --- |
+| The API secret | `ORC_API_SECRET` | Until you change it |
+| Access token | `POST /api/auth/token` with `{"secret": "...", "expires_at": <unix seconds>}` | Default `api.session_days` (30), at most 365 days |
+| Browser session | Sign in on the dashboard with the secret | `api.session_days` |
 
 ```bash
 curl -s https://orc.example.com/api/auth/token \
@@ -228,11 +228,11 @@ orc-cloud status
 orc-cloud task list -p my-app
 ```
 
-| Note                         | Detail                                                                                                                                              |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use `ORC_API_BASE` for HTTPS | The global `--host` and `--port` flags always build an `http://` URL                                                                                |
-| Active project is local      | `orc project use` writes `activeProject` to the laptop's config, so it also applies to `orc-cloud`. Pass `-p` or set `ORC_ACTIVE_PROJECT`           |
-| Server-side paths            | `orc mem import/export`, `orc skill local`, `orc skill export-to` and `orc kb sources add` read and write folders on the ORC server, not the laptop |
+| Note | Detail |
+| --- | --- |
+| Use `ORC_API_BASE` for HTTPS | The global `--host` and `--port` flags always build an `http://` URL |
+| Active project is local | `orc project use` writes `activeProject` to the laptop's config, so it also applies to `orc-cloud`. Pass `-p` or set `ORC_ACTIVE_PROJECT` |
+| Server-side paths | `orc mem import/export`, `orc skill local`, `orc skill export-to` and `orc kb sources add` read and write folders on the ORC server, not the laptop |
 
 ### Agents (MCP)
 
@@ -285,13 +285,13 @@ A handoff moves a Claude Code or Codex conversation from the laptop into a new n
 
 Prerequisites on the server:
 
-| Requirement                                                                     | Why                                             |
-| ------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Requirement | Why |
+| --- | --- |
 | The project exists with its folder pointing at a checkout on the execution host | ORC creates the worktree inside that repository |
-| The checkout's remote matches the repository you report                         | ORC does not clone arbitrary URLs               |
-| Git can fetch from that remote on the execution host                            | ORC fetches the branch and checks the commit    |
-| The agent CLI and its credentials are installed there                           | The resumed session runs there                  |
-| Python 3, for an SSH execution host                                             | Remote file operations                          |
+| The checkout's remote matches the repository you report | ORC does not clone arbitrary URLs |
+| Git can fetch from that remote on the execution host | ORC fetches the branch and checks the commit |
+| The agent CLI and its credentials are installed there | The resumed session runs there |
+| Python 3, for an SSH execution host | Remote file operations |
 
 Steps, from the laptop session, with `orc-cloud` connected over MCP:
 
@@ -358,18 +358,18 @@ The server dashboard's **Terminals** open shells and agents on the server. **New
 
 ## Share artifacts between installations
 
-| Artifact                                         | Copy laptop → server                                                                                   | Notes                                                                                           |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Session history                                  | `sync-sessions.py` or handoff                                                                          | See above                                                                                       |
-| Scratchpads                                      | `orc pad pull <id> plan.md`, then `orc-cloud pad new doc "Plan" -f plan.md`                            | Plans, mermaid docs, Excalidraw diagrams, HTML pages                                            |
-| Skills                                           | `orc skill export <name> ./out`, then `orc-cloud skill create <name> -d ./out`                         | Includes supporting files                                                                       |
-| Public skills                                    | `orc-cloud skill import <github-or-skills.sh source>`                                                  | Fetched by the server                                                                           |
-| Agent profiles                                   | `orc agent export <id> ./a.agent.md`, then `orc-cloud agent create <id> --file ./a.agent.md`           |                                                                                                 |
-| Agent packages                                   | `orc agent-package export <name> ./pkg`, then `orc-cloud agent-package import ./pkg`                   | File contents are uploaded                                                                      |
-| Flows                                            | `orc --json flow show <name> \| jq .definition > flow.json`, then `orc-cloud flow create -f flow.json` | Or copy `~/.orc/flows/<name>/flow.json`                                                         |
-| Knowledge base documents                         | `orc-cloud kb add <kb> ./docs/*.pdf`                                                                   | Uploads from the laptop. `kb sources add` registers a folder on the server instead              |
-| Memories                                         | Recreate with `orc-cloud mem add`                                                                      | `mem import/export` use folders on the server; copy files into a mounted path first to use them |
-| Tasks, jobs, webhooks, channels, rules, settings | Recreate on the server                                                                                 | No export or import                                                                             |
+| Artifact | Copy laptop → server | Notes |
+| --- | --- | --- |
+| Session history | `sync-sessions.py` or handoff | See above |
+| Scratchpads | `orc pad pull <id> plan.md`, then `orc-cloud pad new doc "Plan" -f plan.md` | Plans, mermaid docs, Excalidraw diagrams, HTML pages |
+| Skills | `orc skill export <name> ./out`, then `orc-cloud skill create <name> -d ./out` | Includes supporting files |
+| Public skills | `orc-cloud skill import <github-or-skills.sh source>` | Fetched by the server |
+| Agent profiles | `orc agent export <id> ./a.agent.md`, then `orc-cloud agent create <id> --file ./a.agent.md` | |
+| Agent packages | `orc agent-package export <name> ./pkg`, then `orc-cloud agent-package import ./pkg` | File contents are uploaded |
+| Flows | `orc --json flow show <name> \| jq .definition > flow.json`, then `orc-cloud flow create -f flow.json` | Or copy `~/.orc/flows/<name>/flow.json` |
+| Knowledge base documents | `orc-cloud kb add <kb> ./docs/*.pdf` | Uploads from the laptop. `kb sources add` registers a folder on the server instead |
+| Memories | Recreate with `orc-cloud mem add` | `mem import/export` use folders on the server; copy files into a mounted path first to use them |
+| Tasks, jobs, webhooks, channels, rules, settings | Recreate on the server | No export or import |
 
 Each installation keeps its own `secret.key`. Encrypted values such as embedding API keys and channel credentials do not transfer; enter them again on the server.
 

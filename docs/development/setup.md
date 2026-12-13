@@ -4,10 +4,10 @@ How to run ORC from source with hot reload.
 
 ## Prerequisites
 
-| Tool                                 | Version            |
-| ------------------------------------ | ------------------ |
-| [Bun](https://bun.sh)                | >= 1.4.4           |
-| Git                                  | any recent         |
+| Tool | Version |
+| --- | --- |
+| [Bun](https://bun.sh) | >= 1.4.4 |
+| Git | any recent |
 | [GitHub CLI](https://cli.github.com) | for issues and PRs |
 
 ## Install
@@ -34,10 +34,10 @@ ORC_WEB_PORT=3077
 bun dev
 ```
 
-| Service       | URL                   | Notes                                                                     |
-| ------------- | --------------------- | ------------------------------------------------------------------------- |
-| API, MCP      | http://127.0.0.1:7701 | Hot reload. OpenAPI at `/openapi.json`, Swagger at `/docs`, MCP at `/mcp` |
-| Web dashboard | http://127.0.0.1:3077 | Vite with hot reload, proxies `/api` to the API                           |
+| Service | URL | Notes |
+| --- | --- | --- |
+| API, MCP | http://127.0.0.1:7701 | Hot reload. OpenAPI at `/openapi.json`, Swagger at `/docs`, MCP at `/mcp` |
+| Web dashboard | http://127.0.0.1:3077 | Vite with hot reload, proxies `/api` to the API |
 
 Run one piece at a time:
 

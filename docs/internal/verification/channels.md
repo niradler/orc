@@ -25,8 +25,8 @@ Nested **Match all (AND)**, **Match any (OR)** and **Exclude matches (NOT)** gro
 
 ![Desktop nested condition builder](../../screenshots/channels/conditions-desktop.png)
 
-| Phone conditions                                                                                                          | Light theme                                                                                                                      |
-| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Phone conditions | Light theme |
+| --- | --- |
 | <img src="../../screenshots/channels/conditions-mobile.png" alt="Phone visual AND OR NOT condition controls" width="358"> | <img src="../../screenshots/channels/conditions-light-mobile.png" alt="Light theme phone visual condition controls" width="358"> |
 
 <img src="../../screenshots/channels/routing-mobile.png" alt="Phone rule priority and final Otherwise default" width="390">
@@ -51,8 +51,8 @@ Slack has its own bot/app token fields, Socket Mode instructions and app manifes
 
 Both examples select records beyond the first API page after seeding more than 100 records. Lists and pickers follow bounded API pages rather than raising a total-record cap.
 
-| Late-page project in channel routing                                                                                                   | Late-page job in Rules                                                                                                |
-| -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Late-page project in channel routing | Late-page job in Rules |
+| --- | --- |
 | <img src="../../screenshots/channels/project-picker-mobile.png" alt="Late-page project selected in a phone channel route" width="390"> | <img src="../../screenshots/channels/job-picker-mobile.png" alt="Late-page job selected in a phone rule" width="390"> |
 
 With only 200 pixels above a phone keyboard, a long draft and Send remain visible. The Latest control floats over the transcript; streaming activity moves into the header while retaining its accessible status announcement. The image captures the sheet itself, excluding the unused physical-screen area below the simulated keyboard boundary.
@@ -124,16 +124,16 @@ flowchart LR
 
 ## Evidence and limits
 
-| Check                                                   | Result                                                                                                                                                                                                                               |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Complete browser suite on base implementation `eb8b87d` | **464 passed, 0 failed**, 2 unchanged opt-in real-agent demos skipped                                                                                                                                                                |
-| Routing UX follow-up                                    | **5 browser checks passed**: desktop/phone visual nested groups, NOT, invalid drafts, keyboard focus, persisted order/default and project pickers; **16 channel + 7 API tests passed**, including default ordering and authorization |
-| Normal pre-commit CI                                    | Passed: lint/format, all workspace typechecks, package tests, dependency-security regressions and web units; one unchanged platform-specific unit skip                                                                               |
-| All workspace production builds                         | Passed                                                                                                                                                                                                                               |
-| Dependency audit                                        | 0 vulnerabilities across 993 packages                                                                                                                                                                                                |
-| More-than-100 project/job regressions                   | API traversal/filter/auth/bounds and desktop/phone list/picker coverage passed                                                                                                                                                       |
-| Live Telegram                                           | Formatted MCP send/button, commands, session continuity, project folder selection, model/session controls, native approvals and question reply/agent continuation verified                                                           |
-| Live Slack                                              | **Not verified**; automated transport/rendering/authorization/onboarding coverage passes                                                                                                                                             |
+| Check | Result |
+| --- | --- |
+| Complete browser suite on base implementation `eb8b87d` | **464 passed, 0 failed**, 2 unchanged opt-in real-agent demos skipped |
+| Routing UX follow-up | **5 browser checks passed**: desktop/phone visual nested groups, NOT, invalid drafts, keyboard focus, persisted order/default and project pickers; **16 channel + 7 API tests passed**, including default ordering and authorization |
+| Normal pre-commit CI | Passed: lint/format, all workspace typechecks, package tests, dependency-security regressions and web units; one unchanged platform-specific unit skip |
+| All workspace production builds | Passed |
+| Dependency audit | 0 vulnerabilities across 993 packages |
+| More-than-100 project/job regressions | API traversal/filter/auth/bounds and desktop/phone list/picker coverage passed |
+| Live Telegram | Formatted MCP send/button, commands, session continuity, project folder selection, model/session controls, native approvals and question reply/agent continuation verified |
+| Live Slack | **Not verified**; automated transport/rendering/authorization/onboarding coverage passes |
 
 The original complete browser run's five findings were corrected and the entire suite rerun successfully. The current routing follow-up reran the affected browser flows and production web build. The screenshot captures are replayed by `channels.e2e.ts` and `mobile-terminal-chat.e2e.ts`; the other images come from the passing project/job pagination checks. No production installation, merge or release is part of this PR.
 

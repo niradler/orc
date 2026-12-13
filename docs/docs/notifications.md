@@ -207,30 +207,12 @@ ops project with one session per thread; everything else is ignored.
         { "field": "is_mention", "op": "is", "value": true },
         { "field": "chat", "op": "is", "value": "C0OPS" },
         { "field": "text", "op": "contains_any", "value": ["deploy", "rollback"] },
-        {
-          "time": {
-            "days": [1, 2, 3, 4, 5],
-            "from": "09:00",
-            "to": "18:00",
-            "tz": "Asia/Jerusalem"
-          }
-        }
+        { "time": { "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "18:00", "tz": "Asia/Jerusalem" } }
       ]
     },
-    "action": {
-      "type": "agent",
-      "agent": "codex",
-      "project_id": "OPS_PROJECT_ID",
-      "session": "thread"
-    }
+    "action": { "type": "agent", "agent": "codex", "project_id": "OPS_PROJECT_ID", "session": "thread" }
   },
-  {
-    "id": "otherwise",
-    "name": "Otherwise",
-    "enabled": true,
-    "condition": { "always": true },
-    "action": { "type": "ignore" }
-  }
+  { "id": "otherwise", "name": "Otherwise", "enabled": true, "condition": { "always": true }, "action": { "type": "ignore" } }
 ]
 ```
 
@@ -281,11 +263,11 @@ with a bounded excerpt of the saved channel conversation. When the first sender 
 previous per-sender policy for that route and project, ORC carries its recent
 conversation forward into the new session.
 
-| Channel                          | What the agent sees                                                                                                                                                                                                                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Channel | What the agent sees |
+| --- | --- |
 | Slack app and Slack user session | Workspace, channel or DM, thread link, and audience when Slack supplies those details. When invoked inside a thread, ORC includes its parent and a bounded set of earlier replies. Follow-ups add replies since the previous turn. Missing or truncated history is indicated. |
-| GitHub                           | Repository, issue or PR number, discussion and source comment links, repository visibility, and title and a short description when present. For inline reviews, the agent also sees the file and line when available, and knows its reply goes to the main PR conversation.   |
-| Telegram                         | Chat or topic, sender, and available message context such as quoted or replied-to messages.                                                                                                                                                                                   |
+| GitHub | Repository, issue or PR number, discussion and source comment links, repository visibility, and title and a short description when present. For inline reviews, the agent also sees the file and line when available, and knows its reply goes to the main PR conversation. |
+| Telegram | Chat or topic, sender, and available message context such as quoted or replied-to messages. |
 
 Slack reads use the connected identity and stay within the originating thread.
 If Slack rejects a thread-history request, ORC tries to fetch the exact parent
@@ -306,10 +288,10 @@ instead of a Slack app, for workspaces where installing an app is not possible.
 It uses [earshot](https://github.com/niradler/earshot) to hold the same realtime
 socket your Slack web client uses. Replies post **as you**, in the same thread.
 
-| Provider     | Needs                                        | Posts as |
-| ------------ | -------------------------------------------- | -------- |
-| `slack`      | Slack app: bot token + Socket Mode app token | the bot  |
-| `slack-user` | your session: `xoxc` token + `d` cookie      | you      |
+| Provider | Needs | Posts as |
+| --- | --- | --- |
+| `slack` | Slack app: bot token + Socket Mode app token | the bot |
+| `slack-user` | your session: `xoxc` token + `d` cookie | you |
 
 Setup in **Settings → Connections → Channels**: add a **Slack (user session)**
 connection, then press **Fill from local Slack** — ORC reads the session from

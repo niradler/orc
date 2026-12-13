@@ -5,6 +5,7 @@ import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTaskFlow } from "@/hooks/useFlows";
 import { useProject } from "@/hooks/useProjects";
 import {
   describeCondition,
@@ -14,8 +15,30 @@ import {
 } from "@/lib/flow-graph";
 import { FactoryRunView } from "./FactoryRunView";
 import { FlowGraph } from "./FlowGraph";
+import { RunProgress } from "./RunProgress";
 
-export default function FlowPreview({ draftId, runId }: { draftId?: string; runId?: string }) {
+export function TaskProgress({ taskId, row }: { taskId: string; row?: boolean }) {
+  const query = useTaskFlow(taskId);
+  if (query.isPending) return <p role="status">Loading flow…</p>;
+  if (!query.data)
+    return (
+      <p role="alert">
+        Task flow unavailable. {query.error?.message ?? `No run for task ${taskId}.`}
+      </p>
+    );
+  return <RunProgress run={query.data} row={row} />;
+}
+
+export default function FlowPreview({
+  draftId,
+  runId,
+  taskId,
+}: {
+  draftId?: string;
+  runId?: string;
+  taskId?: string;
+}) {
+  if (taskId) return <TaskProgress taskId={taskId} />;
   if (runId) return <FactoryRunView runId={runId} inline />;
   return draftId ? <DraftPreview id={draftId} /> : null;
 }

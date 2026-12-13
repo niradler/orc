@@ -6,12 +6,12 @@ How to report a problem, pick up work and get a pull request merged.
 
 All work starts from a [GitHub issue](https://github.com/niradler/orc/issues).
 
-| You want to               | Do this                                                                                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Report a bug              | Open an issue with the `bug` label: what you ran, what you expected, what happened, and the ORC version (`orc --version`).                      |
-| Ask for a feature         | Open an issue with the `enhancement` label and the problem it solves. Add an `area:` label (`area: sessions`, `area: mcp`, `area: flows`, ...). |
-| Pick something up         | Comment on the issue before you start. `good first issue` and `help wanted` are open to anyone.                                                 |
-| Report a security problem | Do not open an issue. Follow [SECURITY.md](https://github.com/niradler/orc/blob/master/SECURITY.md).                                            |
+| You want to | Do this |
+| --- | --- |
+| Report a bug | Open an issue with the `bug` label: what you ran, what you expected, what happened, and the ORC version (`orc --version`). |
+| Ask for a feature | Open an issue with the `enhancement` label and the problem it solves. Add an `area:` label (`area: sessions`, `area: mcp`, `area: flows`, ...). |
+| Pick something up | Comment on the issue before you start. `good first issue` and `help wanted` are open to anyone. |
+| Report a security problem | Do not open an issue. Follow [SECURITY.md](https://github.com/niradler/orc/blob/master/SECURITY.md). |
 
 ```bash
 gh issue list -R niradler/orc --label "good first issue"

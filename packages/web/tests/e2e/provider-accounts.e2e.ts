@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, expect, test } from "@playwright/test";
-import { openChatAgentModel, settingsSection, showPickerTab } from "./_chat-ui";
+import { chooseChatModel, openChatAgentModel, settingsSection, showPickerTab } from "./_chat-ui";
 import { API_BASE, API_SECRET, AUTH_HEADERS, apiGet } from "./_helpers";
 
 type Profile = {
@@ -304,9 +304,12 @@ for (const width of [1440, 390]) {
       });
       expect(saved.ok()).toBe(true);
       await page.addInitScript(secretInit(), API_SECRET);
-      await page.route("**/api/chat/models?**", (route) =>
-        route.fulfill({ json: { models: [], warning: null } }),
-      );
+      await page.route("**/api/chat/models?**", (route) => {
+        const account = new URL(route.request().url()).searchParams.get("providerId");
+        const models =
+          account === "claude-two" ? [{ id: "account-two-model", label: "Account Two Model" }] : [];
+        return route.fulfill({ json: { models, warning: null } });
+      });
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/tasks?chat=full");
       await expect(page.getByTestId("chat-input")).toBeEnabled();
@@ -326,6 +329,20 @@ for (const width of [1440, 390]) {
         page.getByTestId("chat-agent-model-button").filter({ visible: true }),
       ).toHaveAccessibleName(/Claude Two/);
       await page.keyboard.press("Escape");
+      const stagedWrites: unknown[] = [];
+      await page.route("**/api/chat/threads/*/config", (route) => {
+        if (route.request().method() === "PATCH") stagedWrites.push(route.request().postDataJSON());
+        return route.continue();
+      });
+      await chooseChatModel(page, "account-two-model");
+      await expect(page.getByTestId("chat-model-current")).toHaveText("Account Two Model");
+      const stored = await apiGet<{ config: { providerId: string; model: string } }>(
+        request,
+        `/chat/threads/${threadId}`,
+      );
+      expect(stagedWrites).toEqual([]);
+      expect(stored.config.providerId).toBe("claude");
+      expect(stored.config.model).not.toBe("account-two-model");
 
       const secondSend = page.waitForRequest(
         (req) => req.url().endsWith("/api/chat/stream") && req.method() === "POST",
@@ -335,9 +352,11 @@ for (const width of [1440, 390]) {
       const payload = (await secondSend).postDataJSON() as {
         threadId?: string;
         providerId?: string;
+        model?: string;
       };
       expect(payload.threadId).toBe(threadId);
       expect(payload.providerId).toBe("claude-two");
+      expect(payload.model).toBe("account-two-model");
       await expect(page.getByTestId("chat-messages")).toContainText("SECOND");
       await expect(page.getByTestId("chat-messages")).toContainText("FIRST");
 

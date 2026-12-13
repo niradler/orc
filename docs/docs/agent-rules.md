@@ -19,22 +19,16 @@ Create a policy JSON file:
 {
   "workspace": "C:\\Projects\\my-app",
   "project_id": null,
-  "rules": [
-    {
-      "id": "block-rm-rf",
-      "kind": "event",
-      "enabled": true,
-      "reason": "Bash command text matched rm -rf",
-      "scope": { "agents": ["claude"], "events": ["pre_tool"] },
-      "filter": {
-        "match": "all",
-        "conditions": [
-          { "predicate": { "field": "tool", "operator": "equals", "value": "Bash" } },
-          { "predicate": { "field": "input.command", "operator": "contains", "value": "rm -rf" } }
-        ]
-      },
-      "target": { "type": "block" }
-    }
+  "rules": [{
+    "id": "block-rm-rf", "kind": "event", "enabled": true,
+    "reason": "Bash command text matched rm -rf",
+    "scope": { "agents": ["claude"], "events": ["pre_tool"] },
+    "filter": { "match": "all", "conditions": [
+      { "predicate": { "field": "tool", "operator": "equals", "value": "Bash" } },
+      { "predicate": { "field": "input.command", "operator": "contains", "value": "rm -rf" } }
+    ] },
+    "target": { "type": "block" }
+  }
   ]
 }
 ```
@@ -413,19 +407,19 @@ Human shell terminals remain available in protected workspaces.
 
 The Rules catalog includes approval presets that ask the user before dangerous ORC MCP calls. Each matches the tool called directly (`mcp__orc__project_delete`), through `tool_invoke` (`input.name`, only when the tool is `tool_invoke`) or named in a `tool_execute` script (`input.code`, a text match).
 
-| Preset                            | Asks before                                                                                                 |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `assistant-approve-delete`        | Any `*_delete` or `*purge*` ORC tool, and `kb_manage`, `kb_document` or `kb_digest` with `action: "delete"` |
-| `assistant-approve-channel-send`  | `channel_send`                                                                                              |
-| `assistant-approve-bypass-worker` | Any ORC call with `permission_mode: "bypassPermissions"`, such as `session_start` or `session_update`       |
-| `assistant-approve-skill-write`   | `skill_create`, `skill_update`, `skill_file_write`, `skill_revert`                                          |
-| `assistant-approve-codex`         | The same calls when Codex asks to approve an ORC MCP call                                                   |
+| Preset | Asks before |
+| --- | --- |
+| `assistant-approve-delete` | Any `*_delete` or `*purge*` ORC tool, and `kb_manage`, `kb_document` or `kb_digest` with `action: "delete"` |
+| `assistant-approve-channel-send` | `channel_send` |
+| `assistant-approve-bypass-worker` | Any ORC call with `permission_mode: "bypassPermissions"`, such as `session_start` or `session_update` |
+| `assistant-approve-skill-write` | `skill_create`, `skill_update`, `skill_file_write`, `skill_revert` |
+| `assistant-approve-codex` | The same calls when Codex asks to approve an ORC MCP call |
 
-| Agent  | Enforced                                                                                                                                                          |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude | Yes: the four `pre_tool` presets run in ORC's Claude pre-tool hook, in every permission mode                                                                      |
-| Codex  | Partly: `assistant-approve-codex` applies to Codex's own MCP approval requests, which it sends only in default permission mode; other modes pre-approve ORC tools |
-| Pi     | No: ORC reports that workspace rules are advisory for Pi sessions                                                                                                 |
+| Agent | Enforced |
+| --- | --- |
+| Claude | Yes: the four `pre_tool` presets run in ORC's Claude pre-tool hook, in every permission mode |
+| Codex | Partly: `assistant-approve-codex` applies to Codex's own MCP approval requests, which it sends only in default permission mode; other modes pre-approve ORC tools |
+| Pi | No: ORC reports that workspace rules are advisory for Pi sessions |
 
 # Built-in continuity and learning catalog
 

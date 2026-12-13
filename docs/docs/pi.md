@@ -14,13 +14,13 @@ Start Pi in a repository and run `/orc`. ORC must be running, and `orc` must be 
 
 ## What you get
 
-| Piece      | Behavior                                                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Piece      | Behavior                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------- |
 | `orc` tool | Context, memories, skills, projects, jobs, rules, durable tasks, and any ORC tool through `search` → `describe` → `invoke` |
-| Recall     | A small hidden hint of relevant ORC memories and skills per prompt; nothing is preloaded                                   |
-| Rules      | ORC rules for the workspace run on Pi `tool_call`, `tool_result` and `input` through `orc rules hook pi`                   |
-| Projects   | Detects the ORC project for `cwd`, including nested folders, or asks you to pick one: existing, new or global              |
-| Theme      | `porc` and `porc-light`, matching `DESIGN.md`; apply with `/orc-theme`                                                     |
+| Recall     | A small hidden hint of relevant ORC memories and skills per prompt; nothing is preloaded                      |
+| Rules      | ORC rules for the workspace run on Pi `tool_call`, `tool_result` and `input` through `orc rules hook pi`      |
+| Projects   | Detects the ORC project for `cwd`, including nested folders, or asks you to pick one: existing, new or global |
+| Theme      | `porc` and `porc-light`, matching `DESIGN.md`; apply with `/orc-theme`                                        |
 
 Rules fail closed: if the rules plan cannot be loaded because ORC is offline or the fetch
 failed, blocking events (`tool_call`, `input`) still run the hook against the local ORC

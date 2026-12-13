@@ -111,6 +111,7 @@ export interface ChatTab {
   workspace?: ChatWorkspace;
   createdAt?: number;
   projectId?: string | null;
+  pendingModelSaves?: number;
   /** Closed from the open list; retained in history so drafts and background work survive. */
   hidden?: boolean;
   key: string;
@@ -197,6 +198,7 @@ function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
 function releasable(tab: ChatTab): boolean {
   return Boolean(
     tab.hidden &&
+      !tab.pendingModelSaves &&
       (tab.thread || isBlank(tab)) &&
       !tab.draft &&
       !tab.files.length &&
@@ -1761,6 +1763,53 @@ function useChatStore(desktopViewport: boolean) {
     },
     [setConfig, update, find],
   );
+  const changeModel = useCallback(
+    async (surface: ChatSurface, model: string) => {
+      const key = activeKeysRef.current[surface];
+      const current = find(key);
+      if (!current || model === current.config.model) return;
+      if (
+        !current.thread ||
+        (current.config.providerId &&
+          current.config.providerId !==
+            (current.thread.config.providerId ?? current.thread.config.agent))
+      ) {
+        setConfig(surface, { ...current.config, model });
+        return;
+      }
+      const threadId = current.thread.id;
+      // Keep the tab until a failed save can roll back its optimistic choice.
+      update(key, (tab) => ({
+        config: { ...tab.config, model },
+        pendingModelSaves: (tab.pendingModelSaves ?? 0) + 1,
+      }));
+      try {
+        const saved = await api.chat.configure(threadId, { model });
+        update(key, (tab) =>
+          tab.thread?.id === threadId && tab.config.model === model
+            ? {
+                thread: {
+                  ...tab.thread,
+                  config: { ...tab.thread.config, model: saved.config.model },
+                },
+              }
+            : {},
+        );
+      } catch (cause) {
+        update(key, (tab) =>
+          tab.thread?.id === threadId && tab.config.model === model
+            ? {
+                config: { ...tab.config, model: current.config.model },
+                error: message(cause, "The model could not be saved."),
+              }
+            : {},
+        );
+      } finally {
+        update(key, (tab) => ({ pendingModelSaves: (tab.pendingModelSaves ?? 1) - 1 }));
+      }
+    },
+    [find, setConfig, update],
+  );
   const changeSendMode = useCallback(
     async (surface: ChatSurface, sendWhileRunning: ChatConfig["sendWhileRunning"]) => {
       const key = activeKeysRef.current[surface];
@@ -1863,6 +1912,7 @@ function useChatStore(desktopViewport: boolean) {
     setWorkspace,
     setConfig,
     changePermissions,
+    changeModel,
     changeSendMode,
     applyAgentOptions,
     ready,
@@ -1995,6 +2045,10 @@ function useChatSurfaceController(
     (next: ChatConfig) => store.changePermissions(surface, next),
     [store.changePermissions, surface],
   );
+  const changeModel = useCallback(
+    (model: string) => store.changeModel(surface, model),
+    [store.changeModel, surface],
+  );
   const changeSendMode = useCallback(
     (sendWhileRunning: ChatConfig["sendWhileRunning"]) =>
       store.changeSendMode(surface, sendWhileRunning),
@@ -2067,6 +2121,7 @@ function useChatSurfaceController(
     config: tab.config,
     setConfig,
     changePermissions,
+    changeModel,
     changeSendMode,
     canSteerLive: steersLive(tab),
     steerAvailable: canSteer(tab),

@@ -28,6 +28,7 @@ import {
 } from "@/lib/composer-chips";
 import { folderHistory } from "@/lib/folder-history";
 import { isRemoteHost } from "@/lib/host-labels";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 import { cn } from "@/lib/utils";
 
 const profileChip =
@@ -37,6 +38,7 @@ export function ChatAgentModelPicker() {
   const chat = useChat();
   const { config, setConfig, streaming, thread, ready, workspace } = chat;
   const { data: ssh } = useSsh();
+  const [savingModel, setSavingModel] = useState(false);
   // A new chat asks the server for models on the host it will actually run on.
   const picked = workspace?.host === undefined ? (ssh?.host ?? null) : workspace.host;
   const remote = isRemoteHost(picked);
@@ -64,8 +66,7 @@ export function ChatAgentModelPicker() {
     queryFn: () =>
       api.chat.models(config.agent, thread?.id, thread ? undefined : host, cwd, config.providerId),
     enabled: ready,
-    staleTime: 120_000,
-    retry: false,
+    ...modelCatalogQuery,
   });
   const choices = new Map((catalog.data?.models ?? []).map((entry) => [entry.id, entry.label]));
   for (const entry of config.models.filter((entry) => entry.agent === config.agent))
@@ -76,12 +77,10 @@ export function ChatAgentModelPicker() {
   const warning = catalog.isError
     ? "Models could not be loaded. Saved and custom models are available."
     : catalog.data?.warning;
-  const isGenericAlias =
-    !config.model || /^(default|opus|sonnet|haiku)(\[[^\]]*\])?$/i.test(config.model);
-  const modelName =
-    runtimeModel && isGenericAlias
-      ? runtimeModel
-      : choices.get(config.model) || config.model || runtimeModel || "Agent default";
+  const catalogDefault = catalog.data?.models.find((entry) => entry.isDefault);
+  const defaultModelLabel =
+    !thread && catalogDefault ? `Agent default (${catalogDefault.label})` : "Agent default";
+  const modelName = choices.get(config.model) || config.model || defaultModelLabel;
   const effortValue = agentEffortValue(config);
   const capabilities = useAgentCapabilities(config.agent, thread);
   // OpenCode's effort levels are model-dependent: the session reports them live,
@@ -104,12 +103,12 @@ export function ChatAgentModelPicker() {
     !effortChoices.some((choice) => choice.value === effortValue);
   const effort = staleEffort ? null : agentEffort(config);
   useEffect(() => {
-    if (!staleEffort) return;
+    if (!staleEffort || streaming) return;
     const next = withAgentEffort(config, "");
     setConfig(next);
     const options = next.agentOptions[config.agent];
     if (thread && options) void chat.applyAgentOptions(config.agent, options).catch(() => {});
-  }, [staleEffort, config, setConfig, thread, chat]);
+  }, [staleEffort, streaming, config, setConfig, thread, chat]);
   const name = selectedProvider?.name ?? agentLabel(config.agent);
   const started = !!thread || streaming;
   const navigate = useNavigate();
@@ -199,13 +198,15 @@ export function ChatAgentModelPicker() {
     });
     setNaming(null);
   }
-  const fixedModel = capabilities?.modelSelection === false;
-  const modelsDisabled = streaming || !ready || fixedModel;
+  const fixedModel = !!thread?.assistant || capabilities?.modelSelection === false;
+  const modelsDisabled = !ready || fixedModel || savingModel || (streaming && !thread);
 
   const note = fixedModel
-    ? `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
+    ? thread?.assistant
+      ? "The Assistant model is managed in Settings."
+      : `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
     : streaming
-      ? "Provider, model and effort changes are available after the current response. Changing agent starts a new session."
+      ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
       : thread
         ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
         : config.agent === "opencode" && !effortChoices.length
@@ -386,7 +387,11 @@ export function ChatAgentModelPicker() {
       ready={ready}
       streaming={streaming}
       modelsDisabled={modelsDisabled}
-      fetching={catalog.isFetching}
+      defaultModelLabel={defaultModelLabel}
+      onOpen={() => {
+        if (catalog.data?.warning) void catalog.refetch();
+      }}
+      fetching={catalog.isFetching || catalog.data?.refreshing === true}
       warning={warning}
       accessibleSummary={`${modelName}${effort ? `, ${effort} effort` : ""}`}
       note={note}
@@ -401,14 +406,8 @@ export function ChatAgentModelPicker() {
         return false;
       }}
       onModel={(model) => {
-        const next = { ...config, model };
-        setConfig(
-          effortValue &&
-            config.agent !== "opencode" &&
-            !effortsFor(model).some((choice) => choice.value === effortValue)
-            ? withAgentEffort(next, "")
-            : next,
-        );
+        setSavingModel(true);
+        void chat.changeModel(model).finally(() => setSavingModel(false));
       }}
       hasEfforts={(model) => effortsFor(model).length > 0}
       efforts={effortChoices}

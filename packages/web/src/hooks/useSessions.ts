@@ -51,7 +51,6 @@ export function useSessionArtifacts(sessionId: string) {
   return useQuery({
     queryKey: ["sessions", "artifacts", sessionId],
     queryFn: () => api.sessions.artifacts(sessionId),
-    refetchInterval: 10_000,
     retry: false,
   });
 }

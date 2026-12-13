@@ -145,19 +145,19 @@ unchanged from the previously reviewed desktop/phone screenshots and two passing
 viewport tests. The integrated batch did not change About or global styles, so
 that UI evidence and Nir's approval are retained.
 
-| Check                                              | Windows x64                               | Linux x64                      |
-| -------------------------------------------------- | ----------------------------------------- | ------------------------------ |
-| Runtime                                            | Windows, Electron 45                      | Ubuntu WSLg, Electron 45       |
-| Packaging                                          | NSIS, private silent initial installation | AppImage, private installation |
-| Actual application transition                      | 0.1.60 → 0.1.61                           | 0.1.60 → 0.1.61                |
-| Download / install / relaunch                      | Passed                                    | Passed                         |
-| Bundled daemon version and PID transition          | Passed                                    | Passed                         |
-| Task and chat session records preserved            | Passed                                    | Passed                         |
-| Configuration bytes preserved                      | Passed                                    | Passed                         |
-| Anonymous 401 / authenticated 200                  | Passed                                    | Passed                         |
-| Actual API listener restricted to 127.0.0.1        | Passed on both starts                     | Passed on both starts          |
-| Unexpected recovery / updater / control errors     | None                                      | None                           |
-| App and daemon exit / listener closure at teardown | Passed                                    | Passed                         |
+| Check | Windows x64 | Linux x64 |
+| --- | --- | --- |
+| Runtime | Windows, Electron 45 | Ubuntu WSLg, Electron 45 |
+| Packaging | NSIS, private silent initial installation | AppImage, private installation |
+| Actual application transition | 0.1.60 → 0.1.61 | 0.1.60 → 0.1.61 |
+| Download / install / relaunch | Passed | Passed |
+| Bundled daemon version and PID transition | Passed | Passed |
+| Task and chat session records preserved | Passed | Passed |
+| Configuration bytes preserved | Passed | Passed |
+| Anonymous 401 / authenticated 200 | Passed | Passed |
+| Actual API listener restricted to 127.0.0.1 | Passed on both starts | Passed on both starts |
+| Unexpected recovery / updater / control errors | None | None |
+| App and daemon exit / listener closure at teardown | Passed | Passed |
 
 The fixture uses `packages/desktop/scripts/update-fixture.ts` as a test-only
 packaged entry and `update-smoke.ts` as the native driver. It imports the production

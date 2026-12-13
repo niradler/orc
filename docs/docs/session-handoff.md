@@ -56,13 +56,13 @@ All operations are available through the API. MCP exposes one convenience tool:
 `client.handoffs.create`, `get` and `prepare`, plus `client.sessions.sendPreview`,
 `sendTo` and `sends` for the dashboard-driven move.
 
-| Operation         | Endpoint                                        | Authentication                                                |
-| ----------------- | ----------------------------------------------- | ------------------------------------------------------------- |
-| Initiate          | `POST /api/session-handoffs`                    | Bearer token when an API secret is configured; otherwise open |
-| Upload            | `PUT /api/session-handoffs/{id}/upload?token=…` | Temporary upload capability                                   |
-| Inspect           | `GET /api/session-handoffs/{id}`                | Bearer token when an API secret is configured; otherwise open |
-| Retry preparation | `POST /api/session-handoffs/{id}/prepare`       | Bearer token when an API secret is configured; otherwise open |
-| Resume            | `POST /api/terminals` with `live_session_id`    | Existing terminal authentication and workspace rules          |
+| Operation | Endpoint | Authentication |
+| --- | --- | --- |
+| Initiate | `POST /api/session-handoffs` | Bearer token when an API secret is configured; otherwise open |
+| Upload | `PUT /api/session-handoffs/{id}/upload?token=…` | Temporary upload capability |
+| Inspect | `GET /api/session-handoffs/{id}` | Bearer token when an API secret is configured; otherwise open |
+| Retry preparation | `POST /api/session-handoffs/{id}/prepare` | Bearer token when an API secret is configured; otherwise open |
+| Resume | `POST /api/terminals` with `live_session_id` | Existing terminal authentication and workspace rules |
 
 Initiation accepts `project` (readable name), `agent` (`claude`, `codex`, `opencode` or
 `pi`), native `session_id` (UUID for Claude/Codex/Pi, `ses_…` for OpenCode), `source_cwd`,
@@ -74,7 +74,7 @@ The returned upload link expires after 15 minutes and is single-use. It authoriz
 that handoff, not inspection, terminal launch or other API calls. Upload a JSON body:
 
 ```json
-{ "version": 1, "files": [{ "path": "session.jsonl", "content": "native JSONL text\n" }] }
+{"version":1,"files":[{"path":"session.jsonl","content":"native JSONL text\n"}]}
 ```
 
 The full encoded body is limited to 64 MiB and 128 files, including actual streamed

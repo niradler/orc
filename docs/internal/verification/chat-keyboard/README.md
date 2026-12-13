@@ -20,8 +20,8 @@ validation. The 200px captures show the application area above the keyboard;
 the keyboard itself is not drawn. Light/dark captures wait for actual theme
 attributes and computed colors, and use a deliberately long model name/draft.
 
-| 390px phone, dark, keyboard open                                     | 320px phone, light, keyboard open                                             |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 390px phone, dark, keyboard open | 320px phone, light, keyboard open |
+| --- | --- |
 | ![Dark phone with a 200px viewport](phone-390-dark-keyboard-200.png) | ![Light narrow phone with a 200px viewport](phone-320-light-keyboard-200.png) |
 
 <details>

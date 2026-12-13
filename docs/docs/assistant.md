@@ -22,7 +22,7 @@ workspace header. On a phone it opens full screen.
     Assistant may raise jobs and workers.
   - Codex: the mode is Codex's own approval and shell sandbox. Bypass runs an unsandboxed
     shell. Repository work goes to worker sessions started
-    with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
+  with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
 - **Tools.** The Assistant uses ORC's meta tools (`tool_search`, `tool_describe`,
   `tool_invoke`, and `tool_execute` when `mcp.code_execution` is on), like any session.
 - **Approvals.** None are enabled by default. Say in the Assistant's profile when you want
@@ -50,11 +50,11 @@ profiles that do not set it.
 
 After each turn ORC reads the session's context usage.
 
-| Context used                                                                                 | What happens                                                                                                                                   |
-| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Below **Handoff %** (default 40%) and **Handoff tokens** (default 80,000)                    | Nothing; the next message continues the same session.                                                                                          |
-| At or above **Handoff %** or **Handoff tokens**, whichever comes first                       | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
-| At or above **Burst %** (default 70%) or twice **Handoff tokens**, or the provider compacted | ORC runs the handoff turn as soon as the turn ends.                                                                                            |
+| Context used | What happens |
+|---|---|
+| Below **Handoff %** (default 40%) and **Handoff tokens** (default 80,000) | Nothing; the next message continues the same session. |
+| At or above **Handoff %** or **Handoff tokens**, whichever comes first | When the session goes idle, shortly before Claude's prompt cache expires (other providers: after **Idle seconds**), ORC runs one handoff turn. |
+| At or above **Burst %** (default 70%) or twice **Handoff tokens**, or the provider compacted | ORC runs the handoff turn as soon as the turn ends. |
 
 In the handoff turn the Assistant saves anything durable to memory or KB, then writes the
 handoff under the headings Goal, Pending asks, Tasks in progress, Decisions, Constraints,
@@ -77,11 +77,11 @@ turn. The Assistant receives the card as context at the start of your next messa
 
 ## API
 
-| Method      | Route                    | Purpose                                                                                            |
-| ----------- | ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `GET` `PUT` | `/settings/assistant`    | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens`                  |
-| `POST`      | `/chat/assistant/thread` | The current Assistant session (created on first use)                                               |
-| `POST`      | `/chat/stream`           | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` `PUT` | `/settings/assistant` | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
+| `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
+| `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
 
 ## Persistent agents
 

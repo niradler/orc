@@ -7,6 +7,7 @@ import { HelpPopover } from "@/components/HelpPopover";
 import { useEnabledAgents } from "@/hooks/useAgents";
 import { useBackends } from "@/hooks/useBackends";
 import { agentEffortChoices, agentEffortValue, withAgentEffort } from "@/lib/composer-chips";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 
 type Run = Pick<AgentRun, "agent" | "model" | "profile" | "options" | "permissions">;
 
@@ -51,7 +52,7 @@ export function AgentRunEditor<T extends Run>({
     queryKey: ["chat-models", value.agent],
     queryFn: () => api.chat.models(value.agent),
     enabled: custom,
-    staleTime: 60_000,
+    ...modelCatalogQuery,
   });
   const settings = ChatSettingsSchema.parse({
     agent: custom ? value.agent : "codex",

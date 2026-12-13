@@ -29,6 +29,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CHAT_PREFERENCES_KEY } from "@/hooks/chat-contract";
 import { PROVIDER_SETTINGS_KEY, useProviders, WORKSPACE_PREFERENCES_KEY } from "@/hooks/useAgents";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 
 function nativeConfigAgent(agent: string): boolean {
   return agent === "opencode" || agent === "cursor";
@@ -169,8 +170,8 @@ export function AgentSettings() {
     queryKey: ["provider-models", profile?.id, query.data?.revision],
     queryFn: () =>
       api.chat.models(profile?.agent ?? "codex", undefined, undefined, undefined, profile?.id),
-    enabled: false,
-    retry: false,
+    enabled: !!profile && !dirty && supportsModelDiscovery(profile.agent),
+    ...modelCatalogQuery,
   });
   function patch(change: Partial<ProviderProfile>, rowKeys?: string[]): void {
     if (!settings || !profile) return;
@@ -581,7 +582,7 @@ export function AgentSettings() {
                 list="provider-model-choices"
                 disabled={busy}
                 onFocus={() => {
-                  if (!dirty && supportsModelDiscovery(profile.agent)) void catalog.refetch();
+                  if (!dirty && catalog.data?.warning) void catalog.refetch();
                 }}
                 onChange={(event) => patch({ model: event.target.value })}
               />
@@ -592,6 +593,11 @@ export function AgentSettings() {
                   </option>
                 ))}
               </datalist>
+              {(catalog.isFetching || catalog.data?.refreshing) && !catalog.data?.models.length && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Loading models…
+                </p>
+              )}
               {(catalog.data?.warning || catalog.isError) && (
                 <p role="status" className="text-xs text-muted-foreground">
                   {catalog.data?.warning ?? "Models could not be loaded. Enter a custom model ID."}

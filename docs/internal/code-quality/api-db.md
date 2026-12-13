@@ -13,28 +13,28 @@ Quick wins are marked **[QW]**.
 
 ## Prioritized findings
 
-| ID   | Title                                                                             | Category          | Impact | Effort | Files                                                                                      |
-| ---- | --------------------------------------------------------------------------------- | ----------------- | ------ | ------ | ------------------------------------------------------------------------------------------ |
-| A-1  | Async Drizzle transactions are not atomic                                         | Correctness       | High   | S      | api/routes/jobs.ts, projects.ts, webhooks.ts; runner/job-actions.ts                        |
-| A-2  | `batchCreate` raw BEGIN/COMMIT around awaits on shared connection                 | Correctness       | High   | S      | api/routes/tasks.ts                                                                        |
-| A-3  | Missing indexes on FK children and hot list columns **[QW]**                      | Performance       | High   | S      | db/src/client.ts                                                                           |
-| A-4  | FK `NO ACTION` + three different delete implementations; FK-error sources         | Correctness       | High   | M      | db/client.ts, db/kb-digest.ts, api/routes/jobs.ts, runner/scheduler.ts, runner/executor.ts |
-| A-5  | Task status transitions: TOCTOU, no transaction, N+1 unblock                      | Correctness/Perf  | High   | M      | task-service/src/transitions.ts, api/routes/tasks.ts                                       |
-| A-6  | Live session list scans all task bodies per request                               | Performance       | High   | S      | api/src/sessions/tasklinks.ts, api/routes/sessions.ts                                      |
-| A-7  | `tasks_au` FTS trigger fires on every UPDATE **[QW]**                             | Performance       | Med    | S      | db/src/client.ts                                                                           |
-| A-8  | Change-tracking write amplification and `prepare` monkey-patching                 | Performance       | Med    | M      | db/src/changes.ts                                                                          |
-| A-9  | FK/constraint errors become 500; no parent-existence validation **[QW]**          | Correctness/API   | Med    | S      | api/src/server.ts, routes/tasks.ts, jobs.ts, sessions.ts                                   |
-| A-10 | Tasks list `total` is the page size; no offset/cursor                             | API/Perf          | Med    | S      | api/routes/tasks.ts                                                                        |
-| A-11 | Route boilerplate (404 lookup, id params, error schemas, DTO dates)               | Reuse             | Med    | M      | api/routes/*                                                                               |
-| A-12 | Layering: SQL in routes, `$client` cast re-implemented 7x                         | Code flow         | Med    | M      | api/routes/*, api/routes/tags.ts                                                           |
-| A-13 | Circular dependency task-service <-> runner                                       | Code flow         | Med    | M      | task-service/package.json, transitions.ts, runner/*                                        |
-| A-14 | SDK mostly hand-typed, drifted, barrel exports                                    | Reuse/Correctness | Med    | M      | packages/sdk/src/*                                                                         |
-| A-15 | `schema.ts` vs `setupDb` drift                                                    | Correctness       | Med    | M      | db/src/schema.ts, db/src/client.ts                                                         |
-| A-16 | Inconsistent error shapes                                                         | API               | Low    | S      | api/routes/gateway.ts, api/routes/mcp.ts                                                   |
-| A-17 | Web polling duplicates SSE                                                        | Performance       | Low    | S      | web/src/hooks/useWebhooks.ts, ArchivedSessions.tsx                                         |
-| A-18 | Oversized files (top 15)                                                          | Code flow         | Low    | M-L    | see section                                                                                |
-| A-19 | Orphan comments on task delete                                                    | Correctness       | Low    | S      | api/routes/tasks.ts                                                                        |
-| A-20 | Minor: non-constant-time token compare, NOCASE lookup, empty catch, console.error | Misc              | Low    | S      | various                                                                                    |
+| ID | Title | Category | Impact | Effort | Files |
+|---|---|---|---|---|---|
+| A-1 | Async Drizzle transactions are not atomic | Correctness | High | S | api/routes/jobs.ts, projects.ts, webhooks.ts; runner/job-actions.ts |
+| A-2 | `batchCreate` raw BEGIN/COMMIT around awaits on shared connection | Correctness | High | S | api/routes/tasks.ts |
+| A-3 | Missing indexes on FK children and hot list columns **[QW]** | Performance | High | S | db/src/client.ts |
+| A-4 | FK `NO ACTION` + three different delete implementations; FK-error sources | Correctness | High | M | db/client.ts, db/kb-digest.ts, api/routes/jobs.ts, runner/scheduler.ts, runner/executor.ts |
+| A-5 | Task status transitions: TOCTOU, no transaction, N+1 unblock | Correctness/Perf | High | M | task-service/src/transitions.ts, api/routes/tasks.ts |
+| A-6 | Live session list scans all task bodies per request | Performance | High | S | api/src/sessions/tasklinks.ts, api/routes/sessions.ts |
+| A-7 | `tasks_au` FTS trigger fires on every UPDATE **[QW]** | Performance | Med | S | db/src/client.ts |
+| A-8 | Change-tracking write amplification and `prepare` monkey-patching | Performance | Med | M | db/src/changes.ts |
+| A-9 | FK/constraint errors become 500; no parent-existence validation **[QW]** | Correctness/API | Med | S | api/src/server.ts, routes/tasks.ts, jobs.ts, sessions.ts |
+| A-10 | Tasks list `total` is the page size; no offset/cursor | API/Perf | Med | S | api/routes/tasks.ts |
+| A-11 | Route boilerplate (404 lookup, id params, error schemas, DTO dates) | Reuse | Med | M | api/routes/* |
+| A-12 | Layering: SQL in routes, `$client` cast re-implemented 7x | Code flow | Med | M | api/routes/*, api/routes/tags.ts |
+| A-13 | Circular dependency task-service <-> runner | Code flow | Med | M | task-service/package.json, transitions.ts, runner/* |
+| A-14 | SDK mostly hand-typed, drifted, barrel exports | Reuse/Correctness | Med | M | packages/sdk/src/* |
+| A-15 | `schema.ts` vs `setupDb` drift | Correctness | Med | M | db/src/schema.ts, db/src/client.ts |
+| A-16 | Inconsistent error shapes | API | Low | S | api/routes/gateway.ts, api/routes/mcp.ts |
+| A-17 | Web polling duplicates SSE | Performance | Low | S | web/src/hooks/useWebhooks.ts, ArchivedSessions.tsx |
+| A-18 | Oversized files (top 15) | Code flow | Low | M-L | see section |
+| A-19 | Orphan comments on task delete | Correctness | Low | S | api/routes/tasks.ts |
+| A-20 | Minor: non-constant-time token compare, NOCASE lookup, empty catch, console.error | Misc | Low | S | various |
 
 ---
 
@@ -42,13 +42,11 @@ Quick wins are marked **[QW]**.
 
 **Evidence**
 - `node_modules/drizzle-orm/bun-sqlite/session.js`, `transaction()`:
-
   ```js
   const nativeTx = this.client.transaction(() => { result = transaction(tx); });
   nativeTx[config.behavior ?? "deferred"]();
   return result;
   ```
-
   The native bun:sqlite transaction is synchronous. An `async` callback returns at its first `await`, the native wrapper COMMITs, and the remaining statements run later in autocommit mode. If they throw, nothing is rolled back.
 - Runtime check: inside an `async` callback, `sqlite.inTransaction` was `false` at the first statement. After a forced duplicate-key failure on the second insert, the first row remained.
 - Affected call sites:
@@ -71,9 +69,7 @@ import { getDb, getSqlite } from "./client";
 type Db = ReturnType<typeof getDb>;
 
 /** Runs fn inside BEGIN IMMEDIATE. fn MUST be synchronous: use .run()/.get()/.all(), never await. */
-export function withTx<T>(
-  fn: (db: Db, sqlite: Database) => T extends Promise<unknown> ? never : T,
-): T {
+export function withTx<T>(fn: (db: Db, sqlite: Database) => T extends Promise<unknown> ? never : T): T {
   const sqlite = getSqlite();
   return sqlite.transaction(() => fn(getDb(), sqlite)).immediate();
 }
@@ -98,15 +94,15 @@ Call sites become `withTx((tx) => { tx.insert(jobs).values(v).run(); saveJobWebh
 
 **Query sites without a usable index**
 
-| Query                                                        | Location                         | Needed index                                                                            |
-| ------------------------------------------------------------ | -------------------------------- | --------------------------------------------------------------------------------------- |
-| tasks list `WHERE project_id/status ORDER BY updated_at`     | api/routes/tasks.ts:432          | `tasks(project_id, status, updated_at)`                                                 |
-| project stats `GROUP BY status WHERE project_id`             | api/routes/projects.ts:295       | same                                                                                    |
-| sessions list `ORDER BY created_at` + `count(*)`             | api/routes/sessions.ts:452-477   | `sessions(project_id, created_at)`                                                      |
-| live sessions `ORDER BY last_activity_at`                    | api/routes/sessions.ts:376       | `gateway_sessions(chat_id, last_activity_at)`                                           |
-| `gateway_sessions WHERE task_id ORDER BY updated_at`         | task-service/transitions.ts:206  | `gateway_sessions(task_id, updated_at)`                                                 |
-| running-count by role/status                                 | runner/flow-runner.ts:1642, 1649 | `gateway_sessions(status, role)`                                                        |
-| pruneHistory delete by `created_at`; `IN (subquery)` updates | runner/scheduler.ts:70-150       | `job_runs(created_at)`, `bridge_messages(job_run_id)`, `bridge_permissions(job_run_id)` |
+| Query | Location | Needed index |
+|---|---|---|
+| tasks list `WHERE project_id/status ORDER BY updated_at` | api/routes/tasks.ts:432 | `tasks(project_id, status, updated_at)` |
+| project stats `GROUP BY status WHERE project_id` | api/routes/projects.ts:295 | same |
+| sessions list `ORDER BY created_at` + `count(*)` | api/routes/sessions.ts:452-477 | `sessions(project_id, created_at)` |
+| live sessions `ORDER BY last_activity_at` | api/routes/sessions.ts:376 | `gateway_sessions(chat_id, last_activity_at)` |
+| `gateway_sessions WHERE task_id ORDER BY updated_at` | task-service/transitions.ts:206 | `gateway_sessions(task_id, updated_at)` |
+| running-count by role/status | runner/flow-runner.ts:1642, 1649 | `gateway_sessions(status, role)` |
+| pruneHistory delete by `created_at`; `IN (subquery)` updates | runner/scheduler.ts:70-150 | `job_runs(created_at)`, `bridge_messages(job_run_id)`, `bridge_permissions(job_run_id)` |
 
 Every parent delete also makes SQLite scan each child table that references it, because FK enforcement looks up children by the child column. That affects `job_runs`, `gateway_sessions`, `projects`, `tasks` and `bridge_chats` deletes, and pruneHistory deletes many `job_runs` per tick.
 
@@ -175,7 +171,6 @@ Run `ANALYZE` once after creation. Confirm with `EXPLAIN QUERY PLAN` on the quer
 - `:111` then runs an unconditional `db.update(tasks).set(updates).where(eq(tasks.id, opts.taskId))`. Two concurrent transitions (flow runner plus a human, or two agents claiming `doing`) both pass validation and the last write wins. `claimed_by` can be overwritten.
 - `:113-226`: comment insert, dependents unblock, parent progress/auto-review, and review-round pause are separate autocommit statements. A crash midway leaves a task `done` with its dependents still `blocked`, or a parent not promoted.
 - `:139-159`: per dependent there are 2-3 queries (remaining-blockers check, status read, update). That is N+1, and it could be one statement:
-
   ```sql
   UPDATE tasks SET status='todo', updated_at=unixepoch()
   WHERE status='blocked' AND id IN (/* dependents */) AND NOT EXISTS (/* open blocker */);
@@ -251,27 +246,14 @@ Run `ANALYZE` once after creation. Confirm with `EXPLAIN QUERY PLAN` on the quer
 ```ts
 export const IdParam = z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }) });
 export const ErrorSchema = z.object({ error: z.string(), code: z.string() }).openapi("Error");
-export const errorResponses = (...codes: (400 | 404 | 409 | 422)[]) =>
-  Object.fromEntries(
-    codes.map((c) => [
-      c,
-      { description: STATUS_TEXT[c], content: { "application/json": { schema: ErrorSchema } } },
-    ]),
-  );
+export const errorResponses = (...codes: (400|404|409|422)[]) =>
+  Object.fromEntries(codes.map((c) => [c, { description: STATUS_TEXT[c], content: { "application/json": { schema: ErrorSchema } } }]));
 
-export async function findOr404<T extends SQLiteTable>(table: T, id: string, label: string) {
-  /* select … where id; throw NotFoundError(`${label} not found: ${id}`) */
-}
+export async function findOr404<T extends SQLiteTable>(table: T, id: string, label: string) { /* select … where id; throw NotFoundError(`${label} not found: ${id}`) */ }
 
-export function isoDates<R, K extends keyof R>(
-  row: R,
-  keys: K[],
-): Omit<R, K> & Record<K, string | null>;
+export function isoDates<R, K extends keyof R>(row: R, keys: K[]): Omit<R, K> & Record<K, string | null>;
 
-export const PageQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
-});
+export const PageQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), offset: z.coerce.number().int().min(0).default(0) });
 export const paged = <T>(items: T[], total: number) => ({ items, total });
 ```
 This removes roughly 150-250 lines and makes error responses typed in the SDK.
@@ -296,14 +278,9 @@ This removes roughly 150-250 lines and makes error responses typed in the SDK.
 **Recommendation:** invert it with a hook registry in task-service:
 ```ts
 // task-service/src/hooks.ts
-type TaskHooks = {
-  onExternalStatusChange?(id: string, s: TaskStatus, author?: string): Promise<void>;
-  onTaskSettled?(): void;
-};
+type TaskHooks = { onExternalStatusChange?(id: string, s: TaskStatus, author?: string): Promise<void>; onTaskSettled?(): void };
 export const taskHooks: TaskHooks = {};
-export function registerTaskHooks(h: TaskHooks) {
-  Object.assign(taskHooks, h);
-}
+export function registerTaskHooks(h: TaskHooks) { Object.assign(taskHooks, h); }
 ```
 The runner registers the hooks at startup, and task-service drops its `@orc/runner` dependency.
 
@@ -345,23 +322,23 @@ The runner registers the hooks at startup, and task-service drops its `@orc/runn
 
 ## A-18 Oversized files (Low, M-L)
 
-| #   | File                         | Lines | Suggested split                                                                        |
-| --- | ---------------------------- | ----- | -------------------------------------------------------------------------------------- |
-| 1   | api/src/routes/knowledge.ts  | 917   | 49 routes: split by sub-resource (bases, documents, search, digests)                   |
-| 2   | api/src/routes/skills.ts     | 885   | ~375 lines of schemas/helpers first; move to `skills/schemas.ts` + `skills/service.ts` |
-| 3   | api/src/routes/chat.ts       | 852   | move the in-memory run registry + streaming into `chat/run-registry.ts`                |
-| 4   | api/src/routes/tasks.ts      | 697   | DTO/list query to task-service; batch route to its own module                          |
-| 5   | api/src/routes/primitives.ts | 612   | one module per primitive kind                                                          |
-| 6   | api/src/sessions/archive.ts  | 590   | separate archive format I/O from DB writes                                             |
-| 7   | db/src/rules.ts              | 588   | DDL vs query functions                                                                 |
-| 8   | db/src/client.ts             | 580   | `ddl.ts` (CREATE TABLE), `migrations.ts` (ordered list), `client.ts` (open + pragmas)  |
-| 9   | api/src/routes/jobs.ts       | 563   | delete/trigger logic to a jobs service (A-4)                                           |
-| 10  | db/src/schema.ts             | 533   | per-domain schema files                                                                |
-| 11  | api/src/routes/projects.ts   | 531   | stats + delete to a service                                                            |
-| 12  | api/src/routes/sessions.ts   | 526   | live vs historical sessions                                                            |
-| 13  | api/src/routes/webhooks.ts   | 497   | delivery/reservation to a service (A-1)                                                |
-| 14  | api/src/git/github.ts        | 480   | API client vs PR-flow logic                                                            |
-| 15  | db/src/memories.ts           | 455   | DDL vs queries                                                                         |
+| # | File | Lines | Suggested split |
+|---|---|---|---|
+| 1 | api/src/routes/knowledge.ts | 917 | 49 routes: split by sub-resource (bases, documents, search, digests) |
+| 2 | api/src/routes/skills.ts | 885 | ~375 lines of schemas/helpers first; move to `skills/schemas.ts` + `skills/service.ts` |
+| 3 | api/src/routes/chat.ts | 852 | move the in-memory run registry + streaming into `chat/run-registry.ts` |
+| 4 | api/src/routes/tasks.ts | 697 | DTO/list query to task-service; batch route to its own module |
+| 5 | api/src/routes/primitives.ts | 612 | one module per primitive kind |
+| 6 | api/src/sessions/archive.ts | 590 | separate archive format I/O from DB writes |
+| 7 | db/src/rules.ts | 588 | DDL vs query functions |
+| 8 | db/src/client.ts | 580 | `ddl.ts` (CREATE TABLE), `migrations.ts` (ordered list), `client.ts` (open + pragmas) |
+| 9 | api/src/routes/jobs.ts | 563 | delete/trigger logic to a jobs service (A-4) |
+| 10 | db/src/schema.ts | 533 | per-domain schema files |
+| 11 | api/src/routes/projects.ts | 531 | stats + delete to a service |
+| 12 | api/src/routes/sessions.ts | 526 | live vs historical sessions |
+| 13 | api/src/routes/webhooks.ts | 497 | delivery/reservation to a service (A-1) |
+| 14 | api/src/git/github.ts | 480 | API client vs PR-flow logic |
+| 15 | db/src/memories.ts | 455 | DDL vs queries |
 
 Next: `terminals.ts` 449, `flows.ts` 438, `skill-history.ts` 428, session-archive route 417, `handoffs/service.ts` 408.
 

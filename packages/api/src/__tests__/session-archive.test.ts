@@ -149,6 +149,31 @@ describe("session archive storage and identities", () => {
       getSqlite().query("SELECT project_id FROM session_archives ORDER BY project_id").all(),
     ).toEqual([{ project_id: "pa" }, { project_id: "pb" }]);
   });
+  test("local archive hits carry the native session visibility and automation flag", async () => {
+    const path = join(root, `${native}.jsonl`);
+    writeFileSync(path, `${meta}\n${message("A local transcript")}\n`);
+    getSqlite().run(
+      `INSERT INTO gateway_sessions(id,chat_id,backend,mode,runtime_session_id,transcript_path,project_id)
+       VALUES ('job','__task-loop__','codex','job',?,NULL,'pa'),
+              ('watched','__live-sessions__','codex','direct',?,?,'pa')`,
+      [native, native, path],
+    );
+    await indexDiscoveredSessions("pa");
+    await svc.ingest(upload());
+    const list = async () =>
+      (await (await req(app, "GET", "/sessions/archive?project_id=pa")).json()).sessions;
+    const sessions = await list();
+    expect(sessions).toContainEqual(
+      expect.objectContaining({ source_id: "orc-host:local", hidden: true, automatic: true }),
+    );
+    expect(
+      sessions.find((s: { source_id: string }) => s.source_id === "fixture-pc"),
+    ).not.toHaveProperty("hidden");
+    await req(app, "PATCH", "/sessions/live/watched", { hidden: false });
+    expect(await list()).toContainEqual(
+      expect.objectContaining({ source_id: "orc-host:local", hidden: false, automatic: true }),
+    );
+  });
   test("TLS proxy grants retain the request host and HTTPS scheme", async () => {
     const response = await app.request("http://orc.example.com/api/sessions/archive/sync", {
       method: "POST",

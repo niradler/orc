@@ -22,12 +22,12 @@ The CLI uses OpenAPM when `apm.yml` is present.
 
 ## Supported deployment routes
 
-| Tooling                       | Packages                                                        | Agent                  | Requirements                                                    |
-| ----------------------------- | --------------------------------------------------------------- | ---------------------- | --------------------------------------------------------------- |
-| Microsoft APM                 | OpenAPM                                                         | Claude, Codex, Copilot | APM >= 0.33.0 and the chosen agent CLI                          |
-| Microsoft APM                 | Whole portable Agent Plugin, including native MCP configuration | Copilot                | APM >= 0.33.0, Copilot >= 1.0.81, Git repository root           |
-| Native Codex plugin installer | Whole portable Agent Plugin, including skills, MCP and assets   | Codex                  | Codex CLI >= 0.162.1                                            |
-| Vercel skills                 | Skills-only portable Agent Plugin                               | Claude, Codex, Copilot | Bundled skills 1.7.2, Node.js >= 22.20 and the chosen agent CLI |
+| Tooling | Packages | Agent | Requirements |
+| --- | --- | --- | --- |
+| Microsoft APM | OpenAPM | Claude, Codex, Copilot | APM >= 0.33.0 and the chosen agent CLI |
+| Microsoft APM | Whole portable Agent Plugin, including native MCP configuration | Copilot | APM >= 0.33.0, Copilot >= 1.0.81, Git repository root |
+| Native Codex plugin installer | Whole portable Agent Plugin, including skills, MCP and assets | Codex | Codex CLI >= 0.162.1 |
+| Vercel skills | Skills-only portable Agent Plugin | Claude, Codex, Copilot | Bundled skills 1.7.2, Node.js >= 22.20 and the chosen agent CLI |
 
 APM and coding-agent executables must already be installed on the selected host.
 The **Install for coding agent** action applies package configuration; it does not

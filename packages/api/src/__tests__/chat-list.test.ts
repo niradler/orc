@@ -128,3 +128,46 @@ test("every saved chat is listed, not only the newest hundred", async () => {
   const body = await (await req(app, "GET", "/chat/threads")).json();
   expect(body.threads).toHaveLength(105);
 });
+
+test("process-only native discoveries are identifiable until their transcript is indexed", async () => {
+  const sqlite = getSqlite();
+  const insert = sqlite.query(`INSERT INTO gateway_sessions
+    (id, chat_id, backend, mode, runtime_session_id, title, status, created_at, transcript_path)
+    VALUES (?, '__live-sessions__', ?, 'direct', ?, ?, ?, 1790000000, ?)`);
+  insert.run(
+    "claude-process",
+    "claude",
+    "claude-process-native",
+    "Discovered Claude",
+    "idle",
+    null,
+  );
+  insert.run(
+    "codex-recorded",
+    "codex",
+    "codex-recorded-native",
+    "Indexed Codex",
+    "stopped",
+    "/fixtures/codex.jsonl",
+  );
+  insert.run(
+    "cursor-recorded",
+    "cursor",
+    "cursor-recorded-native",
+    "Cursor history",
+    "stopped",
+    null,
+  );
+  const response = await req(app, "GET", "/sessions/live?active=false");
+  expect(response.status).toBe(200);
+  const { sessions } = await response.json();
+  expect(sessions.find((row: { id: string }) => row.id === "claude-process")).toHaveProperty(
+    "transcript_pending",
+    true,
+  );
+  for (const id of ["codex-recorded", "cursor-recorded"]) {
+    const row = sessions.find((row: { id: string }) => row.id === id);
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty("transcript_pending");
+  }
+});

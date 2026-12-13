@@ -6,13 +6,13 @@ This page defines the objects ORC stores and how they relate, one short section 
 
 A project groups tasks, memories, jobs, knowledge bases, skills and scratchpads. It usually maps to one repository.
 
-| Field            | Meaning                                                        |
-| ---------------- | -------------------------------------------------------------- |
-| `name`           | Readable, unique name used by the CLI, MCP and URLs            |
-| `scope`          | Folder on the execution host where the project's work runs     |
+| Field | Meaning |
+| --- | --- |
+| `name` | Readable, unique name used by the CLI, MCP and URLs |
+| `scope` | Folder on the execution host where the project's work runs |
 | `git_remote_url` | Optional HTTPS or SSH remote; metadata only, nothing is cloned |
-| `status`         | `active`, `paused` or `archived`                               |
-| `max_workers`    | Optional per-project cap on concurrent task workers            |
+| `status` | `active`, `paused` or `archived` |
+| `max_workers` | Optional per-project cap on concurrent task workers |
 
 ```bash
 orc project add my-app -d "Main application"
@@ -36,16 +36,16 @@ todo → queued → doing → review → done
                 paused                 (any) → cancelled
 ```
 
-| Status               | Meaning                                        |
-| -------------------- | ---------------------------------------------- |
-| `todo`               | Not started                                    |
-| `queued`             | Claimed and waiting for a worker slot          |
-| `doing`              | A session is running on it                     |
-| `review`             | Agent submitted work; waits for approval       |
-| `changes_requested`  | Sent back with feedback                        |
-| `blocked`            | Waiting on a dependency or an external fix     |
-| `paused`             | Stopped, for example after `max_review_rounds` |
-| `done` / `cancelled` | Terminal                                       |
+| Status | Meaning |
+| --- | --- |
+| `todo` | Not started |
+| `queued` | Claimed and waiting for a worker slot |
+| `doing` | A session is running on it |
+| `review` | Agent submitted work; waits for approval |
+| `changes_requested` | Sent back with feedback |
+| `blocked` | Waiting on a dependency or an external fix |
+| `paused` | Stopped, for example after `max_review_rounds` |
+| `done` / `cancelled` | Terminal |
 
 `required_review: true` (the default) keeps a task in `review` until you approve. Dependents unblock when their dependencies finish.
 
@@ -59,18 +59,18 @@ See [Task flows](./task-flows.md).
 
 A backend is the coding agent that runs a task node, job or chat session.
 
-| Backend        | Runs                                                                                                                         |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `claude`       | Claude Agent SDK in-process (default)                                                                                        |
-| `claude-cli`   | The `claude` binary in print mode: resume, fork and model choice, without approvals, Stop, steering or live permission modes |
-| `codex-cli`    | The `codex` binary                                                                                                           |
-| `acpx`         | ACP CLI, which drives other agents (Gemini, Copilot, Kiro, ...)                                                              |
-| `acp`          | An explicitly configured direct ACP command with negotiated capabilities                                                     |
-| `opencode`     | OpenCode over direct ACP (`opencode acp`) with negotiated capabilities                                                       |
-| `cursor`       | Cursor Agent CLI over direct ACP (`cursor-agent acp`) with negotiated capabilities                                           |
-| `agentapi`     | A coder/agentapi server wrapping any local agent                                                                             |
-| `a2a`          | A remote A2A endpoint                                                                                                        |
-| any other name | A configured `agent_loop.acp_commands` entry, otherwise passed to acpx as the agent name                                     |
+| Backend | Runs |
+| --- | --- |
+| `claude` | Claude Agent SDK in-process (default) |
+| `claude-cli` | The `claude` binary in print mode: resume, fork and model choice, without approvals, Stop, steering or live permission modes |
+| `codex-cli` | The `codex` binary |
+| `acpx` | ACP CLI, which drives other agents (Gemini, Copilot, Kiro, ...) |
+| `acp` | An explicitly configured direct ACP command with negotiated capabilities |
+| `opencode` | OpenCode over direct ACP (`opencode acp`) with negotiated capabilities |
+| `cursor` | Cursor Agent CLI over direct ACP (`cursor-agent acp`) with negotiated capabilities |
+| `agentapi` | A coder/agentapi server wrapping any local agent |
+| `a2a` | A remote A2A endpoint |
+| any other name | A configured `agent_loop.acp_commands` entry, otherwise passed to acpx as the agent name |
 
 `orc doctor` reports which backends are usable on the machine. `GET /api/backends` returns the same data.
 
@@ -108,11 +108,11 @@ Documents are Markdown with revisions and links (`[[Target]]`, `[[Target|alias]]
 
 A scratchpad is a working file you and agents revise together. Every save is a new revision with its author.
 
-| Kind      | Content                                     |
-| --------- | ------------------------------------------- |
-| `doc`     | Markdown; mermaid blocks render as diagrams |
-| `diagram` | Excalidraw JSON                             |
-| `html`    | One standalone HTML page                    |
+| Kind | Content |
+| --- | --- |
+| `doc` | Markdown; mermaid blocks render as diagrams |
+| `diagram` | Excalidraw JSON |
+| `html` | One standalone HTML page |
 
 ```bash
 orc pad new doc "Auth plan" -f plan.md -p my-app
@@ -126,19 +126,19 @@ Agents use `pad_create`, `pad_get`, `pad_list` and `pad_update` with `if_revisio
 
 A job separates what runs from when it runs.
 
-| Action      | Does                                                     |
-| ----------- | -------------------------------------------------------- |
-| Run command | Runs a shell command                                     |
-| Run agent   | Runs an agent with saved instructions, backend and model |
-| Create task | Creates a task, optionally starting its flow             |
+| Action | Does |
+| --- | --- |
+| Run command | Runs a shell command |
+| Run agent | Runs an agent with saved instructions, backend and model |
+| Create task | Creates a task, optionally starting its flow |
 
-| Trigger    | Fires                             |
-| ---------- | --------------------------------- |
-| `manual`   | On `orc job run` or the dashboard |
-| `cron`     | On a cron schedule                |
-| `watch`    | On file changes                   |
-| `webhook`  | On a signed HTTP delivery         |
-| `one-shot` | Once                              |
+| Trigger | Fires |
+| --- | --- |
+| `manual` | On `orc job run` or the dashboard |
+| `cron` | On a cron schedule |
+| `watch` | On file changes |
+| `webhook` | On a signed HTTP delivery |
+| `one-shot` | Once |
 
 New jobs are disabled until you enable them. Every run keeps status, logs and links to its session or task.
 

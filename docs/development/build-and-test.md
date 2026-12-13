@@ -10,12 +10,12 @@ bun run ci:pr
 
 That is the local pull-request gate. The pre-commit hook checks lint and formatting only. The pre-push hook runs `bun run ci:pr`: affected-package units, global checks, and browser sanity before any code reaches GitHub. Push validation requires a clean tracked and untracked working tree, and every pushed ref must resolve to the current checkout commit. Annotated tags on that commit are supported; ref-only deletions need no test run. The checkout is checked again after tests so edits during a gate cannot silently pass. Push other commits from their own checkout. Both hooks are installed by `bun install` through `core.hooksPath=.githooks`. `bun run ci` still runs every package's unit tests and no browser tests. `bun run ci:full` runs those unit tests plus the full Playwright suite. Run and record that full gate before a release only; it is never a merge gate. The merge gate is `ci:pr` on the touched packages. Automatic homelab workflows remain disabled pending the security requirements below.
 
-| Command              | What it runs                                                                                                                                                                                                                        |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command | What it runs |
+| --- | --- |
 | `bun run ci:changed` | Lint, format, domain ownership, dependency security, knip dependency hygiene, typecheck of the selected packages, the full unit suite of each changed package, and only the dependent-package test files that import a changed file |
-| `bun run ci:pr`      | The changed-package run, plus `@sanity` browser flows, including for web changes                                                                                                                                                    |
-| `bun run ci`         | Lint, format, typecheck, domain ownership, dependency security, knip dependency hygiene, and every package's unit tests                                                                                                             |
-| `bun run ci:full`    | `bun run ci` plus the full browser suite                                                                                                                                                                                            |
+| `bun run ci:pr` | The changed-package run, plus `@sanity` browser flows, including for web changes |
+| `bun run ci` | Lint, format, typecheck, domain ownership, dependency security, knip dependency hygiene, and every package's unit tests |
+| `bun run ci:full` | `bun run ci` plus the full browser suite |
 
 Package tests spawn real agent CLIs. Pi 1.5.2 runs under `node` from `PATH` and needs Node.js 22.19 or newer; an older default (for example `fnm default` on 22.14) fails `packages/api/src/__tests__/pi-chat.test.ts` with "Models could not be loaded from this agent".
 
@@ -29,11 +29,11 @@ Gates and release steps start from a filtered environment: `gateEnv` (`scripts/g
 
 A domain is a workspace package. `scripts/ci-domains.ts` reads each `packages/*/package.json` and the `workspace:` dependencies. Selection works in two tiers:
 
-| Package                                                                                       | Tests that run                                                                                                                                            |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Changed (a file under `packages/<name>/` is in the diff)                                      | Its whole `test` script                                                                                                                                   |
-| Depends on a changed package, directly or transitively                                        | Only its test files whose static import graph reaches a changed file (`affectedTestFiles` in `scripts/ci-domains.ts`); none if no test imports the change |
-| Depends on a package that changed a non-source file (`package.json`, `.sql`, `.md`, fixtures) | Its whole `test` script, since imports cannot see that file                                                                                               |
+| Package | Tests that run |
+| --- | --- |
+| Changed (a file under `packages/<name>/` is in the diff) | Its whole `test` script |
+| Depends on a changed package, directly or transitively | Only its test files whose static import graph reaches a changed file (`affectedTestFiles` in `scripts/ci-domains.ts`); none if no test imports the change |
+| Depends on a package that changed a non-source file (`package.json`, `.sql`, `.md`, fixtures) | Its whole `test` script, since imports cannot see that file |
 
 Typecheck covers the same selected packages, one `tsc` at a time; a run-all change typechecks every package sequentially. Parallel `tsc` across all packages was killed for memory (exit 137) on the homelab runner. `bun test --changed` is not used: it does not follow workspace imports, so a `@orc/core` change selects no tests in its dependents. The import graph misses tests that reach a dependency only through a spawned process or a computed `import()` path; the pre-release `ci:full` covers those. `@orc/web` unit tests are `test:unit`. Its units follow the same two tiers; the browser gate always runs the small sanity suite. Use `bun scripts/ci-local.ts --changed --e2e` to additionally run the full web browser suite when web is affected.
 
@@ -153,3 +153,4 @@ After changing a route, regenerate the SDK types:
 ```bash
 bun run sdk:generate
 ```
+

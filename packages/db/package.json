@@ -44,7 +44,7 @@
     "push": "drizzle-kit push",
     "studio": "drizzle-kit studio",
     "migrate": "bun run src/migrate.ts",
-    "test": "bun test --parallel",
+    "test": "bun test --parallel=2",
     "clean": "rm -rf dist"
   },
   "dependencies": {

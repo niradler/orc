@@ -14,12 +14,12 @@ The intended workflow is **Packages → select a package → Run with… → Ope
 
 Use upstream APM and Vercel tooling rather than implementing another dependency manager or skill installer.
 
-| Responsibility                                                            | Integration owner |
-| ------------------------------------------------------------------------- | ----------------- |
-| APM dependency resolution, locking, installation and plugin packaging     | Microsoft APM CLI |
-| Skill source acquisition and supported agent deployment or temporary use  | Vercel skills CLI |
-| Catalog, original files, component attribution and validation diagnostics | ORC               |
-| Saved setups, capability checks and configured terminal/session launches  | ORC               |
+| Responsibility | Integration owner |
+| --- | --- |
+| APM dependency resolution, locking, installation and plugin packaging | Microsoft APM CLI |
+| Skill source acquisition and supported agent deployment or temporary use | Vercel skills CLI |
+| Catalog, original files, component attribution and validation diagnostics | ORC |
+| Saved setups, capability checks and configured terminal/session launches | ORC |
 
 APM supports portable Agent Plugins as dependencies and produces them with `apm pack --format agent-plugin`. Its default pack output is a different Claude plugin format. Its documented native portable-plugin activation path currently targets Copilot; acquisition and locking for another target do not establish runtime activation.
 

@@ -126,11 +126,11 @@ Create another provider with the same adapter to work with more than one Claude
 Code, Codex, Cursor or Pi login. While creating the provider, enable **Use a separate
 account**, or open an existing provider and set **Config directory**:
 
-| Adapter     | Variable              | Default                                            |
-| ----------- | --------------------- | -------------------------------------------------- |
-| Claude Code | `CLAUDE_CONFIG_DIR`   | `~/.claude`                                        |
-| Codex       | `CODEX_HOME`          | `~/.codex`                                         |
-| Pi          | `PI_CODING_AGENT_DIR` | `~/.pi/agent`                                      |
+| Adapter     | Variable              | Default       |
+| ----------- | --------------------- | ------------- |
+| Claude Code | `CLAUDE_CONFIG_DIR`   | `~/.claude`   |
+| Codex       | `CODEX_HOME`          | `~/.codex`    |
+| Pi          | `PI_CODING_AGENT_DIR` | `~/.pi/agent` |
 | Cursor      | `CURSOR_CONFIG_DIR`   | `~/.cursor`, or `$XDG_CONFIG_HOME/cursor` when set |
 
 Each directory holds that account's CLI login, session history and state. The
@@ -550,17 +550,17 @@ Where ORC keeps its config and data, every config key and environment variable y
 
 Set these server-wide preferences in **Settings → Notifications → Automatic cleanup**.
 
-| Config key                                | Default | Allowed                  |
-| ----------------------------------------- | ------- | ------------------------ |
-| `preferences.notification_retention_days` | 30      | 1–3650                   |
-| `preferences.audit_retention_days`        | 90      | 1–3650                   |
-| `preferences.job_history_retention_days`  | 90      | 1–3650                   |
-| `preferences.request_retention_days`      | 7       | 1–3650                   |
-| `preferences.monitor_retention_days`      | 7       | 1–3650                   |
-| `preferences.monitor_event_limit`         | 100     | 1–10,000                 |
-| `preferences.monitor_log_limit_mb`        | 10      | 1–1024                   |
+| Config key                                | Default | Allowed |
+| ----------------------------------------- | ------- | ------------ |
+| `preferences.notification_retention_days` | 30      | 1–3650       |
+| `preferences.audit_retention_days`        | 90      | 1–3650       |
+| `preferences.job_history_retention_days`  | 90      | 1–3650       |
+| `preferences.request_retention_days`      | 7       | 1–3650       |
+| `preferences.monitor_retention_days`      | 7       | 1–3650       |
+| `preferences.monitor_event_limit`         | 100     | 1–10,000     |
+| `preferences.monitor_log_limit_mb`        | 10      | 1–1024       |
 | `preferences.database_size_limit_mb`      | 500     | 0–1,000,000 (0 disables) |
-| `preferences.database_size_action`        | `warn`  | `warn`, `prune`          |
+| `preferences.database_size_action`        | `warn`  | `warn`, `prune` |
 
 All notifications expire, including unresolved requests' alerts. Audit history
 retains the notification title and message independently until the audit event
@@ -763,14 +763,14 @@ Pick the execution host from the SSH row under **Settings → Hosts**: **Change*
 
 ### `rules`, `mcp`, `github`
 
-| Key                       | Default  | Env                 | Purpose                                                                                       |
-| ------------------------- | -------- | ------------------- | --------------------------------------------------------------------------------------------- |
-| `rules.enabled`           | `true`   | `ORC_RULES_ENABLED` | Enforce [agent rules](./agent-rules.md)                                                       |
-| `rules.retention_days`    | `30`     | none                | Days to keep deny, approval, job, script, rewrite, context and error rows before pruning      |
-| `rules.max_decision_rows` | `200000` | none                | Hard row cap for retained rule decisions; overflow is pruned oldest first                     |
-| `mcp.default_mode`        | `meta`   | none                | MCP tool surface: `meta` or `full`                                                            |
-| `mcp.code_execution`      | `true`   | none                | Make `tool_execute` available in meta mode on local stdio and authenticated HTTP connections. |
-| `github.token`            | none     | `ORC_GITHUB_TOKEN`  | Token for ORC's GitHub calls (pull requests, reviews)                                         |
+| Key                | Default | Env                 | Purpose                                               |
+| ------------------ | ------- | ------------------- | ----------------------------------------------------- |
+| `rules.enabled`    | `true`  | `ORC_RULES_ENABLED` | Enforce [agent rules](./agent-rules.md)               |
+| `rules.retention_days` | `30` | none | Days to keep deny, approval, job, script, rewrite, context and error rows before pruning |
+| `rules.max_decision_rows` | `200000` | none | Hard row cap for retained rule decisions; overflow is pruned oldest first |
+| `mcp.default_mode` | `meta`  | none                | MCP tool surface: `meta` or `full` |
+| `mcp.code_execution` | `true` | none | Make `tool_execute` available in meta mode on local stdio and authenticated HTTP connections. |
+| `github.token`     | none    | `ORC_GITHUB_TOKEN`  | Token for ORC's GitHub calls (pull requests, reviews) |
 
 ### Channels (Telegram, Slack)
 
@@ -793,14 +793,14 @@ The session cookie is a full-access secret; treat it like a password. See
 
 ### `speech`, `tts`
 
-| Env                                                          | Purpose                    |
-| ------------------------------------------------------------ | -------------------------- |
-| `ORC_SPEECH_PROVIDER`                                        | `openai`, `groq` or `qwen` |
-| `ORC_SPEECH_LANGUAGE`                                        | Transcription language     |
-| `ORC_TTS_PROVIDER`                                           | `openai` or `qwen`         |
-| `ORC_TTS_VOICE`                                              | Voice (provider default)   |
-| `ORC_TTS_MODE`                                               | `voice_only` or `always`   |
-| `ORC_OPENAI_API_KEY`, `ORC_GROQ_API_KEY`, `ORC_QWEN_API_KEY` | Speech provider keys       |
+| Env                                                          | Purpose                             |
+| ------------------------------------------------------------ | ----------------------------------- |
+| `ORC_SPEECH_PROVIDER`                                        | `openai`, `groq` or `qwen`          |
+| `ORC_SPEECH_LANGUAGE`                                        | Transcription language              |
+| `ORC_TTS_PROVIDER`                                           | `openai` or `qwen`                  |
+| `ORC_TTS_VOICE`                                              | Voice (provider default)            |
+| `ORC_TTS_MODE`                                               | `voice_only` or `always`            |
+| `ORC_OPENAI_API_KEY`, `ORC_GROQ_API_KEY`, `ORC_QWEN_API_KEY` | Speech provider keys                |
 
 Setting any `ORC_SPEECH_*` or provider key enables speech; setting any `ORC_TTS_*` enables text-to-speech.
 
