@@ -89,6 +89,12 @@ curl -s -X POST http://127.0.0.1:7700/api/auth/token \
 
 Unauthenticated exceptions: `GET /api/health`, the sign-in routes, `POST /webhooks/{token}` (signed deliveries), `POST /webhooks/github-channels/{id}` (GitHub HMAC), and signed short-lived capability URLs (skill downloads, scratchpad content, session uploads).
 
+### Team and A2A
+
+Owner-authenticated `GET /api/settings/team` reads public settings. `POST /api/settings/team` accepts the discriminated operations in OpenAPI. Only `mint` returns an issued credential, once. API authentication must be configured.
+
+The [ORC Team profile](./assistant.md#team-access) uses A2A 1.0 JSON-RPC over HTTPS with the `A2A-Version: 1.0` header. Use a scoped direct bearer or exchange the enrollment credential at the issuer’s `POST /a2a/token` with `{"destination":"<installation UUID>"}`. Use the resulting token at the destination’s authenticated `GET /a2a/agent-card.json` and `POST /a2a/jsonrpc`. The profile supports `SendMessage` with `configuration.returnImmediately=true`, a UUID message ID, role `ROLE_USER` and a single data part with source and target UUIDs, reported sender, agent, project, action, optional question and hop 1. Poll `GetTask` by ID. Streaming, push and cancellation are outside this profile.
+
 ## Usage
 
 ### Desktop preview
@@ -332,6 +338,11 @@ PR events include `checks_failed`, `review`, `conflict` and `closed`. The first 
 [Monitor settings](./configuration.md#notification-audit-and-history-retention) default to seven days of finished history, 100 settled events per monitor and 10 MB of rotating output per new command. The log tail spans both files. Pending deliveries and unconfirmed stops are preserved. Avoid secrets in commands and output. Existing detached jobs remain accessible for inspection and stop under `/background-jobs`. New launches must use `/monitors`. Restart interrupts active monitors without replay. A `stop_failed` state means termination is unconfirmed. Verify the process before retrying.
 
 ### Jobs, webhooks and channels
+
+For [channel replies](./assistant#channel-replies), use a route action such as
+`{"type":"agent","agent":"default","instance_id":"assistant","project_id":"release","permissions":"read_only","session":"continue"}`.
+The instance's side session runs in its home project with its own provider, tools and rules.
+Without `instance_id`, the route starts a project worker. Preview only checks rule matching.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

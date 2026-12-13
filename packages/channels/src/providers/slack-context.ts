@@ -56,6 +56,9 @@ export async function readSlackContext(
 ): Promise<SlackContext> {
   const { after, bootstrap = !after, parentOnly, seen } = options;
   const { chat, thread, root } = message;
+  const authorized = (entry: SlackHistoryMessage) =>
+    !options.authors ||
+    (!!entry.user && options.authors.includes(entry.user) && !isOwnReply(entry));
   const scope = { channel: chat };
   const history = async (): Promise<SlackContext> => {
     if (!thread || !root || !timestamp.test(thread) || !timestamp.test(root)) return {};
@@ -70,7 +73,7 @@ export async function readSlackContext(
         limit: 1,
       }).catch(() => undefined);
       const entry = Array.isArray(result?.messages) ? result.messages[0] : undefined;
-      return entry?.ts === thread && typeof entry.text === "string"
+      return entry?.ts === thread && typeof entry.text === "string" && authorized(entry)
         ? formatMessage(entry, true)
         : "Slack could not provide the original thread message.";
     };
@@ -89,6 +92,7 @@ export async function readSlackContext(
         const ts = Number(entry.ts);
         return (
           timestamp.test(entry.ts) &&
+          authorized(entry) &&
           ts >= Number(thread) &&
           ts < Number(root) &&
           (!entry.thread_ts || entry.thread_ts === thread) &&

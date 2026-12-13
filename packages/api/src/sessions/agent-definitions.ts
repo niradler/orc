@@ -17,15 +17,17 @@ import {
   readAgent,
   renderAgentInstructions,
 } from "@orc/core/agent-service";
+import { BUILTIN_PROFILE } from "@orc/core/assistant-runtime";
 import type { AssistantSettings } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import { ConflictError, ValidationError } from "@orc/core/errors";
 import { packageInstructionsForAgent } from "@orc/core/package-service";
+import { getSqlite } from "@orc/db/client";
 import { ASSISTANT_PROFILE_TEMPLATE } from "./builtin-assistant.js";
 
 export { agentDefinition, agentDefinitionIds, safePath } from "@orc/core/agent-instance-files";
 
-export const BUILTIN_PROFILE = "orc-assistant/assistant";
+export { BUILTIN_PROFILE };
 export function requireProfile(profile: string, scope: string): AgentFull {
   if (profile === BUILTIN_PROFILE) {
     const path = "orc-assistant/.apm/agents/assistant.agent.md";
@@ -77,7 +79,16 @@ export function agentProfileTools(id: string) {
 }
 
 export function agentInventory(): AgentInventory {
-  const result: AgentInventory = { instances: [], invalid: [], folders: {} };
+  const result: AgentInventory = { instances: [], invalid: [], folders: {}, channelSessions: {} };
+  const sessions = getSqlite()
+    .query<{ owner: string; id: string; title: string; status: string; platform: string }, []>(
+      `SELECT json_extract(t.data,'$.assistant.id') AS owner, g.id, coalesce(g.display_title,g.title,g.id) AS title, g.status, b.platform
+       FROM gateway_sessions g JOIN bridge_chats b ON b.id=g.chat_id JOIN chat_threads t ON t.id=g.spawned_from_session_id
+       WHERE substr(g.chat_id,1,10)='["channel"' AND json_extract(t.data,'$.assistant.id') IS NOT NULL ORDER BY g.updated_at DESC LIMIT 200`,
+    )
+    .all();
+  for (const { owner, ...session } of sessions)
+    result.channelSessions[owner] = [...(result.channelSessions[owner] ?? []), session];
   for (const id of agentDefinitionIds()) {
     try {
       const current = agentDefinition(id);

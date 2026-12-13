@@ -22,6 +22,7 @@ import { RetentionSettings } from "@/components/RetentionSettings";
 import { SecuritySettings } from "@/components/SecuritySettings";
 import { ServerSettings } from "@/components/ServerSettings";
 import { SettingsList, SettingsSidebar } from "@/components/SettingsNav";
+import { TeamSettingsPanel } from "@/components/TeamSettings";
 import { UsageSettings } from "@/components/UsageSettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -465,6 +466,7 @@ export default function Settings() {
               </div>
             )}
 
+            {activeGroup === "team" && <TeamSettingsPanel />}
             {mounted("security") && (
               <div hidden={activeGroup !== "security"}>
                 <SecuritySettings active={panelVisible && activeGroup === "security"} />

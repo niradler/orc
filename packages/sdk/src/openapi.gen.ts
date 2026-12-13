@@ -9957,6 +9957,476 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read installation identity and Team grants */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Team settings without credentials */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            installation: string;
+                            issuer: {
+                                /** Format: uuid */
+                                issuer: string;
+                                key: string;
+                            } | null;
+                            trust: {
+                                /** Format: uuid */
+                                issuer: string;
+                                key: string;
+                                /** Format: uri */
+                                url: string;
+                            } | null;
+                            tokens: {
+                                id: string;
+                                name: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** @enum {string} */
+                                purpose: "a2a" | "membership";
+                                expires: number;
+                            }[];
+                            connections: {
+                                name: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** Format: uri */
+                                url: string;
+                                /** @enum {string} */
+                                auth: "direct" | "team";
+                            }[];
+                            grants: {
+                                /** Format: uuid */
+                                credentialId?: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** @enum {string} */
+                                auth: "direct" | "team";
+                                agent: string;
+                                project: string;
+                                /** @enum {string} */
+                                access: "status" | "message" | "full";
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Manage team access, connections and scoped credentials */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        op: "issuer";
+                    } | {
+                        name: string;
+                        /** Format: uuid */
+                        peer: string;
+                        /** @enum {string} */
+                        purpose: "a2a" | "membership";
+                        expires: number;
+                        /** @enum {string} */
+                        op: "mint";
+                    } | {
+                        /** @enum {string} */
+                        op: "revoke";
+                        id: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "trust";
+                        authority: {
+                            /** Format: uuid */
+                            issuer: string;
+                            key: string;
+                            /** Format: uri */
+                            url: string;
+                        };
+                        credential?: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "leave";
+                    } | {
+                        /** @enum {string} */
+                        op: "connect";
+                        connection: {
+                            name: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** Format: uri */
+                            url: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                        };
+                        credential?: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "disconnect";
+                        /** Format: uuid */
+                        peer: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "grant";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            agent: string;
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                    } | {
+                        /** @enum {string} */
+                        op: "grantAgents";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                        agents: (string)[];
+                    } | {
+                        /** @enum {string} */
+                        op: "deny";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            agent: string;
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated settings and any one-time credential */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            settings: {
+                                /** Format: uuid */
+                                installation: string;
+                                issuer: {
+                                    /** Format: uuid */
+                                    issuer: string;
+                                    key: string;
+                                } | null;
+                                trust: {
+                                    /** Format: uuid */
+                                    issuer: string;
+                                    key: string;
+                                    /** Format: uri */
+                                    url: string;
+                                } | null;
+                                tokens: {
+                                    id: string;
+                                    name: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** @enum {string} */
+                                    purpose: "a2a" | "membership";
+                                    expires: number;
+                                }[];
+                                connections: {
+                                    name: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** Format: uri */
+                                    url: string;
+                                    /** @enum {string} */
+                                    auth: "direct" | "team";
+                                }[];
+                                grants: {
+                                    /** Format: uuid */
+                                    credentialId?: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** @enum {string} */
+                                    auth: "direct" | "team";
+                                    agent: string;
+                                    project: string;
+                                    /** @enum {string} */
+                                    access: "status" | "message" | "full";
+                                }[];
+                            };
+                            credential?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/a2a/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange enrollment for a destination-bound team JWT */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        destination: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Short-lived peer token */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            token: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/a2a/agent-card.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover granted agents and projects */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Peer-specific agent card */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            name: string;
+                            description: string;
+                            version: string;
+                            /** Format: uuid */
+                            installation: string;
+                            supportedInterfaces: {
+                                url: string;
+                                protocolBinding: string;
+                                protocolVersion: string;
+                            }[];
+                            capabilities: Record<string, never>;
+                            defaultInputModes: string[];
+                            defaultOutputModes: string[];
+                            skills: {
+                                id: string;
+                                name: string;
+                                description: string;
+                                tags: string[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/a2a/jsonrpc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a peer message or read a granted task */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "A2A-Version": "1.0";
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        id: string;
+                    } & ({
+                        /** @enum {string} */
+                        method: "SendMessage";
+                        params: {
+                            configuration: {
+                                /** @enum {boolean} */
+                                returnImmediately: true;
+                            };
+                            message: {
+                                /** Format: uuid */
+                                messageId: string;
+                                /** @enum {string} */
+                                role: "ROLE_USER";
+                                parts: {
+                                    data: {
+                                        /** @default team */
+                                        agent?: string;
+                                        project: string;
+                                        /**
+                                         * @default status
+                                         * @enum {string}
+                                         */
+                                        action?: "status" | "message";
+                                        message?: string;
+                                        /** Format: uuid */
+                                        source: string;
+                                        /** Format: uuid */
+                                        target: string;
+                                        conversation?: string;
+                                        sender: string;
+                                        /** @enum {number} */
+                                        hop: 1;
+                                    };
+                                }[];
+                            };
+                        };
+                    } | {
+                        /** @enum {string} */
+                        method: "GetTask";
+                        params: {
+                            id: string;
+                        };
+                    });
+                };
+            };
+            responses: {
+                /** @description Peer task or message receipt */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            jsonrpc: "2.0";
+                            id: string;
+                            result: {
+                                id: string;
+                                /** Format: uuid */
+                                contextId: string;
+                                status: {
+                                    /** @enum {string} */
+                                    state: "TASK_STATE_WORKING" | "TASK_STATE_FAILED" | "TASK_STATE_COMPLETED";
+                                };
+                                artifacts?: {
+                                    artifactId?: string;
+                                    parts: {
+                                        text: string;
+                                    }[];
+                                }[];
+                            } | {
+                                task: {
+                                    id: string;
+                                    /** Format: uuid */
+                                    contextId: string;
+                                    status: {
+                                        /** @enum {string} */
+                                        state: "TASK_STATE_WORKING" | "TASK_STATE_FAILED" | "TASK_STATE_COMPLETED";
+                                    };
+                                    artifacts?: {
+                                        artifactId?: string;
+                                        parts: {
+                                            text: string;
+                                        }[];
+                                    }[];
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{sessionId}/port-forwards": {
         parameters: {
             query?: never;
@@ -14146,6 +14616,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                                    instance_id?: string;
                                     project_id: string;
                                     /**
                                      * @default continue
@@ -14332,6 +14803,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 permissions?: "ask" | "read_only" | "accept_edits" | "auto";
+                                instance_id?: string;
                                 project_id: string;
                                 /**
                                  * @default continue
@@ -14473,6 +14945,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                                    instance_id?: string;
                                     project_id: string;
                                     /**
                                      * @default continue
@@ -19499,6 +19972,14 @@ export interface paths {
                                 routines: ("morning-brief" | "memory-digest")[];
                             }[];
                             invalid: string[];
+                            channelSessions: {
+                                [key: string]: {
+                                    id: string;
+                                    title: string;
+                                    status: string;
+                                    platform: string;
+                                }[];
+                            };
                         };
                     };
                 };

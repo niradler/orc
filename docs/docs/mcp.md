@@ -240,6 +240,10 @@ Project names are case-insensitive; unknown names are rejected. Use `project` or
 
 For stdio, `orc mcp --mode meta` selects the shared discovery and invocation surface. `ORC_SESSION_ID` (or `CLAUDE_CODE_SESSION_ID`) attributes tool calls to an agent session.
 
+### Team requests
+
+With a configured connection, the private Assistant can call `team_ask` with `peer`, `project`, `agent` (default `team`) and `action` (`status` or `message`). Only `message` accepts a question in `message`. Use the same arguments and the returned `request_id` to recover a result. See [Team access](./assistant.md#team-access).
+
 ## Client config
 
 HTTP:

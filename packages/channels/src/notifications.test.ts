@@ -348,6 +348,35 @@ test("should respect human-request producer provider selection without forwardin
   expect(f.payloads).toHaveLength(1);
   expect(JSON.stringify(f.payloads)).not.toContain("PRIVATE");
 });
+test("should leave a request to its own conversation only when that conversation takes approvals", async () => {
+  const f = fixture();
+  const request = (chat: string) => {
+    f.advance();
+    const event = f.publish("human.request");
+    if (!event) throw new Error("fixture");
+    f.db.query("INSERT INTO human_requests VALUES(?,?)").run(
+      event.source_id,
+      JSON.stringify({
+        notify: ["telegram"],
+        origin: { channel: { connection: "test", target: "me", chat_id: chat, sender_id: "u" } },
+      }),
+    );
+  };
+  request("123");
+  await f.tick();
+  expect(f.payloads).toHaveLength(1);
+  const target = f.connection.targets[0];
+  if (!target) throw new Error("fixture");
+  target.attention = true;
+  target.user_ids = ["u"];
+  request("123");
+  await f.tick();
+  expect(f.payloads).toHaveLength(1);
+  request("other");
+  await f.tick();
+  expect(f.payloads).toHaveLength(2);
+});
+
 test("should advance past filtered rows in bounded scans instead of starving later notifications", async () => {
   const f = fixture();
   for (let i = 0; i < 125; i++) {

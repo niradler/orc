@@ -91,9 +91,11 @@ export function AssistantSettingsForm() {
 }
 
 export function AgentSettingsFields({
+  prefix = "assistant",
   settings,
   setDraft,
 }: {
+  prefix?: string;
   settings: AssistantSettings;
   setDraft: (value: AssistantSettings) => void;
 }) {
@@ -111,14 +113,14 @@ export function AgentSettingsFields({
   return (
     <>
       <Field
-        id="assistant-provider"
+        id={`${prefix}-provider`}
         label="Provider"
         help="Automatic prefers the first enabled Claude provider, then Codex. A restricted tool list requires Claude."
       >
         <select
-          id="assistant-provider"
+          id={`${prefix}-provider`}
           value={settings.providerId ?? ""}
-          data-testid="assistant-provider"
+          data-testid={`${prefix}-provider`}
           className="block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm"
           onChange={(event) => setDraft({ ...settings, providerId: event.target.value || null })}
         >
@@ -144,14 +146,14 @@ export function AgentSettingsFields({
         )}
       </Field>
       <Field
-        id="assistant-permission"
+        id={`${prefix}-permission`}
         label="Permission mode"
         help="For Claude this limits job and worker permissions. For Codex it controls approvals and shell access. Bypass allows an unsandboxed shell."
       >
         <select
-          id="assistant-permission"
+          id={`${prefix}-permission`}
           value={settings.permissionMode}
-          data-testid="assistant-permission-mode"
+          data-testid={`${prefix}-permission-mode`}
           className="block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm"
           onChange={(event) =>
             setDraft({
@@ -168,13 +170,13 @@ export function AgentSettingsFields({
         </select>
       </Field>
       <Field
-        id="assistant-model"
+        id={`${prefix}-model`}
         label="Model"
         help="Leave blank to use the default model for this provider."
       >
         <Input
-          id="assistant-model"
-          data-testid="assistant-model"
+          id={`${prefix}-model`}
+          data-testid={`${prefix}-model`}
           placeholder="Provider default"
           value={settings.model}
           onChange={(event) => setDraft({ ...settings, model: event.target.value })}
@@ -182,13 +184,13 @@ export function AgentSettingsFields({
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field
-          id="assistant-idle"
+          id={`${prefix}-idle`}
           label="Idle seconds"
           help="After the context passes the handoff percent, the agent writes its handoff once the conversation has been idle this long. The next message then starts a fresh session."
         >
           <Input
-            id="assistant-idle"
-            data-testid="assistant-idle"
+            id={`${prefix}-idle`}
+            data-testid={`${prefix}-idle`}
             type="number"
             min={5}
             max={86400}
@@ -198,13 +200,13 @@ export function AgentSettingsFields({
           />
         </Field>
         <Field
-          id="assistant-handoff"
+          id={`${prefix}-handoff`}
           label="Handoff %"
           help="Context use, as a percent of the model's window, at which an idle agent hands off to a fresh session."
         >
           <Input
-            id="assistant-handoff"
-            data-testid="assistant-handoff"
+            id={`${prefix}-handoff`}
+            data-testid={`${prefix}-handoff`}
             type="number"
             min={1}
             max={100}
@@ -214,13 +216,13 @@ export function AgentSettingsFields({
           />
         </Field>
         <Field
-          id="assistant-burst"
+          id={`${prefix}-burst`}
           label="Burst %"
           help="Context use at which the agent hands off right after the current turn, without waiting for idle time."
         >
           <Input
-            id="assistant-burst"
-            data-testid="assistant-burst"
+            id={`${prefix}-burst`}
+            data-testid={`${prefix}-burst`}
             type="number"
             min={1}
             max={100}
@@ -230,13 +232,13 @@ export function AgentSettingsFields({
           />
         </Field>
         <Field
-          id="assistant-handoff-tokens"
+          id={`${prefix}-handoff-tokens`}
           label="Handoff tokens"
           help="Hands off at this many context tokens if reached before Handoff %. Burst at twice this."
         >
           <Input
-            id="assistant-handoff-tokens"
-            data-testid="assistant-handoff-tokens"
+            id={`${prefix}-handoff-tokens`}
+            data-testid={`${prefix}-handoff-tokens`}
             type="number"
             min={10000}
             step={1000}
