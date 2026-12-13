@@ -234,6 +234,7 @@ export type {
   SkillRefContent,
   SkillSource,
   Task,
+  TaskFlowRunSummary,
   TaskLink,
   TaskLinkType,
   TaskPriority,
@@ -304,6 +305,7 @@ import type {
   SkillMeta,
   SkillRefContent,
   Task,
+  TaskFlowRunSummary,
   TaskLink,
   TranscriptPage,
   UpdateJobInput,
@@ -1351,10 +1353,16 @@ export const api = {
       req<TaskLink>("POST", `/tasks/${id}/links`, data),
     deleteLink: (id: string, linkId: string) => req<null>("DELETE", `/tasks/${id}/links/${linkId}`),
     // null (not an error) when the task has never run a flow.
-    flow: (id: string) =>
-      req<FlowRun | null>("GET", `/tasks/${id}/flow`, undefined, undefined, {
-        nullOn404: true,
-      }),
+    flow: (id: string, runId?: string) =>
+      req<FlowRun | null>(
+        "GET",
+        `/tasks/${id}/flow`,
+        undefined,
+        { run_id: runId },
+        {
+          nullOn404: true,
+        },
+      ),
     resumeFlow: (id: string, data: ResumeFlowInput) =>
       req<{ ok: boolean; next_nodes: string[] }>("POST", `/tasks/${id}/flow/resume`, data),
     haltFlow: (id: string, reason?: string) =>
@@ -1408,6 +1416,11 @@ export const api = {
   },
 
   flows: {
+    taskRuns: (projectId: string) =>
+      req<{ runs: TaskFlowRunSummary[] }>(
+        "GET",
+        `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
+      ),
     list: (params?: { q?: string; source?: FlowSource }) =>
       req<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
         "GET",

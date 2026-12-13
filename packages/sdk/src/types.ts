@@ -726,6 +726,11 @@ export type FlowRun = {
   nodes: FlowNodeRun[];
 };
 
+export type TaskFlowRunSummary = Pick<
+  FlowRun,
+  "id" | "task_id" | "flow_name" | "flow_source" | "status" | "started_at"
+> & { task_title: string };
+
 export type CreateFlowInput = {
   definition: Record<string, unknown>;
   overwrite?: boolean;

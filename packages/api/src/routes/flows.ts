@@ -11,7 +11,7 @@ import {
   listFlows,
   readFlow,
 } from "@orc/core/flow-service";
-import { getDb } from "@orc/db/client";
+import { getDb, getSqlite } from "@orc/db/client";
 import { tasks } from "@orc/db/schema";
 import { eq } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
@@ -85,6 +85,17 @@ const FlowRunSchema = z
     nodes: z.array(FlowNodeRunSchema),
   })
   .openapi("FlowRun");
+
+const TaskFlowRunSummarySchema = FlowRunSchema.pick({
+  id: true,
+  task_id: true,
+  flow_name: true,
+  flow_source: true,
+  status: true,
+  started_at: true,
+})
+  .extend({ task_title: z.string() })
+  .openapi("TaskFlowRunSummary");
 
 const CreateFlowSchema = z
   .object({
@@ -207,12 +218,31 @@ const validateRoute = createRoute({
   },
 });
 
+const listTaskFlowRunsRoute = createRoute({
+  method: "get",
+  path: "/projects/{projectId}/task-flow-runs",
+  tags: ["Flows"],
+  summary: "List up to five recent runs per custom task flow in a project",
+  request: { params: z.object({ projectId: z.string().min(1) }) },
+  responses: {
+    200: {
+      description: "Custom task flow run history",
+      content: {
+        "application/json": { schema: z.object({ runs: z.array(TaskFlowRunSummarySchema) }) },
+      },
+    },
+  },
+});
+
 const getTaskFlowRoute = createRoute({
   method: "get",
   path: "/tasks/{id}/flow",
   tags: ["Flows"],
-  summary: "Get a task's most recent flow run and its ledger",
-  request: { params: z.object({ id: z.string() }) },
+  summary: "Get a selected or most recent task flow run and its ledger",
+  request: {
+    params: z.object({ id: z.string() }),
+    query: z.object({ run_id: z.string().min(1).optional() }),
+  },
   responses: {
     200: {
       description: "Flow run",
@@ -302,6 +332,26 @@ const haltRoute = createRoute({
 
 // --- Handlers ---
 
+app.openapi(listTaskFlowRunsRoute, (c) => {
+  const { projectId } = c.req.valid("param");
+  const runs = getSqlite()
+    .query<z.infer<typeof TaskFlowRunSummarySchema>, [string]>(`
+    WITH recent AS (
+      SELECT run.id, run.task_id, run.flow_name, run.flow_source, run.status, run.started_at,
+             task.title AS task_title, run.rowid AS created_order,
+             row_number() OVER (
+               PARTITION BY run.flow_name, run.flow_source ORDER BY run.started_at DESC, run.rowid DESC
+             ) AS rank
+      FROM flow_runs run JOIN tasks task ON task.id = run.task_id
+      WHERE task.project_id = ? AND run.flow_source != 'builtin'
+    )
+    SELECT id, task_id, flow_name, flow_source, status, started_at, task_title
+    FROM recent WHERE rank <= 5 ORDER BY started_at DESC, created_order DESC
+  `)
+    .all(projectId);
+  return c.json({ runs });
+});
+
 app.openapi(listRoute, (c) => {
   const { q, source, reload } = c.req.valid("query");
   const flows = listFlows({
@@ -351,9 +401,10 @@ app.openapi(createFlowRoute, (c) => {
 
 app.openapi(getTaskFlowRoute, async (c) => {
   const { id } = c.req.valid("param");
-  const { getLatestFlowRunForTask } = await import("@orc/runner/flow-runner");
-  const run = getLatestFlowRunForTask(id);
-  if (!run) throw new NotFoundError("Flow run for task", id);
+  const { run_id } = c.req.valid("query");
+  const { getLatestFlowRunForTask, getFlowRunView } = await import("@orc/runner/flow-runner");
+  const run = run_id ? getFlowRunView(run_id) : getLatestFlowRunForTask(id);
+  if (!run || run.task_id !== id) throw new NotFoundError("Flow run for task", id);
   return c.json({
     ...run,
     definition: (run.definition ?? null) as Record<string, unknown> | null,

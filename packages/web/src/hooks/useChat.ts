@@ -1721,7 +1721,12 @@ function useChatStore(desktopViewport: boolean) {
       const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current || model === current.config.model) return;
-      if (!current.thread) {
+      if (
+        !current.thread ||
+        (current.config.providerId &&
+          current.config.providerId !==
+            (current.thread.config.providerId ?? current.thread.config.agent))
+      ) {
         setConfig(surface, { ...current.config, model });
         return;
       }

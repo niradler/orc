@@ -250,10 +250,14 @@ test("temporary process-only sessions do not make the Done count jump on refresh
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript((secret) => {
-    localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
-    localStorage.setItem("orc_session_seen", JSON.stringify({ since: 0, seen: {} }));
-  }, API_SECRET);
+  const previousVisit = Date.now() - 60_000;
+  await page.addInitScript(
+    ({ secret, previousVisit }) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+      localStorage.setItem("orc_session_seen", JSON.stringify({ since: previousVisit, seen: {} }));
+    },
+    { secret: API_SECRET, previousVisit },
+  );
   const indexed = {
     id: "native-indexed",
     session_id: "indexed",
@@ -270,7 +274,20 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     name: `Discovered process ${i}`,
     transcript_pending: true,
   }));
-  let sessions = [indexed, ...pending];
+  const olderParent = {
+    ...indexed,
+    id: "older-parent",
+    session_id: "older-parent",
+    name: "Previously read session",
+    last_activity_at: new Date(previousVisit - 60_000).toISOString(),
+  };
+  const pendingChild = {
+    ...pending[0],
+    id: "pending-child",
+    session_id: "pending-child",
+    parent_id: olderParent.id,
+  };
+  let sessions = [indexed, olderParent, pendingChild, ...pending];
   await page.route(
     (url) => url.pathname === "/api/chat/threads",
     (route) => route.fulfill({ json: { threads: [] } }),
@@ -290,15 +307,15 @@ test("temporary process-only sessions do not make the Done count jump on refresh
   const count = (state: "done" | "all") =>
     page.getByTestId(`session-filter-${state}`).getByTestId("session-filter-count");
   const refresh = page.getByTestId("session-list-refresh").filter({ visible: true });
-  await expect(count("all")).toHaveText("12");
+  await expect(count("all")).toHaveText("13");
   await expect(count("done")).toHaveText("1");
-  sessions = [indexed];
+  sessions = [indexed, olderParent];
   await refresh.click();
-  await expect(count("all")).toHaveText("1");
+  await expect(count("all")).toHaveText("2");
   await expect(count("done")).toHaveText("1");
   const recorded = { ...pending[0], transcript_pending: false };
-  sessions = [indexed, recorded, ...pending.slice(1)];
+  sessions = [indexed, olderParent, pendingChild, recorded, ...pending.slice(1)];
   await refresh.click();
-  await expect(count("all")).toHaveText("12");
+  await expect(count("all")).toHaveText("13");
   await expect(count("done")).toHaveText("2");
 });

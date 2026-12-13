@@ -18,16 +18,19 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "@/api/client";
+import { api, type TaskFlowRunSummary } from "@/api/client";
+import { FlowDetailSheet } from "@/components/flow/FlowDetailSheet";
 import { DraftReview } from "@/components/flow/FlowPreview";
+import { FlowRunPanel } from "@/components/flow/FlowRunPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { ViewHeader } from "@/components/ViewHeader";
-import { useSavedFlows } from "@/hooks/useFlows";
+import { useFlows, useProjectTaskFlowRuns, useSavedFlows } from "@/hooks/useFlows";
 import { useProject } from "@/hooks/useProjects";
 import { flowFile, maxFlowBytes, readFlowFile } from "@/lib/flow-file";
+import { formatUnixTime } from "@/lib/flow-graph";
 
 const icons: Record<string, typeof Workflow> = {
   dreaming: Moon,
@@ -47,13 +50,38 @@ const touch = "max-md:min-h-11 max-md:min-w-11";
 export default function Flows({ projectId }: { projectId: string }) {
   const { data: project } = useProject(projectId);
   const { data, isPending, error } = useSavedFlows(projectId);
+  const taskFlows = useProjectTaskFlowRuns(projectId);
+  const localFlows = useFlows();
   const [tab, setTab] = useState<"saved" | "templates">();
   const [selected, select] = useState<Selection>();
+  const [selectedTaskFlow, selectTaskFlow] = useState<string>();
   const [problem, report] = useState("");
   const upload = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const saved = data?.flows ?? [];
-  const templates = tab ? tab === "templates" : !saved.length;
+  const taskFlowsByName = new Map<
+    string,
+    {
+      name: string;
+      description?: string;
+      runs: TaskFlowRunSummary[];
+    }
+  >();
+  for (const run of taskFlows.data?.runs ?? []) {
+    const key = `${run.flow_source}:${run.flow_name}`;
+    const group = taskFlowsByName.get(key) ?? { name: run.flow_name, runs: [] };
+    group.runs.push(run);
+    taskFlowsByName.set(key, group);
+  }
+  for (const flow of localFlows.data?.flows ?? []) {
+    if (flow.source === "builtin") continue;
+    const key = `${flow.source}:${flow.name}`;
+    const runs = taskFlowsByName.get(key)?.runs ?? [];
+    taskFlowsByName.set(key, { name: flow.name, description: flow.description, runs });
+  }
+  const savedCount = saved.length + taskFlowsByName.size;
+  const templates = tab ? tab === "templates" : !savedCount;
+  const selectedTask = selectedTaskFlow ? taskFlowsByName.get(selectedTaskFlow) : undefined;
   const ask = (request: string) =>
     navigate(`/chat?assistant=1&project=${encodeURIComponent(projectId)}`, {
       state: {
@@ -87,7 +115,7 @@ export default function Flows({ projectId }: { projectId: string }) {
       <div className="mx-auto max-w-5xl space-y-4">
         <ViewHeader
           title="Flows"
-          help="Clone a template or describe a new flow in Assistant. Saving creates an independent project copy. Run it manually or schedule it in Jobs."
+          help="Clone a template or describe a new flow in Assistant. Saved includes local flow definitions and custom flows run on this project's tasks. Open a flow to see its graph and recent runs."
           action={
             <div className="flex gap-2">
               <input
@@ -138,7 +166,7 @@ export default function Flows({ projectId }: { projectId: string }) {
             >
               {key === "saved" ? "Saved" : "Templates"}{" "}
               <span className="text-muted-foreground">
-                {key === "saved" ? saved.length : flowTemplates.length}
+                {key === "saved" ? savedCount : flowTemplates.length}
               </span>
             </Button>
           ))}
@@ -166,7 +194,17 @@ export default function Flows({ projectId }: { projectId: string }) {
             without changing project data.
           </p>
         )}
-        {!templates && !rows.length && (
+        {!templates && taskFlows.error && (
+          <p role="alert" className="text-error">
+            Task flows could not be loaded. {taskFlows.error.message}
+          </p>
+        )}
+        {!templates && localFlows.error && (
+          <p role="alert" className="text-error">
+            Local flow definitions could not be loaded. {localFlows.error.message}
+          </p>
+        )}
+        {!templates && !savedCount && !taskFlows.isPending && (
           <Button variant="outline" onClick={() => setTab("templates")}>
             Browse templates <ArrowRight />
           </Button>
@@ -210,6 +248,29 @@ export default function Flows({ projectId }: { projectId: string }) {
               </button>
             );
           })}
+          {!templates &&
+            Array.from(taskFlowsByName, ([key, { name, description, runs }]) => {
+              const latest = runs[0];
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  data-testid={`task-flow-row-${name}`}
+                  onClick={() => selectTaskFlow(key)}
+                  className="flex w-full items-center gap-3 rounded-md px-1 py-4 text-left hover:bg-surface focus-visible:outline-focus sm:px-3"
+                >
+                  <Workflow className="size-5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-sm font-medium">{name}</span>
+                    <span className="block truncate text-[13px] text-muted-foreground">
+                      {latest?.task_title || description}
+                    </span>
+                  </span>
+                  <span className="text-xs text-muted-foreground">Task flow</span>
+                  <ChevronRight className="size-4 shrink-0" />
+                </button>
+              );
+            })}
         </div>
       </div>
       {selected && (
@@ -239,6 +300,60 @@ export default function Flows({ projectId }: { projectId: string }) {
           </SheetContent>
         </Sheet>
       )}
+      {selectedTask && selectedTask.runs.length > 0 && (
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) selectTaskFlow(undefined);
+          }}
+        >
+          <SheetContent defaultWidth={800} resizeKey="flow-library">
+            <SheetHeader>
+              <SheetTitle>{selectedTask.name}</SheetTitle>
+            </SheetHeader>
+            <SheetBody>
+              <TaskFlowHistory key={selectedTaskFlow} runs={selectedTask.runs} />
+            </SheetBody>
+          </SheetContent>
+        </Sheet>
+      )}
+      {selectedTask && !selectedTask.runs.length && (
+        <FlowDetailSheet
+          flowName={selectedTask.name}
+          open
+          onClose={() => selectTaskFlow(undefined)}
+          emptyRunHistory={!taskFlows.isFetching && !taskFlows.error}
+        />
+      )}
+    </div>
+  );
+}
+
+function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
+  const [runId, selectRun] = useState(runs[0].id);
+  const selected = runs.find((run) => run.id === runId) ?? runs[0];
+  return (
+    <div className="space-y-4" data-testid="library-task-flow">
+      <section aria-label="Recent runs" className="space-y-1">
+        <h3 className="text-sm font-medium">Recent runs</h3>
+        {runs.map((run) => (
+          <Button
+            key={run.id}
+            variant={selected.id === run.id ? "secondary" : "ghost"}
+            aria-pressed={selected.id === run.id}
+            data-testid={`task-flow-history-${run.id}`}
+            onClick={() => selectRun(run.id)}
+            className="min-h-9 w-full justify-start gap-2 max-md:min-h-11"
+          >
+            <span className="min-w-0 flex-1 truncate text-left">{run.task_title}</span>
+            <span className="text-xs text-muted-foreground">{run.status}</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              {formatUnixTime(run.started_at)}
+            </span>
+          </Button>
+        ))}
+      </section>
+      <FlowRunPanel key={selected.id} taskId={selected.task_id} runId={selected.id} inline />
     </div>
   );
 }

@@ -220,6 +220,7 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `POST` | `/projects/{id}/restore` | Restore an archived project and cancel its scheduled deletion |
 | `GET` | `/projects/by-name/{name}` | Look up by name (case-insensitive) |
 | `GET` | `/projects/{id}/summary` | Task, memory and job counts |
+| `GET` | `/projects/{projectId}/task-flow-runs` | Up to five recent task runs per custom flow name and source |
 | `GET` `POST` | `/projects/{id}/comments` | Project comments |
 | `GET` | `/workspaces` | Prepared workspaces (`project_id`, `path`) |
 | `GET` `POST` | `/tasks` | List (`project_id`, `status`, `tag`, `limit`) / create |
@@ -231,7 +232,7 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `GET` `POST` | `/flows` | List / create flow graphs |
 | `GET` | `/flows/{name}` | Read a flow |
 | `POST` | `/flows/validate` | Validate without saving |
-| `GET` `POST` | `/tasks/{id}/flow` | Get a task's run / attach a flow |
+| `GET` `POST` | `/tasks/{id}/flow` | Get a task's latest run or select one with `run_id` / attach a flow |
 | `POST` | `/tasks/{id}/flow/resume` | Resolve a human node |
 | `POST` | `/tasks/{id}/flow/halt` | Stop a running flow |
 | `GET` `POST` | `/goals` | List goals / start a goal (worker + external check loop) |

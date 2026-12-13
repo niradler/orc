@@ -3957,16 +3957,20 @@ async function beginTurn(
   const startedAt = Date.now();
   run.startedAt = startedAt;
   run.lastActivityAt = startedAt;
-  const newSegment = (): ChatMessage => ({
-    id: crypto.randomUUID(),
-    role: "assistant",
-    content: "",
-    timestamp: Date.now(),
-    agent: thread.config.agent,
-    ...(turnModel ? { model: turnModel } : {}),
-    activity: [],
-    turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
-  });
+  let observedTurnModel: string | undefined;
+  const newSegment = (): ChatMessage => {
+    const model = observedTurnModel ?? turnModel;
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: "",
+      timestamp: Date.now(),
+      agent: thread.config.agent,
+      ...(model ? { model } : {}),
+      activity: [],
+      turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
+    };
+  };
   let assistant: ChatMessage = newSegment();
   // A human interjection splits the turn: the prose so far becomes its own
   // message before the human's, and later events stream into a fresh segment.
@@ -4142,6 +4146,7 @@ async function beginTurn(
       const model = observed?.trim();
       if (!model || model === "<synthetic>") return;
       const changed = thread.runtimeModel !== model;
+      observedTurnModel = model;
       thread.runtimeModel = model;
       assistant.model = model;
       for (const seg of sealedSegments) {

@@ -71,12 +71,13 @@ function Chip({ children, className }: { children: React.ReactNode; className?: 
 
 interface FlowRunPanelProps {
   taskId: string;
+  runId?: string;
   hideEmpty?: boolean;
   inline?: boolean;
 }
 
-export function FlowRunPanel({ taskId, hideEmpty, inline = false }: FlowRunPanelProps) {
-  const { data: run, isLoading, error } = useTaskFlow(taskId);
+export function FlowRunPanel({ taskId, runId, hideEmpty, inline = false }: FlowRunPanelProps) {
+  const { data: run, isLoading, error } = useTaskFlow(taskId, runId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   if (isLoading) {
@@ -92,7 +93,11 @@ export function FlowRunPanel({ taskId, hideEmpty, inline = false }: FlowRunPanel
     if (hideEmpty) return null;
     return (
       <div className="font-body text-sm text-outline" data-testid="flow-run-empty">
-        {inline ? `No flow run for task ${taskId}.` : "No flow has run on this task yet."}
+        {runId
+          ? `Flow run ${runId} is unavailable.`
+          : inline
+            ? `No flow run for task ${taskId}.`
+            : "No flow has run on this task yet."}
       </div>
     );
   }
@@ -129,6 +134,10 @@ function FlowRunBody({
   const [viewingFlow, setViewingFlow] = useState(false);
 
   const flowVars = Object.entries(run.vars).filter(([k]) => !RESERVED_VARS.has(k));
+  const metricVars = new Set(run.nodes.map((node) => `${node.node_id}_metric`));
+  const metrics = flowVars.filter(
+    ([key, value]) => metricVars.has(key) && typeof value === "number",
+  );
 
   return (
     <div className="min-w-0 space-y-4" data-testid="flow-run-panel" data-flow-status={run.status}>
@@ -220,6 +229,19 @@ function FlowRunBody({
       )}
 
       <Ledger run={run} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} />
+
+      {inline && metrics.length > 0 && (
+        <div className="space-y-1" data-testid="flow-run-metrics">
+          <div className="font-label text-xs font-medium text-outline">Latest recorded metrics</div>
+          <div className="flex flex-wrap gap-1">
+            {metrics.map(([key, value]) => (
+              <Chip key={key}>
+                {key.slice(0, -"_metric".length)} {JSON.stringify(value)}
+              </Chip>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-1">
         <RunFact label="Executions">
@@ -470,12 +492,6 @@ function Ledger({
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
 }) {
-  const latestVisit = new Map(run.nodes.map((visit) => [visit.node_id, visit]));
-  const metrics = new Map<FlowNodeRun, number>();
-  for (const [nodeId, visit] of latestVisit) {
-    const metric = run.vars[`${nodeId}_metric`];
-    if (typeof metric === "number") metrics.set(visit, metric);
-  }
   return (
     <div className="space-y-1">
       <div className="font-label text-xs font-medium text-outline">
@@ -528,14 +544,6 @@ function Ledger({
                   {nodeRun.started_at === null && isLive(nodeRun.status) ? " waiting" : ""}
                 </span>
               </div>
-              {metrics.has(nodeRun) && (
-                <div
-                  className="mt-1 text-xs text-on-surface-variant"
-                  data-testid="flow-ledger-metric"
-                >
-                  Latest metric {metrics.get(nodeRun)}
-                </div>
-              )}
               {nodeRun.summary && (
                 <div className="font-body text-sm text-on-surface-variant mt-1 whitespace-pre-wrap">
                   {nodeRun.summary}

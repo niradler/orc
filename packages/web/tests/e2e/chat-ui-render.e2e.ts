@@ -313,9 +313,7 @@ test("@sanity task flow preview reads the task graph and the active run ledger",
       await expect(
         panel.getByTestId("flow-graph-node").and(page.locator(`[data-node-id="${id}"]`)),
       ).toBeAttached();
-    await expect(ledger("measure").getByTestId("flow-ledger-metric")).toHaveText(
-      "Latest metric 42",
-    );
+    await expect(panel.getByTestId("flow-run-metrics")).toContainText("measure 42");
     await expect(ledger("not_kept")).toHaveAttribute("data-node-status", "succeeded");
     await panel.evaluate((node) => node.scrollIntoView({ block: "start" }));
     await page.screenshot({ path: testInfo.outputPath("task-flow-preview-phone.png") });

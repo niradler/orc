@@ -21585,6 +21585,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{projectId}/task-flow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List up to five recent runs per custom task flow in a project */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Custom task flow run history */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            runs: components["schemas"]["TaskFlowRunSummary"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/flows": {
         parameters: {
             query?: never;
@@ -21763,10 +21803,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's most recent flow run and its ledger */
+        /** Get a selected or most recent task flow run and its ledger */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    run_id?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -34349,6 +34391,15 @@ export interface components {
                 path: string;
             }[];
             revision?: string;
+        };
+        TaskFlowRunSummary: {
+            id: string;
+            task_id: string;
+            flow_name: string;
+            flow_source: string;
+            status: string;
+            started_at: number;
+            task_title: string;
         };
         FlowMeta: {
             name: string;

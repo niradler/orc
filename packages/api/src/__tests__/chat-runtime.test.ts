@@ -79,6 +79,7 @@ let failedTurn = false;
 let resultIdentity: string | undefined;
 let resultDurationMs: number | undefined;
 let narrateBeforeTool = false;
+let reportedModel: string | undefined;
 let planUpdate: { status: "pending" | "in_progress" | "completed" | "failed"; content: string }[] =
   [];
 let noResumable = false;
@@ -178,6 +179,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         return;
       }
       if (hangTurn === "tool") {
+        if (reportedModel) yield { type: "model", data: reportedModel };
         yield { type: "thinking", data: "Visible provider reasoning summary" };
         if (narrateBeforeTool) yield { type: "text", data: "First I will inspect the workspace." };
         yield {
@@ -3713,8 +3715,10 @@ for (const scenario of ["plain", "secret", "dismissed"] as const) {
 test("a steer splits the turn so the transcript keeps chronological order", async () => {
   hangTurn = "tool";
   narrateBeforeTool = true;
+  reportedModel = "effective-model";
   const response = await request("/chat/stream", {
     agent: "codex",
+    model: "requested-model",
     messages: [{ role: "user", content: "working" }],
   });
   const reader = response.body?.getReader();
@@ -3767,10 +3771,15 @@ test("a steer splits the turn so the transcript keeps chronological order", asyn
     expect(saved.messages[1]?.content).toBe("First I will inspect the workspace.");
     expect(saved.messages[2]?.id).toBe(steeringId);
     expect(saved.messages[2]?.content).toBe("focus on tests");
+    expect(saved.config.model).toBe("requested-model");
+    expect(
+      saved.messages.filter((entry) => entry.role === "assistant").map((entry) => entry.model),
+    ).toEqual(["effective-model", "effective-model"]);
     expect(saved.messages.at(-1)?.turn?.outcome).toBe("stopped");
   } finally {
     hangTurn = undefined;
     narrateBeforeTool = false;
+    reportedModel = undefined;
     await request(`/chat/runs/${started.runId}/cancel`, {});
     await reader.cancel();
     await Bun.sleep(10);
