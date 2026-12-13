@@ -457,9 +457,19 @@ export async function startChannelRuntime(
           ? "acceptEdits"
           : "default",
     });
-    if (launch && record.spawned_from_session_id !== launch.parentId) {
-      record.spawned_from_session_id = launch.parentId;
-      await updateGatewaySession(record.id, { spawned_from_session_id: launch.parentId });
+    if (launch) {
+      const permissionMode = launch.permissionMode === "default" ? null : launch.permissionMode;
+      if (
+        record.spawned_from_session_id !== launch.parentId ||
+        record.permission_mode !== permissionMode
+      ) {
+        record.spawned_from_session_id = launch.parentId;
+        record.permission_mode = permissionMode;
+        await updateGatewaySession(record.id, {
+          spawned_from_session_id: launch.parentId,
+          permission_mode: permissionMode,
+        });
+      }
     }
     let attachments: SessionFile[] = [];
     if (message.attachments?.length) {

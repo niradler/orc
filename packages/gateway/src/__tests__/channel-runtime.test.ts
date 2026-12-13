@@ -440,6 +440,10 @@ test("persistent agent route runs a side session of that agent bound to its home
       )
       .get()?.state,
   ).toBe("accepted");
+  if (!record) throw new Error("Missing Assistant session");
+  getSqlite()
+    .query("UPDATE gateway_sessions SET permission_mode='acceptEdits' WHERE id=?")
+    .run(record.id);
   requirePermission = true;
   const asking = service.receive({ ...dm, message_id: "a2b", text: "save it" });
   let callback = "";
@@ -457,6 +461,9 @@ test("persistent agent route runs a side session of that agent bound to its home
   await service.receive({ ...dm, message_id: "a2c", kind: "action", text: callback });
   await asking;
   expect(approved).toBe(true);
+  expect(
+    getSqlite().query("SELECT permission_mode FROM gateway_sessions WHERE id=?").get(record.id),
+  ).toEqual({ permission_mode: null });
   approved = false;
   const threaded = service.receive({ ...dm, message_id: "a2d", thread: "77", text: "save again" });
   let pending: { id: string; version: number } | undefined;
