@@ -1,15 +1,20 @@
 import { createHash } from "node:crypto";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
-  CallToolResultSchema,
-  CancelTaskResultSchema,
-  CreateTaskResultSchema,
-  ElicitRequestSchema,
-  GetTaskResultSchema,
-  ReadResourceResultSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+  CallToolResultV1Schema as CallToolResultSchema,
+  CancelTaskResultV1Schema as CancelTaskResultSchema,
+  CreateTaskResultV1Schema as CreateTaskResultSchema,
+  GetTaskResultV1Schema as GetTaskResultSchema,
+} from "@modelcontextprotocol/ext-tasks/core/v1";
+import {
+  CallToolResultV2Schema,
+  CancelTaskResultV2Schema,
+  CLIENT_CAPABILITIES_META_KEY_V2,
+  CreateTaskResultV2Schema,
+  GetTaskResultV2Schema,
+  withTaskCapabilityV2,
+} from "@modelcontextprotocol/ext-tasks/core/v2";
 import { z } from "zod";
 import type { PorcConfig } from "./config.js";
 import { buildMcpUrl } from "./mcp.js";
@@ -27,6 +32,7 @@ export type OrcToolInfo = {
 
 /** Durable MCP task handle returned by a task-augmented tool call. */
 export type OrcTask = {
+  output?: OrcToolResult | undefined;
   taskId: string;
   status: string;
   ttl?: number | null | undefined;
@@ -104,6 +110,11 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
+function taskOutput(payload: unknown): OrcToolResult {
+  const result = CallToolResultV2Schema.parse(payload);
+  return { text: textOf(result.content), isError: result.isError === true, raw: result };
+}
+
 function inheritedEnv(): Record<string, string> {
   return Object.fromEntries(
     Object.entries(process.env).filter((entry): entry is [string, string] => {
@@ -174,11 +185,15 @@ export class OrcMcpClient {
           });
     const client = new Client(
       { name: "porc", version: "0.1.0" },
-      { capabilities: this.onElicitation ? { elicitation: { form: {} } } : {} },
+      {
+        versionNegotiation: { mode: "auto" },
+        capabilities: this.onElicitation ? { elicitation: { form: {} } } : {},
+      },
     );
+    client.acceptResultType("tools/call", "task");
     if (this.onElicitation) {
       const handler = this.onElicitation;
-      client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      client.setRequestHandler("elicitation/create", async (request) => {
         const params = request.params as {
           message: string;
           requestedSchema?: Record<string, unknown>;
@@ -234,7 +249,7 @@ export class OrcMcpClient {
       : { name: "tool_invoke", arguments: { name, arguments: args } };
     const limit = Math.max(this.config.timeoutMs, 30_000);
     const result = await timeout(
-      client.callTool(forwarded, undefined, { timeout: limit }),
+      client.callTool(forwarded, { timeout: limit }),
       limit,
       `ORC tool ${name}`,
     );
@@ -255,6 +270,25 @@ export class OrcMcpClient {
     const forwarded = META_TOOLS.has(name)
       ? { name, arguments: args }
       : { name: "tool_invoke", arguments: { name, arguments: args } };
+    if (client.getProtocolEra() === "modern") {
+      const params = {
+        ...forwarded,
+        ...withTaskCapabilityV2({
+          _meta: {
+            "orc.dev/task": options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs },
+            ...(this.onElicitation
+              ? { [CLIENT_CAPABILITIES_META_KEY_V2]: { elicitation: { form: {} } } }
+              : {}),
+          },
+        }),
+      };
+      const task = await client.request(
+        { method: "tools/call", params },
+        CreateTaskResultV2Schema,
+        requestOptions(this.config.timeoutMs, options.signal),
+      );
+      return { ...task, ttl: task.ttlMs, pollInterval: task.pollIntervalMs };
+    }
     const result = await timeout(
       client.request(
         {
@@ -273,8 +307,46 @@ export class OrcMcpClient {
     return result.task;
   }
 
+  private async modernTask(client: Client, taskId: string, options: OrcTaskOptions) {
+    const result = await client.request(
+      { method: "tasks/get", params: withTaskCapabilityV2({ taskId }) },
+      z.record(z.string(), z.unknown()),
+      requestOptions(this.config.timeoutMs, options.signal),
+    );
+    // The SDK lifts the complete discriminator off wire results.
+    return GetTaskResultV2Schema.parse({ resultType: "complete", ...result });
+  }
+
   async taskStatus(taskId: string, options: OrcTaskOptions = {}): Promise<OrcTask> {
     const client = await this.connect();
+    if (client.getProtocolEra() === "modern") {
+      let task = await this.modernTask(client, taskId, options);
+      if (task.status === "input_required" && this.onElicitation) {
+        for (const [key, input] of Object.entries(task.inputRequests)) {
+          if (input.method !== "elicitation/create" || input.params.mode === "url")
+            throw new OrcMcpError("Unsupported task input");
+          const answer = await this.onElicitation({
+            message: input.params.message,
+            requestedSchema: input.params.requestedSchema,
+          });
+          await client.request(
+            {
+              method: "tasks/update",
+              params: { ...withTaskCapabilityV2({ taskId }), inputResponses: { [key]: answer } },
+            },
+            z.object({}),
+            requestOptions(this.config.timeoutMs, options.signal),
+          );
+        }
+        task = await this.modernTask(client, taskId, options);
+      }
+      return {
+        ...task,
+        ttl: task.ttlMs,
+        pollInterval: task.pollIntervalMs,
+        ...(task.status === "completed" ? { output: taskOutput(task.result) } : {}),
+      };
+    }
     return timeout(
       client.request(
         { method: "tasks/get", params: { taskId } },
@@ -288,6 +360,15 @@ export class OrcMcpClient {
 
   async cancelTask(taskId: string, options: OrcTaskOptions = {}): Promise<void> {
     const client = await this.connect();
+    if (client.getProtocolEra() === "modern") {
+      const result = await client.request(
+        { method: "tasks/cancel", params: withTaskCapabilityV2({ taskId }) },
+        z.record(z.string(), z.unknown()),
+        requestOptions(this.config.timeoutMs, options.signal),
+      );
+      CancelTaskResultV2Schema.parse({ resultType: "complete", ...result });
+      return;
+    }
     await timeout(
       client.request(
         { method: "tasks/cancel", params: { taskId } },
@@ -301,6 +382,12 @@ export class OrcMcpClient {
 
   async taskResult(taskId: string, options: OrcTaskOptions = {}): Promise<OrcToolResult> {
     const client = await this.connect();
+    if (client.getProtocolEra() === "modern") {
+      const task = await this.modernTask(client, taskId, options);
+      if (task.status !== "completed")
+        throw new OrcMcpError(task.statusMessage ?? `Task is ${task.status}`);
+      return taskOutput(task.result);
+    }
     const result = await timeout(
       client.request(
         { method: "tasks/result", params: { taskId } },
@@ -341,7 +428,7 @@ export class OrcMcpClient {
       throw new OrcMcpError(status.statusMessage || `ORC task ${taskId} failed`);
     if (status.status === "cancelled")
       throw new OrcMcpError(status.statusMessage || `ORC task ${taskId} was cancelled`);
-    return this.taskResult(taskId, options);
+    return status.output ?? this.taskResult(taskId, options);
   }
 
   /** Start a task and wait for it, for consumers that do not manage handles. */
@@ -441,9 +528,12 @@ export class OrcMcpClient {
     const manifest = entry.skill.resources.find((file) => file.uri === uri);
     if (!manifest) throw new OrcMcpError(`Skill resource missing from manifest: ${uri}`);
     const result = await timeout(
-      client.request({ method: "resources/read", params: { uri } }, ReadResourceResultSchema, {
-        timeout: this.config.timeoutMs,
-      }),
+      client.readResource(
+        { uri },
+        {
+          timeout: this.config.timeoutMs,
+        },
+      ),
       this.config.timeoutMs,
       `ORC skill ${name}`,
     );

@@ -1,7 +1,19 @@
 import type { Database } from "bun:sqlite";
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { type CallToolRequest, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CLIENT_CAPABILITIES_META_KEY_V2 as CLIENT_CAPABILITIES_META_KEY,
+  CreateTaskResultV2Schema,
+  GetTaskResultV2Schema,
+  hasTaskClientCapabilityV2,
+  TASKS_EXTENSION_ID_V2 as TASKS_EXTENSION_ID,
+} from "@modelcontextprotocol/ext-tasks/core/v2";
+import {
+  type CallToolRequest,
+  ProtocolError,
+  ProtocolErrorCode,
+  type Server,
+} from "@modelcontextprotocol/server";
 import { ulid } from "@orc/core/ids";
+import { createLogger } from "@orc/core/logger";
 import { getSqlite } from "@orc/db/client";
 import { type McpTaskFlavor, type McpTaskRow, McpTaskStore } from "@orc/db/mcp-tasks";
 import { z } from "zod";
@@ -20,37 +32,20 @@ import type { ToolResult } from "./meta-tools.js";
  * The flavor is recorded at creation; tasks/get and tasks/cancel answer in the
  * shape of the task being addressed.
  */
-export const TASKS_EXTENSION_ID = "io.modelcontextprotocol/tasks";
-const CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities";
+export { TASKS_EXTENSION_ID };
 
 // Cancellation must reach a running execution even when the cancel arrives on a
 // different (stateless HTTP) server instance, so controllers live per process.
+const logger = createLogger("mcp:tasks");
 const running = new Map<string, AbortController>();
 const inputWaiters = new Map<string, { key: string; resolve: (response: unknown) => void }>();
 const orphansFailedFor = new WeakSet<Database>();
 
+const TaskPreference = z.strictObject({ ttlMs: z.number().int().nonnegative().optional() });
 const TaskIdParams = z.object({ taskId: z.string().min(1) });
-const GetTaskRequestSchema = z.object({
-  method: z.literal("tasks/get"),
-  params: TaskIdParams,
-});
-const GetTaskPayloadRequestSchema = z.object({
-  method: z.literal("tasks/result"),
-  params: TaskIdParams,
-});
-const ListTasksRequestSchema = z.object({
-  method: z.literal("tasks/list"),
-  params: z.object({ cursor: z.string().optional() }).optional(),
-});
-const CancelTaskRequestSchema = z.object({
-  method: z.literal("tasks/cancel"),
-  params: TaskIdParams,
-});
-const UpdateTaskRequestSchema = z.object({
-  method: z.literal("tasks/update"),
-  params: TaskIdParams.extend({
-    inputResponses: z.record(z.string(), z.unknown()).default({}),
-  }),
+const ListTasksParams = z.object({ cursor: z.string().optional() }).optional();
+const UpdateTaskParams = TaskIdParams.extend({
+  inputResponses: z.record(z.string(), z.unknown()).default({}),
 });
 
 function iso(ms: number): string {
@@ -69,27 +64,31 @@ function v1Task(row: McpTaskRow) {
   };
 }
 
+function statusMessage(row: McpTaskRow) {
+  if (row.status_message) return row.status_message;
+  if (row.status === "input_required") return "Waiting for your answer";
+  if (row.status === "working")
+    return row.tool_name === "session_wait"
+      ? "Waiting for the session"
+      : `Running ${row.tool_name}`;
+  return undefined;
+}
+
 function v2Task(row: McpTaskRow) {
-  const base = {
-    resultType: "complete" as const,
-    taskId: row.task_id,
-    status: row.status,
-    createdAt: iso(row.created_at),
-    lastUpdatedAt: iso(row.updated_at),
-    ttlMs: row.ttl_ms,
-    ...(row.poll_interval_ms !== null ? { pollIntervalMs: row.poll_interval_ms } : {}),
-    ...(row.status_message !== null ? { statusMessage: row.status_message } : {}),
-  };
+  const base = { ...v2Create(row), resultType: "complete" as const };
   if (row.status === "input_required")
     return { ...base, inputRequests: JSON.parse(row.input_requests ?? "{}") };
-  if (row.status === "completed") return { ...base, result: JSON.parse(row.result ?? "{}") };
+  if (row.status === "completed")
+    return { ...base, result: { resultType: "complete", ...JSON.parse(row.result ?? "{}") } };
   if (row.status === "failed")
     return { ...base, error: JSON.parse(row.error ?? '{"code":-32603,"message":"Unknown error"}') };
   return base;
 }
 
 function v2Create(row: McpTaskRow) {
+  const message = statusMessage(row);
   return {
+    ...(message ? { statusMessage: message } : {}),
     resultType: "task" as const,
     taskId: row.task_id,
     status: row.status,
@@ -113,6 +112,36 @@ export type TaskRunContext = {
   flavor: McpTaskFlavor;
   v2Elicit?: ElicitFn | undefined;
 };
+
+function deliverAnswer(taskId: string, responses: Record<string, unknown>) {
+  const waiter = inputWaiters.get(taskId);
+  if (!waiter || !Object.hasOwn(responses, waiter.key)) return;
+  inputWaiters.delete(taskId);
+  waiter.resolve(responses[waiter.key]);
+}
+
+// HTTP and stdio share SQLite but not promises or AbortControllers. Keep the
+// immediate in-process path and observe changes made by other processes.
+function observeTask(store: McpTaskStore, taskId: string, controller: AbortController) {
+  const timer = setInterval(() => {
+    try {
+      const state = store.control(taskId);
+      if (!state || state.status === "cancelled" || state.status === "failed") {
+        clearInterval(timer);
+        controller.abort();
+      } else if (state.input_responses && inputWaiters.has(taskId)) {
+        deliverAnswer(taskId, JSON.parse(state.input_responses));
+      }
+    } catch (err) {
+      if (err instanceof Error && "code" in err && err.code === "SQLITE_BUSY") return;
+      logger.warn("Lost access to task state, aborting execution", { taskId });
+      clearInterval(timer);
+      controller.abort();
+    }
+  }, 250);
+  timer.unref();
+  return timer;
+}
 
 function createV2TaskElicit(
   taskId: string,
@@ -167,34 +196,46 @@ export function maybeAugmentCallTool(
   run: (signal: AbortSignal, context: TaskRunContext) => Promise<ToolResult>,
   options: McpTasksOptions,
 ): { task: ReturnType<typeof v1Task> } | ReturnType<typeof v2Create> | null {
-  const store = options.store ?? new McpTaskStore(getSqlite());
   const params = request.params;
   const clientCaps = params._meta?.[CLIENT_CAPABILITIES_META_KEY] as
-    | { extensions?: Record<string, unknown>; elicitation?: unknown }
+    | { elicitation?: unknown }
     | undefined;
-  const v2OptIn = clientCaps?.extensions?.[TASKS_EXTENSION_ID] !== undefined;
+  const v2OptIn = hasTaskClientCapabilityV2(params);
+  // Pi task_start explicitly requests a handle, including for normally synchronous tools.
+  const preference = v2OptIn
+    ? TaskPreference.safeParse(params._meta?.["orc.dev/task"]).data
+    : undefined;
 
+  const invoked =
+    params.name === "tool_invoke" &&
+    typeof params.arguments?.name === "string" &&
+    !params.arguments.connection
+      ? params.arguments.name
+      : params.name;
   let flavor: "v1" | "v2";
   let requestedTtl: number | null | undefined;
-  if (params.task) {
+  if (params.task && !params._meta?.["io.modelcontextprotocol/protocolVersion"]) {
     flavor = "v1";
     requestedTtl = params.task.ttl;
-  } else if (v2OptIn && options.eligibleTools.has(params.name)) {
+  } else if (v2OptIn && (preference || options.eligibleTools.has(invoked))) {
     flavor = "v2";
-    requestedTtl = undefined;
+    requestedTtl = preference?.ttlMs;
   } else {
     return null;
   }
 
   // Durable before the handle is sent, so a crash never loses an accepted task.
+  const store = options.store ?? new McpTaskStore(getSqlite());
   const row = store.create({
     flavor,
     owner: options.owner,
-    toolName: params.name,
+    toolName: invoked,
+    executorPid: process.pid,
     ttlMs: requestedTtl,
   });
   const controller = new AbortController();
   running.set(row.task_id, controller);
+  const observer = observeTask(store, row.task_id, controller);
   const v2Elicit =
     flavor === "v2" && supportsFormElicitation(clientCaps?.elicitation)
       ? createV2TaskElicit(row.task_id, store, controller.signal)
@@ -213,17 +254,21 @@ export function maybeAugmentCallTool(
     } catch (err) {
       try {
         store.fail(row.task_id, {
-          code: err instanceof McpError ? err.code : ErrorCode.InternalError,
+          code: err instanceof ProtocolError ? err.code : ProtocolErrorCode.InternalError,
           message: err instanceof Error ? err.message : "Unknown error",
         });
       } catch {}
     } finally {
+      clearInterval(observer);
       inputWaiters.delete(row.task_id);
       running.delete(row.task_id);
     }
   })();
 
-  return flavor === "v1" ? { task: v1Task(row) } : v2Create(row);
+  if (flavor === "v1") return { task: v1Task(row) };
+  const result = v2Create(row);
+  CreateTaskResultV2Schema.parse(result);
+  return result;
 }
 
 export function registerMcpTasks(server: Server, options: McpTasksOptions): void {
@@ -235,35 +280,44 @@ export function registerMcpTasks(server: Server, options: McpTasksOptions): void
 
   function requireTask(taskId: string): McpTaskRow {
     const row = store.get(taskId, options.owner);
-    if (!row) throw new McpError(ErrorCode.InvalidParams, `Task not found: ${taskId}`);
+    if (!row) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Task not found: ${taskId}`);
     return row;
   }
 
-  server.setRequestHandler(GetTaskRequestSchema, async (request) => {
-    const row = requireTask(request.params.taskId);
-    return row.flavor === "v1" ? v1Task(row) : v2Task(row);
+  server.setRequestHandler("tasks/get", { params: TaskIdParams }, async (params) => {
+    const row = requireTask(params.taskId);
+    return row.flavor === "v1" ? v1Task(row) : GetTaskResultV2Schema.parse(v2Task(row));
   });
 
-  server.setRequestHandler(GetTaskPayloadRequestSchema, async (request) => {
-    const row = requireTask(request.params.taskId);
+  server.setRequestHandler("tasks/result", { params: TaskIdParams }, async (params) => {
+    const row = requireTask(params.taskId);
     if (row.status === "completed") return JSON.parse(row.result ?? "{}");
     if (row.status === "failed") {
       const error = JSON.parse(row.error ?? '{"code":-32603,"message":"Unknown error"}');
-      throw new McpError(error.code ?? ErrorCode.InternalError, error.message ?? "Task failed");
+      throw new ProtocolError(
+        error.code ?? ProtocolErrorCode.InternalError,
+        error.message ?? "Task failed",
+      );
     }
     if (row.status === "cancelled") {
-      throw new McpError(ErrorCode.InvalidParams, `Task was cancelled: ${row.task_id}`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Task was cancelled: ${row.task_id}`,
+      );
     }
-    throw new McpError(ErrorCode.InvalidParams, `Task result not available yet: ${row.task_id}`);
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      `Task result not available yet: ${row.task_id}`,
+    );
   });
 
-  server.setRequestHandler(ListTasksRequestSchema, async (request) => {
+  server.setRequestHandler("tasks/list", { params: ListTasksParams }, async (params) => {
     let listed: ReturnType<McpTaskStore["list"]>;
     try {
-      listed = store.list(options.owner, request.params?.cursor);
+      listed = store.list(options.owner, params?.cursor);
     } catch (err) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
         err instanceof Error ? err.message : "Invalid cursor",
       );
     }
@@ -273,12 +327,12 @@ export function registerMcpTasks(server: Server, options: McpTasksOptions): void
     };
   });
 
-  server.setRequestHandler(CancelTaskRequestSchema, async (request) => {
-    const row = requireTask(request.params.taskId);
+  server.setRequestHandler("tasks/cancel", { params: TaskIdParams }, async (params) => {
+    const row = requireTask(params.taskId);
     const terminal = ["completed", "failed", "cancelled"].includes(row.status);
     if (row.flavor === "v1" && terminal)
-      throw new McpError(
-        ErrorCode.InvalidParams,
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
         `Cannot cancel task in terminal status: ${row.status}`,
       );
     if (!terminal) {
@@ -287,8 +341,8 @@ export function registerMcpTasks(server: Server, options: McpTasksOptions): void
         running.get(row.task_id)?.abort();
       } else if (row.flavor === "v1") {
         const latest = requireTask(row.task_id);
-        throw new McpError(
-          ErrorCode.InvalidParams,
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
           `Cannot cancel task in terminal status: ${latest.status}`,
         );
       }
@@ -297,27 +351,24 @@ export function registerMcpTasks(server: Server, options: McpTasksOptions): void
     return row.flavor === "v1" ? v1Task(updated) : { resultType: "complete" as const };
   });
 
-  server.setRequestHandler(UpdateTaskRequestSchema, async (request) => {
-    const row = requireTask(request.params.taskId);
-    if (row.flavor !== "v2")
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `tasks/update applies to extension tasks: ${row.task_id}`,
-      );
-    if (row.status === "input_required") {
-      const outstanding = JSON.parse(row.input_requests ?? "{}") as Record<string, unknown>;
-      const responses: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(request.params.inputResponses)) {
-        if (Object.hasOwn(outstanding, key)) responses[key] = value;
+  server.setRequestHandler(
+    "tasks/update",
+    { params: UpdateTaskParams },
+    async (params, { mcpReq }) => {
+      const row = requireTask(params.taskId);
+      if (row.flavor !== "v2")
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          `tasks/update applies to extension tasks: ${row.task_id}`,
+        );
+      if (row.status === "input_required") {
+        const applied = store.applyInputResponses(
+          row.task_id,
+          mcpReq.inputResponses ?? params.inputResponses,
+        );
+        if (applied) deliverAnswer(row.task_id, applied);
       }
-      const applied = store.applyInputResponses(row.task_id, responses);
-      const waiter = inputWaiters.get(row.task_id);
-      if (applied && waiter && Object.hasOwn(responses, waiter.key)) {
-        inputWaiters.delete(row.task_id);
-        store.resumeWorking(row.task_id);
-        waiter.resolve(responses[waiter.key]);
-      }
-    }
-    return { resultType: "complete" as const };
-  });
+      return { resultType: "complete" as const };
+    },
+  );
 }
