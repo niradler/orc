@@ -475,9 +475,11 @@ function InspectorArtifacts({
               to={flowRunPath(run.id, run.task_id)}
               className="flex min-h-9 items-center gap-2 rounded px-2 text-xs hover:bg-surface-high max-sm:min-h-11"
             >
-              <span className="min-w-0 flex-1 truncate">{run.name}</span>
-              <span className="text-muted-foreground">{run.status}</span>
-              <span className="font-mono">{run.id}</span>
+              <span className="min-w-0 flex-1 py-1">
+                <span className="block font-medium [overflow-wrap:anywhere]">{run.name}</span>
+                <span className="block text-muted-foreground">{run.status}</span>
+              </span>
+              <span className="shrink-0 font-mono">{run.id}</span>
             </Link>
           ))}
           {extra.map((run) => (

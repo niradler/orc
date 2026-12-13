@@ -250,7 +250,9 @@ revisions in the same conversation.
 
 For an executed flow, use `FlowPreview` with `runId` for an Assistant factory run or
 `taskId` for the latest task flow. Chat shows recent steps and highlights the
-active step as updates arrive over the event stream. Choose **View flow** for
+active step as updates arrive over the event stream. A human step can show
+**Rejected** or **Changes requested** even when the run completes successfully,
+for example after following a rollback branch. Choose **View flow** for
 that run’s full graph, outcomes, summaries and metrics. **Inspector → Overview →
 Flow runs** links to previews in the conversation and recent runs associated
 with the session or its tasks.

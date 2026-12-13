@@ -1,5 +1,5 @@
 import type { FactoryRun } from "@orc/core/factory";
-import { ArrowUpRight, Check, Circle, CircleAlert, Pause, Workflow } from "lucide-react";
+import { ArrowUpRight, Check, Circle, CircleAlert, CircleX, Pause, Workflow } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { FlowRun } from "@/api/client";
 import { isLive } from "@/lib/flow-graph";
@@ -8,6 +8,22 @@ import { cn } from "@/lib/utils";
 export function flowRunPath(id: string, taskId?: string | null) {
   const path = taskId ? `/tasks/${encodeURIComponent(taskId)}` : "";
   return `/flows${path}/runs/${encodeURIComponent(id)}`;
+}
+
+function approvalDecision(outcome: string | null) {
+  switch (outcome?.trim().toLowerCase()) {
+    case "reject":
+    case "rejected":
+    case "deny":
+    case "denied":
+    case "decline":
+    case "declined":
+      return "Rejected";
+    case "changes_requested":
+      return "Changes requested";
+    default:
+      return null;
+  }
 }
 
 export function RunProgress({ run, row = false }: { run: FlowRun | FactoryRun; row?: boolean }) {
@@ -28,10 +44,19 @@ export function RunProgress({ run, row = false }: { run: FlowRun | FactoryRun; r
         to={href}
         className="flex min-h-9 items-center gap-2 rounded px-2 text-xs hover:bg-surface-high max-sm:min-h-11"
       >
-        <Workflow size={14} />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        <span className="text-muted-foreground">{current[0]?.node_id ?? run.status}</span>
-        <ArrowUpRight size={14} />
+        <Workflow size={14} className="shrink-0" />
+        <span className="min-w-0 flex-1 py-1">
+          <span
+            data-testid="inspector-flow-name"
+            className="block font-medium [overflow-wrap:anywhere]"
+          >
+            {name}
+          </span>
+          <span className="block truncate text-muted-foreground">
+            {current[0]?.node_id.replace(/_/g, " ") ?? run.status}
+          </span>
+        </span>
+        <ArrowUpRight size={14} className="shrink-0" />
       </Link>
     );
   return (
@@ -58,13 +83,23 @@ export function RunProgress({ run, row = false }: { run: FlowRun | FactoryRun; r
             const live = active(step.status);
             const waiting = ["waiting", "awaiting_human", "uncertain"].includes(step.status);
             const failed = step.status === "failed";
-            const Icon = failed
-              ? CircleAlert
-              : waiting
-                ? Pause
-                : step.status === "succeeded"
-                  ? Check
-                  : Circle;
+            const kind =
+              "node_kind" in step
+                ? step.node_kind
+                : !task && run.definition.nodes[step.node_id]?.kind;
+            const decision =
+              step.status === "succeeded" && kind === "human"
+                ? approvalDecision(step.outcome)
+                : null;
+            const Icon = decision
+              ? CircleX
+              : failed
+                ? CircleAlert
+                : waiting
+                  ? Pause
+                  : step.status === "succeeded"
+                    ? Check
+                    : Circle;
             return (
               <li
                 key={"id" in step ? step.id : `${step.node_id}-${step.attempt}-${step.retry}`}
@@ -79,7 +114,7 @@ export function RunProgress({ run, row = false }: { run: FlowRun | FactoryRun; r
                   className={cn(
                     "flex min-w-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-xs",
                     live && "border-primary bg-primary/10 text-primary",
-                    failed && "text-error",
+                    (failed || decision) && "text-error",
                   )}
                 >
                   <Icon
@@ -88,11 +123,15 @@ export function RunProgress({ run, row = false }: { run: FlowRun | FactoryRun; r
                     className={cn(
                       "shrink-0",
                       live && "motion-safe:animate-pulse",
-                      step.status === "succeeded" && "text-secondary",
+                      !decision && step.status === "succeeded" && "text-secondary",
                     )}
                   />
                   <span className="truncate">{step.node_id.replace(/_/g, " ")}</span>
-                  <span className="sr-only">{step.status}</span>
+                  {decision ? (
+                    <span className="shrink-0 font-medium">{decision}</span>
+                  ) : (
+                    <span className="sr-only">{step.status}</span>
+                  )}
                 </span>
               </li>
             );

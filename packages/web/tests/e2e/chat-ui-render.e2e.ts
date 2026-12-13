@@ -1550,3 +1550,137 @@ test("charts stay still under reduced motion", async ({ page }) => {
   await expect(chart.locator(".recharts-tooltip-wrapper")).toContainText("Chat");
   expect(errors).toEqual([]);
 });
+
+test("long rollout keeps the inspector name and distinguishes rejection from a failed run", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("Storefront"),
+  });
+  try {
+    const { id: taskId } = await apiPost<{ id: string }>(request, "/tasks", {
+      title: "Review staged checkout rollout",
+      project_id,
+      status: "todo",
+      priority: "normal",
+    });
+    const name = "storefront-checkout-progressive-rollout-multi-region-validation";
+    const approval = "approve_production_rollout_for_all_regions";
+    const collect = "collect_regional_latency_samples";
+    const compare = "compare_against_previous_release";
+    const verify = "verify_regional_checkout_performance";
+    const stages = [
+      "intake",
+      "scope",
+      "checkout_audit",
+      "baseline",
+      "build",
+      "unit_tests",
+      "integration_suite",
+      "package",
+      "staging",
+      "smoke_tests",
+      "canary",
+      collect,
+      compare,
+      "adjust_cache",
+      verify,
+      approval,
+      "deploy",
+      "monitor",
+      "release_notes",
+    ];
+    const nodes = Object.fromEntries(
+      stages.map((id) => [
+        id,
+        { kind: "human", max_visits: 3, prompt: `Review ${id.replaceAll("_", " ")}` },
+      ]),
+    );
+    const edge = (from: string, to: string, outcome: string) => ({ from, to, when: { outcome } });
+    const edges = stages.map((id, i) => edge(id, stages[i + 1] ?? "released", "pass"));
+    edges.push(
+      edge(compare, verify, "within_budget"),
+      edge("adjust_cache", collect, "resample"),
+      edge(approval, "rollback", "reject"),
+      edge("monitor", "rollback", "degraded"),
+    );
+    const route = `/tasks/${taskId}/flow`;
+    await apiPost(request, route, {
+      start: true,
+      definition: {
+        name,
+        entry: "intake",
+        nodes: {
+          ...nodes,
+          released: { kind: "terminal", task_status: "done" },
+          rollback: { kind: "terminal", task_status: "done" },
+        },
+        edges,
+      },
+    });
+    const advance = (outcome: string, summary: string) =>
+      apiPost(request, `${route}/resume`, { outcome, summary });
+    for (const stage of stages.slice(0, stages.indexOf("adjust_cache")))
+      await advance("pass", `${stage} reviewed`);
+    await advance("resample", "Cache adjusted");
+    await advance("pass", "New regional sample collected");
+    await advance("within_budget", "Latency back within budget");
+    const spec = { root: "task", elements: { task: { type: "FlowPreview", props: { taskId } } } };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "How far along is the checkout rollout?",
+      project_id,
+    );
+    await page.route(`**/api/sessions/live/${THREAD}/artifacts`, (r) =>
+      r.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("task-run-progress");
+    const current = panel.locator('[aria-current="step"]');
+    await expect(current).toHaveAttribute("data-node-id", verify);
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    await page.getByTestId("session-inspector-flows-toggle").click();
+    await advance(
+      "pass",
+      "P95 dropped from 410 ms to 185 ms after the second canary. All six regions are within budget.",
+    );
+    await expect(current).toHaveAttribute("data-node-id", approval);
+    const label = page.getByTestId("inspector-flow-name");
+    await expect(label).toHaveText(name);
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("long-inspector.png") });
+    await advance(
+      "reject",
+      "Rollout declined. The canary was rolled back to the previous release.",
+    );
+    await expect(panel).toHaveAttribute("data-flow-status", "completed");
+    const decision = panel
+      .getByTestId("flow-progress-step")
+      .filter({ hasText: "approve production" });
+    await expect(decision).toContainText("Rejected");
+    await expect(panel.getByTestId("flow-progress-step")).toHaveCount(6);
+    await page.screenshot({ path: testInfo.outputPath("rejected-desktop.png") });
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(decision.getByText("Rejected")).toBeInViewport();
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`rejected-${width}.png`) });
+    }
+  } finally {
+    await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+  }
+});
