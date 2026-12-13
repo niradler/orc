@@ -34856,6 +34856,8 @@ export interface components {
             summary: string | null;
             tokens_used: number | null;
             tokens_estimated: boolean;
+            /** @description A native session was discovered before its transcript was indexed */
+            transcript_pending?: boolean;
             /** @default null */
             model: string | null;
             /** @default null */

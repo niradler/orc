@@ -352,6 +352,7 @@ export function chatHistoryList(
       updatedAt: date,
     };
     if (!existing) entries.push(entry);
+    else entry.seenKeys.push(`archive:${session.id}`);
     entry.provider ??= session.agent;
     if (entry.projectId === undefined) entry.projectId = session.project_id;
     entry.updatedAt = Math.max(entry.updatedAt, date);
@@ -453,6 +454,12 @@ export function historyEntryState(
           : "ended";
   const state = entry.observedState ? moreUrgent(own, entry.observedState) : own;
   if (selected || entry.kind === "terminal" || entry.id.startsWith("draft:")) return state;
+  if (
+    entry.kind === "native" &&
+    entry.session.transcript_pending &&
+    !entry.seenKeys.some((key) => key.startsWith("archive:"))
+  )
+    return state;
   return unseenState(state, entry.updatedAt, lastSeen(seen, entry.seenKeys));
 }
 

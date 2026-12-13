@@ -447,6 +447,11 @@ folder under the working directory; both take the same `threadId`, `host` and `c
 
 ### Sessions, chat and terminals
 
+Live session rows can report `transcript_pending` when ORC sees a native process
+before indexing its transcript. Such a row can show when the process is working
+or waiting. A completed chat or archived transcript still counts as history.
+
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/sessions` | Recorded agent sessions |

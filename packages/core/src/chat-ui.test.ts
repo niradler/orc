@@ -45,17 +45,21 @@ const single = (type: string, props: unknown) =>
   parse({ root: "a", elements: { a: { type, props } } });
 
 describe("parseChatUiSpec", () => {
-  test("FlowPreview binds to exactly one stored draft or run", () => {
+  test("FlowPreview binds to exactly one draft, factory run or task", () => {
     expect(single("FlowPreview", { draftId: "d1" }).ok).toBe(true);
     expect(single("FlowPreview", { runId: "r1" }).ok).toBe(true);
+    expect(single("FlowPreview", { taskId: "t1" }).ok).toBe(true);
     for (const props of [
       {},
       { draftId: "d1", runId: "r1" },
+      { draftId: "d1", taskId: "t1" },
+      { runId: "r1", taskId: "t1" },
       { draftId: "../d1" },
       { runId: "r1", definition: {} },
     ])
       expect(single("FlowPreview", props).ok).toBe(false);
     expect(chatUiCatalogText("lean")).toContain("FlowPreview {");
+    expect(chatUiCatalogText("lean")).toContain("runId is for Assistant factory runs only");
   });
 
   test("should reject malformed elements, cycles, missing children and executable watchers", () => {

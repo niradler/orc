@@ -291,6 +291,7 @@ export type LiveSession = {
   summary: string | null;
   tokens_used: number | null;
   tokens_estimated: boolean;
+  transcript_pending?: boolean;
   model?: string | null;
   permission_mode?: string | null;
   cwd: string | null;

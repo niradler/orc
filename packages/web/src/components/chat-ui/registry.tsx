@@ -87,7 +87,7 @@ const components: Components<typeof chatUiCatalog> = {
   SessionUsage: ({ props }) => <SessionUsageCard sessionId={props.sessionId} />,
   FlowPreview: ({ props }) => (
     <Suspense fallback={<ChartFallback />}>
-      <FlowPreview key={props.draftId ?? props.runId} {...props} />
+      <FlowPreview key={props.draftId ?? props.runId ?? props.taskId} {...props} />
     </Suspense>
   ),
 };

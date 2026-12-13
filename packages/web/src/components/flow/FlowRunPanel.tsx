@@ -72,26 +72,34 @@ function Chip({ children, className }: { children: React.ReactNode; className?: 
 interface FlowRunPanelProps {
   taskId: string;
   hideEmpty?: boolean;
+  inline?: boolean;
 }
 
-export function FlowRunPanel({ taskId, hideEmpty }: FlowRunPanelProps) {
-  const { data: run, isLoading } = useTaskFlow(taskId);
+export function FlowRunPanel({ taskId, hideEmpty, inline = false }: FlowRunPanelProps) {
+  const { data: run, isLoading, error } = useTaskFlow(taskId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   if (isLoading) {
     return <div className="font-body text-sm text-outline">Loading flow…</div>;
   }
   if (!run) {
+    if (error)
+      return (
+        <p role="alert" className="text-error">
+          Task flow unavailable. {error.message}
+        </p>
+      );
     if (hideEmpty) return null;
     return (
       <div className="font-body text-sm text-outline" data-testid="flow-run-empty">
-        No flow has run on this task yet.
+        {inline ? `No flow run for task ${taskId}.` : "No flow has run on this task yet."}
       </div>
     );
   }
 
   return (
     <FlowRunBody
+      inline={inline}
       run={run}
       taskId={taskId}
       selectedNodeId={selectedNodeId}
@@ -101,11 +109,13 @@ export function FlowRunPanel({ taskId, hideEmpty }: FlowRunPanelProps) {
 }
 
 function FlowRunBody({
+  inline,
   run,
   taskId,
   selectedNodeId,
   onSelectNode,
 }: {
+  inline: boolean;
   run: FlowRun;
   taskId: string;
   selectedNodeId: string | null;
@@ -121,12 +131,12 @@ function FlowRunBody({
   const flowVars = Object.entries(run.vars).filter(([k]) => !RESERVED_VARS.has(k));
 
   return (
-    <div className="space-y-4" data-testid="flow-run-panel" data-flow-status={run.status}>
+    <div className="min-w-0 space-y-4" data-testid="flow-run-panel" data-flow-status={run.status}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           {/* An inline (flow_source "task") definition has no named flow to open;
               its graph is the one drawn below. */}
-          {run.flow_source === "task" ? (
+          {inline || run.flow_source === "task" ? (
             <span
               className="font-body text-sm text-on-surface truncate"
               data-testid="flow-run-name"
@@ -146,7 +156,12 @@ function FlowRunBody({
           <Chip>{run.flow_source}</Chip>
           <Chip className={RUN_STATUS_COLORS[run.status]}>{run.status}</Chip>
         </div>
-        {run.status === "running" && (
+        {inline && (
+          <Link to={`/tasks/${taskId}`} className="text-xs text-primary hover:underline">
+            Open task
+          </Link>
+        )}
+        {!inline && run.status === "running" && (
           <Button
             variant="ghost"
             data-testid="flow-halt-button"
@@ -191,7 +206,7 @@ function FlowRunBody({
         </div>
       )}
 
-      {waiting && (
+      {!inline && waiting && (
         <HumanGateForm
           taskId={taskId}
           nodeRun={waiting}
@@ -218,7 +233,7 @@ function FlowRunBody({
         <RunFact label="Ended">{formatUnixTime(run.ended_at)}</RunFact>
       </div>
 
-      {flowVars.length > 0 && (
+      {!inline && flowVars.length > 0 && (
         <div className="space-y-1" data-testid="flow-run-vars">
           <div className="font-label text-xs font-medium text-outline">Run vars</div>
           <div className="flex flex-wrap gap-1">
@@ -455,6 +470,12 @@ function Ledger({
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
 }) {
+  const latestVisit = new Map(run.nodes.map((visit) => [visit.node_id, visit]));
+  const metrics = new Map<FlowNodeRun, number>();
+  for (const [nodeId, visit] of latestVisit) {
+    const metric = run.vars[`${nodeId}_metric`];
+    if (typeof metric === "number") metrics.set(visit, metric);
+  }
   return (
     <div className="space-y-1">
       <div className="font-label text-xs font-medium text-outline">
@@ -507,6 +528,14 @@ function Ledger({
                   {nodeRun.started_at === null && isLive(nodeRun.status) ? " waiting" : ""}
                 </span>
               </div>
+              {metrics.has(nodeRun) && (
+                <div
+                  className="mt-1 text-xs text-on-surface-variant"
+                  data-testid="flow-ledger-metric"
+                >
+                  Latest metric {metrics.get(nodeRun)}
+                </div>
+              )}
               {nodeRun.summary && (
                 <div className="font-body text-sm text-on-surface-variant mt-1 whitespace-pre-wrap">
                   {nodeRun.summary}

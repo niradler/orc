@@ -232,6 +232,101 @@ for (const width of [1280, 390]) {
   });
 }
 
+test("@sanity task flow preview reads the task graph and the active run ledger", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { id: projectId } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("preview-task-flow"),
+  });
+  try {
+    const { id: taskId } = await apiPost<{ id: string }>(request, "/tasks", {
+      title: "Compare the baseline",
+      project_id: projectId,
+      status: "todo",
+      priority: "normal",
+    });
+    const nodes = {
+      baseline: { kind: "human", prompt: "Record the baseline." },
+      coach: { kind: "human", prompt: "Review the proposed changes." },
+      apply: { kind: "human", prompt: "Confirm the changes." },
+      measure: { kind: "command", command: "echo score=42", metric_pattern: "score=([0-9]+)" },
+      decide: { kind: "human", prompt: "Keep or discard the change." },
+      not_kept: { kind: "terminal", task_status: "done" },
+    };
+    const route = `/tasks/${taskId}/flow`;
+    const { flow_run_id: runId } = await apiPost<{ flow_run_id: string }>(request, route, {
+      start: true,
+      definition: {
+        name: "kaop-local-demo",
+        entry: "baseline",
+        nodes,
+        edges: [
+          { from: "baseline", to: "coach", when: { outcome: "passed" } },
+          { from: "coach", to: "apply", when: { outcome: "prescribed" } },
+          { from: "apply", to: "measure", when: { outcome: "applied" } },
+          { from: "measure", to: "decide", when: { outcome: "passed" } },
+          { from: "decide", to: "not_kept", when: { outcome: "discard" } },
+        ],
+      },
+    });
+    const spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", children: ["task", "wrongKind"] },
+        task: { type: "FlowPreview", props: { taskId } },
+        wrongKind: { type: "FlowPreview", props: { runId } },
+      },
+    };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Show the task flow.",
+      projectId,
+    );
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("flow-run-panel");
+    const ledger = (id: string) =>
+      panel.getByTestId("flow-ledger-row").and(page.locator(`[data-node-id="${id}"]`));
+    await expect(panel).toHaveAttribute("data-flow-status", "running");
+    await expect(panel.getByTestId("flow-run-name")).toHaveText("kaop-local-demo");
+    await expect(panel.getByTestId("flow-gate-form")).toHaveCount(0);
+    await expect(panel.getByTestId("flow-halt-button")).toHaveCount(0);
+    await expect(page.getByTestId("chat-ui-block").getByRole("alert")).toContainText(
+      `No Assistant factory run ${runId}. Use taskId`,
+    );
+    for (const [node, outcome, summary] of [
+      ["baseline", "passed", "Baseline recorded"],
+      ["coach", "prescribed", "Change reviewed"],
+      ["apply", "applied", "Change prepared"],
+      ["decide", "discard", "No improvement"],
+    ]) {
+      await expect(ledger(node)).toHaveAttribute("data-node-status", "awaiting_human");
+      await apiPost(request, `${route}/resume`, { outcome, summary });
+      await expect(ledger(node)).toHaveAttribute("data-node-outcome", outcome);
+      await expect(ledger(node)).toContainText(summary);
+    }
+    await expect(panel).toHaveAttribute("data-flow-status", "completed");
+    for (const id of Object.keys(nodes))
+      await expect(
+        panel.getByTestId("flow-graph-node").and(page.locator(`[data-node-id="${id}"]`)),
+      ).toBeAttached();
+    await expect(ledger("measure").getByTestId("flow-ledger-metric")).toHaveText(
+      "Latest metric 42",
+    );
+    await expect(ledger("not_kept")).toHaveAttribute("data-node-status", "succeeded");
+    await panel.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    await page.screenshot({ path: testInfo.outputPath("task-flow-preview-phone.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await panel.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    await page.screenshot({ path: testInfo.outputPath("task-flow-preview-desktop.png") });
+  } finally {
+    await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
+  }
+});
+
 for (const width of [1440, 390, 320]) {
   test(`HTML dashboard is interactive and isolated at ${width}px`, async ({ page }, testInfo) => {
     await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(artifactSpec)}\n\`\`\``);

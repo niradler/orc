@@ -73,6 +73,10 @@ Here is the task and what else is in progress:
   text and borders. Avoid hardcoded text and background colors. SVG text without
   an authored fill uses the current text color. The same sandbox limits as for
   scratchpad previews apply to inline Html.
+- Use `FlowPreview` with one identifier. `draftId` opens a saved draft, `runId`
+  follows an Assistant factory run, and `taskId` shows the task's latest flow
+  graph and visit ledger. Pass the task ID used with `flow_status`, such as
+  `{"type":"FlowPreview","props":{"taskId":"<task-id>"}}`.
 - Long task descriptions, session summaries/lists and scratchpad artifacts offer
   Expand and Fullscreen header controls. No extra JSON props are needed.
   Escape or Close returns to chat.

@@ -245,3 +245,53 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("temporary process-only sessions do not make the Done count jump on refresh", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript((secret) => {
+    localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+    localStorage.setItem("orc_session_seen", JSON.stringify({ since: 0, seen: {} }));
+  }, API_SECRET);
+  const indexed = {
+    id: "native-indexed",
+    session_id: "indexed",
+    name: "Indexed Claude session",
+    agent: "claude",
+    cwd: "/demo",
+    status: "idle",
+    last_activity_at: new Date().toISOString(),
+  };
+  const pending = Array.from({ length: 11 }, (_, i) => ({
+    ...indexed,
+    id: `process-${i}`,
+    session_id: `process-${i}`,
+    name: `Discovered process ${i}`,
+    transcript_pending: true,
+  }));
+  let sessions = [indexed, ...pending];
+  await page.route("**/api/chat/threads?**", (route) => route.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/sessions/archive?**", (route) =>
+    route.fulfill({ json: { sessions: [], has_more: false } }),
+  );
+  await page.route("**/api/sessions/live?**", (route) => route.fulfill({ json: { sessions } }));
+  await page.route("**/api/sessions/live/sync", (route) =>
+    route.fulfill({ json: { results: [] } }),
+  );
+  await page.goto("/tasks?chat=full");
+  const count = (state: "done" | "all") =>
+    page.getByTestId(`session-filter-${state}`).getByTestId("session-filter-count");
+  const refresh = page.getByTestId("session-list-refresh").filter({ visible: true });
+  await expect(count("all")).toHaveText("12");
+  await expect(count("done")).toHaveText("1");
+  sessions = [indexed];
+  await refresh.click();
+  await expect(count("all")).toHaveText("1");
+  await expect(count("done")).toHaveText("1");
+  const recorded = { ...pending[0], transcript_pending: false };
+  sessions = [indexed, recorded, ...pending.slice(1)];
+  await refresh.click();
+  await expect(count("all")).toHaveText("12");
+  await expect(count("done")).toHaveText("2");
+});

@@ -2,7 +2,7 @@ import type { FactoryRun, FactoryStep } from "@orc/core/factory";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,7 +55,9 @@ export function FactoryRunView({ runId, inline = false }: { runId: string; inlin
   if (!query.data)
     return (
       <p className="text-error" role="alert">
-        Run unavailable. {query.error?.message}
+        {query.error instanceof ApiError && query.error.status === 404
+          ? `No Assistant factory run ${runId}.${inline ? " Use taskId to preview a task flow run." : ""}`
+          : `Factory run unavailable. ${query.error?.message ?? ""}`}
       </p>
     );
   return (

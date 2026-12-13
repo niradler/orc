@@ -121,6 +121,9 @@ const LiveSessionSchema = z
     summary: z.string().nullable(),
     tokens_used: z.number().nullable(),
     tokens_estimated: z.boolean(),
+    transcript_pending: z.boolean().optional().openapi({
+      description: "A native session was discovered before its transcript was indexed",
+    }),
     model: z.string().nullable().default(null),
     permission_mode: z.string().nullable().default(null),
     cwd: z.string().nullable(),
@@ -614,6 +617,9 @@ async function toLiveDtos(rows: GatewayRow[]) {
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
       tokens_estimated: r.backend === "cursor" && r.tokens_used != null,
+      ...(!r.transcript_path && NATIVE_CHAT_AGENTS.includes(r.backend)
+        ? { transcript_pending: true }
+        : {}),
       model: r.model ?? null,
       permission_mode: r.permission_mode ?? null,
       cwd: r.cwd ?? null,

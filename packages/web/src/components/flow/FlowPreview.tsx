@@ -14,8 +14,18 @@ import {
 } from "@/lib/flow-graph";
 import { FactoryRunView } from "./FactoryRunView";
 import { FlowGraph } from "./FlowGraph";
+import { FlowRunPanel } from "./FlowRunPanel";
 
-export default function FlowPreview({ draftId, runId }: { draftId?: string; runId?: string }) {
+export default function FlowPreview({
+  draftId,
+  runId,
+  taskId,
+}: {
+  draftId?: string;
+  runId?: string;
+  taskId?: string;
+}) {
+  if (taskId) return <FlowRunPanel taskId={taskId} inline />;
   if (runId) return <FactoryRunView runId={runId} inline />;
   return draftId ? <DraftPreview id={draftId} /> : null;
 }

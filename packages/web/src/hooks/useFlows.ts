@@ -41,6 +41,7 @@ export function useTaskFlow(taskId: string | null) {
     queryKey: ["task-flow", taskId],
     queryFn: () => api.tasks.flow(taskId as string),
     enabled: Boolean(taskId),
+    refetchInterval: ({ state }) => (state.data?.status === "running" ? 4000 : false),
   });
 }
 

@@ -232,6 +232,11 @@ talks about: the latest request's input tokens and the share served from the
 provider's cache, with the same explanation. A session that records no usage yet
 says so; the figures are left out rather than shown as zero.
 
+In the Sessions list, **Done** counts finished activity that this browser has
+yet to see. A native process observed before its transcript is available can
+appear in the list and show live activity. It contributes to **Done** after the
+transcript is indexed or matched to a saved conversation or archive.
+
 ### Review a flow in chat
 
 Tell the Assistant which project to use, what starts the work, who performs each step
@@ -242,6 +247,10 @@ The **FlowPreview** component loads the saved draft by ID. Select a step to insp
 its settings and routes. Narrow panels show the same routes in a list. Check the
 project, revision, limits, changes and validation errors. Ask the Assistant for
 revisions in the same conversation.
+
+For an executed flow, use `FlowPreview` with `runId` for an Assistant factory run or
+`taskId` for a task flow. The task view shows the latest graph and visit ledger with
+outcomes, summaries and recorded metrics. It refreshes while the run is active.
 
 Use **Simulate** to choose outcomes and trace a path, including repeated visits.
 **Restart** lets you try a different branch. Simulation skips external actions.
