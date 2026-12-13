@@ -678,7 +678,7 @@ function firstRunSetup(): void {
       setAutostart(true);
       writeFileSync(marker, JSON.stringify({ autostart: true }));
     }
-    const { binDir } = installCli({ bin: orcBin(), version: app.getVersion() });
+    const { binDir } = installCli({ bin: orcBin(), version: displayVersion });
     if (process.platform === "win32") {
       if (systemSetup) ensureOnWindowsUserPath(binDir);
     } else {

@@ -11,7 +11,12 @@ import {
 } from "node:fs";
 import { platform } from "node:os";
 import { dirname, join } from "node:path";
-import { instanceId, registerShutdownHook } from "@orc/api/lifecycle";
+import {
+  instanceId,
+  isDraining,
+  registerAgentPathDiscovery,
+  registerShutdownHook,
+} from "@orc/api/lifecycle";
 import {
   configuredApiSecret,
   dialableHost,
@@ -39,7 +44,7 @@ import { ORC_VERSION } from "@orc/core/version";
 import { startScheduler, startWatchers, stopScheduler, stopWatchers } from "@orc/runner";
 import { createOrcClient } from "@orc/sdk/client";
 import { Command, InvalidArgumentError } from "commander";
-import { inheritLoginShellPath } from "../login-path.js";
+import { discoverAgentPath } from "../login-path.js";
 import { commandError, isJson, jsonOut } from "../output.js";
 import { listAllJobs } from "./job.js";
 
@@ -443,7 +448,6 @@ export function daemonCommand() {
       if (!(await superviseServer())) return;
       ensureOrcHome();
       if (process.env.ORC_LOG_FILE === undefined) process.env.ORC_LOG_FILE = "1";
-      inheritLoginShellPath();
 
       const existingPid = readDaemonPid();
       if (existingPid) {
@@ -459,7 +463,10 @@ export function daemonCommand() {
       const config = loadConfig();
 
       writePid();
+      const discovery = discoverAgentPath(ORC_HOME);
+      if (discovery) registerAgentPathDiscovery(discovery.ready);
       registerShutdownHook(async () => {
+        await discovery?.stop();
         stopScheduler();
         try {
           await stopWatchers();
@@ -494,6 +501,10 @@ export function daemonCommand() {
       console.log(`[orc] API      http://${config.api.host}:${config.api.port}`);
       console.log(`[orc] pid      ${process.pid} -> ${ORC_PID}`);
 
+      // An overdue one-shot can run immediately. Publish readiness above,
+      // but give scheduled commands the same PATH as the login shell.
+      await discovery?.ready;
+      if (isDraining()) return;
       await startScheduler();
       await startWatchers();
       console.log("[orc] Scheduler, watchers and flows active. Ctrl+C to stop.\n");

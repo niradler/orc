@@ -3,6 +3,14 @@ import { createLogger } from "@orc/core/logger";
 
 const logger = createLogger("api:lifecycle");
 export const instanceId = crypto.randomUUID();
+// The CLI starts shell discovery before importing the API. Standalone APIs
+// already have their final environment.
+export let agentPathReady: Promise<void> | undefined;
+
+export function registerAgentPathDiscovery(ready: Promise<void>): void {
+  agentPathReady = ready;
+}
+
 let restart: (() => Promise<void>) | undefined;
 let restarting = false;
 let draining = false;

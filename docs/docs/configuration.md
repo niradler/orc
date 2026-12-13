@@ -974,7 +974,7 @@ systemctl --user status orc-daemon    # Linux
 
 `orc daemon install` refuses an `orc` that lives under nvm, fnm, volta, asdf or nodenv paths. Install a [pre-built binary](./install.md#pre-built-binary), or pass `--force`.
 
-`orc daemon start` merges your login shell's `PATH` on macOS and Linux, so agent CLIs such as `claude`, `codex` and `cursor-agent` are found when the daemon runs as a service.
+On macOS and Linux, both the desktop app and `orc daemon start` use the inherited `PATH` and the last successful login-shell lookup. ORC refreshes that lookup in the background. The dashboard opens immediately while the job scheduler and file watchers wait for the lookup to finish. On the first launch, tools available only through shell configuration may take a moment to appear. If the shell fails or takes more than two minutes, ORC keeps the startup paths. Windows uses its inherited environment.
 
 If a daemon already answers on the port, the desktop app uses it instead of starting its own.
 
