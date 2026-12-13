@@ -114,6 +114,39 @@ describe("api hosts", () => {
     expect(readApiUrl().startsWith("//")).toBe(false);
   });
 
+  test("backslash protocol-relative variants are pinned to absolute addresses", () => {
+    writeApiUrl("/\\other.example.com/api");
+    expect(readApiUrl()).toBe("http://other.example.com/api");
+    writeApiUrl("\\\\other.example.com/api");
+    expect(readApiUrl()).toBe("http://other.example.com/api");
+    writeApiUrl("\\/other.example.com/api");
+    expect(readApiUrl()).toBe("http://other.example.com/api");
+  });
+
+  test("tab and newline characters cannot smuggle a protocol-relative address", () => {
+    expect(apiHostError({ url: "/\t/other.example.com/api", headers: [] })).toContain(
+      "relative API path",
+    );
+    writeApiUrl("/\t/other.example.com/api");
+    expect(localStorage.getItem("orc_api_url")).toBe("http://other.example.com/api");
+    store.set("orc_api_url", "/\n/other.example.com/api");
+    expect(readApiUrl()).toBe("http://other.example.com/api");
+  });
+
+  test("legacy saved hosts are canonicalized before they can be switched to", () => {
+    store.set(
+      "orc_api_hosts",
+      JSON.stringify([
+        { id: "bad", url: "/\\other.example.com/api" },
+        { id: "tabs", url: "/\t/other.example.com/api" },
+      ]),
+    );
+    expect(readApiHosts().map((saved) => saved.url)).toEqual([
+      "http://other.example.com/api",
+      "http://other.example.com/api",
+    ]);
+  });
+
   test("sends saved headers and replaces Authorization with the saved token", () => {
     expect(
       hostHeaders(
