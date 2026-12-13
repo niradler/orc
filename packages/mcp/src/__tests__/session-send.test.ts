@@ -94,6 +94,15 @@ test("falls back to human relay for queue when unbound", async () => {
   expect(parsed.message.sender_session_id).toBeNull();
 });
 
+test("forwards an omitted mode so the server applies the steer default", async () => {
+  await executeTool(
+    "session_send",
+    { session_id: "target", prompt: "Steer by default" },
+    { agentSessionId: "sender" },
+  );
+  expect(request?.body).toEqual({ session_id: "target", body: "Steer by default" });
+});
+
 test("refuses steer and interrupt without a calling session identity", async () => {
   for (const mode of ["steer", "interrupt"] as const) {
     await expect(

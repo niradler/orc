@@ -262,6 +262,8 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(a.cwd).toBe(scope);
   expect(existsSync(join(scope, ".apm", "agents", "assistant.agent.md"))).toBe(true);
   expect(assistantLaunch(true, scope).config.permissionMode).toBe("bypassPermissions");
+  expect(assistantLaunch(true, scope).config.sendWhileRunning).toBe("steer");
+  expect(a.config.sendWhileRunning).toBe("steer");
   await Bun.sleep(200);
   const seeded = getSqlite()
     .query<{ name: string; enabled: number; working_dir: string }, [string]>(

@@ -86,7 +86,7 @@ app.openapi(
     method: "post",
     path: "/sessions/live/{id}/messages",
     tags: ["Sessions"],
-    summary: "Queue a message for a live or idle session",
+    summary: "Send a message to a live or idle session (steers by default, queues as fallback)",
     request: {
       params,
       body: {
@@ -122,7 +122,8 @@ app.openapi(
     method: "post",
     path: "/session-messages",
     tags: ["Sessions"],
-    summary: "Queue a message from an agent session; pass X-ORC-Session for sender identity",
+    summary:
+      "Send a message from an agent session (steers by default, queues as fallback); pass X-ORC-Session for sender identity",
     request: {
       body: { content: { "application/json": { schema: SessionMessageCreateSchema } } },
     },

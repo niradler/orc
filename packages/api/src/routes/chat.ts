@@ -1125,7 +1125,7 @@ export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
     assistant: { id: instanceId },
-    config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
+    config: ChatSettingsSchema.parse({ agent: "claude" }),
     backend: "claude",
     runtimeId: null,
     cwd: project.scope,

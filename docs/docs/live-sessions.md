@@ -209,11 +209,15 @@ The same queue is available to agents through the `session_send` MCP tool
 (ORC-managed sessions bind the connection automatically with `?session=<session id>`
 and `X-ORC-Session`, and stdio MCP reads `ORC_SESSION_ID`; an authenticated
 unbound HTTP connection sends as its coordinator session, and other explicitly
-unbound MCP clients can still `queue` via the human-relay fallback, while
-`steer` and `interrupt` require a bound ancestor session) and to chat channels
+unbound MCP clients send via the human-relay fallback, while explicit `steer`
+and `interrupt` require a bound ancestor session) and to chat channels
 with `/send <session id> <message>`.
-Agent-origin sends default to `mode: "queue"`; `steer` and `interrupt` are
-explicit choices. The delivery receipt reports `queued`, `steered`, `resumed`,
+Sends default to steering: when the recipient is running and its backend
+accepts steering, the message joins the live turn; otherwise it falls back to
+the queue (next safe point, or a new turn when idle). A default send from a
+session that is not an ancestor of the target falls back to `queue` instead of
+failing; explicit `steer` and `interrupt` still require the ancestor
+relationship. The delivery receipt reports `queued`, `steered`, `resumed`,
 `failed`, or `unsupported` so callers do not need to poll.
 
 `mode: "notify"` posts a card into a chat conversation without waking it: it
@@ -266,7 +270,7 @@ subagents:
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_options`                 | Reads effective session defaults, configured hosts, provider accounts, composer profiles, and optional agent models/efforts/capabilities                                                                                                                                                                                                                  |
 | `session_start`                   | Starts a headless ORC chat with a prompt (`profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `project`, `cwd`, `host`, `worktree`) and returns its `session_id` immediately. A failed start still reports the effective `defaults` alongside the error                                             |
-| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (default), explicit `steer` / `interrupt`, or `notify` (inline card, no turn); `assistant` targets the ORC Assistant                                                                                                       |
+| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): steers by default with `queue` fallback; explicit `queue` / `steer` / `interrupt`, or `notify` (inline card, no turn); `assistant` targets the ORC Assistant                                                                                                       |
 | `session_status` / `session_list` | Unified paginated listing (`GET /api/sessions/live/list`) merging chats and discovered native sessions (`scope: all\|children\|chats\|native`, filters, `total`/`has_more`/`next_offset`) and live status (`queued`, `running`, `waiting`, `idle`, `interrupted`, `failed`, `stopped`, live activity, `background_tasks`, `runtime_model`, `start_error`) |
 | `session_update` | Updates title, visibility, project, or chat settings. |
 | `session_associate` | Attaches a task, GitHub issue or pull request to the current or specified session. Use `action: "detach"` to remove that association. |
@@ -314,8 +318,9 @@ carries human messages and channel relays.
 
 Guardrails:
 
-- Only a session's parent, or an ancestor of the parent, can `steer`, `interrupt`
-  or stop it. Any other session can only `queue`.
+- Only a session's parent, or an ancestor of the parent, can explicitly `steer`,
+  `interrupt` or stop it. Another session's default send falls back to `queue`;
+  its explicit `steer` or `interrupt` is refused.
 - A child inherits its parent chat's permission mode, agent options and tool
   allowlist; a child of any other session starts in the default permission mode.
   A child's permission prompt or question goes to a human, never to the parent.
