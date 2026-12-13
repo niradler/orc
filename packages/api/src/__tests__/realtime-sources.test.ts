@@ -7,7 +7,7 @@ import { LOCAL_HOST } from "@orc/core/exec-host";
 import { getSqlite } from "@orc/db/client";
 import { watchProcessExit } from "../realtime/process-watch.js";
 import { scheduleGithubRechecks, watchResourcePath } from "../realtime/sources.js";
-import { startSessionWatcher } from "../session-watcher.js";
+import { startSessionWatcher, syncNow } from "../session-watcher.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 async function waitForChange(count: () => number, previous: number): Promise<void> {
@@ -72,6 +72,35 @@ test("should report a process that already exited as exited", async () => {
   } finally {
     clearTimeout(timeout);
     stop();
+  }
+});
+
+test("registry writes refresh Claude immediately without forcing unrelated session scans", async () => {
+  setupTestApp();
+  const root = join(process.env.ORC_HOME ?? "", "registry");
+  mkdirSync(root);
+  const calls: string[] = [];
+  const stop = startSessionWatcher({
+    adapters: ["claude", "codex"].map((backend) => ({
+      backend,
+      minIntervalMs: 60_000,
+      async list() {
+        calls.push(backend);
+        return [];
+      },
+    })),
+    registryDir: root,
+    liveRegistryDir: null,
+  });
+  try {
+    await waitForChange(() => calls.length, 1);
+    writeFileSync(join(root, "changed.json"), "{}");
+    await waitForChange(() => calls.length, 2);
+    await syncNow();
+    expect(calls).toEqual(["claude", "codex", "claude", "claude", "codex"]);
+  } finally {
+    stop();
+    teardownTestApp();
   }
 });
 
