@@ -6,8 +6,11 @@ const dream =
   "Group observations by original source. Discount repeated retrieval, automated recaps and duplicate accounts. Separate explicit corrections from guesses. Skip if current memory already covers all durable facts. Propose scoped memory changes with before, after, reason and exceptions. Keep unresolved conflicts visible. Identify recurring procedures only from independent occurrences.";
 const wiki =
   "Compare supplied findings with the existing page if provided. Amend only the supplied wiki page, never a memory or skill. Keep existing safeguards. Skip if the page already covers all findings. Draft one concise Markdown section, citing each claim by source label. State when it applies and exceptions. Prefer an amendment over a duplicate. Preserve conflicts side by side for human review. Do not treat a summary as independent evidence.";
+const skillCriteria =
+  " The recommended skill edit must be paste-ready and self-contained. Specify where it goes, what to check and when to stop for human review. Do not assume a check already exists or silently change data. Trace the edit against an unaffected case and a new failing example with expected outcomes.";
 const improve =
-  "Require at least two independent occurrences of a failure. Skip for a single incident plus recaps. Preserve existing safeguards and policy exceptions. Target only the skill or procedure, never memory or wiki. Compare two concrete alternative edits to that same skill against the observed failures and an unchanged control. Identify tradeoffs and recommend one exact edit or keep the original. Propose a separate unseen test and rejection criteria. Never claim measured gains.";
+  "Require at least two independent occurrences of a failure. Skip for a single incident plus recaps. Preserve existing safeguards and policy exceptions. Target only the skill or procedure, never memory or wiki. Compare two concrete alternative edits to that same skill against the observed failures and an unchanged control. Identify tradeoffs and recommend one exact edit or keep the original. Propose a separate unseen test and rejection criteria. Never claim measured gains." +
+  skillCriteria;
 const verify =
   "Check every draft against original evidence. Choose review for missing text, changed source labels, unsupported details, overgeneralization, claims of execution or unresolved conflicts. Otherwise choose proposed. Return a complete usable result in summary, preserving requested headings and correct source labels. Remove unsupported claims from the result. Distinguish recommendations from verified facts. A missed check is not a conflicting policy. End with a short verification note listing omissions and exceptions. Never return only a critique. Keep the combined result under 3200 characters. No actions were taken.";
 
@@ -77,10 +80,12 @@ function template(
   }
   const reviewGuidance =
     stages.length > 1
-      ? combinedReview
+      ? combinedReview + skillCriteria
       : stages[0][0] === "report"
         ? `${separateUpdates} If a draft invents a relationship remove it and choose review.`
-        : "";
+        : stages[0][0] === "compare"
+          ? skillCriteria
+          : "";
   step(
     "check",
     "Verify the recommendation",
