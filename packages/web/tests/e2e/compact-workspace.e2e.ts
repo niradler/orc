@@ -277,19 +277,39 @@ test("Hidden reveals automatic sessions with a robot on desktop and phone", asyn
     });
   });
   await page.route("**/api/sessions/archive?**", (route) =>
-    route.fulfill({ json: { sessions: [], has_more: false } }),
+    route.fulfill({
+      json: {
+        sessions: [
+          {
+            id: "indexed-run",
+            metadata: { cwd: "/demo/workspace", subdirectory: "" },
+            project_id: null,
+            native_id: "native-example-1",
+            source_id: "orc-host:local",
+            agent: "codex",
+            title: "Release checks",
+            updated_at: now,
+            hidden: true,
+            automatic: true,
+          },
+        ],
+        has_more: false,
+      },
+    }),
   );
   await gotoView(page, "sessions");
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const robot = page.getByTestId("automatic-session");
     const toggle = page.getByTestId("chat-session-hidden");
-    await expect(page.getByText("Review onboarding copy", { exact: true })).toBeVisible();
-    await expect(page.getByText("Release checks", { exact: true })).toHaveCount(0);
+    const rows = page.getByTestId("chat-history-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(0);
     await toggle.click();
-    await expect(page.getByText("Release checks", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("chat-resume-live")).toHaveCount(3);
+    await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(1);
     await expect(robot).toBeVisible();
-    await expect(page.getByText("Hidden", { exact: true })).toHaveCount(0);
+    await expect(rows.filter({ hasText: "Hidden" })).toHaveCount(0);
     await expect(robot).toHaveAccessibleName("Automatically started session");
     await toggle.click();
     await expect(robot).toHaveCount(0);

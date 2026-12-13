@@ -355,6 +355,7 @@ export function chatHistoryList(
     };
     if (!existing) entries.push(entry);
     entry.provider ??= session.agent;
+    if (session.automatic) entry.automatic = true;
     if (entry.projectId === undefined) entry.projectId = session.project_id;
     entry.updatedAt = Math.max(entry.updatedAt, date);
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
