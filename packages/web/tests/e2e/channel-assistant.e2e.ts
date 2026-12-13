@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
       type: "agent",
       agent: "default",
       instance_id: "assistant",
-      permissions: "read_only",
+      permissions: "ask",
       project_id: project.id,
       session: "continue",
     });
@@ -168,7 +168,7 @@ for (const width of [1440, 390]) {
       type: "agent",
       agent: "default",
       instance_id: instance,
-      permissions: "read_only",
+      permissions: "ask",
       project_id: project.id,
       session: "thread",
     });
