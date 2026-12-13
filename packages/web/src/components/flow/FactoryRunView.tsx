@@ -101,7 +101,7 @@ function RunDetails({
       ? run.steps
           .slice()
           .reverse()
-          .find((s) => s.summary)?.node_id
+          .find((s) => run.definition.nodes[s.node_id]?.kind === "agent" || s.summary)?.node_id
       : undefined) ??
     run.steps[run.steps.length - 1]?.node_id;
   const visits = run.steps.filter((step) => step.node_id === selected).reverse();
@@ -410,6 +410,9 @@ function Visit({
         >
           {step.reason}
         </p>
+      )}
+      {node?.kind === "agent" && step.status === "succeeded" && !step.summary?.trim() && (
+        <p role="status">This agent returned no summary.</p>
       )}
       {step.summary && (
         <p className="whitespace-pre-wrap max-h-40 overflow-y-auto">{step.summary}</p>

@@ -185,6 +185,7 @@ export const FlowNodeSchema = z.strictObject({
   metric_pattern: z.string().max(500).optional(),
 
   // routing
+  require_summary: z.boolean().optional(),
   outcomes: z.array(z.string().min(1)).optional(),
   routing: z.enum(["first", "all"]).optional(),
   on_error: z.string().optional(),
@@ -522,6 +523,11 @@ export function parseFlowDefinition(raw: unknown, catalog = false): ParsedFlow {
     const issues = validateFlowGraph(parsed.data);
     for (const [id, node] of Object.entries(parsed.data.nodes)) {
       if (id in Object.prototype) issues.push({ path: `nodes.${id}`, message: "Reserved node ID" });
+      if (node.require_summary !== undefined && (node.kind !== "agent" || !catalog))
+        issues.push({
+          path: `nodes.${id}.require_summary`,
+          message: "Only saved flow agents support require_summary",
+        });
       if (!catalog && !["gate", "terminal", "human", "agent", "command"].includes(node.kind))
         issues.push({ path: `nodes.${id}`, message: "This node requires a saved catalog flow" });
       if (

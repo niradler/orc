@@ -115,6 +115,23 @@ test("discover, clone and simulate project templates without touching saved flow
     const simulate = async (outcomes: Record<string, string[]>) =>
       JSON.parse((await bypass("flow_simulate", { draft_id: draft.id, outcomes })).text);
     expect((await simulate({ intake: ["empty"] })).path.at(-1)).toBe("no_evidence");
+    for (const node of Object.values(draft.definition.nodes) as {
+      kind: string;
+      require_summary?: boolean;
+    }[])
+      if (node.kind === "agent") expect(node.require_summary).toBe(true);
+    if (id === "template:company-brain") {
+      for (let mask = 0; mask < 8; mask++) {
+        const outcomes = Object.fromEntries(
+          ["reflect", "synthesize", "compare"].map((key, i) => [
+            key,
+            [mask & (1 << i) ? "draft" : "skip"],
+          ]),
+        );
+        const result = await simulate({ ...outcomes, intake: ["ready"], check: ["proposed"] });
+        expect(result.path.at(-1)).toBe(mask ? "proposal_ready" : "no_change");
+      }
+    }
     for (const [verdict, end] of [
       ["proposed", "proposal_ready"],
       ["review", "needs_review"],

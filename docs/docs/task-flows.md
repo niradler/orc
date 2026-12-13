@@ -32,6 +32,14 @@ runs the proposed experiments. Each step uses the supplied evidence.
 Inspect the final summary and terminal. A completed run can still need review,
 lack evidence or recommend no change. Check citations before acting.
 
+Saved agent steps can set `require_summary: true` to reject a missing or blank
+report. All five templates use this setting. When every Company Brain stage
+skips, the flow ends at `no_change` without asking the verifier for a proposal.
+Simulation checks routing only. Run with approved sample evidence to inspect
+the actual text. When switching to chat, the copy name travels with the request.
+Unsent evidence stays temporarily in the page's in-memory cache for that project
+and flow. It is excluded from the chat request. Refreshing can discard it.
+
 **Export JSON** downloads the definition only. Inspect prompts for private
 text. Import accepts ORC v1 JSON up to 480 KiB with isolated Assistant,
 human, timer, gate and terminal steps. Recreate local bindings and execution

@@ -52,6 +52,8 @@ export function recordReport(
       const valid = declaredOutcomes(def, current.node_id);
       if (!valid.includes(result.outcome))
         return { ok: false, error: `Report one of these outcomes: ${valid.join(", ")}` };
+      if (def.nodes[current.node_id]?.require_summary && !result.summary?.trim())
+        return { ok: false, error: "This step requires a nonblank summary" };
       const report = JSON.stringify(result);
       if (redactRegisteredSecrets(report) !== report)
         return { ok: false, error: "Remove secrets before reporting" };

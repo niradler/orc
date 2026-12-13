@@ -12,7 +12,7 @@ export function AssistantPanel({
   instance,
   ...panel
 }: Parameters<typeof ChatPanel>[0] & { instance: string }) {
-  const { thread, streaming, openThread, setDraft } = useChat();
+  const { thread, streaming, openThread, draft, setDraft } = useChat();
   const selected = thread?.assistant?.id === instance ? thread : null;
   const location = useLocation();
   const navigate = useNavigate();
@@ -28,9 +28,16 @@ export function AssistantPanel({
     )
       return;
     applied.current = location.key;
-    setDraft((current) => (current.trim() ? `${current}\n\n${prompt}` : prompt));
+    if (!draft.trim()) setDraft(prompt);
+    else if (
+      draft !== prompt &&
+      window.confirm(
+        "Append this flow request to your unsent message? Cancel keeps your draft unchanged.",
+      )
+    )
+      setDraft(`${draft}\n\n${prompt}`);
     navigate(location.pathname + location.search, { replace: true, state: null });
-  }, [selected, panel.fullscreen, instance, location, setDraft, navigate]);
+  }, [selected, panel.fullscreen, instance, location, draft, setDraft, navigate]);
   const latest = useQuery({
     queryKey: ["sessions", "assistant-thread", instance],
     queryFn:

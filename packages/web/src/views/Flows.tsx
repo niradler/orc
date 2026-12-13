@@ -1,7 +1,7 @@
 import type { FactoryFlow } from "@orc/core/factory";
 import type { FlowDefinition } from "@orc/core/flow";
 import { flowTemplates } from "@orc/core/flow-templates";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   BookOpen,
@@ -225,7 +225,7 @@ export default function Flows({ projectId }: { projectId: string }) {
             </SheetHeader>
             <SheetBody>
               <FlowActions
-                key={selected.saved?.id ?? "copy"}
+                key={`${projectId}:${selected.saved?.id ?? "copy"}`}
                 item={selected}
                 onSaved={(flow) => {
                   setTab("saved");
@@ -262,7 +262,9 @@ function FlowActions({
     for (let i = 2; names.includes(value); i++) value = `${definition.name.slice(0, 57)}-${i}`;
     return value;
   });
-  const [evidence, setEvidence] = useState("");
+  const cache = useQueryClient();
+  const evidenceKey = ["flow-evidence-draft", projectId, saved?.id];
+  const [evidence, setEvidence] = useState(() => cache.getQueryData<string>(evidenceKey) ?? "");
   const navigate = useNavigate();
   const preview = useMutation({
     mutationFn: () => api.factory.preview(projectId, { ...definition, name }),
@@ -282,7 +284,10 @@ function FlowActions({
         key,
         input: evidence.trim() ? { evidence } : {},
       }),
-    onSuccess: (run) => navigate(`/flows/runs/${run.id}?project=${encodeURIComponent(projectId)}`),
+    onSuccess: (run) => {
+      cache.setQueryData(evidenceKey, "");
+      navigate(`/flows/runs/${run.id}?project=${encodeURIComponent(projectId)}`);
+    },
   });
   const [exportError, setExportError] = useState("");
   function download() {
@@ -375,6 +380,7 @@ function FlowActions({
               data-testid="flow-evidence"
               value={evidence}
               onChange={(e) => {
+                cache.setQueryData(evidenceKey, e.target.value);
                 setEvidence(e.target.value);
                 setKey(crypto.randomUUID());
               }}
@@ -448,11 +454,14 @@ function FlowActions({
               <Button
                 variant="outline"
                 className={touch}
-                disabled={!projectId}
+                data-testid="flow-customize"
+                disabled={!projectId || !name || names.includes(name)}
                 onClick={() =>
                   ask(
                     "clone the flow template template:" +
                       definition.name +
+                      " as " +
+                      JSON.stringify(name) +
                       " and ask me how to adapt it.",
                   )
                 }

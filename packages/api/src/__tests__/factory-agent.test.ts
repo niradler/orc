@@ -244,14 +244,14 @@ test("API fails closed on missing reports, interrupted providers, and exhausted 
   outcome = "completed";
 });
 
-function assignment(run: string, attempt = 1): FactoryContext {
+function assignment(run: string, attempt = 1, requireSummary = false): FactoryContext {
   const db = getSqlite();
   const step = `${run}-${attempt}`;
   if (attempt === 1)
     db.query(`INSERT INTO factory_runs(id,project_id,flow_id,revision,definition,frozen,state,status,root_id,origin,correlation,cwd,started_at)
    VALUES(?,'prj','f',1,?,'{}','{}','running',?,?,'',?,0)`).run(
       run,
-      JSON.stringify({ nodes: { work: node } }),
+      JSON.stringify({ nodes: { work: { ...node, require_summary: requireSummary } } }),
       run,
       run,
       process.cwd(),
@@ -284,14 +284,14 @@ function assignment(run: string, attempt = 1): FactoryContext {
   };
 }
 
-function report(ctx: FactoryContext, id: string, outcome = "ok") {
+function report(ctx: FactoryContext, id: string, outcome = "ok", summary = "examined") {
   return executeTool(
     "flow_report",
     {
       run_id: ctx.run_id,
       node_run_id: ctx.step_id,
       outcome,
-      summary: "examined",
+      summary,
       evidence: ["proof"],
     },
     { agentSessionId: id },
@@ -299,10 +299,18 @@ function report(ctx: FactoryContext, id: string, outcome = "ok") {
 }
 
 test("a visit accepts exactly one declared verdict from its assigned session, then resumes in a fresh binding", async () => {
-  const ctx = assignment("twice");
+  const ctx = assignment("twice", 1, true);
   handler = async (id) => {
     expect(await report(ctx, "unrelated")).toStartWith("Error:");
     expect(await report(ctx, id, "other")).toStartWith("Error:");
+    expect(await report(ctx, id, "ok", "  ")).toContain("nonblank summary");
+    expect(
+      await executeTool(
+        "flow_report",
+        { run_id: ctx.run_id, node_run_id: ctx.step_id, outcome: "ok" },
+        { agentSessionId: id },
+      ),
+    ).toContain("nonblank summary");
     expect(await report(ctx, id)).toStartWith("Saved");
     expect(await report(ctx, id)).toStartWith("Saved");
     expect(await report(ctx, id, "blocked")).toStartWith("Error:");

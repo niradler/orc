@@ -41,8 +41,28 @@ for (const width of [1440, 390]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
+      await get("flow-evidence").fill("Supplier report from Tuesday");
       await get("flow-edit").click();
       await expect(get("chat-input").first()).toHaveValue(/edit saved flow/);
+      await expect(get("chat-input").first()).not.toHaveValue(/Supplier report/);
+      await get("chat-input").first().fill("Unrelated message");
+      await page.goBack();
+      await get("flow-row-memory-review").click();
+      await expect(get("flow-evidence")).toHaveValue("Supplier report from Tuesday");
+      await page.keyboard.press("Escape");
+      await get("flow-tab-templates").click();
+      await get("flow-row-dreaming").click();
+      await get("flow-copy-name").fill("custom-review");
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await get("flow-customize").click();
+      await expect(get("chat-input").first()).toHaveValue("Unrelated message");
+      await get("chat-input").first().fill("");
+      await page.goBack();
+      await get("flow-tab-templates").click();
+      await get("flow-row-dreaming").click();
+      await get("flow-copy-name").fill("custom-review");
+      await get("flow-customize").click();
+      await expect(get("chat-input").first()).toHaveValue(/custom-review/);
     } finally {
       await apiDelete(request, `/projects/${project.id}`);
     }
