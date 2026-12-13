@@ -30,11 +30,12 @@ import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
 import { provisionAgents } from "./routes/agent-instances.js";
-import { drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
+import { currentAssistant, drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
 import { reconcileSessionProjects, startSessionWatcher } from "./session-watcher.js";
 import { closeSessionArchive } from "./sessions/archive.js";
+import { assistantLaunch } from "./sessions/assistant.js";
 import { shutdownTerminals } from "./terminals/service.js";
 import {
   handleTerminalUpgrade,
@@ -148,7 +149,22 @@ const stopGithubIssueSync = startGithubIssueSync();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
 const stopFlowSupervisor = startFlowSupervisor();
-const channels = startChannelRuntime().catch(() => {
+const channels = startChannelRuntime(undefined, (instanceId) => {
+  const parent = currentAssistant(instanceId);
+  const { config, launch, instructions, tools } = assistantLaunch(false, parent.cwd, instanceId);
+  if (!parent.projectId) throw new Error("Persistent agent home is unavailable.");
+  return {
+    agent: config.agent,
+    providerId: config.providerId,
+    model: config.model,
+    permissionMode: config.permissionMode,
+    instructions,
+    tools,
+    launch,
+    projectId: parent.projectId,
+    parentId: parent.id,
+  };
+}).catch(() => {
   logger.error("Channels failed to start; inspect Channels in Settings");
   return async () => {};
 });

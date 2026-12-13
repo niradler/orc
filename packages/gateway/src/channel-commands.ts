@@ -111,7 +111,8 @@ export async function channelDirectCommand(
   const command = channelCommand(input.text);
   if (!command) return null;
   const active = await getActiveGatewaySession(input.chatKey);
-  const current = active?.project_id === input.projectId ? active : null;
+  const current =
+    active?.project_id === input.projectId && active.chat_id === input.chatKey ? active : null;
   const agent = input.mode.replace(/^agent:/, "");
   const pageMatch = command.args.match(/^page (\d{1,6})$/);
   const page = Number(pageMatch?.[1] ?? 0);

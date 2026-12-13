@@ -14616,6 +14616,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                                    instance_id?: string;
                                     project_id: string;
                                     /**
                                      * @default continue
@@ -14802,6 +14803,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 permissions?: "ask" | "read_only" | "accept_edits" | "auto";
+                                instance_id?: string;
                                 project_id: string;
                                 /**
                                  * @default continue
@@ -14943,6 +14945,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                                    instance_id?: string;
                                     project_id: string;
                                     /**
                                      * @default continue
@@ -19969,6 +19972,14 @@ export interface paths {
                                 routines: ("morning-brief" | "memory-digest")[];
                             }[];
                             invalid: string[];
+                            channelSessions: {
+                                [key: string]: {
+                                    id: string;
+                                    title: string;
+                                    status: string;
+                                    platform: string;
+                                }[];
+                            };
                         };
                     };
                 };

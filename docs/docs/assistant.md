@@ -184,6 +184,16 @@ turn. For a temporary worker, use `session_start` with `inventory_agent`.
 
 :::
 
+## Channel replies
+
+A channel route can talk to a persistent agent instead of starting a project worker. Each chat or thread becomes a side session of that agent. It uses the agent's provider, instructions, tools, rules and memory. Its transcript stays separate from the agent's web conversation.
+
+1. In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize a chat and sender, then choose **Set up agent replies**. New setups start with **Use ORC Assistant**. You can pick another persistent agent.
+2. Apply the rule, review **Routing**, and save the connection. The first match wins, except that a reply in a thread stays with the route that started it. A message that matches no route gets a refusal.
+3. Only approved senders can talk to the agent. Approval and question buttons appear in the same chat.
+
+Side sessions are listed under their agent in **Packages → Agents → Persistent agents**. `/agent`, `/model` and `/project` are fixed for these routes. Replies are recorded first and retried on restart after access is checked again.
+
 ## Team access
 
 Use **Settings → Team** on each ORC to copy its installation ID. Enable API authentication first. Use HTTPS origins for peers. Plain HTTP is supported only on 127.0.0.1 for local testing. Choose an enabled Claude SDK provider for remote turns. Other backends cannot enforce this isolation mode.

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { resolveAssistantSettings } from "@orc/core/assistant-runtime";
 import { changes } from "@orc/core/changes";
 import {
   CHANNEL_ANY,
@@ -83,7 +84,7 @@ export class ChannelService {
     message: ChannelInbound,
     target: ChannelTarget,
     route: ChannelRoute,
-    projectId: string,
+    projectId: string | undefined,
     options: SlackContextOptions,
     routedMessage: ChannelInbound,
   ) {
@@ -106,7 +107,9 @@ export class ChannelService {
         this.live.get(message.connection) !== live ||
         recipient?.id !== target.id ||
         recipient.user_ids.includes(message.sender) !== target.user_ids.includes(message.sender) ||
-        (recipient.project_ids.length && !recipient.project_ids.includes(projectId)) ||
+        (projectId !== undefined &&
+          recipient.project_ids.length &&
+          !recipient.project_ids.includes(projectId)) ||
         !targetAccepts(recipient, message.chat, message.thread, message.sender)
       )
         return false;
@@ -292,6 +295,8 @@ export class ChannelService {
         !this.store.db.query("SELECT id FROM projects WHERE id=?").get(route.action.project_id)
       )
         throw new ValidationError("Route project does not exist");
+      else if (route.action.type === "agent" && route.action.instance_id)
+        resolveAssistantSettings(route.action.instance_id);
       else if (
         route.action.type === "job" &&
         !this.store.db.query("SELECT id FROM jobs WHERE id=?").get(route.action.job_id)
@@ -582,7 +587,8 @@ export class ChannelService {
     };
   }
   routeProject(route: ChannelRoute): string | undefined {
-    if (route.action.type === "agent") return route.action.project_id;
+    if (route.action.type === "agent")
+      return route.action.instance_id ? undefined : route.action.project_id;
     if (route.action.type !== "job") return undefined;
     return (
       this.store.db
@@ -590,7 +596,11 @@ export class ChannelService {
         .get(route.action.job_id)?.project_id ?? undefined
     );
   }
-  async send(raw: unknown, reply = false): Promise<ChannelReceipt & { warnings: string[] }> {
+  async send(
+    raw: unknown,
+    reply = false,
+    stillAllowed?: () => boolean,
+  ): Promise<ChannelReceipt & { warnings: string[] }> {
     if (this.stopped) throw new ConflictError("Channel runtime is stopping");
     const input = ChannelSendSchema.parse(raw);
     const c = this.connection(input.connection);
@@ -618,6 +628,8 @@ export class ChannelService {
       const transport = this.live.get(c.id)?.transport ?? this.factory(c, this.credentials(c));
       for (const payload of payloads) {
         if (this.stopped) throw new ConflictError("Channel runtime is stopping");
+        if (stillAllowed && !stillAllowed())
+          throw new ForbiddenError("Channel reply authorization changed");
         const current = this.connection(c.id);
         const permitted = this.authorizedTarget(current, target.id, input.project_id);
         if (
@@ -827,7 +839,12 @@ export class ChannelService {
       return false;
     this.store.rememberRetry(id, {
       ...message,
-      retry: { route_id: route.id, target_id: target.id, project_id: projectId },
+      retry: {
+        route_id: route.id,
+        target_id: target.id,
+        project_id: projectId,
+        revision: this.connection(message.connection).revision,
+      },
     });
     changes.publish("channels");
     return true;
@@ -892,6 +909,7 @@ export class ChannelService {
     const retry = message.retry;
     return (
       !!retry &&
+      retry.revision === this.connection(message.connection).revision &&
       target.id === retry.target_id &&
       target.outbound &&
       target.user_ids.includes(message.sender) &&
@@ -1055,6 +1073,7 @@ export class ChannelService {
           !current.enabled ||
           !this.acceptsGitHubIdentity(current, message) ||
           recipient?.id !== target.id ||
+          current.revision !== c.revision ||
           !selected?.enabled ||
           fingerprint(selected) !== fingerprint(route) ||
           (message.retry && !this.validRetry(message, recipient, selected)) ||

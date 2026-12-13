@@ -69,9 +69,21 @@ export async function forwardChannelNotifications(
           store.finish(claim, "skipped", "Request is snoozed");
           continue;
         }
-        const notify: unknown = request ? JSON.parse(request.payload).notify : [];
-        if (!Array.isArray(notify) || !notify.includes(connection.provider)) {
+        const payload = request ? JSON.parse(request.payload) : {};
+        if (!Array.isArray(payload.notify) || !payload.notify.includes(connection.provider)) {
           store.finish(claim, "skipped", "Producer did not select this provider");
+          continue;
+        }
+        const source = payload.origin?.channel;
+        if (
+          target.attention &&
+          source?.connection === connection.id &&
+          source.target === target.id &&
+          source.chat_id === target.chat_id &&
+          target.user_ids.includes(source.sender_id) &&
+          (!target.thread_id || target.thread_id === source.thread_id)
+        ) {
+          store.finish(claim, "skipped", "Posted in the originating conversation");
           continue;
         }
       }

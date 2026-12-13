@@ -1,6 +1,10 @@
 import { chatBackendFor } from "./capabilities.js";
 import { withHumanRequests } from "./human-requests.js";
-import { providerSessionOptions, withProviderRedaction } from "./provider-session.js";
+import {
+  providerSessionOptions,
+  redactedProviderError,
+  withProviderRedaction,
+} from "./provider-session.js";
 import { sessionRules } from "./rules.js";
 import type { AgentBackend, AgentBackendName, SessionOpts } from "./types.js";
 
@@ -105,10 +109,7 @@ export function createBackend(name: AgentBackendName): AgentBackend {
             await backend
               .resumeSession(id, await sessionRules(String(name), opts))
               .catch((error: unknown) => {
-                throw new Error(
-                  opts.redactOutput?.(error instanceof Error ? error.message : String(error)) ??
-                    String(error),
-                );
+                throw redactedProviderError(error, opts.redactOutput ?? ((text) => text));
               }),
             opts,
           ),

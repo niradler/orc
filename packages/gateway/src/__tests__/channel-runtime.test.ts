@@ -13,13 +13,14 @@ import {
 import { ChannelService } from "@orc/channels";
 import type { ChannelTransport } from "@orc/channels/providers/base";
 import { githubTransport } from "@orc/channels/providers/github";
-import { resetConfig } from "@orc/core/config";
+import { resetConfig, updateGlobalConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { getLogDir } from "@orc/core/logger";
 import { ChannelStore } from "@orc/db/channels";
 import { createTestDb, getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
-import { startChannelRuntime } from "../channel-runtime.js";
+import { AgentProjectAccess } from "@orc/db/session-messages";
+import { type ChannelAgentLaunch, startChannelRuntime } from "../channel-runtime.js";
 import {
   appendMessage,
   createGatewaySession,
@@ -55,6 +56,18 @@ let beforeSlackRead: (() => Promise<void>) | undefined;
 let slackCursor: string | undefined;
 let downloadedFiles = 0;
 let questionAnswer: Record<string, string[]> | undefined;
+let agentTools: string[] | undefined;
+const agentLaunch: ChannelAgentLaunch = (instanceId) => ({
+  agent: "channels-fixture",
+  providerId: "",
+  model: "fixture-model",
+  permissionMode: "default",
+  instructions: `You are ${instanceId}.`,
+  tools: agentTools,
+  launch: "launch-1",
+  projectId: "agent-home",
+  parentId: "agent-thread",
+});
 function fixture(opts: SessionOpts, resume: boolean): AgentSession {
   let start: () => void = () => {};
   const started = new Promise<void>((resolve) => {
@@ -250,7 +263,7 @@ beforeAll(async () => {
       },
     ],
   });
-  stop = await startChannelRuntime(service);
+  stop = await startChannelRuntime(service, agentLaunch);
 });
 afterAll(async () => {
   await stop?.();
@@ -293,6 +306,13 @@ test("authorized channel invokes selected agent and replies; follow-up resumes o
   expect(sent.at(-1)).toMatchObject({ chat_id: "chat", text: "Working…" });
   expect(edited.at(-1)?.body).toMatchObject({ chat_id: "chat", text: "<b>Reply received</b>" });
   expect(JSON.stringify(edited.at(-1)?.body.reply_markup)).toContain("New session");
+  expect(
+    getSqlite()
+      .query<{ state: string }, []>(
+        "SELECT json_extract(metadata,'$.channelDelivery.state') AS state FROM bridge_messages WHERE role='assistant' AND direction='out' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get()?.state,
+  ).toBe("accepted");
   await service.receive({ ...message, message_id: "m2", text: "follow up" });
   expect(calls[1]?.resume).toBe(true);
   // The confirmed first turn pins the native id, which prompt-riding sessions
@@ -303,6 +323,230 @@ test("authorized channel invokes selected agent and replies; follow-up resumes o
   expect(calls[2]?.resume).toBe(false);
   expect(sent.at(-1)?.message_thread_id).toBe(123);
 });
+
+test("persistent agent route runs a side session of that agent bound to its home", async () => {
+  const agentHome = join(home, "agent-home");
+  mkdirSync(agentHome);
+  getSqlite()
+    .query("INSERT INTO projects (id,name,scope) VALUES ('agent-home','agent-home',?)")
+    .run(agentHome);
+  getSqlite().run(
+    "CREATE TABLE IF NOT EXISTS chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
+  );
+  getSqlite()
+    .query(
+      "INSERT INTO chat_threads (id,title,updated_at,data) VALUES ('agent-thread','Assistant',1,?)",
+    )
+    .run(JSON.stringify({ assistant: { id: "assistant" }, projectId: "agent-home" }));
+  updateGlobalConfig((config) => {
+    config.assistant_state = { project_id: "agent-home", seeded_jobs: [] };
+  });
+  await service.save({
+    id: "agent-tg",
+    name: "Agent Telegram",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "agent-fixture" },
+    targets: [
+      {
+        id: "dm",
+        name: "DM",
+        chat_id: "agent-chat",
+        user_ids: ["nir", "*"],
+        project_ids: ["p1"],
+        inbound: true,
+      },
+    ],
+    routes: [
+      {
+        id: "to-assistant",
+        name: "Assistant",
+        condition: { field: "is_direct", op: "is", value: true },
+        action: {
+          type: "agent",
+          agent: "default",
+          instance_id: "assistant",
+          project_id: "p1",
+          session: "continue",
+        },
+      },
+    ],
+  });
+  const dm = { ...message, connection: "agent-tg", chat: "agent-chat" };
+  const before = calls.length;
+  await service.receive({ ...dm, sender: "stranger", message_id: "a0" });
+  expect(calls).toHaveLength(before);
+  expect(sent.at(-1)?.text).toBe("Only named senders can talk to assistant.");
+  const open = service.connection("agent-tg");
+  await service.save({
+    ...open,
+    credentials: { token: "agent-fixture" },
+    targets: open.targets.map((t) => ({
+      ...t,
+      user_ids: ["nir"],
+      outbound: true,
+      attention: true,
+      notifications: { enabled: true },
+    })),
+  });
+  await service.receive({ ...dm, message_id: "a1", text: "/agent codex" });
+  expect(calls).toHaveLength(before);
+  expect(sent.at(-1)?.text).toContain("Agent, model and project are fixed.");
+  await service.receive({ ...dm, message_id: "a2", text: "remember the release is Friday" });
+  expect(calls.at(-1)).toMatchObject({
+    prompt: "remember the release is Friday",
+    opts: {
+      cwd: agentHome,
+      model: "fixture-model",
+      systemPromptAppend: "You are assistant.",
+      orcMcp: true,
+      orcMcpProject: "agent-home",
+      autoApprove: false,
+      humanRequestContext: {
+        projectId: "agent-home",
+        channel: { connection: "agent-tg", target: "dm", chat_id: "agent-chat", sender_id: "nir" },
+      },
+    },
+  });
+  expect(calls.at(-1)?.opts.toolAllowlist).toBeUndefined();
+  const record = getSqlite()
+    .query<{ id: string; project_id: string; spawned_from_session_id: string }, []>(
+      "SELECT id,project_id,spawned_from_session_id FROM gateway_sessions WHERE chat_id LIKE '%agent-tg%' ORDER BY created_at DESC LIMIT 1",
+    )
+    .get();
+  expect(record).toMatchObject({
+    project_id: "agent-home",
+    spawned_from_session_id: "agent-thread",
+  });
+  expect(AgentProjectAccess.homeProject(getSqlite(), record?.id ?? "")).toEqual({
+    id: "agent-home",
+    name: "agent-home",
+  });
+  expect(new AgentProjectAccess(getSqlite(), record?.id ?? "").allows("agent-home")).toBe(true);
+  expect(
+    getSqlite()
+      .query<{ state: string }, []>(
+        "SELECT json_extract(metadata,'$.channelDelivery.state') AS state FROM bridge_messages WHERE role='assistant' AND direction='out' AND chat_id LIKE '%agent-tg%' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get()?.state,
+  ).toBe("accepted");
+  requirePermission = true;
+  const asking = service.receive({ ...dm, message_id: "a2b", text: "save it" });
+  let callback = "";
+  const deadline = Date.now() + 7000;
+  while (!callback && Date.now() < deadline) {
+    const ask = sent.find(
+      (p) => p.chat_id === "agent-chat" && String(p.text).includes("harmless fixture action"),
+    ) as
+      | { reply_markup?: { inline_keyboard: Array<Array<{ callback_data: string }>> } }
+      | undefined;
+    callback = ask?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    if (!callback) await Bun.sleep(50);
+  }
+  expect(callback).toMatch(/^orc_action:/);
+  await service.receive({ ...dm, message_id: "a2c", kind: "action", text: callback });
+  await asking;
+  expect(approved).toBe(true);
+  approved = false;
+  const threaded = service.receive({ ...dm, message_id: "a2d", thread: "77", text: "save again" });
+  let pending: { id: string; version: number } | undefined;
+  const until = Date.now() + 7000;
+  while (!pending && Date.now() < until) {
+    const asked = sent.some(
+      (p) => p.message_thread_id === 77 && String(p.text).includes("harmless fixture action"),
+    );
+    pending = asked
+      ? new HumanRequestStore(getSqlite())
+          .list()
+          .find((r) => r.status === "pending" && r.input.origin.channel?.thread_id === "77")
+      : undefined;
+    if (!pending) await Bun.sleep(50);
+  }
+  if (!pending) throw new Error("Approval was not posted in the originating thread");
+  await service.receive({
+    ...dm,
+    message_id: "a2e",
+    thread: "77",
+    text: `/attention ${pending.id} ${pending.version} approve`,
+  });
+  await threaded;
+  expect(approved).toBe(true);
+  approved = false;
+  requirePermission = false;
+  agentTools = ["mcp__orc__memory_create"];
+  const count = calls.length;
+  await service.receive({ ...dm, message_id: "a3", text: "again" });
+  expect(calls).toHaveLength(count);
+  expect(sent.at(-1)?.text).toContain("cannot enforce its tool allowlist");
+  agentTools = undefined;
+  const current = service.connection("agent-tg");
+  await service.save({ ...current, enabled: false, credentials: {} });
+}, 15000);
+
+test("a worker approval is refused after its project is removed from the target", async () => {
+  requirePermission = true;
+  approved = false;
+  const narrow = {
+    id: "narrow-tg",
+    name: "Narrow",
+    provider: "telegram" as const,
+    enabled: true,
+    credentials: { token: "narrow-fixture" },
+    targets: [
+      {
+        id: "dm",
+        name: "DM",
+        chat_id: "narrow-chat",
+        user_ids: ["nir"],
+        project_ids: ["p1", "p2"],
+        inbound: true,
+        outbound: true,
+        attention: true,
+      },
+    ],
+    routes: [
+      {
+        id: "worker",
+        name: "Worker",
+        condition: { field: "is_direct" as const, op: "is" as const, value: true },
+        action: { type: "agent" as const, agent: "channels-fixture", project_id: "p1" },
+      },
+    ],
+  };
+  await service.save(narrow);
+  const dm = { ...message, connection: "narrow-tg", chat: "narrow-chat" };
+  void service.receive({ ...dm, message_id: "n1", text: "do it" }).catch(() => {});
+  let callback = "";
+  const deadline = Date.now() + 7000;
+  while (!callback && Date.now() < deadline) {
+    const ask = sent.find(
+      (p) => p.chat_id === "narrow-chat" && String(p.text).includes("harmless fixture action"),
+    ) as
+      | { reply_markup?: { inline_keyboard: Array<Array<{ callback_data: string }>> } }
+      | undefined;
+    callback = ask?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    if (!callback) await Bun.sleep(50);
+  }
+  expect(callback).toMatch(/^orc_action:/);
+  await service.save({
+    ...service.connection("narrow-tg"),
+    credentials: { token: "narrow-fixture" },
+    targets: narrow.targets.map((t) => ({ ...t, project_ids: ["p2"] })),
+  });
+  const request = new HumanRequestStore(getSqlite())
+    .list()
+    .find((r) => r.status === "pending" && r.input.origin.channel?.chat_id === "narrow-chat");
+  if (!request) throw new Error("Worker approval was not recorded");
+  await service.receive({
+    ...dm,
+    message_id: "n2",
+    text: `/attention ${request.id} ${request.version} approve`,
+  });
+  expect(approved).toBe(false);
+  expect(String(sent.at(-1)?.text)).toContain("no longer has access");
+  requirePermission = false;
+  await service.save({ ...service.connection("narrow-tg"), enabled: false, credentials: {} });
+}, 15000);
 
 test("native permission request uses durable Attention and a bound button response", async () => {
   requirePermission = true;
@@ -527,7 +771,19 @@ test("channel commands manage scoped sessions, custom shortcuts and native slash
   });
   expect(String(sent.at(-1)?.text)).toContain("Use /session_new");
   await stop();
-  stop = await startChannelRuntime(service);
+  getSqlite().run(`UPDATE gateway_sessions SET status='running' WHERE chat_id LIKE '%"commands"%'`);
+  const beforeRestart = sent.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  expect(sent.slice(beforeRestart).map((p) => p.text)).toContain(
+    "ORC restarted before finishing this reply. Send it again.",
+  );
+  expect(
+    getSqlite()
+      .query<{ n: number }, []>(
+        `SELECT count(*) AS n FROM gateway_sessions WHERE status='running' AND chat_id LIKE '%"commands"%'`,
+      )
+      .get()?.n,
+  ).toBe(0);
   await service.receive({
     ...message,
     message_id: "command-after-restart",
@@ -536,6 +792,77 @@ test("channel commands manage scoped sessions, custom shortcuts and native slash
   });
   expect(calls.at(-1)?.resume).toBe(true);
 });
+
+test("a graceful stop during a turn leaves one restart notice for that thread", async () => {
+  requirePermission = true;
+  const count = calls.length;
+  const pending = service
+    .receive({ ...message, message_id: "graceful-1", thread: "graceful" })
+    .catch(() => {});
+  const deadline = Date.now() + 3000;
+  while (calls.length === count && Date.now() < deadline) await Bun.sleep(10);
+  expect(calls.length).toBe(count + 1);
+  await stop();
+  await pending;
+  const status = () =>
+    getSqlite()
+      .query<{ status: string }, []>(
+        `SELECT status FROM gateway_sessions WHERE chat_id LIKE '%"graceful"%'`,
+      )
+      .get()?.status;
+  expect(status()).toBe("running");
+  requirePermission = false;
+  const beforeRestart = sent.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  expect(
+    sent
+      .slice(beforeRestart)
+      .filter((p) => p.text === "ORC restarted before finishing this reply. Send it again."),
+  ).toHaveLength(1);
+  expect(status()).toBe("idle");
+}, 15000);
+
+test("restart notices skip turns started during startup and replies that recovery delivered", async () => {
+  requirePermission = false;
+  await service.receive({ ...message, message_id: "recover-1", thread: "recovered" });
+  getSqlite().run(
+    `UPDATE gateway_sessions SET status='running' WHERE chat_id LIKE '%"recovered"%'`,
+  );
+  getSqlite().run(
+    `UPDATE bridge_messages SET metadata=json_set(metadata,'$.channelDelivery.state','queued') WHERE rowid=(SELECT max(rowid) FROM bridge_messages WHERE role='assistant' AND direction='out' AND chat_id LIKE '%"recovered"%')`,
+  );
+  await stop();
+  requirePermission = true;
+  const count = calls.length;
+  const start = service.start.bind(service);
+  let backlog: Promise<unknown> | undefined;
+  service.start = async () => {
+    await start();
+    backlog = service
+      .receive({ ...message, message_id: "backlog-1", thread: "backlog" })
+      .catch(() => {});
+    const deadline = Date.now() + 3000;
+    while (calls.length === count && Date.now() < deadline) await Bun.sleep(10);
+  };
+  const beforeRestart = sent.length;
+  stop = await startChannelRuntime(service, agentLaunch);
+  service.start = start;
+  const notices = sent
+    .slice(beforeRestart)
+    .filter((p) => p.text === "ORC restarted before finishing this reply. Send it again.");
+  expect(notices).toHaveLength(0);
+  expect(
+    getSqlite()
+      .query<{ status: string }, []>(
+        `SELECT status FROM gateway_sessions WHERE chat_id LIKE '%"backlog"%'`,
+      )
+      .get()?.status,
+  ).toBe("running");
+  await stop();
+  await backlog;
+  requirePermission = false;
+  stop = await startChannelRuntime(service, agentLaunch);
+}, 20000);
 
 test("stop interrupts a pending agent turn and discards already queued messages", async () => {
   requirePermission = true;
@@ -1129,6 +1456,66 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls[offset + 2]?.resume).toBe(false);
   await service.receive({ ...base, message_id: "C1:4", root: "4.0", text: "no mention" });
   expect(calls).toHaveLength(offset + 3);
+});
+
+test("a thread follow-up continues the route that started it before fresh matching", async () => {
+  requirePermission = false;
+  const prefixed = {
+    id: "prefixed",
+    name: "Prefixed",
+    condition: { field: "text" as const, op: "starts_with" as const, value: "@orc asst" },
+    action: {
+      type: "agent" as const,
+      agent: "channels-fixture",
+      model: "prefixed-model",
+      project_id: "p1",
+      session: "thread" as const,
+    },
+  };
+  const followups = {
+    id: "followups",
+    name: "Followups",
+    condition: {
+      any: [
+        { field: "is_mention" as const, op: "is" as const, value: true },
+        { field: "is_followup" as const, op: "is" as const, value: true },
+      ],
+    },
+    action: {
+      type: "agent" as const,
+      agent: "channels-fixture",
+      model: "followup-model",
+      project_id: "p1",
+      session: "thread" as const,
+    },
+  };
+  const connection = {
+    id: "slack-continue",
+    name: "Slack continue",
+    provider: "slack" as const,
+    enabled: true,
+    credentials: { bot_token: "fixture", app_token: "fixture" },
+    targets: [{ id: "team", name: "Team", chat_id: "C9", user_ids: ["nir"], inbound: true }],
+    routes: [prefixed, followups],
+  };
+  await service.save(connection);
+  const base = { ...message, connection: "slack-continue", chat: "C9", is_direct: false };
+  const offset = calls.length;
+  await service.receive({ ...base, message_id: "C9:1", root: "1.0", text: "@orc asst hello" });
+  expect(calls[offset]?.opts.model).toBe("prefixed-model");
+  await service.receive({ ...base, message_id: "C9:2", thread: "1.0", root: "2.0", text: "more" });
+  expect(calls[offset + 1]).toMatchObject({ resume: true, opts: { model: "prefixed-model" } });
+  await service.receive({ ...base, message_id: "C9:3", root: "3.0", is_mention: true, text: "hi" });
+  expect(calls[offset + 2]?.opts.model).toBe("followup-model");
+  await service.receive({ ...base, message_id: "C9:4", root: "4.0", text: "@orc asst x" });
+  expect(calls[offset + 3]?.opts.model).toBe("prefixed-model");
+  await service.save({
+    ...service.connection("slack-continue"),
+    credentials: { bot_token: "fixture", app_token: "fixture" },
+    routes: [{ ...prefixed, action: { ...prefixed.action, model: "changed-model" } }, followups],
+  });
+  await service.receive({ ...base, message_id: "C9:5", thread: "4.0", root: "5.0", text: "again" });
+  expect(calls[offset + 4]).toMatchObject({ resume: false, opts: { model: "followup-model" } });
 });
 
 test("joining a Slack thread includes its parent, shares the session, and only adds missing replies", async () => {
@@ -1885,12 +2272,42 @@ test("GitHub relay routes signed issue and PR comments through rules and sends r
     const beforeFollowup = calls.length;
     deliver({ id: 10, thread: 17, text: "/orc summarize the latest update" });
     for (let wait = 0; wait < 100; wait++) {
-      if ([...comments.values()].some(({ body }) => body.includes("issuecomment-10"))) break;
+      if (
+        [...comments.values()].some(
+          ({ body }) => body.includes("issuecomment-10") && body.includes("GitHub route reply"),
+        )
+      )
+        break;
       await Bun.sleep(10);
     }
+    expect(
+      [...comments.values()].find(({ body }) => body.includes("issuecomment-10"))?.body,
+    ).toContain("GitHub route reply");
     expect(calls.slice(beforeFollowup).map(({ resume }) => resume)).toEqual([true]);
     expect(calls.at(-1)?.sent).toContain("issuecomment-10");
     expect(calls.at(-1)?.sent).not.toContain("Original GitHub description");
+    fixtureStartError = true;
+    deliver({ id: 11, thread: 22, text: "/orc summarize stale retry" });
+    for (let wait = 0; wait < 100 && !service.githubRetries(settings.id).length; wait++)
+      await Bun.sleep(10);
+    const [stale] = service.githubRetries(settings.id);
+    if (!stale) throw new Error("Expected a retry to test authorization");
+    const current = service.connection(settings.id);
+    await service.save({
+      ...current,
+      credentials: {},
+      routes: current.routes.map((route) => ({
+        ...route,
+        action: {
+          type: "agent",
+          agent: "default",
+          instance_id: "assistant",
+          project_id: "p1",
+          permissions: "read_only",
+        },
+      })),
+    });
+    expect(() => service.retryGitHubComment(settings.id, stale.id)).toThrow("no longer allowed");
   } finally {
     fixtureStartError = false;
     fixtureOutput = fixtureBefore;

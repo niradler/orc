@@ -56,6 +56,24 @@ test("Slack thread context includes the parent and earlier replies through the t
   );
 });
 
+test("scoped Slack reads constrain both parent lookups and replies to the authorized senders", async () => {
+  const read = async () => ({
+    messages: [
+      { ts: "1.000001", user: "outside", text: "private parent" },
+      { ts: "2.000001", user: "U1", text: "allowed" },
+      { ts: "3.000001", user: "U2", text: "peer" },
+      { ts: "4.000001", user: "outside", text: "denied" },
+    ],
+  });
+  for (const authors of [["U1"], ["U1", "U2"]]) {
+    const result = await readSlackContext(read, invocation, "T1", () => false, { authors });
+    expect(result.parent).not.toContain("private parent");
+    expect(result.history).toContain("allowed");
+    expect(result.history).not.toContain("denied");
+    expect(result.history?.includes("peer")).toBe(authors.includes("U2"));
+  }
+});
+
 test("Slack falls back to the exact parent and reports missing replies", async () => {
   const read = async (method: string, payload: NativePayload) => {
     if (method !== "conversations.history") throw new Error("missing_scope");
