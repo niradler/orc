@@ -26,6 +26,43 @@ afterEach(async () => {
 }, 15_000);
 
 describe("createDb", () => {
+  test("hides historical runner sessions once and preserves a manual restore on restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-session-visibility-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        DROP TRIGGER automatic_session_insert;
+        DROP TRIGGER automatic_session_update;
+        DROP TRIGGER IF EXISTS orc_change_gateway_sessions_UPDATE;
+        ALTER TABLE gateway_sessions DROP COLUMN automatic;
+        INSERT INTO gateway_sessions(id, chat_id, backend, mode, runtime_session_id) VALUES
+          ('session', '__live-sessions__', 'codex', 'direct', 'native'),
+          ('run', '__task-loop__', 'codex', 'agent:codex', 'native');
+      `);
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    for (const hidden of [1, 0]) {
+      const db = getSqlite(createDb(path));
+      try {
+        expect(
+          db
+            .query(
+              "SELECT automatic, hidden_at IS NOT NULL AS hidden FROM gateway_sessions WHERE id='session'",
+            )
+            .get(),
+        ).toEqual({ automatic: 1, hidden });
+        db.exec("UPDATE gateway_sessions SET hidden_at=NULL WHERE id='session'");
+      } finally {
+        stopChangeTracking(db);
+        db.close();
+      }
+    }
+  });
+
   test("migrates manual task links and keeps managed run ownership", () => {
     const dir = mkdtempSync(join(tmpdir(), "orc-session-meta-"));
     tempDirs.push(dir);

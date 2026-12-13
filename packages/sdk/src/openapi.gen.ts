@@ -34888,6 +34888,7 @@ export interface components {
              * @default 0
              */
             waiting_children: number;
+            automatic?: boolean;
             /** @default false */
             hidden: boolean;
             /** @default false */

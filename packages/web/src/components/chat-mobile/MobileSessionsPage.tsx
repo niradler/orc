@@ -20,7 +20,12 @@ import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
 import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
-import { SessionModeIcon, SessionRunChip, SubagentChip } from "@/components/SessionRowContent";
+import {
+  AutomaticSessionIcon,
+  SessionModeIcon,
+  SessionRunChip,
+  SubagentChip,
+} from "@/components/SessionRowContent";
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -506,7 +511,6 @@ function MobileHistoryRow({
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
   const terminal = !!entry.terminalId;
-  const hidden = entry.kind === "native" && !!entry.session.hidden;
   const status = AGENT_STATES[state].label;
   const host = entryHost(entry);
   const model = sessionModelName(entry);
@@ -549,7 +553,7 @@ function MobileHistoryRow({
           type="button"
           data-testid={testId}
           aria-current={selected ? "true" : undefined}
-          aria-label={`${entry.title} · ${status}`}
+          aria-label={`${entry.title} · ${status}${entry.automatic ? " · Automatically started session" : ""}`}
           disabled={pending}
           onClick={onSelect}
           className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
@@ -569,6 +573,7 @@ function MobileHistoryRow({
                 entry.title
               )}
             </span>
+            {entry.automatic && <AutomaticSessionIcon />}
             {terminal && (
               <SquareTerminal
                 size={13}
@@ -596,7 +601,6 @@ function MobileHistoryRow({
                 Ready to resume
               </span>
             )}
-            {hidden && <span className="shrink-0 text-outline">Hidden</span>}
             {tab?.draft && <span className="shrink-0 text-warning">Draft</span>}
             {entry.kind === "archive" && <span className="shrink-0">Import and resume</span>}
           </span>

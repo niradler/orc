@@ -78,6 +78,8 @@ export const ArchiveSearchSchema = z
   .strict();
 export type ArchiveSearch = z.output<typeof ArchiveSearchSchema>;
 export type ArchiveSession = {
+  hidden?: boolean;
+  automatic?: boolean;
   id: string;
   project_id: string | null;
   source_id: string;

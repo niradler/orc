@@ -306,7 +306,7 @@ export function useSessionHistory({
     chat.tabs,
     threads.data?.threads ?? [],
     deepSearching ? (contentSearch.data?.hits ?? []) : (live.data?.sessions ?? []),
-    archive.data?.sessions ?? [],
+    archive.data?.sessions.filter((session) => includeHidden || !session.hidden) ?? [],
     search,
     projectScope,
     terminals,
