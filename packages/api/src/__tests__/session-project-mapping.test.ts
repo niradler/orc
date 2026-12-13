@@ -371,6 +371,30 @@ test("projectIdFor matches project scopes when targeting the configured default 
   }
 });
 
+test("a long session history releases old project and Git root lookups", async () => {
+  invalidateProjectFolderCache();
+  const runtime = stubSshRuntime("history-box");
+  const commands: string[] = [];
+  const exec = runtime.exec;
+  runtime.exec = (argv, opts) => {
+    if (argv[2] === "/history/0") commands.push(argv[3] ?? "");
+    return exec(argv, opts);
+  };
+  const project = await req(app, "POST", "/projects", {
+    name: "history-box",
+    scope: "/workspace",
+    host: "history-box",
+  });
+  expect(project.status).toBe(201);
+  await reconcileSessionProjects();
+  await projectIdFor("/history/0", runtime);
+  await projectIdFor("/history/0", runtime);
+  expect(commands).toEqual(["rev-parse", "remote"]);
+  for (let i = 1; i <= 4096; i++) await projectIdFor(`/history/${i}`, runtime);
+  await projectIdFor("/history/0", runtime);
+  expect(commands).toEqual(["rev-parse", "remote", "rev-parse", "remote"]);
+});
+
 test("project host overrides global default host in API and projectIdFor", async () => {
   const created = await (
     await req(app, "POST", "/projects", {

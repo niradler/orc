@@ -104,6 +104,16 @@ let cachedFoldersHost: string | null = null;
 let foldersInFlight: Promise<FolderRow[]> | null = null;
 let cachedProjectsAt = 0;
 const PROJECT_ROWS_TTL_MS = 30_000;
+const MAX_FOLDER_LOOKUPS = 4096;
+
+// Sessions can visit new worktrees indefinitely without a project edit.
+function rememberFolder(cache: Map<string, string | null>, key: string, value: string | null) {
+  cache.set(key, value);
+  if (cache.size > MAX_FOLDER_LOOKUPS) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
 
 /** Project folders, remotes and worktree roots change together; drop every derived lookup. */
 export function invalidateProjectFolderCache(): void {
@@ -225,7 +235,7 @@ export async function repoRootFor(cwd: string, runtime: HostRuntime): Promise<st
   } catch {
     root = null;
   }
-  repoRootByCwd.set(key, root);
+  rememberFolder(repoRootByCwd, key, root);
   return root;
 }
 
@@ -280,7 +290,7 @@ export async function projectIdFor(
   // Historical sessions outlive their worktrees. Direct scope matches still
   // apply, but neither Git lookup can run in a missing local directory.
   if (!id && runtime.host.kind === "local" && !(await runtime.isDirectory(cwd))) {
-    projectByCwd.set(key, null);
+    rememberFolder(projectByCwd, key, null);
     return null;
   }
   if (!id && folders.length > 0) {
@@ -298,6 +308,6 @@ export async function projectIdFor(
       id = null;
     }
   }
-  projectByCwd.set(key, id);
+  rememberFolder(projectByCwd, key, id);
   return id;
 }
