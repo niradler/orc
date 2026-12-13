@@ -91,6 +91,26 @@ test("maps a folder to the most specific project and resolves a worktree to its 
   expect(await projectIdFor(worktreeFolder)).toBe(worktree?.id ?? null);
 });
 
+test("missing local folders still match scopes without launching Git for unmatched paths", async () => {
+  invalidateProjectFolderCache();
+  let calls = 0;
+  const local = hostRuntime(execHostFor(null));
+  const runtime: HostRuntime = {
+    ...local,
+    exec(argv, opts) {
+      calls++;
+      return local.exec(argv, opts);
+    },
+  };
+  const project = await projectIdFor(nestedProjectFolder, runtime);
+  expect(project).toBeTruthy();
+  expect(await projectIdFor(join(nestedProjectFolder, "gone"), runtime)).toBe(project);
+  expect(await projectIdFor(join(worktreeBase, "gone"), runtime)).toBeNull();
+  expect(calls).toBe(0);
+  expect(await projectIdFor(worktreeFolder, runtime)).toBeTruthy();
+  expect(calls).toBeGreaterThan(0);
+});
+
 test("reconciles an existing session and its notifications after a project folder is set", async () => {
   const project = getSqlite()
     .query<{ id: string }, []>("SELECT id FROM projects WHERE name='mapping-nested'")

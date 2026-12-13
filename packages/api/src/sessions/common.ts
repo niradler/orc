@@ -277,6 +277,12 @@ export async function projectIdFor(
   if (!rows.length) return null;
   const folders = await projectFolders(rows, runtime, defaultHost);
   let id = projectForFolder(cwd, folders)?.id ?? null;
+  // Historical sessions outlive their worktrees. Direct scope matches still
+  // apply, but neither Git lookup can run in a missing local directory.
+  if (!id && runtime.host.kind === "local" && !(await runtime.isDirectory(cwd))) {
+    projectByCwd.set(key, null);
+    return null;
+  }
   if (!id && folders.length > 0) {
     const root = await repoRootFor(cwd, runtime);
     if (root) id = projectForFolder(root, folders)?.id ?? null;
