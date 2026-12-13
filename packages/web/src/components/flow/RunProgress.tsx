@@ -19,6 +19,7 @@ function approvalDecision(outcome: string | null) {
     case "decline":
     case "declined":
       return "Rejected";
+    case "request_changes":
     case "changes_requested":
       return "Changes requested";
     default:

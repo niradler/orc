@@ -777,7 +777,7 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
       name: "notes-review",
       entry: "review",
       nodes: { review: { kind: "human", prompt: "Review changelog" }, done: { kind: "terminal" } },
-      edges: [{ from: "review", to: "done", when: { outcome: "approve" } }],
+      edges: [{ from: "review", to: "done", when: { outcome: "request_changes" } }],
     };
     const draft = (data: object) =>
       apiPost<{ id: string; flow_id: string }>(request, "/factory/drafts", { project_id, ...data });
@@ -848,14 +848,15 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
       .getByTestId("attention-open-flow")
       .click();
     await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}\\?step=${run.steps[0].id}`));
-    await page.getByTestId("factory-outcome").selectOption("approve");
+    await page.getByTestId("factory-outcome").selectOption("request_changes");
     await page.getByTestId("factory-answer").click();
     await page.getByTestId("confirm-dialog-confirm").click();
     await expect(page.getByTestId("factory-status")).toHaveText("completed");
     await expect(progress).toHaveAttribute("data-flow-status", "completed");
+    await expect(progress).toContainText("Changes requested");
     await observer.close();
     await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
-    await expect(page.getByTestId("factory-stage-detail")).toContainText("approve");
+    await expect(page.getByTestId("factory-stage-detail")).toContainText("request_changes");
   } finally {
     await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
   }

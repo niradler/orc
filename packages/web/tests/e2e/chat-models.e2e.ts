@@ -6,6 +6,7 @@ import {
   chooseChatModel,
   openChatModel,
   showPickerTab,
+  showSessionSection,
 } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
@@ -391,3 +392,61 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
   });
 }
+
+test("closing an idle chat during a failed model save restores the saved choice", async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: `Bearer ${API_SECRET}` };
+  await request.patch("/api/settings", {
+    headers,
+    data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "first-model" }) },
+  });
+  await page.route("**/api/chat/models?**", (route) =>
+    route.fulfill({
+      json: {
+        models: [
+          { id: "first-model", label: "First model", isDefault: true },
+          { id: "next-model", label: "Next model" },
+        ],
+        warning: null,
+      },
+    }),
+  );
+  await gotoView(page, "activity");
+  await page.goto("/tasks?chat=full");
+  await showSessionSection(page, "recents");
+  const panel = page.getByTestId("chat-panel");
+  const title = `Model-save-${Date.now()}`;
+  await panel.getByTestId("chat-input").fill(`Reply with exactly: ${title}.`);
+  await panel.getByTestId("chat-send-button").click();
+  await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  const hold = Promise.withResolvers<void>();
+  await page.route("**/api/chat/threads/*/config", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    await hold.promise;
+    await route.fulfill({ status: 409, json: { error: "Model save refused" } });
+  });
+  const response = page.waitForResponse((r) => r.status() === 409 && r.url().endsWith("/config"));
+  const row = panel
+    .getByTestId("chat-session-list")
+    .getByTestId(/^chat-(session-select|resume-thread|resume-live)$/)
+    .filter({ hasText: title });
+  try {
+    await chooseChatModel(page, "next-model");
+    await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+    await panel
+      .getByTestId("chat-tab")
+      .filter({ has: page.locator('[data-testid="chat-session-select"][aria-current="true"]') })
+      .getByTestId("chat-tab-close")
+      .click();
+    await expect(panel.getByTestId("chat-message-content")).toHaveCount(0);
+  } finally {
+    hold.resolve();
+  }
+  await response;
+  await row.click();
+  await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
+  await expect(page.getByTestId("chat-model-current")).toHaveText("First model");
+});

@@ -111,6 +111,7 @@ export interface ChatTab {
   workspace?: ChatWorkspace;
   createdAt?: number;
   projectId?: string | null;
+  pendingModelSaves?: number;
   /** Closed from the open list; retained in history so drafts and background work survive. */
   hidden?: boolean;
   key: string;
@@ -197,6 +198,7 @@ function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
 function releasable(tab: ChatTab): boolean {
   return Boolean(
     tab.hidden &&
+      !tab.pendingModelSaves &&
       (tab.thread || isBlank(tab)) &&
       !tab.draft &&
       !tab.files.length &&
@@ -1776,7 +1778,11 @@ function useChatStore(desktopViewport: boolean) {
         return;
       }
       const threadId = current.thread.id;
-      update(key, (tab) => ({ config: { ...tab.config, model } }));
+      // Keep the tab until a failed save can roll back its optimistic choice.
+      update(key, (tab) => ({
+        config: { ...tab.config, model },
+        pendingModelSaves: (tab.pendingModelSaves ?? 0) + 1,
+      }));
       try {
         const saved = await api.chat.configure(threadId, { model });
         update(key, (tab) =>
@@ -1798,6 +1804,8 @@ function useChatStore(desktopViewport: boolean) {
               }
             : {},
         );
+      } finally {
+        update(key, (tab) => ({ pendingModelSaves: (tab.pendingModelSaves ?? 1) - 1 }));
       }
     },
     [find, setConfig, update],
