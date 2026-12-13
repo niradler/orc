@@ -25,6 +25,7 @@ import { Highlight } from "@/components/Highlight";
 import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
+  AutomaticSessionIcon,
   SessionRowContent,
   SessionRunChip,
   SubagentChip,
@@ -310,7 +311,7 @@ export function ChatSessionPicker({
             </select>
             <ActionHelp
               label="Show hidden sessions"
-              description="Hidden sessions stay out of the list until you show and restore them."
+              description="Include hidden sessions in the list. A robot marks sessions ORC started automatically."
             >
               <Button
                 type="button"
@@ -828,7 +829,6 @@ export function HistoryRow({
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
   const status = AGENT_STATES[state].label;
-  const hidden = entry.kind === "native" && !!entry.session.hidden;
   const live = entry.kind === "native" ? entry.session : null;
   const testId = terminal
     ? "chat-open-terminal"
@@ -905,14 +905,7 @@ export function HistoryRow({
                         Sent to {entry.session.send.host_label}
                       </span>
                     )}
-                  {hidden && (
-                    <span
-                      data-testid="chat-session-hidden-badge"
-                      className="shrink-0 text-xs text-outline"
-                    >
-                      Hidden
-                    </span>
-                  )}
+                  {entry.automatic && <AutomaticSessionIcon />}
                   {terminal && (
                     <SquareTerminal
                       size={13}
@@ -926,7 +919,6 @@ export function HistoryRow({
             <span className="sr-only">
               {agent ? ` · ${agent}` : ""}
               {terminal ? " · Terminal" : ""}
-              {hidden ? " · Hidden" : ""}
               {tab?.draft ? " · Draft" : ""}
               {entry.kind === "archive" ? " · Import and resume" : ""}
             </span>

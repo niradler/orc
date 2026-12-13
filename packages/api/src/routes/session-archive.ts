@@ -1,5 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { changes } from "@orc/core/changes";
+import { codingAgent } from "@orc/core/coding-agents";
 import { ValidationError } from "@orc/core/errors";
 import {
   ARCHIVE_MAX_BYTES,
@@ -242,9 +243,32 @@ app.openapi(
     c.header("Cache-Control", "no-store");
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
     const result = await (await getSessionArchive()).search(c.req.valid("query"));
+    // Local archive hits can outlive the native list page or match only in full-text search.
+    const native = getSqlite().query<
+      { hidden_at: number | null; automatic: number },
+      [string, string, string, string | null]
+    >(
+      `SELECT hidden_at, automatic FROM gateway_sessions
+       WHERE chat_id='__live-sessions__' AND backend=? AND IFNULL(execution_host,'')=?
+         AND runtime_session_id=? AND project_id IS ?`,
+    );
+    const sessions = result.sessions
+      .filter((s) => access.allows(s.project_id))
+      .map((s) => {
+        if (!s.source_id.startsWith("orc-host:")) return s;
+        const host = s.source_id.slice("orc-host:".length);
+        for (const backend of new Set([
+          s.agent,
+          ...(codingAgent(s.agent)?.sessionBackends ?? []),
+        ])) {
+          const row = native.get(backend, host === "local" ? "" : host, s.native_id, s.project_id);
+          if (row) return { ...s, hidden: row.hidden_at != null, automatic: !!row.automatic };
+        }
+        return s;
+      });
     return c.json({
       ...result,
-      sessions: result.sessions.filter((s) => access.allows(s.project_id)),
+      sessions,
     });
   },
 );

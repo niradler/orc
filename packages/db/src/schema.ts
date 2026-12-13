@@ -355,6 +355,7 @@ export const gateway_sessions = sqliteTable(
     title: text("title"),
     // A human's name wins over the title the agent store reports, which a re-sync rewrites.
     display_title: text("display_title"),
+    automatic: integer("automatic", { mode: "boolean" }).default(false).notNull(),
     hidden_at: integer("hidden_at", { mode: "timestamp" }),
     model: text("model"),
     status: text("status", { enum: ["idle", "running", "stopped", "error"] })

@@ -148,6 +148,7 @@ const LiveSessionSchema = z
     waiting_children: z.number().int().default(0).openapi({
       description: "Child sessions parked on a human question or approval",
     }),
+    automatic: z.boolean().optional(),
     hidden: z.boolean().default(false),
     renamed: z.boolean().default(false),
     project_id: z.string().nullable(),
@@ -629,6 +630,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,
+      automatic: r.automatic,
       hidden: r.hidden_at != null,
       renamed: r.display_title != null,
       project_id: r.project_id ?? null,

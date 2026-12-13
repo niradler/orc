@@ -308,6 +308,7 @@ export type LiveSession = {
   working_children?: number;
   /** Child sessions parked on a human question or approval. */
   waiting_children?: number;
+  automatic?: boolean;
   hidden?: boolean;
   renamed?: boolean;
   project_id: string | null;

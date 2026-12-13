@@ -468,6 +468,7 @@ function setupDb(sqlite: Database): void {
     // Housekeeping a re-sync must not overwrite: a human rename and a hidden row.
     "ALTER TABLE gateway_sessions ADD COLUMN display_title TEXT",
     "ALTER TABLE gateway_sessions ADD COLUMN hidden_at INTEGER",
+    "ALTER TABLE gateway_sessions ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0",
     // Drift fix: schema.ts has declared bridge_chats.project_id for a while, but
     // it was only ever added to existing DBs out-of-band — fresh installs never
     // got it, so any drizzle insert into bridge_chats failed. Skipped as a
@@ -549,6 +550,7 @@ function setupDb(sqlite: Database): void {
     .immediate();
   mergeDuplicateLiveSessions(sqlite);
   sqlite.exec(INDEXES);
+  installAutomaticSessions(sqlite);
   syncTaskSearchTrigger(sqlite);
 
   // FTS5 has no unique constraint on id: INSERT OR IGNORE appended another
@@ -575,6 +577,50 @@ function setupDb(sqlite: Database): void {
     sqlite.exec(`INSERT OR IGNORE INTO bridge_chats (id, platform, chat_id, mode, authorized, updated_at, created_at)
       VALUES ('__live-sessions__', 'telegram', '__live-sessions__', 'direct', 0, unixepoch(), unixepoch())`);
   } catch {}
+}
+
+// Runner and watcher write separate rows, in either order. Mark the native row
+// only once so a subsequent "Show in list" survives resumes and restarts.
+function installAutomaticSessions(sqlite: Database): void {
+  sqlite
+    .transaction(() => {
+      if (
+        sqlite
+          .query(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='automatic_session_insert'",
+          )
+          .get()
+      )
+        return;
+      sqlite.exec(`
+      CREATE INDEX IF NOT EXISTS gateway_sessions_runner_native_idx
+        ON gateway_sessions(backend, IFNULL(execution_host, ''), runtime_session_id)
+        WHERE chat_id = '__task-loop__' AND runtime_session_id IS NOT NULL;
+    `);
+      const mark = `UPDATE gateway_sessions SET automatic=1, hidden_at=COALESCE(hidden_at, unixepoch())
+      WHERE chat_id='__live-sessions__' AND automatic=0 AND runtime_session_id IS NOT NULL`;
+      const owned = `EXISTS (
+      SELECT 1 FROM gateway_sessions runner WHERE runner.chat_id='__task-loop__'
+        AND runner.backend=gateway_sessions.backend
+        AND IFNULL(runner.execution_host,'')=IFNULL(gateway_sessions.execution_host,'')
+        AND runner.runtime_session_id=gateway_sessions.runtime_session_id
+    )`;
+      sqlite.exec(`${mark} AND ${owned}`);
+      for (const [name, event] of [
+        ["insert", "INSERT"],
+        ["update", "UPDATE OF runtime_session_id, execution_host, backend"],
+      ]) {
+        sqlite.exec(`
+        CREATE TRIGGER automatic_session_${name} AFTER ${event} ON gateway_sessions
+        WHEN NEW.chat_id IN ('__task-loop__','__live-sessions__') AND NEW.runtime_session_id IS NOT NULL
+        BEGIN
+          ${mark} AND backend=NEW.backend AND IFNULL(execution_host,'')=IFNULL(NEW.execution_host,'')
+            AND runtime_session_id=NEW.runtime_session_id AND ${owned};
+        END;
+      `);
+      }
+    })
+    .immediate();
 }
 
 const LIVE_SESSION_REFERENCES = [
