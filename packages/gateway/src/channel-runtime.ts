@@ -1276,7 +1276,7 @@ export async function startChannelRuntime(
       route.action.type !== "agent" ||
       route.action.session === "message"
     ) {
-      return false;
+      return undefined;
     }
     const named = target.user_ids.includes(message.sender);
     const chatKey = channelChatKey(route, message, named);
@@ -1284,9 +1284,14 @@ export async function startChannelRuntime(
       route.action.session === "continue" && named
         ? channelChatKey(route, message, false)
         : chatKey;
-    return !!getSqlite()
-      .query("SELECT 1 FROM bridge_chats WHERE id IN (?, ?) AND session_id IS NOT NULL")
-      .get(chatKey, senderKey);
+    return (
+      getSqlite()
+        .query<{ text: string }, [string, string]>(
+          `SELECT m.text FROM bridge_chats b JOIN bridge_messages m ON m.chat_id=b.id AND m.direction='in'
+ WHERE b.id IN (?, ?) AND b.session_id IS NOT NULL ORDER BY m.rowid LIMIT 1`,
+        )
+        .get(chatKey, senderKey)?.text ?? undefined
+    );
   };
   service.unmatched = async (message, target) => {
     if (service.connection(message.connection).provider === "github") return;

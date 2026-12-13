@@ -113,11 +113,8 @@ export class ChannelService {
         !targetAccepts(recipient, message.chat, message.thread, message.sender)
       )
         return false;
-      const selected = routeMessage(
-        connection.routes,
-        routedMessage,
-        new Date(),
-        (candidate) => this.continues?.(candidate, routedMessage, recipient) ?? false,
+      const selected = routeMessage(connection.routes, routedMessage, new Date(), (candidate) =>
+        this.continues?.(candidate, routedMessage, recipient),
       );
       return !!selected && fingerprint(selected) === fingerprint(route);
     };
@@ -178,7 +175,7 @@ export class ChannelService {
   private readonly turns = new Map<string, Promise<void>>();
   private readonly turnEpoch = new Map<string, number>();
   private readonly pending = new Map<string, number>();
-  private readonly pendingThreadRoutes = new Map<string, number>();
+  private readonly pendingThreadRoutes = new Map<string, { count: number; text: string }>();
   private readonly quotas = new Map<string, { until: number; count: number }>();
   private pendingTotal = 0;
   private stopped = false;
@@ -191,7 +188,7 @@ export class ChannelService {
   unmatched: ((message: ChannelInbound, target: ChannelTarget) => Promise<void>) | undefined;
   followup: ((message: ChannelInbound) => boolean) | undefined;
   continues:
-    | ((route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) => boolean)
+    | ((route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) => string | undefined)
     | undefined;
 
   constructor(
@@ -998,13 +995,14 @@ export class ChannelService {
         message,
         routedAt,
         (candidate) =>
-          this.continues?.(candidate, message, recipient) ||
+          this.continues?.(candidate, message, recipient) ??
           (queued &&
-            !!message.thread &&
-            message.kind === "message" &&
-            !message.event &&
-            !message.retry &&
-            this.pendingThreadRoutes.has(pendingRouteKey(candidate, recipient))),
+          message.thread &&
+          message.kind === "message" &&
+          !message.event &&
+          !message.retry
+            ? this.pendingThreadRoutes.get(pendingRouteKey(candidate, recipient))?.text
+            : undefined),
       );
     if (message.thread && threadKey && this.turns.has(threadKey)) message.is_followup = true;
     const route = selectRoute(c, target, true);
@@ -1048,8 +1046,13 @@ export class ChannelService {
     quota.count++;
     this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
     const affinity = threadTurn && pendingRouteKey(route, target);
-    if (affinity)
-      this.pendingThreadRoutes.set(affinity, (this.pendingThreadRoutes.get(affinity) ?? 0) + 1);
+    if (affinity) {
+      const pending = this.pendingThreadRoutes.get(affinity);
+      this.pendingThreadRoutes.set(affinity, {
+        count: (pending?.count ?? 0) + 1,
+        text: pending?.text ?? message.text,
+      });
+    }
     this.pendingTotal++;
     const previous = this.turns.get(key) ?? Promise.resolve();
     let deferred = false;
@@ -1094,8 +1097,8 @@ export class ChannelService {
       if (count) this.pending.set(key, count);
       else this.pending.delete(key);
       if (affinity) {
-        const remaining = (this.pendingThreadRoutes.get(affinity) ?? 1) - 1;
-        if (remaining) this.pendingThreadRoutes.set(affinity, remaining);
+        const pending = this.pendingThreadRoutes.get(affinity);
+        if (pending && pending.count > 1) pending.count--;
         else this.pendingThreadRoutes.delete(affinity);
       }
       if (this.turns.get(key) === next) this.turns.delete(key);

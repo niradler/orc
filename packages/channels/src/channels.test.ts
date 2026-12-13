@@ -75,22 +75,64 @@ test("ordered nested AND/OR/NOT routing is first-match and defaults to no route"
   expect(() => route("bad", { field: "text", op: "matches", value: "(a+)+" })).toThrow();
 });
 
-test("a thread continuation never overrides a matching ignore route", () => {
+test("a thread continuation still applies the route's condition to the current sender", () => {
   const block = ChannelRouteSchema.parse({
     id: "block-bob",
     name: "block-bob",
     condition: { field: "sender", op: "is", value: "bob" },
     action: { type: "ignore" },
   });
-  const assistant = route("assistant", { field: "sender", op: "is", value: "nir" });
-  const continues = (r: { id: string }) => r.id === "assistant";
-  const reply = { ...inbound, thread: "t1", is_followup: true };
+  const assistant = route("assistant", {
+    all: [
+      { field: "text", op: "starts_with", value: "asst" },
+      { field: "sender", op: "in", value: ["nir", "dana"] },
+    ],
+  });
+  const worker = route("worker", { field: "is_direct", op: "is", value: true });
+  const opener = (r: { id: string }) => (r.id === "assistant" ? "asst hello" : undefined);
+  const reply = { ...inbound, thread: "t1", is_followup: true, text: "no prefix" };
+  expect(routeMessage([assistant, worker], reply, undefined, opener)?.id).toBe("assistant");
   expect(
-    routeMessage([block, assistant], { ...reply, sender: "bob" }, undefined, continues)?.id,
-  ).toBe("block-bob");
-  expect(
-    routeMessage([block, assistant], { ...reply, text: "no prefix" }, undefined, continues)?.id,
+    routeMessage([assistant, worker], { ...reply, sender: "dana" }, undefined, opener)?.id,
   ).toBe("assistant");
+  expect(
+    routeMessage([assistant, worker], { ...reply, sender: "eve" }, undefined, opener)?.id,
+  ).toBe("worker");
+  expect(
+    routeMessage([block, assistant, worker], { ...reply, sender: "bob" }, undefined, opener)?.id,
+  ).toBe("block-bob");
+  const open = route("open", { always: true });
+  expect(
+    routeMessage([block, open], { ...reply, sender: "bob" }, undefined, (r) =>
+      r.id === "open" ? "hi" : undefined,
+    )?.id,
+  ).toBe("block-bob");
+});
+
+test("a persistent agent route keeps no run settings of its own", () => {
+  const parsed = ChannelRouteSchema.parse({
+    id: "assistant",
+    name: "assistant",
+    condition: { always: true },
+    action: {
+      type: "agent",
+      agent: "default",
+      instance_id: "assistant",
+      project_id: "project",
+      permissions: "read_only",
+      model: "some-model",
+      effort: "high",
+    },
+  });
+  expect(parsed.action).toEqual({
+    type: "agent",
+    agent: "default",
+    instance_id: "assistant",
+    project_id: "project",
+    session: "continue",
+    permissions: "ask",
+  });
+  expect(route("worker", { always: true }).action).toMatchObject({ agent: "codex" });
 });
 
 test("Otherwise is explicit, last, optional and does not shadow earlier enabled rules", () => {

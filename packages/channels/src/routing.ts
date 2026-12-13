@@ -66,7 +66,7 @@ export function routeMessage(
   routes: ChannelRoute[],
   message: ChannelInbound,
   now = new Date(),
-  continues?: (route: ChannelRoute) => boolean,
+  opener?: (route: ChannelRoute) => string | undefined,
 ): ChannelRoute | undefined {
   const fresh = routes.find(
     (route) =>
@@ -76,10 +76,15 @@ export function routeMessage(
   );
   if (fresh?.action.type === "ignore") return fresh;
   return (
-    (continues &&
-      routes.find(
-        (route) => route.enabled && validChannelCondition(route.condition) && continues(route),
-      )) ??
+    (opener &&
+      routes.find((route) => {
+        if (!route.enabled || !validChannelCondition(route.condition)) return false;
+        const text = opener(route);
+        return (
+          text !== undefined &&
+          matchesCondition(route.condition, { ...message, text, is_mention: true }, now)
+        );
+      })) ??
     fresh
   );
 }
