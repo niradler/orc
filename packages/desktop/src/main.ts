@@ -53,7 +53,7 @@ import {
 } from "./connection-settings.js";
 import { attachContextMenu } from "./context-menu-window.js";
 import { type Daemon, ensureDaemon } from "./daemon.js";
-import { acknowledgeMacInstall } from "./mac-install.js";
+import { reportMacInstall } from "./mac-install.js";
 import {
   NOTIFY_CHANNEL,
   OPEN_CHANNEL,
@@ -720,6 +720,15 @@ function hardenSession(): void {
 }
 
 async function start(): Promise<void> {
+  const updateApp =
+    process.platform === "darwin" && app.isPackaged ? resolve(process.execPath, "../../..") : null;
+  const updateVersion = app.getVersion();
+  const failUpdate = (error: unknown): boolean => {
+    if (!updateApp || !reportMacInstall(updateApp, updateVersion, "failed")) return false;
+    console.error("[orc-desktop] Updated app could not start:", error);
+    app.quit();
+    return true;
+  };
   connection = readConnectionSettings(connectionPath());
   hardenSession();
   installRequestHeaders();
@@ -729,21 +738,22 @@ async function start(): Promise<void> {
   try {
     await bringUp();
   } catch (err) {
+    if (failUpdate(err)) return;
     await recover(err instanceof Error ? err.message : String(err), false);
   }
   if (quitting || !daemon) return;
   try {
     firstRunSetup();
     createTray();
-    if (process.platform === "darwin" && app.isPackaged)
-      acknowledgeMacInstall(resolve(process.execPath, "../../.."), app.getVersion());
     applyTarget(connection);
     updateLocalActions();
     const startHidden =
       process.argv.includes(HIDDEN_FLAG) ||
       (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
     if (!startHidden || openRequested) showWindow();
+    if (updateApp) reportMacInstall(updateApp, updateVersion, "ready");
   } catch (err) {
+    if (failUpdate(err)) return;
     dialog.showErrorBox("orc failed to start", err instanceof Error ? err.message : String(err));
     app.quit();
   }
