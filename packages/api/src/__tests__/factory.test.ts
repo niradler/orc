@@ -143,6 +143,26 @@ test("created task, parallel timers, join and child approval survive restart wit
   });
 });
 
+test("one sweep respects different budgets on the same saved flow revision", async () => {
+  const flow_id = await save({ ...wait, name: "mixed-budgets" });
+  const runs: FactoryRun[] = [];
+  for (const [key, seconds] of [
+    ["first", 30],
+    ["second", 30],
+    ["short", 5],
+    ["last", 30],
+  ] as const) {
+    runs.push(await post("runs", { project_id, flow_id, key, budget: { seconds } }));
+  }
+  const now = Math.max(...runs.map((run) => run.started_at));
+  await drainFactory({ now: now + 6 });
+  const states = () => Promise.all(runs.map(async (run) => (await view(run.id)).status));
+  expect(await states()).toEqual(["running", "running", "halted", "running"]);
+  closeDb();
+  await drainFactory({ now: now + 11 });
+  expect(await states()).toEqual(["completed", "completed", "halted", "completed"]);
+});
+
 test("both supervisor and graph halts apply the configured task status in the same checkpoint", async () => {
   for (const timeout of [true, false]) {
     const flow_id = await save({
