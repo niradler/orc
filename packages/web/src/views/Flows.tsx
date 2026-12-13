@@ -330,7 +330,7 @@ export default function Flows({ projectId }: { projectId: string }) {
 }
 
 function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
-  const [runId, selectRun] = useState(runs[0].id);
+  const [runId, selectRun] = useState<string>();
   const selected = runs.find((run) => run.id === runId) ?? runs[0];
   return (
     <div className="space-y-4" data-testid="library-task-flow">
@@ -343,12 +343,15 @@ function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
             aria-pressed={selected.id === run.id}
             data-testid={`task-flow-history-${run.id}`}
             onClick={() => selectRun(run.id)}
-            className="min-h-9 w-full justify-start gap-2 max-md:min-h-11"
+            className="min-h-11 w-full flex-col items-stretch gap-0 py-1.5 text-left"
           >
-            <span className="min-w-0 flex-1 truncate text-left">{run.task_title}</span>
-            <span className="text-xs text-muted-foreground">{run.status}</span>
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              {formatUnixTime(run.started_at)}
+            <span className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{run.task_title}</span>
+              <span className="text-xs text-muted-foreground">{run.status}</span>
+            </span>
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="truncate">{formatUnixTime(run.started_at)}</span>
+              <span className="font-mono">{run.id}</span>
             </span>
           </Button>
         ))}

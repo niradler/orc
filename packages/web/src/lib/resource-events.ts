@@ -31,6 +31,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
     "project-comments",
     "task-links",
     "task-flow",
+    "project-task-flow-runs",
     "task-goal",
     "goal",
     "goals",
@@ -81,7 +82,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
   // Only lists rank by reads; refreshing an open memory would count another read.
   "memory-usage": ["memories"],
   agents: ["agents", "agent", "agent-packages", "setup-components"],
-  flows: ["flows", "flow"],
+  flows: ["flows", "flow", "project-task-flow-runs"],
   rules: ["rules"],
   "human-requests": [
     "human-requests",

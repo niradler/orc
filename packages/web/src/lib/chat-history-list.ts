@@ -288,10 +288,8 @@ export function chatHistoryList(
     );
   const rollup = (entry: ChatHistoryEntry) => {
     entry.durableActivityAt =
-      entry.kind === "native" &&
-      entry.session.transcript_pending &&
-      !entry.seenKeys.some((key) => key.startsWith("archive:"))
-        ? 0
+      entry.kind === "native" && entry.session.transcript_pending
+        ? (entry.durableActivityAt ?? 0)
         : entry.updatedAt;
     if (!entry.children) return;
     for (const child of entry.children) rollup(child);
@@ -311,7 +309,6 @@ export function chatHistoryList(
       ...entry.children.flatMap((child) => (child.durableActivityAt ? child.seenKeys : [])),
     );
   };
-  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const terminal of terminals) {
     // A plain shell terminal is a workspace pane, not a conversation; only
     // coding-agent terminals belong in session history.
@@ -369,6 +366,8 @@ export function chatHistoryList(
     entry.provider ??= session.agent;
     if (entry.projectId === undefined) entry.projectId = session.project_id;
     entry.updatedAt = Math.max(entry.updatedAt, date);
+    if (entry.kind === "native" && entry.session.transcript_pending)
+      entry.durableActivityAt = Math.max(entry.durableActivityAt ?? 0, date);
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
     if (hit.passages?.length) entry.snippets = hit.passages.map((passage) => passage.snippet);
     // A full-text archive hit must still reveal its canonical conversation, even if the title differs.
@@ -378,6 +377,7 @@ export function chatHistoryList(
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
     );
   }
+  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const entry of entries) {
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;

@@ -343,7 +343,7 @@ app.openapi(listTaskFlowRunsRoute, (c) => {
                PARTITION BY run.flow_name, run.flow_source ORDER BY run.started_at DESC, run.rowid DESC
              ) AS rank
       FROM flow_runs run JOIN tasks task ON task.id = run.task_id
-      WHERE task.project_id = ? AND run.flow_source != 'builtin'
+      WHERE run.project_id = ? AND run.flow_source != 'builtin'
     )
     SELECT id, task_id, flow_name, flow_source, status, started_at, task_title
     FROM recent WHERE rank <= 5 ORDER BY started_at DESC, created_order DESC

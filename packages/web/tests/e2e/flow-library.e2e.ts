@@ -34,9 +34,22 @@ test("@sanity Saved opens custom task flow graphs and their recent runs", async 
     const unrunName = tid("unrun");
     const startRun = () =>
       apiPost<{ flow_run_id: string }>(request, flow, { name: flowName, start: true });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const connected = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/events" && response.ok(),
+    );
+    await gotoView(page, "skills");
+    await page.goto(`/flows?project=${project.id}`);
+    await connected;
+    await page.getByTestId("flow-tab-saved").click();
     await saveDefinition(unrunName, "setup");
+    await expect(page.getByTestId(`task-flow-row-${unrunName}`)).toBeVisible();
     await saveDefinition(flowName, "baseline");
+    const row = page.getByTestId(`task-flow-row-${flowName}`);
+    await expect(row).toBeVisible();
     const first = await startRun();
+    await expect(row).toContainText("Compare the baseline");
     await apiPost(request, `${flow}/resume`, {
       outcome: "pass",
       summary: "Baseline was reviewed.",
@@ -48,10 +61,6 @@ test("@sanity Saved opens custom task flow graphs and their recent runs", async 
     await saveDefinition(flowName, "coach");
     const latest = await startRun();
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await gotoView(page, "skills");
-    await page.goto(`/flows?project=${project.id}`);
-    await page.getByTestId("flow-tab-saved").click();
     await page.getByTestId(`task-flow-row-${unrunName}`).click();
     await expect(page.getByTestId("flow-detail")).toContainText("No runs in this project.");
     await expect(page.getByTestId("flow-detail-node").filter({ hasText: "setup" })).toBeVisible();
@@ -65,6 +74,7 @@ test("@sanity Saved opens custom task flow graphs and their recent runs", async 
       "aria-pressed",
       "true",
     );
+    await expect(history.getByText(first.flow_run_id, { exact: true })).toBeVisible();
     await expect(graphNode("coach")).toBeAttached();
     await history.getByTestId(`task-flow-history-${first.flow_run_id}`).click();
     await expect(graphNode("baseline")).toBeAttached();
@@ -73,7 +83,12 @@ test("@sanity Saved opens custom task flow graphs and their recent runs", async 
     ).toBeAttached();
     await expect(graphNode("coach")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("saved-task-flow-phone.png") });
+    await page.getByRole("dialog").getByTestId("sheet-close").click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByTestId(`task-flow-row-${flowName}`).click();
+    await history.getByTestId(`task-flow-history-${first.flow_run_id}`).click();
+    await expect(graphNode("baseline")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("saved-task-flow-desktop.png") });
   } finally {
     await apiDelete(request, `/projects/${project.id}?ttl_days=0`);

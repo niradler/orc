@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { changes } from "./changes.js";
 import { FLOW_NAME_RE, type FlowDefinition, parseFlowDefinition } from "./flow.js";
 import { BUILTIN_FLOW_SOURCES } from "./flows/builtin.js";
 import { userHome } from "./home.js";
@@ -248,6 +249,7 @@ export function createFlow(
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, `${JSON.stringify(definition, null, 2)}\n`, "utf-8");
   reloadFlows();
+  changes.publish("flows");
 
   return toFull(definition, "user", file, shadowedSource === "user" ? null : shadowedSource);
 }

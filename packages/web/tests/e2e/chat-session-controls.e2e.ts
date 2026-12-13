@@ -288,6 +288,16 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     parent_id: olderParent.id,
   };
   let sessions = [indexed, olderParent, pendingChild, ...pending];
+  const archived = [pending[1], pending[2]].map((entry, index) => ({
+    id: `archived-${index}`,
+    agent: "claude",
+    native_id: entry.session_id,
+    source_id: "test-archive",
+    project_id: null,
+    title: entry.name,
+    metadata: { cwd: "/demo" },
+    updated_at: index === 0 ? indexed.last_activity_at : olderParent.last_activity_at,
+  }));
   await page.route(
     (url) => url.pathname === "/api/chat/threads",
     (route) => route.fulfill({ json: { threads: [] } }),
@@ -297,7 +307,7 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     (route) => route.fulfill({ json: { terminals: [] } }),
   );
   await page.route("**/api/sessions/archive?**", (route) =>
-    route.fulfill({ json: { sessions: [], has_more: false } }),
+    route.fulfill({ json: { sessions: archived, has_more: false } }),
   );
   await page.route("**/api/sessions/live?**", (route) => route.fulfill({ json: { sessions } }));
   await page.route("**/api/sessions/live/sync", (route) =>
@@ -308,14 +318,14 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     page.getByTestId(`session-filter-${state}`).getByTestId("session-filter-count");
   const refresh = page.getByTestId("session-list-refresh").filter({ visible: true });
   await expect(count("all")).toHaveText("13");
-  await expect(count("done")).toHaveText("1");
+  await expect(count("done")).toHaveText("2");
   sessions = [indexed, olderParent];
   await refresh.click();
-  await expect(count("all")).toHaveText("2");
-  await expect(count("done")).toHaveText("1");
+  await expect(count("all")).toHaveText("4");
+  await expect(count("done")).toHaveText("2");
   const recorded = { ...pending[0], transcript_pending: false };
   sessions = [indexed, olderParent, pendingChild, recorded, ...pending.slice(1)];
   await refresh.click();
   await expect(count("all")).toHaveText("13");
-  await expect(count("done")).toHaveText("2");
+  await expect(count("done")).toHaveText("3");
 });
