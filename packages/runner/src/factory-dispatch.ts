@@ -3,7 +3,7 @@ import { loadConfig } from "@orc/core/config";
 import { isProcessAlive } from "@orc/core/daemon-runtime";
 import { execHostFor, hostExec, hostPlatform } from "@orc/core/exec-host";
 import type { FactoryContext, FactoryFlow, FactoryResult } from "@orc/core/factory";
-import { declaredOutcomes } from "@orc/core/flow";
+import { declaredOutcomes, type FlowDefinition } from "@orc/core/flow";
 import { ulid } from "@orc/core/ids";
 import { jobShellArgv } from "@orc/core/job-settings";
 import { createLogger } from "@orc/core/logger";
@@ -103,8 +103,7 @@ async function command(ctx: FactoryContext, run: RunRow): Promise<FactoryResult>
   };
 }
 
-function budget(row: RunRow, now: number) {
-  const limits = definition(row).limits;
+function budget(row: RunRow, now: number, { limits }: FlowDefinition) {
   if (limits.max_tokens !== undefined && row.tokens >= limits.max_tokens) return "token_budget";
   if (now - row.started_at - (runState(row, now).paused_secs ?? 0) >= limits.execution_timeout_secs)
     return "execution_timeout";
@@ -143,7 +142,7 @@ function account(s: StepRow, tokens: number) {
     while (id) {
       db.query("UPDATE factory_runs SET tokens=tokens+? WHERE id=?").run(tokens, id);
       const row = runRow(id);
-      const reason = budget(row, nowSecs());
+      const reason = budget(row, nowSecs(), definition(row));
       if (reason) stopRun(row, nowSecs(), reason, effects);
       id = row.parent_id;
     }
@@ -248,9 +247,8 @@ async function execute(s: StepRow, controller: AbortController, channel?: Channe
   }
 }
 
-function processWait(row: RunRow, s: StepRow, now: number, effects: Effects) {
+function processWait(row: RunRow, def: FlowDefinition, s: StepRow, now: number, effects: Effects) {
   const db = getSqlite();
-  const def = definition(row);
   if (s.kind === "subflow" && s.child_id) {
     const child = runRow(s.child_id);
     if (child.status !== "running")
@@ -324,9 +322,9 @@ function processWait(row: RunRow, s: StepRow, now: number, effects: Effects) {
   }
 }
 
-function inline(row: RunRow, s: StepRow, now: number, effects: Effects) {
+function inline(row: RunRow, def: FlowDefinition, s: StepRow, now: number, effects: Effects) {
   const db = getSqlite();
-  const node = definition(row).nodes[s.node_id];
+  const node = def.nodes[s.node_id];
   if (node?.kind === "task") {
     const id = ulid();
     db.query(
@@ -374,12 +372,13 @@ function inline(row: RunRow, s: StepRow, now: number, effects: Effects) {
   return false;
 }
 
-function supervise(s: StepRow, now: number, effects: Effects) {
+function supervise(s: StepRow, now: number, effects: Effects, readDefinition: typeof definition) {
   const row = runRow(s.run_id);
   if (row.status !== "running") return;
-  const reason = budget(row, now);
+  const def = readDefinition(row);
+  const reason = budget(row, now, def);
   if (reason) return stopRun(row, now, reason, effects);
-  if (s.status === "waiting") return processWait(row, s, now, effects);
+  if (s.status === "waiting") return processWait(row, def, s, now, effects);
   if (s.status !== "running") return;
   if (s.receipt) return finishStep(s, JSON.parse(s.receipt), now, effects);
   if (s.due !== null && s.due <= now) {
@@ -414,19 +413,19 @@ function supervise(s: StepRow, now: number, effects: Effects) {
   uncertain(s, "Interrupted before the receipt was recorded");
 }
 
-function claim(id: string, now: number) {
+function claim(id: string, now: number, readDefinition: typeof definition) {
   return atomic((effects) => {
     const db = getSqlite();
     const s = stepRow(id);
     const row = runRow(s.run_id);
     if (s.status !== "queued" || row.status !== "running") return;
-    const limit = budget(row, now);
+    const def = readDefinition(row);
+    const limit = budget(row, now, def);
     if (limit) return stopRun(row, now, limit, effects);
     const project = projectForFactory(row.project_id);
-    const def = definition(row);
     if (s.kind === "task" && runState(row, now).active.length > 1)
       throw new Error("Create a task before branching or use a subflow for each independent task");
-    if (inline(row, s, now, effects)) return;
+    if (inline(row, def, s, now, effects)) return;
     const count =
       db
         .query<{ n: number }, [string]>(
@@ -482,6 +481,13 @@ export async function drainFactory(
 ) {
   const db = getSqlite();
   const now = opts.now ?? nowSecs();
+  // Adjacent runs often share a frozen definition. Keep only the last one for
+  // this sweep, keyed by its exact contents so revisions cannot collide.
+  let last: { source: string; parsed: FlowDefinition } | undefined;
+  function readDefinition(row: RunRow) {
+    if (last?.source !== row.definition) last = { source: row.definition, parsed: definition(row) };
+    return last.parsed;
+  }
   for (const [lease, entry] of live) {
     const current = db
       .query("SELECT 1 FROM factory_steps WHERE id=? AND lease=? AND status='running'")
@@ -503,7 +509,7 @@ export async function drainFactory(
             if (stepRow(id).status === "uncertain") finishStep(s, result, now, effects);
           });
       }
-      atomic((effects) => supervise(stepRow(id), now, effects));
+      atomic((effects) => supervise(stepRow(id), now, effects, readDefinition));
     } catch (e) {
       fail(id, e);
     }
@@ -514,7 +520,7 @@ export async function drainFactory(
   let launched = 0;
   for (const { id } of candidates) {
     try {
-      const s = claim(id, now);
+      const s = claim(id, now, readDefinition);
       if (!s?.lease) continue;
       const lease = s.lease;
       const controller = new AbortController();

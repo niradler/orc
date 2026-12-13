@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { isProcessAlive } from "@orc/core/daemon-runtime";
 import { ulid } from "@orc/core/ids";
 
 /**
@@ -26,11 +27,13 @@ export type McpTaskRow = {
   created_at: number;
   updated_at: number;
   terminal_at: number | null;
+  executor_pid: number | null;
 };
 
 export const MCP_TASK_DEFAULT_TTL_MS = 3_600_000;
 export const MCP_TASK_MIN_TTL_MS = 60_000;
 export const MCP_TASK_MAX_TTL_MS = 86_400_000;
+const RESTARTED = "ORC restarted before this task finished";
 const TERMINAL: ReadonlySet<McpTaskStatus> = new Set(["completed", "failed", "cancelled"]);
 
 export function installMcpTasks(sqlite: Database): void {
@@ -49,11 +52,23 @@ export function installMcpTasks(sqlite: Database): void {
     input_responses TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    terminal_at INTEGER
+    terminal_at INTEGER,
+    executor_pid INTEGER
   );
   CREATE INDEX IF NOT EXISTS mcp_tasks_owner_idx ON mcp_tasks(owner, created_at);
   CREATE INDEX IF NOT EXISTS mcp_tasks_terminal_idx ON mcp_tasks(terminal_at)
     WHERE terminal_at IS NOT NULL;`);
+  sqlite
+    .transaction(() => {
+      if (
+        !sqlite
+          .query("SELECT 1 FROM pragma_table_info('mcp_tasks') WHERE name='executor_pid'")
+          .get()
+      ) {
+        sqlite.exec("ALTER TABLE mcp_tasks ADD COLUMN executor_pid INTEGER");
+      }
+    })
+    .immediate();
 }
 
 export function clampTaskTtl(requested: number | null | undefined): number {
@@ -72,6 +87,7 @@ export class McpTaskStore {
     toolName: string;
     ttlMs?: number | null | undefined;
     pollIntervalMs?: number | undefined;
+    executorPid?: number;
   }): McpTaskRow {
     this.prune();
     const now = Date.now();
@@ -91,11 +107,12 @@ export class McpTaskStore {
       created_at: now,
       updated_at: now,
       terminal_at: null,
+      executor_pid: input.executorPid ?? null,
     };
     this.sqlite
       .query(
-        `INSERT INTO mcp_tasks(task_id,flavor,status,status_message,ttl_ms,poll_interval_ms,owner,tool_name,result,error,input_requests,input_responses,created_at,updated_at,terminal_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO mcp_tasks(task_id,flavor,status,status_message,ttl_ms,poll_interval_ms,owner,tool_name,result,error,input_requests,input_responses,created_at,updated_at,terminal_at,executor_pid)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.task_id,
@@ -113,6 +130,7 @@ export class McpTaskStore {
         row.created_at,
         row.updated_at,
         row.terminal_at,
+        row.executor_pid,
       );
     return row;
   }
@@ -120,11 +138,31 @@ export class McpTaskStore {
   /** Expired terminal tasks are removed before lookup so IDs stop resolving. */
   get(taskId: string, owner: string): McpTaskRow | null {
     this.prune();
-    return (
-      this.sqlite
-        .query<McpTaskRow, [string, string]>("SELECT * FROM mcp_tasks WHERE task_id=? AND owner=?")
-        .get(taskId, owner) ?? null
+    const query = this.sqlite.query<McpTaskRow, [string, string]>(
+      "SELECT * FROM mcp_tasks WHERE task_id=? AND owner=?",
     );
+    const row = query.get(taskId, owner);
+    // A sibling stdio server can exit after this connection initialized.
+    if (
+      row &&
+      row.terminal_at === null &&
+      row.executor_pid !== null &&
+      row.executor_pid !== process.pid &&
+      !isProcessAlive(row.executor_pid)
+    ) {
+      this.fail(taskId, { code: -32603, message: RESTARTED });
+      return query.get(taskId, owner) ?? null;
+    }
+    return row ?? null;
+  }
+
+  /** Narrow read for the executor. Avoid pruning history or loading result payloads on each tick. */
+  control(taskId: string) {
+    return this.sqlite
+      .query<Pick<McpTaskRow, "status" | "input_responses">, [string]>(
+        "SELECT status,input_responses FROM mcp_tasks WHERE task_id=?",
+      )
+      .get(taskId);
   }
 
   private transition(
@@ -178,7 +216,7 @@ export class McpTaskStore {
     const now = Date.now();
     this.sqlite
       .query(
-        "UPDATE mcp_tasks SET status='input_required', input_requests=?, updated_at=? WHERE task_id=? AND terminal_at IS NULL",
+        "UPDATE mcp_tasks SET status='input_required', input_requests=?, input_responses=NULL, updated_at=? WHERE task_id=? AND terminal_at IS NULL",
       )
       .run(requests === null ? null : JSON.stringify(requests), now, taskId);
   }
@@ -190,20 +228,22 @@ export class McpTaskStore {
     return this.sqlite
       .transaction(() => {
         const row = this.sqlite
-          .query<{ input_responses: string | null }, [string]>(
-            "SELECT input_responses FROM mcp_tasks WHERE task_id=? AND status='input_required' AND terminal_at IS NULL",
+          .query<Pick<McpTaskRow, "input_requests" | "input_responses">, [string]>(
+            "SELECT input_requests,input_responses FROM mcp_tasks WHERE task_id=? AND status='input_required' AND terminal_at IS NULL",
           )
           .get(taskId);
         if (!row) return null;
-        const merged = {
-          ...(JSON.parse(row.input_responses ?? "{}") as Record<string, unknown>),
-          ...responses,
-        };
+        const requests = JSON.parse(row.input_requests ?? "{}") as Record<string, unknown>;
+        const merged = JSON.parse(row.input_responses ?? "{}") as Record<string, unknown>;
+        for (const [key, answer] of Object.entries(responses)) {
+          if (Object.hasOwn(requests, key) && !Object.hasOwn(merged, key)) merged[key] = answer;
+        }
+        if (Object.keys(merged).length === 0) return null;
         this.sqlite
-          .query(
-            "UPDATE mcp_tasks SET input_responses=?, updated_at=? WHERE task_id=? AND status='input_required' AND terminal_at IS NULL",
-          )
+          .query("UPDATE mcp_tasks SET input_responses=?, updated_at=? WHERE task_id=?")
           .run(JSON.stringify(merged), Date.now(), taskId);
+        if (Object.keys(requests).every((key) => Object.hasOwn(merged, key)))
+          this.resumeWorking(taskId);
         return merged;
       })
       .immediate();
@@ -275,20 +315,22 @@ export class McpTaskStore {
       .run(maxRows).changes;
   }
 
-  /** A restart kills in-flight executions; surface that honestly to pollers. */
+  /** The API and multiple stdio servers share one database. A new connection is not a restart. */
   failOrphans(): number {
-    const now = Date.now();
-    const result = this.sqlite
-      .query(
-        `UPDATE mcp_tasks SET status='failed',
-         error=?, status_message='ORC restarted before this task finished',
-         updated_at=?, terminal_at=? WHERE terminal_at IS NULL`,
+    const pending = this.sqlite
+      .query<{ task_id: string; executor_pid: number | null }, []>(
+        "SELECT task_id, executor_pid FROM mcp_tasks WHERE terminal_at IS NULL",
       )
-      .run(
-        JSON.stringify({ code: -32603, message: "ORC restarted before this task finished" }),
-        now,
-        now,
-      );
-    return result.changes;
+      .all();
+    const message = RESTARTED;
+    let failed = 0;
+    for (const row of pending) {
+      if (row.executor_pid !== null && isProcessAlive(row.executor_pid)) continue;
+      failed += this.transition(row.task_id, "failed", {
+        error: JSON.stringify({ code: -32603, message }),
+        status_message: message,
+      });
+    }
+    return failed;
   }
 }

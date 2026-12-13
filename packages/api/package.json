@@ -20,7 +20,7 @@
   "dependencies": {
     "@hono/swagger-ui": "^0.6.1",
     "@hono/zod-openapi": "^1.6.3",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "2.5.0",
     "@niradler55/earshot": "^0.0.4",
     "@orc/agent-runtime": "workspace:*",
     "@orc/channels": "workspace:*",
@@ -39,6 +39,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@orc/sdk": "workspace:*",
     "@types/web-push": "^3.6.4"
   }

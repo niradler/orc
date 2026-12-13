@@ -571,20 +571,31 @@ export function reconcileSessionProjects(): Promise<number> {
   return serialized(async () => {
     invalidateProjectFolderCache();
     const db = getDb();
-    const localSessions = await db.query.gateway_sessions.findMany({
-      where: eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
+    const rows = await db.query.gateway_sessions.findMany({
+      columns: { id: true, cwd: true, execution_host: true },
+      where: and(
+        eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
+        isNull(gateway_sessions.project_id),
+        ne(gateway_sessions.cwd, ""),
+      ),
     });
-    const rows = localSessions.filter((row) => row.cwd && !row.project_id);
     const mapped: (string | null)[] = [];
     // Each miss shells out to git; a handful at a time keeps a cold reconcile short
     // without spawning one process per session at once.
     for (let index = 0; index < rows.length; index += MAPPING_CONCURRENCY) {
       const batch = rows.slice(index, index + MAPPING_CONCURRENCY);
+      // projectIdFor caches completed lookups. Share concurrent misses too.
+      const pending = new Map<string, Promise<string | null>>();
       mapped.push(
         ...(await Promise.all(
-          batch.map((row) =>
-            projectIdFor(row.cwd as string, hostRuntime(execHostFor(row.execution_host ?? null))),
-          ),
+          batch.map(({ cwd, execution_host }) => {
+            const key = JSON.stringify([execution_host, cwd]);
+            const existing = pending.get(key);
+            if (existing) return existing;
+            const lookup = projectIdFor(cwd, hostRuntime(execHostFor(execution_host)));
+            pending.set(key, lookup);
+            return lookup;
+          }),
         )),
       );
     }

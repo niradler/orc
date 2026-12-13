@@ -531,6 +531,10 @@ lost, poll `GET /chat/threads/by-message/{clientMessageId}` — `404` until the
 server stores the message, then the full thread — and attach to
 `/chat/threads/{id}/live` instead of sending the message again.
 
+Append each `text` event in order. During replay or when a reader falls behind,
+ORC can combine adjacent text into fewer events. Chunk boundaries can differ
+between connections. Tool calls, questions and approvals remain separate events.
+
 A first send may include `workspace` with `host`, `cwd`, `worktree` and `base`.
 When `worktree` is true, the server creates an isolated `orc/<id>` worktree from
 `base` (a local or remote-tracking branch already present in the checkout);

@@ -55,6 +55,7 @@ const oldProfile = process.env.USERPROFILE;
 const oldMock = process.env.ORC_E2E_CHAT_MOCK;
 let failResume = false;
 let waitPermission = false;
+let burst: { chunks: number; sent: () => void } | undefined;
 let waitQuestion = false;
 let hangTurn: "silent" | "tool" | "subagent" | undefined;
 let secretQuestion = false;
@@ -227,6 +228,10 @@ function session(call: (typeof calls)[number]): AgentSession {
           },
         };
       if (narrateBeforeTool) yield { type: "text", data: "First I will inspect the workspace." };
+      if (burst) {
+        for (let i = 0; i < burst.chunks; i++) yield { type: "text", data: `Δ${i}\n` };
+        burst.sent();
+      }
       yield {
         type: "tool_use",
         data: { id: "tool-1", name: "context", input: '{"project":"orc"}' },
@@ -322,16 +327,15 @@ const request = (path: string, body?: unknown, auth = true) =>
     headers: auth ? AUTH : { "Content-Type": "application/json" },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
+function parseEvents(text: string): ChatEvent[] {
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => JSON.parse(line.slice(5)));
+}
 async function turn(body: unknown): Promise<{ response: Response; events: ChatEvent[] }> {
   const response = await request("/chat/stream", body);
-  const text = await response.text();
-  return {
-    response,
-    events: text
-      .split("\n")
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => JSON.parse(line.slice(5))),
-  };
+  return { response, events: parseEvents(await response.text()) };
 }
 beforeAll(() => {
   process.env.HOME = home;
@@ -3332,6 +3336,59 @@ describe("native chat runtime", () => {
       noResumable = false;
       interruptible = false;
       waitPermission = false;
+    }
+  });
+
+  test("a slow reader and a reattach receive compact text without crossing a tool boundary", async () => {
+    const sent = Promise.withResolvers<void>();
+    burst = { chunks: 5000, sent: sent.resolve };
+    waitPermission = true;
+    const expected = Array.from({ length: burst.chunks }, (_, i) => `Δ${i}\n`).join("");
+    try {
+      const first = await request("/chat/stream", {
+        messages: [{ role: "user", content: "stream burst" }],
+      });
+      await sent.promise;
+      const reader = first.body?.getReader();
+      if (!reader) throw new Error("No stream");
+      const decoder = new TextDecoder();
+      let data = "";
+      while (!data.includes('"permission_request"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error("Ended early");
+        data += decoder.decode(part.value, { stream: true });
+      }
+      const initial = parseEvents(data);
+      const opened = initial.find((event) => event.type === "thread");
+      if (!opened) throw new Error("No thread");
+      const live = await request(`/chat/threads/${opened.thread.id}/live`);
+      expect(live.status).toBe(200);
+      const approved = await request(`/chat/runs/${opened.runId}/permission`, {
+        requestId: "permission-1",
+        decision: "approved",
+      });
+      expect(approved.status).toBe(200);
+      const replay = parseEvents(await live.text());
+      const beforeTool = replay.slice(
+        0,
+        replay.findIndex((event) => event.type === "tool_use"),
+      );
+      const chunks = beforeTool.filter((event) => event.type === "text");
+      expect(chunks.map((event) => event.text).join("")).toBe(expected);
+      expect(chunks.length).toBeLessThan(10);
+      expect(replay.some((event) => event.type === "permission_request")).toBe(true);
+      expect(replay.at(-1)?.type).toBe("done");
+      const slow = initial.filter((event) => event.type === "text");
+      expect(slow.map((event) => event.text).join("")).toBe(expected);
+      expect(slow.length).toBeLessThan(10);
+      const saved = ChatThreadSchema.parse(
+        await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+      );
+      expect(saved.messages.at(-1)?.content).toBe(`${expected}\n\nHello from the native session`);
+      await reader.cancel();
+    } finally {
+      waitPermission = false;
+      burst = undefined;
     }
   });
 
