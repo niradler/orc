@@ -173,9 +173,11 @@ test("a managed exit cannot precede its final output", async () => {
   try {
     // Hold the event loop until the shell has exited but pipe callbacks have not run.
     const marker = join(root, id, "exit.json");
-    const deadline = Date.now() + 3000;
-    while (!existsSync(marker) && Date.now() < deadline) Bun.sleepSync(5);
+    const shellDeadline = Date.now() + 15000;
+    while (!existsSync(marker) && Date.now() < shellDeadline) Bun.sleepSync(5);
     expect(existsSync(marker)).toBe(true);
+    // Pipe callbacks only get to run now. Shell launch time is independent of draining.
+    const deadline = Date.now() + 3000;
     while (getBackgroundJob(id, root)?.status === "running" && Date.now() < deadline)
       await Bun.sleep(10);
     expect(getBackgroundJob(id, root)?.status).toBe("completed");
@@ -183,7 +185,7 @@ test("a managed exit cannot precede its final output", async () => {
   } finally {
     await terminateManagedCommand(id);
   }
-}, 10000);
+}, 20000);
 
 for (const exit of [0, 1])
   test(`monitor_create queues exit ${exit} once and scopes logs to owner`, async () => {
