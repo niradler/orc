@@ -451,7 +451,11 @@ export async function startChannelRuntime(
     const record = await ensureChannelSession({
       ...conversation,
       fresh: !!message.retry || action.session === "message",
-      permissionMode: action.permissions === "accept_edits" ? "acceptEdits" : "default",
+      permissionMode: launch
+        ? launch.permissionMode
+        : action.permissions === "accept_edits"
+          ? "acceptEdits"
+          : "default",
     });
     if (launch && record.spawned_from_session_id !== launch.parentId) {
       record.spawned_from_session_id = launch.parentId;

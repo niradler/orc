@@ -368,6 +368,7 @@ test("persistent agent route runs a side session of that agent bound to its home
           instance_id: "assistant",
           project_id: "p1",
           session: "continue",
+          permissions: "accept_edits",
         },
       },
     ],
@@ -410,13 +411,22 @@ test("persistent agent route runs a side session of that agent bound to its home
   });
   expect(calls.at(-1)?.opts.toolAllowlist).toBeUndefined();
   const record = getSqlite()
-    .query<{ id: string; project_id: string; spawned_from_session_id: string }, []>(
-      "SELECT id,project_id,spawned_from_session_id FROM gateway_sessions WHERE chat_id LIKE '%agent-tg%' ORDER BY created_at DESC LIMIT 1",
+    .query<
+      {
+        id: string;
+        project_id: string;
+        spawned_from_session_id: string;
+        permission_mode: string | null;
+      },
+      []
+    >(
+      "SELECT id,project_id,spawned_from_session_id,permission_mode FROM gateway_sessions WHERE chat_id LIKE '%agent-tg%' ORDER BY created_at DESC LIMIT 1",
     )
     .get();
   expect(record).toMatchObject({
     project_id: "agent-home",
     spawned_from_session_id: "agent-thread",
+    permission_mode: null,
   });
   expect(AgentProjectAccess.homeProject(getSqlite(), record?.id ?? "")).toEqual({
     id: "agent-home",
