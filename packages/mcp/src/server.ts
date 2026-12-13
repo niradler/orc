@@ -223,6 +223,7 @@ export function createMcpServer({
     args: unknown,
     scripted: boolean,
     signal: AbortSignal,
+    askCaller?: ElicitFn,
   ): Promise<CallToolOutcome> {
     logger.debug(
       `Tool call: ${name}`,
@@ -293,6 +294,7 @@ export function createMcpServer({
       const detailed = await executeToolDetailed(name as ToolName, parsed.data, {
         signal,
         ...options,
+        ...(askCaller ? { askCaller } : {}),
         ...(selected ? { projectScopes: selected } : {}),
       });
       const status = name.startsWith("preview_")
@@ -334,10 +336,11 @@ export function createMcpServer({
     request: CallToolRequest,
     signal: AbortSignal,
     elicit?: ElicitFn | undefined,
+    askCaller?: ElicitFn | undefined,
   ): Promise<ToolResult> {
     const { name, arguments: args } = request.params;
     const callTool = async (tool: string, input: unknown): Promise<ToolResult> =>
-      stripOutcomeMeta(await callToolInternal(tool, input, false, signal));
+      stripOutcomeMeta(await callToolInternal(tool, input, false, signal, askCaller));
     if (name === codeToolListing.name) {
       if (codeEnabled) {
         return runCodeMode(
@@ -427,12 +430,22 @@ export function createMcpServer({
     const augmented = maybeAugmentCallTool(
       request,
       (taskSignal, taskCtx) =>
-        executeCallTool(request, taskSignal, taskCtx.v2Elicit ?? elicitFor(taskSignal)),
+        executeCallTool(
+          request,
+          taskSignal,
+          taskCtx.v2Elicit ?? elicitFor(taskSignal),
+          taskCtx.v2Elicit,
+        ),
       tasksOptions,
     );
     if (augmented) return augmented;
     const liveSignal = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
-    return executeCallTool(request, liveSignal, elicitFor(liveSignal, requestId));
+    return executeCallTool(
+      request,
+      liveSignal,
+      elicitFor(liveSignal, requestId),
+      requestSignal ? undefined : specElicit(liveSignal, requestId),
+    );
   });
 
   registerMcpTasks(server, tasksOptions);

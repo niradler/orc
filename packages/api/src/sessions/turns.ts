@@ -1,4 +1,4 @@
-import type { ChatThread } from "@orc/core/chat";
+import type { ChatQuestion, ChatThread } from "@orc/core/chat";
 import type { SessionDelivery, SessionUpdate } from "@orc/core/session-messages";
 
 export const activeTurns = new Set<string>();
@@ -22,6 +22,7 @@ export type ChatControl = {
   stop(threadId: string): boolean;
   running(threadId: string): boolean;
   waiting(threadId: string): "question" | "approval" | null;
+  question?: (threadId: string) => { runId: string; question: ChatQuestion } | null;
   full(): boolean;
   startPending(): void;
   adopt?: (sourceId: string) => Promise<ChatThread | null>;

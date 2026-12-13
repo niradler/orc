@@ -5451,9 +5451,11 @@ export function chatStatus(id: string): SessionStatus {
     const last = [...thread.messages].reverse().find((message) => message.role === "assistant");
     const waitingFor = run?.permissions.size ? "approval" : run?.questions.size ? "question" : null;
     const outcome = last?.turn?.outcome;
-    const queue = new SessionMessageStore(getSqlite())
+    const messages = new SessionMessageStore(getSqlite());
+    const queue = messages
       .queued(thread.id)
       .map(({ id: msgId, state, position }) => ({ id: msgId, state, position }));
+    const undelivered = queue.length > 0 || messages.hasPendingForSession([thread.id]);
     const childWork = childWorkCounts(thread.id);
     const startError = run
       ? null
@@ -5502,7 +5504,7 @@ export function chatStatus(id: string): SessionStatus {
           : "running"
         : thread.spawnedBy?.prompt
           ? "queued"
-          : queue.length
+          : undelivered
             ? "running"
             : isInterrupted
               ? "interrupted"
@@ -5767,6 +5769,11 @@ registerChatControl({
   waiting: (threadId) => {
     const run = threadRun(threadId)?.[1];
     return run?.permissions.size ? "approval" : run?.questions.size ? "question" : null;
+  },
+  question: (threadId) => {
+    const [runId, run] = threadRun(threadId) ?? [];
+    const question = run && !run.ended ? [...run.questions.values()][0] : undefined;
+    return runId && question ? { runId, question } : null;
   },
   full: () => runs.size >= 4,
   startPending: startPendingChildren,
