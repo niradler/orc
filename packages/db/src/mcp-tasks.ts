@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { isProcessAlive } from "@orc/core/daemon-runtime";
 import { ulid } from "@orc/core/ids";
 
 /**
@@ -26,6 +27,7 @@ export type McpTaskRow = {
   created_at: number;
   updated_at: number;
   terminal_at: number | null;
+  executor_pid: number | null;
 };
 
 export const MCP_TASK_DEFAULT_TTL_MS = 3_600_000;
@@ -49,11 +51,23 @@ export function installMcpTasks(sqlite: Database): void {
     input_responses TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    terminal_at INTEGER
+    terminal_at INTEGER,
+    executor_pid INTEGER
   );
   CREATE INDEX IF NOT EXISTS mcp_tasks_owner_idx ON mcp_tasks(owner, created_at);
   CREATE INDEX IF NOT EXISTS mcp_tasks_terminal_idx ON mcp_tasks(terminal_at)
     WHERE terminal_at IS NOT NULL;`);
+  sqlite
+    .transaction(() => {
+      if (
+        !sqlite
+          .query("SELECT 1 FROM pragma_table_info('mcp_tasks') WHERE name='executor_pid'")
+          .get()
+      ) {
+        sqlite.exec("ALTER TABLE mcp_tasks ADD COLUMN executor_pid INTEGER");
+      }
+    })
+    .immediate();
 }
 
 export function clampTaskTtl(requested: number | null | undefined): number {
@@ -72,6 +86,7 @@ export class McpTaskStore {
     toolName: string;
     ttlMs?: number | null | undefined;
     pollIntervalMs?: number | undefined;
+    executorPid?: number;
   }): McpTaskRow {
     this.prune();
     const now = Date.now();
@@ -91,11 +106,12 @@ export class McpTaskStore {
       created_at: now,
       updated_at: now,
       terminal_at: null,
+      executor_pid: input.executorPid ?? null,
     };
     this.sqlite
       .query(
-        `INSERT INTO mcp_tasks(task_id,flavor,status,status_message,ttl_ms,poll_interval_ms,owner,tool_name,result,error,input_requests,input_responses,created_at,updated_at,terminal_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO mcp_tasks(task_id,flavor,status,status_message,ttl_ms,poll_interval_ms,owner,tool_name,result,error,input_requests,input_responses,created_at,updated_at,terminal_at,executor_pid)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.task_id,
@@ -113,6 +129,7 @@ export class McpTaskStore {
         row.created_at,
         row.updated_at,
         row.terminal_at,
+        row.executor_pid,
       );
     return row;
   }
@@ -275,20 +292,22 @@ export class McpTaskStore {
       .run(maxRows).changes;
   }
 
-  /** A restart kills in-flight executions; surface that honestly to pollers. */
+  /** The API and multiple stdio servers share one database. A new connection is not a restart. */
   failOrphans(): number {
-    const now = Date.now();
-    const result = this.sqlite
-      .query(
-        `UPDATE mcp_tasks SET status='failed',
-         error=?, status_message='ORC restarted before this task finished',
-         updated_at=?, terminal_at=? WHERE terminal_at IS NULL`,
+    const pending = this.sqlite
+      .query<{ task_id: string; executor_pid: number | null }, []>(
+        "SELECT task_id, executor_pid FROM mcp_tasks WHERE terminal_at IS NULL",
       )
-      .run(
-        JSON.stringify({ code: -32603, message: "ORC restarted before this task finished" }),
-        now,
-        now,
-      );
-    return result.changes;
+      .all();
+    const message = "ORC restarted before this task finished";
+    let failed = 0;
+    for (const row of pending) {
+      if (row.executor_pid !== null && isProcessAlive(row.executor_pid)) continue;
+      failed += this.transition(row.task_id, "failed", {
+        error: JSON.stringify({ code: -32603, message }),
+        status_message: message,
+      });
+    }
+    return failed;
   }
 }

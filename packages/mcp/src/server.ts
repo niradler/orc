@@ -1,12 +1,10 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   type CallToolRequest,
-  CallToolRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+  Server,
+  type ServerContext,
+  type Tool,
+} from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { loadConfig } from "@orc/core/config";
 import { OrcError } from "@orc/core/errors";
 import { createLogger } from "@orc/core/logger";
@@ -56,7 +54,7 @@ function listing(tools: readonly ListedTool[]) {
     inputSchema: z.toJSONSchema(t.inputSchema, {
       target: "draft-7",
       io: "input",
-    }),
+    }) as Tool["inputSchema"],
   }));
 }
 
@@ -318,7 +316,7 @@ export function createMcpServer({
     }
   }
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler("tools/list", async () => {
     if (selectedMode === "full") return { tools: listing(await servedTools()) };
     const surface = [...metaToolListing(), ...(codeEnabled ? [codeToolListing] : [])];
     const speak =
@@ -326,7 +324,7 @@ export function createMcpServer({
         ? listing(exposedTools.filter((tool) => tool.name === "speak"))
         : [];
     const core = listed ? listing(exposedTools.filter((tool) => listed(tool.name))) : [];
-    return { tools: [...surface, ...core, ...speak] };
+    return { tools: [...surface, ...core, ...speak] as Tool[] };
   });
 
   // In meta mode a CallTool naming a real tool is routed through the same
@@ -404,19 +402,19 @@ export function createMcpServer({
       signal: elicitSignal,
     });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request, { signal, requestId }) => {
+  function elicitation(mcpReq: ServerContext["mcpReq"]) {
     const specElicit =
       (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
       (params) => {
         const combined = params.signal
           ? AbortSignal.any([elicitSignal, params.signal])
           : elicitSignal;
-        return server.elicitInput(
+        return mcpReq.elicitInput(
           {
             mode: "form",
             message: params.message,
             requestedSchema: params.requestedSchema,
-          } as Parameters<typeof server.elicitInput>[0],
+          } as Parameters<typeof mcpReq.elicitInput>[0],
           {
             signal: combined,
             ...(related !== undefined ? { relatedRequestId: related } : {}),
@@ -425,6 +423,28 @@ export function createMcpServer({
       };
     const elicitFor = (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
       requestSignal ? humanElicit(elicitSignal) : specElicit(elicitSignal, related);
+
+    return { specElicit, elicitFor };
+  }
+
+  // Task responses have their own wire schema. Intercept them before the
+  // SDK applies the synchronous tools/call result validator.
+  const callParams = z.object({
+    name: z.string(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
+    task: z.object({ ttl: z.number().int().nonnegative().optional() }).optional(),
+    _meta: z
+      .looseObject({ progressToken: z.union([z.string(), z.number()]).optional() })
+      .optional(),
+  });
+  server.use("tools/call", async (raw, ctx, next) => {
+    const parsed = callParams.safeParse(raw.params);
+    if (!parsed.success) return next(raw, ctx);
+    const request: CallToolRequest = {
+      method: "tools/call",
+      params: { ...parsed.data, _meta: { ...parsed.data._meta, ...ctx.mcpReq.envelope } },
+    };
+    const { elicitFor } = elicitation(ctx.mcpReq);
     // A task-augmented call returns a durable handle now and runs in the
     // background on its own signal, so it outlives this request/transport.
     const augmented = maybeAugmentCallTool(
@@ -438,7 +458,11 @@ export function createMcpServer({
         ),
       tasksOptions,
     );
-    if (augmented) return augmented;
+    return augmented ?? next(raw, ctx);
+  });
+  server.setRequestHandler("tools/call", async (request, { mcpReq }) => {
+    const { signal, id: requestId } = mcpReq;
+    const { specElicit, elicitFor } = elicitation(mcpReq);
     const liveSignal = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
     return executeCallTool(
       request,
@@ -451,7 +475,7 @@ export function createMcpServer({
   registerMcpTasks(server, tasksOptions);
   registerSkillResources(server, { projectScopes: selected });
 
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+  server.setRequestHandler("prompts/list", async () => ({
     prompts: new McpPromptStore(getSqlite()).list().map(({ name, title, description }) => ({
       name,
       title,
@@ -465,7 +489,7 @@ export function createMcpServer({
       ],
     })),
   }));
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler("prompts/get", async (request) => {
     const prompt = new McpPromptStore(getSqlite()).get(request.params.name);
     if (!prompt) throw new Error(`Unknown prompt: ${request.params.name}`);
     const { [MCP_PROMPT_REQUEST_ARG]: input, ...unknown } = request.params.arguments ?? {};
@@ -486,14 +510,14 @@ export function createMcpServer({
 }
 
 export async function startStdioServer(mode?: McpMode) {
-  const server = createMcpServer({
-    agentSessionId: agentSessionFromEnv(),
-    ...(agentSessionFromEnv()
-      ? { previewScope: { sessionId: agentSessionFromEnv() as string } }
-      : {}),
-    ...(mode ? { mode } : {}),
-  });
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  serveStdio(() =>
+    createMcpServer({
+      agentSessionId: agentSessionFromEnv(),
+      ...(agentSessionFromEnv()
+        ? { previewScope: { sessionId: agentSessionFromEnv() as string } }
+        : {}),
+      ...(mode ? { mode } : {}),
+    }),
+  );
   logger.info("MCP server running on stdio");
 }
