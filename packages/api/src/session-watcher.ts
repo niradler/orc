@@ -534,20 +534,25 @@ export function runSync(
 ): Promise<SyncResult[]> {
   return serialized(async () => {
     const results: SyncResult[] = [];
+    const covered = new Set<string>();
     for (const adapter of adapters) {
       const due = Date.now() - (lastRun.get(adapter.backend) ?? 0) >= adapter.minIntervalMs;
-      if (opts.force || due || opts.changedBackends?.has(adapter.backend))
-        results.push(await syncAdapter(adapter));
+      if (opts.force || due || opts.changedBackends?.has(adapter.backend)) {
+        const result = await syncAdapter(adapter);
+        results.push(result);
+        if (!result.error) covered.add(adapter.backend);
+      } else if (opts.changedBackends) {
+        // An unrelated file change must not replace native state with a raw
+        // lifecycle registration while its adapter is intentionally skipped.
+        covered.add(adapter.backend);
+      }
     }
     if (liveRegistryDir) {
-      const synced = new Set(
-        results.filter((result) => !result.error).map((result) => result.backend),
-      );
       for (const record of await lifecycleRecords(
         liveRegistryDir,
         hostRuntime(resolveExecHost()),
       )) {
-        if (synced.has(record.backend)) continue;
+        if (covered.has(record.backend)) continue;
         await upsertRecord(record, selectedHostAlias());
       }
     }
