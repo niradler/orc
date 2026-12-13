@@ -35,6 +35,7 @@ describe("createDb", () => {
       legacy.exec(`
         DROP TRIGGER automatic_session_insert;
         DROP TRIGGER automatic_session_update;
+        DROP TRIGGER IF EXISTS orc_change_gateway_sessions_UPDATE;
         ALTER TABLE gateway_sessions DROP COLUMN automatic;
         INSERT INTO gateway_sessions(id, chat_id, backend, mode, runtime_session_id) VALUES
           ('session', '__live-sessions__', 'codex', 'direct', 'native'),
