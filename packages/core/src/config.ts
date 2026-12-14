@@ -584,6 +584,12 @@ export function resolveApiBase(config?: Pick<OrcConfig, "api">): string {
   return `http://${dialableHost(host)}:${port}`;
 }
 
+/** Human-facing links only. API calls and signed transfers keep their transport origin. */
+export function resolveDashboardBase(requestOrigin?: string): string {
+  const config = loadConfig();
+  return config.port_proxy?.dashboard_origin ?? requestOrigin ?? resolveApiBase(config);
+}
+
 let _config: OrcConfig | null = null;
 
 export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {

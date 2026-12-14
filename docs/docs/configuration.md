@@ -13,8 +13,9 @@ schema-validated settings API. Runtime environment variables still take preceden
 
 ## Temporary dev-port proxy
 
-Open **Settings → Port proxy**. Enable forwarding, confirm the dashboard URL,
-choose allowed local ports (for example `3000, 5173`), and save. Set maximum
+Open **Settings → Port proxy**. Set **Dashboard URL** to the address you use to open ORC and save it. Agents use this address for scratchpad, project and chat links even when forwarding is off.
+
+To forward ports, enable forwarding and enter each allowed local port followed by **Space**. You can also paste a list such as `3000 5173`. Use the × on a port to remove it, then save. Set maximum
 lifetime and active-forward limits in the same form. ORC authentication is required.
 Changes apply immediately without restarting ORC. Saving changed settings stops
 all existing forwards and revokes their preview access; saving unchanged values
