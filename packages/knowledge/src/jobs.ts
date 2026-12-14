@@ -168,12 +168,12 @@ export class JobRunner {
     );
     if (job.kind === "parse")
       this.e.db.run(
-        "UPDATE kb_documents SET parse_state = 'failed', index_state = 'failed', warnings = ? WHERE id = ? AND revision = ?",
+        "UPDATE kb_documents SET parse_state = 'failed', index_state = 'failed', warnings = ? WHERE deleted_at IS NULL AND id = ? AND revision = ?",
         [warnings, doc.id, doc.revision],
       );
     else if (job.kind === "index")
       this.e.db.run(
-        "UPDATE kb_documents SET index_state = 'failed', warnings = ? WHERE id = ? AND revision = ?",
+        "UPDATE kb_documents SET index_state = 'failed', warnings = ? WHERE deleted_at IS NULL AND id = ? AND revision = ?",
         [warnings, doc.id, doc.revision],
       );
     // Embed failures leave the document lexically searchable; status reports the failed job.
@@ -193,11 +193,12 @@ export class JobRunner {
       workDir: this.e.storage.workDir(),
       timeoutSecs: this.e.config().parser_timeout_secs,
     });
+    if (this.e.catalog.doc(doc.id)?.revision !== doc.revision) return;
     if (parsed.status !== "failed") this.e.storage.putArtifact(doc.id, parsed);
     const res = this.e.db
       .query(
         `UPDATE kb_documents SET parse_state = ?, parser_id = ?, parser_version = ?, parser_options_hash = ?,
-           warnings = ?, index_state = ? WHERE id = ? AND revision = ?`,
+           warnings = ?, index_state = ? WHERE deleted_at IS NULL AND id = ? AND revision = ?`,
       )
       .run(
         parsed.status,
@@ -221,7 +222,7 @@ export class JobRunner {
       // Parse artifacts are a cache keyed by source hash (lost with a backup that kept only
       // orc.db and originals): parse the source again, which queues this index once more.
       this.e.db.run(
-        "UPDATE kb_documents SET parse_state = 'pending', index_state = 'pending' WHERE id = ? AND revision = ?",
+        "UPDATE kb_documents SET parse_state = 'pending', index_state = 'pending' WHERE deleted_at IS NULL AND id = ? AND revision = ?",
         [doc.id, doc.revision],
       );
       this.e.catalog.enqueue(doc.kb_id, doc.id, doc.revision, "parse", ulid());
@@ -244,11 +245,10 @@ export class JobRunner {
     setDocumentLinks(this.e.db, doc, doc.media_type === "text/markdown" ? text.markdown : null);
     const embedder = this.e.embedder();
     const state = embedder && chunks.length ? "semantic_pending" : "lexical_ready";
-    this.e.db.run("UPDATE kb_documents SET index_state = ? WHERE id = ? AND revision = ?", [
-      state,
-      doc.id,
-      doc.revision,
-    ]);
+    this.e.db.run(
+      "UPDATE kb_documents SET index_state = ? WHERE deleted_at IS NULL AND id = ? AND revision = ?",
+      [state, doc.id, doc.revision],
+    );
     if (state === "semantic_pending")
       this.e.catalog.enqueue(doc.kb_id, doc.id, doc.revision, "embed", ulid());
   }
@@ -259,7 +259,7 @@ export class JobRunner {
       const embedder = this.e.embedder();
       if (!embedder) {
         this.e.db.run(
-          "UPDATE kb_documents SET index_state = 'lexical_ready' WHERE id = ? AND revision = ?",
+          "UPDATE kb_documents SET index_state = 'lexical_ready' WHERE deleted_at IS NULL AND id = ? AND revision = ?",
           [doc.id, doc.revision],
         );
         return;
@@ -280,7 +280,7 @@ export class JobRunner {
       if (count) continue;
       if (this.e.idx.fullyEmbedded(embedder.profile, doc.id))
         this.e.db.run(
-          "UPDATE kb_documents SET index_state = 'semantic_ready' WHERE id = ? AND revision = ?",
+          "UPDATE kb_documents SET index_state = 'semantic_ready' WHERE deleted_at IS NULL AND id = ? AND revision = ?",
           [doc.id, doc.revision],
         );
       return;

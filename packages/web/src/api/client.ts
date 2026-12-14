@@ -56,6 +56,7 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTrashItem,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
@@ -2095,6 +2096,13 @@ export const api = {
       req<KbDocumentWithContent>("GET", `/kb/documents/${enc(id)}`, undefined, opts),
     updateDocument: (id: string, input: KbDocumentUpdate) =>
       req<KbDocument>("PATCH", `/kb/documents/${enc(id)}`, input),
+    trash: (kbId: string) => req<KbTrashItem[]>("GET", `/kb/bases/${enc(kbId)}/trash`),
+    undelete: (id: string) => req<KbDocument>("POST", `/kb/documents/${enc(id)}/undelete`),
+    purge: (item: KbTrashItem, confirm: string) =>
+      req<null>("POST", `/kb/documents/${enc(item.id)}/purge`, {
+        confirm,
+        deleted_at: item.deleted_at,
+      }),
     removeDocument: (id: string) => req<null>("DELETE", `/kb/documents/${enc(id)}`),
     revisions: (id: string) =>
       req<{ revisions: KbRevision[] }>("GET", `/kb/documents/${enc(id)}/revisions`),

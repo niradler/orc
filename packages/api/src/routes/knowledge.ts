@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
+import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import {
   KB_CALL_SOURCES,
@@ -17,14 +17,19 @@ import {
   KbDocumentUpdateSchema,
   KbEvidenceSchema,
   KbLabelManageSchema,
+  KbPurgeSchema,
   KbSearchSchema,
+  KbTrashItemSchema,
   KbUpdateSchema,
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
+import { getSqlite } from "@orc/db/client";
+import { kbOwner } from "@orc/db/kb";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { withKbJobHooks } from "../kb-jobs.js";
+import { browserSessionExpiry, cookieWriteAllowed } from "../lib/access-tokens.js";
 import { createRouter } from "../lib/router.js";
 import { getSessionArchive } from "../sessions/archive.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
@@ -73,6 +78,31 @@ export function kbContext(c: Context): KbCallContext {
     ...(project ? { project_id: project } : {}),
   };
 }
+
+// The CLI carries its selected owner through direct IDs, which bypass list filtering.
+app.use("/kb/:kind/:target/*", async (c, next) => {
+  const { kind, target } = c.req.param();
+  const expected = c.req.header("x-orc-kb-owner");
+  const ctx = kbContext(c);
+  if (
+    (expected !== undefined || (ctx.source === "cli" && ctx.project_id)) &&
+    ["bases", "documents", "comments", "sources", "citations"].includes(kind)
+  ) {
+    const citation = kind === "citations" ? parseCitation(target) : null;
+    const owner = kbOwner(
+      getSqlite(),
+      citation ? "documents" : kind,
+      citation?.document_id ?? target,
+    );
+    if (
+      expected !== undefined
+        ? owner !== (expected === "global" ? null : expected)
+        : owner !== null && owner !== ctx.project_id
+    )
+      throw new ForbiddenError("Target does not belong to the selected project");
+  }
+  return next();
+});
 
 const Json = z.any().openapi({ type: "object" });
 const ok = (description: string) => ({
@@ -509,12 +539,59 @@ app.openapi(
     method: "delete",
     path: "/kb/documents/{id}",
     tags,
-    summary: "Delete a document and its stored files",
+    summary: "Move a document to Trash",
     request: { params: idParam },
     responses: { 204: { description: "Deleted" } },
   }),
   async (c) => {
     (await svc()).deleteDocument(kbContext(c), c.req.valid("param").id);
+    return c.body(null, 204);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/kb/bases/{id}/trash",
+    tags,
+    summary: "List deleted document metadata for editors",
+    request: { params: idParam },
+    responses: {
+      200: {
+        description: "Trash",
+        content: { "application/json": { schema: z.array(KbTrashItemSchema) } },
+      },
+    },
+  }),
+  async (c) => c.json((await svc()).listTrash(kbContext(c), c.req.valid("param").id)),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/documents/{id}/undelete",
+    tags,
+    summary: "Restore a deleted document and its history",
+    request: { params: idParam },
+    responses: ok("Restored document"),
+  }),
+  async (c) => c.json((await svc()).undeleteDocument(kbContext(c), c.req.valid("param").id)),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/documents/{id}/purge",
+    tags,
+    summary: "Permanently purge a retained document from the signed-in dashboard",
+    request: { params: idParam, ...json(KbPurgeSchema) },
+    responses: { 204: { description: "Purged" } },
+  }),
+  async (c) => {
+    const secret = configuredApiSecret(loadConfig().api.secret);
+    if (!secret || !(await browserSessionExpiry(c, secret)) || !cookieWriteAllowed(c))
+      throw new ForbiddenError("Sign in to the dashboard to purge documents");
+    (await svc()).purgeDocument(kbContext(c), c.req.valid("param").id, c.req.valid("json"));
     return c.body(null, 204);
   },
 );

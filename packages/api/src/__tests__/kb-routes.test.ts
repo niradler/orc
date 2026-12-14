@@ -101,6 +101,13 @@ describe("/api/kb", () => {
     expect(global.knowledge_bases.map((k: { id: string }) => k.id)).toEqual([learnId]);
   });
 
+  test("CLI selected owner rejects mismatched direct and nested targets", async () => {
+    const headers = { "X-Orc-Source": "cli", "X-Orc-Kb-Owner": "other" };
+    for (const suffix of ["", "/documents", "/digest"])
+      expect((await call("GET", `/kb/bases/${kbId}${suffix}`, undefined, headers)).status).toBe(
+        403,
+      );
+  });
   test("project deletion refuses while it owns a KB", async () => {
     const res = await req(app, "DELETE", `/projects/${projectId}`);
     expect(res.status).toBe(409);
@@ -168,6 +175,27 @@ describe("/api/kb", () => {
     expect(revs.revisions.map((r: { revision: number }) => r.revision).sort()).toEqual([1, 2]);
     const r1 = await (await call("GET", `/kb/documents/${docId}/revisions/1`)).json();
     expect(r1.content).toContain("Run vault rotate.");
+    const path = `/kb/documents/${docId}`;
+    const ui = { "X-Orc-Source": "ui" };
+    expect((await call("DELETE", path, undefined, ui)).status).toBe(204);
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("GET", `${path}/revisions/1`)).status).toBe(404);
+    const trash = await (await call("GET", `/kb/bases/${kbId}/trash`, undefined, ui)).json();
+    expect(trash[0].id).toBe(docId);
+    expect(trash[0]).not.toHaveProperty("content");
+    expect(
+      (
+        await call(
+          "POST",
+          `${path}/purge`,
+          { confirm: trash[0].path, deleted_at: trash[0].deleted_at },
+          ui,
+        )
+      ).status,
+    ).toBe(403);
+    expect((await call("POST", `${path}/undelete`, {}, agent)).status).toBe(403);
+    expect((await call("POST", `${path}/undelete`, {}, ui)).status).toBe(200);
+    expect(await (await call("GET", `${path}/revisions`)).json()).toEqual(revs);
   });
 
   test("a KB refuses edits from sources outside editable_by", async () => {

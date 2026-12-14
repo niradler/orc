@@ -272,3 +272,41 @@ describe("Memory context and search", () => {
     expect(before).toContain("[memory] deploy-loose (project: mem-a)");
   });
 });
+
+test("should expose one shared fact across projects and never infer a writer from session metadata", async () => {
+  const input = {
+    global: true,
+    name: "shared-zone",
+    description: "shared convention",
+    content: "UTC",
+    priority: 100,
+  };
+  await expect(
+    executeTool("memory_create", input, { agentSessionId: "assistant" }),
+  ).rejects.toThrow("session_send");
+  await expect(executeTool("memory_create", { ...input, project: "mem-a" })).rejects.toThrow(
+    "global or project",
+  );
+  await executeTool("memory_create", input, {
+    memoryPrincipal: () => ({ kind: "agent", instance: "assistant", thread: "verified" }),
+  });
+  for (const project of ["mem-a", "mem-b"]) {
+    expect(await executeTool("memory_read", { project, name: input.name })).toContain("UTC");
+    expect(await executeTool("context", { project })).toContain("[global]");
+  }
+  await executeTool("memory_create", {
+    ...input,
+    global: false,
+    project: "mem-a",
+    content: "local",
+    description: "override",
+  });
+  expect(await executeTool("memory_read", { project: "mem-a", name: input.name })).toContain(
+    "local",
+  );
+  expect(await executeTool("memory_read", { project: "mem-b", name: input.name })).toContain("UTC");
+  expect(await executeTool("memory_list", { global: true })).not.toContain("override");
+  expect(await executeTool("memory_list", { project: "mem-a", q: "shared-zone" })).not.toContain(
+    "shared convention",
+  );
+});

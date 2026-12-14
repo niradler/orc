@@ -4,7 +4,7 @@ ORC records short project memories, keeps knowledge bases (KBs) current with dig
 
 ## During and after work
 
-A memory is a short project fact (ports, conventions, gotchas, decisions) identified by `(project, name)`, with a description saying when it matters, content up to `memory.max_content_chars` (default 800) and an optional priority 0-100. Agents check `memory_list` before `memory_create` and `memory_update` an existing memory instead of duplicating it; procedures and long guidance become skills. Every create, update, delete and revert is recorded in `memory_changes` (before/after snapshots, reason, author, native session id) and in the central audit log within one transaction. `memory_history` lists the changes and `memory_revert` restores an earlier state.
+A memory is a short project or explicitly shared global fact (ports, conventions, gotchas, decisions) identified by `(project, name)`, with a description saying when it matters, content up to `memory.max_content_chars` (default 800) and an optional priority 0-100. Agents check `memory_list` before `memory_create` and `memory_update` an existing memory instead of duplicating it; procedures and long guidance become skills. Every create, update, delete and revert is recorded in `memory_changes` (before/after snapshots, reason, author, native session id) and in the central audit log within one transaction. `memory_history` lists the changes and `memory_revert` restores an earlier state.
 
 At work-unit completion, `orc-sdlc` directs the agent to the delivery section of `references/review-and-delivery.md`. It reviews actual memory changes, corrects contradictions within scope, and records verified reusable lessons in the relevant KB or maintained documentation. No durable learning means no new write. `orc-platform` supplies memory operations in `references/memory.md` and knowledge, embedding and document operations in `references/knowledge.md`. This is agent workflow guidance, not guaranteed review of every session from an external client.
 
@@ -15,6 +15,20 @@ At work-unit completion, `orc-sdlc` directs the agent to the delivery section of
 - `skill_read` and the API/SDK's ordinary skill reads return effective edited instructions for the selected scope. The runner's existing skill injection uses those same effective reads.
 
 MCP uses readable `project` names, defaulting to configured activeProject. `scope: "global"` explicitly selects shared instructions. REST uses `project_id`; absent scope is global. A project skill instruction edit overrides a global edit. Unknown projects fail closed.
+
+## Document Trash migration
+
+The catalog installer adds nullable deletion time, actor and purge start columns and a partial
+Trash index. Existing documents stay active. The index keeps chunks but withdraws full-text
+rows and vectors. A restore schedules indexing for the unchanged revision.
+
+For offline downgrade, first restore all Trash entries or finish already-authorized purges.
+Stop ORC and back up both the database and knowledge root together. Run
+`downgradeKbTrash(sqlite)` from `@orc/db/kb` against the offline database before starting
+the earlier release. It refuses outstanding deletions, removes the column-specific update
+trigger, index and columns in one transaction. The previous release reinstalls change
+tracking on startup. Rebuild the derived search index from the active catalog and verify
+document counts and citations. Downgrade cannot recover purged content.
 
 ## Knowledge base writes and comments
 

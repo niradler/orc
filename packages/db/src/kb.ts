@@ -70,7 +70,10 @@ export function installKnowledgeBases(sqlite: Database): void {
       stale INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      updated_by TEXT NOT NULL
+      updated_by TEXT NOT NULL,
+      deleted_at INTEGER,
+      deleted_by TEXT,
+      purge_started_at INTEGER
     );
     CREATE UNIQUE INDEX IF NOT EXISTS kb_documents_path_idx ON kb_documents(kb_id, path COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS kb_documents_kb_idx ON kb_documents(kb_id, updated_at DESC);
@@ -215,6 +218,18 @@ export function installKnowledgeBases(sqlite: Database): void {
   // Existing revisions keep the original segmentation, including after an index rebuild.
   sqlite
     .transaction(() => {
+      const fields = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_documents)").all();
+      for (const [name, type] of Object.entries({
+        deleted_at: "INTEGER",
+        deleted_by: "TEXT",
+        purge_started_at: "INTEGER",
+      })) {
+        if (!fields.some((field) => field.name === name))
+          sqlite.exec(`ALTER TABLE kb_documents ADD COLUMN ${name} ${type}`);
+      }
+      sqlite.exec(
+        "CREATE INDEX IF NOT EXISTS kb_documents_trash_idx ON kb_documents(kb_id, deleted_at DESC) WHERE deleted_at IS NOT NULL",
+      );
       const starters = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_starters)").all();
       if (!starters.some((c) => c.name === "opted_in_at")) {
         sqlite.exec("ALTER TABLE kb_starters ADD COLUMN opted_in_at INTEGER");
@@ -227,6 +242,28 @@ export function installKnowledgeBases(sqlite: Database): void {
         sqlite.exec(
           "ALTER TABLE kb_document_revisions ADD COLUMN chunk_version INTEGER NOT NULL DEFAULT 1",
         );
+    })
+    .immediate();
+}
+
+/** Offline downgrade only, after backing up the catalog and knowledge root. */
+export function downgradeKbTrash(sqlite: Database) {
+  sqlite
+    .transaction(() => {
+      if (
+        sqlite
+          .query(
+            "SELECT 1 FROM kb_documents WHERE deleted_at IS NOT NULL OR purge_started_at IS NOT NULL LIMIT 1",
+          )
+          .get()
+      )
+        throw new Error("Restore or finish purging all trashed documents before downgrade");
+      // The previous version regenerates this column-specific trigger on startup.
+      sqlite.exec(`DROP TRIGGER IF EXISTS orc_change_kb_documents_UPDATE;
+      DROP INDEX kb_documents_trash_idx;
+      ALTER TABLE kb_documents DROP COLUMN purge_started_at;
+      ALTER TABLE kb_documents DROP COLUMN deleted_by;
+      ALTER TABLE kb_documents DROP COLUMN deleted_at;`);
     })
     .immediate();
 }
@@ -306,4 +343,21 @@ export function detachLegacyKnowledgeCollections(sqlite: Database, projectId: st
   sqlite
     .query("UPDATE knowledge_collections SET project_id = NULL WHERE project_id = ?")
     .run(projectId);
+}
+
+/** Resolve IDs against current ownership, including old citations after a transfer. */
+export function kbOwner(db: Database, kind: string, id: string) {
+  const lookup =
+    kind === "documents"
+      ? "SELECT kb_id FROM kb_documents WHERE id=?"
+      : kind === "comments"
+        ? "SELECT kb_id FROM kb_comments WHERE id=?"
+        : kind === "sources"
+          ? "SELECT kb_id FROM kb_sources WHERE id=?"
+          : "SELECT ?";
+  return db
+    .query<{ project_id: string | null }, [string]>(
+      `SELECT project_id FROM knowledge_bases WHERE id=(${lookup})`,
+    )
+    .get(id)?.project_id;
 }

@@ -119,7 +119,23 @@ See [Human requests](./human-requests.md).
 
 ## Memory
 
-Memories are short project facts. Every subcommand takes `-p, --project` (default: active project).
+Memories are short facts. Project commands use `-p, --project` and default to the active project.
+Use `--global` instead on list, show, add, edit, delete, history, revert and import to
+target facts shared across all projects. For a global import, pass the folder explicitly
+and preview it before selecting names. Project exports stay local to the project.
+
+```bash
+orc mem list --global
+orc mem show --global eta-zone
+orc mem add --global eta-zone -d "Timezone for estimates" -c "Report estimates in UTC"
+orc mem import ./shared-facts --global --name eta-zone
+orc mem grant reviewer
+orc mem revoke reviewer
+```
+
+The easiest way to share a fact is to [ask the Assistant](./assistant.md#choose-where-to-remember-something).
+Direct global changes, including grants and revocations, require [operator verification](./configuration.md#global-memory-operator).
+Use the persistent agent instance ID for grants. Revoking access takes effect on the next write, including in an open session.
 
 | Command | Main flags |
 | --- | --- |
@@ -135,6 +151,10 @@ Memories are short project facts. Every subcommand takes `-p, --project` (defaul
 | `orc mem export [dir]` | `-n`, `--overwrite <names...>`, `--overwrite-all`, `--dry-run` |
 
 ## Knowledge bases
+
+Use `-p <name>` or `--project <name>` on each KB command that targets a base, document, comment, source or digest. For example, run `orc kb docs -p Beta Reference` before `orc kb add -p Beta Reference notes.md`. An explicit project requires a matching owner, even for IDs and citation handles. Use `--no-project` to target global knowledge and `--global` to create a global KB.
+
+Without a selection, the active project and global KBs are visible. If your directory is inside another local project's folder, writes stop until you choose explicitly. Check the owner in `orc kb list --scope all`, `orc kb docs` or `orc kb digest show`. JSON output includes `project` (null for global). To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-bases).
 
 | Command | Main flags |
 | --- | --- |

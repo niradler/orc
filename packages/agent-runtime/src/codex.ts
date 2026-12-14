@@ -199,6 +199,10 @@ export class CodexSession implements AgentSession {
       args.push("-c", `${mcpKey}.url=${JSON.stringify(mcp.url)}`);
       args.push("-c", `${mcpKey}.required=true`);
       if (opts.autoApprove) args.push("-c", `${mcpKey}.default_tools_approval_mode="approve"`);
+      if (mcp.headers?.["X-ORC-Turn"]) {
+        env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+        args.push("-c", `${mcpKey}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+      }
       if (mcp.headers?.Authorization)
         args.push("-c", `${mcpKey}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
     }
@@ -211,7 +215,7 @@ export class CodexSession implements AgentSession {
       stdout: "pipe",
       stderr: "pipe",
       env,
-      passEnv: ["ORC_CODEX_MCP_TOKEN", ...Object.keys(this.opts.env ?? {})],
+      passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
     });
     this.proc = handle.proc;
     this.killProc = handle.kill;

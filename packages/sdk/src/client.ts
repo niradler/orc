@@ -180,6 +180,7 @@ import type {
 } from "./types.js";
 
 export type OrcClientOptions = {
+  memoryOperator?: string | undefined;
   baseUrl?: string;
   secret?: string;
   /**
@@ -189,6 +190,8 @@ export type OrcClientOptions = {
   source?: KbCallSource;
   /** Attribution for knowledge writes and reads. Defaults to ORC_AGENT / ORC_SESSION_ID when set. */
   actor?: { name?: string; session_id?: string };
+  /** Require exact KB ownership on targeted calls. null selects global only. */
+  kbOwner?: string | null;
   /** Active project for knowledge scope: its KBs plus global ones. */
   project_id?: string;
 };
@@ -204,6 +207,7 @@ function identityHeaders(options?: OrcClientOptions): Record<string, string> {
     ...(options?.source ? { "X-Orc-Source": options.source } : {}),
     ...(actor.name ? { "X-Orc-Actor-Name": actor.name } : {}),
     ...(actor.session_id ? { "X-Orc-Session-Id": actor.session_id } : {}),
+    ...(options?.kbOwner !== undefined ? { "X-Orc-Kb-Owner": options.kbOwner ?? "global" } : {}),
     ...(options?.project_id ? { "X-Orc-Project-Id": options.project_id } : {}),
   };
 }
@@ -249,6 +253,7 @@ async function call<T>(
     const res = await fetch(url, {
       method,
       headers,
+      ...(headers["X-ORC-Memory-Operator"] ? { redirect: "error" as const } : {}),
       ...(body !== undefined ? { body: form ? body : JSON.stringify(body) } : {}),
     });
 
@@ -285,7 +290,22 @@ export function createOrcClient(options?: OrcClientOptions) {
     path: string,
     body?: unknown,
     query?: Record<string, string | number | boolean | undefined>,
-  ) => call<T>(baseUrl, headers, method, `/api${path}`, body, query);
+  ) => {
+    const operator =
+      options?.memoryOperator &&
+      method !== "GET" &&
+      /^\/(memories|memory-writers|memory-transfer\/import)(\/|$)/.test(path)
+        ? options.memoryOperator
+        : undefined;
+    return call<T>(
+      baseUrl,
+      operator ? { ...headers, "X-ORC-Memory-Operator": operator } : headers,
+      method,
+      `/api${path}`,
+      body,
+      query,
+    );
+  };
   const e = encodeURIComponent;
 
   return {
@@ -566,6 +586,12 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     memories: {
+      setWriter: (instance: string, enabled: boolean) =>
+        c<{ instance: string; enabled: boolean }>(
+          "PUT",
+          `/memory-writers/${encodeURIComponent(instance)}`,
+          { enabled },
+        ),
       list: (params?: {
         project_id?: string | undefined;
         q?: string | undefined;

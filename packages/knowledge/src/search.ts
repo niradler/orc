@@ -175,7 +175,7 @@ export class Searcher {
     if (docIds.length)
       for (const d of this.e.db
         .query(
-          `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE id IN (${docIds.map(() => "?").join(",")})`,
+          `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND id IN (${docIds.map(() => "?").join(",")})`,
         )
         .all(...docIds) as DocRow[])
         docs.set(d.id, d);
@@ -257,7 +257,7 @@ export class Searcher {
     const marks = f.kb_ids.map(() => "?").join(",");
     const rows = this.e.db
       .query(
-        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id IN (${marks})
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id IN (${marks})
          AND (id = ? OR title = ? COLLATE NOCASE OR path = ? COLLATE NOCASE OR path = ? COLLATE NOCASE) LIMIT 5`,
       )
       .all(...f.kb_ids, q, q, q, `${q}.md`) as DocRow[];

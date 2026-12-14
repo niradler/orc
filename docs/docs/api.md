@@ -284,7 +284,10 @@ setup.
 | `POST` | `/kb/bases/{id}/labels/manage` | Rename, merge or delete a label |
 | `POST` | `/kb/bases/{id}/assets` | Store a pasted image; returns its same-origin URL (`GET /kb/assets/{id}/{file}`) |
 | `GET` | `/kb/bases/{id}/export/okf` | Download a conformant OKF v0.3 bundle |
-| `GET` `PATCH` `DELETE` | `/kb/documents/{id}` | Read / update / delete a document |
+| `GET` `PATCH` `DELETE` | `/kb/documents/{id}` | Read, update or move a document to Trash |
+| `GET` | `/kb/bases/{id}/trash` | List deleted document metadata as an editor |
+| `POST` | `/kb/documents/{id}/undelete` | Restore the same document and revisions |
+| `POST` | `/kb/documents/{id}/purge` | Signed-in dashboard only, after 30 days. Send the exact path as `confirm` and the listed `deleted_at` timestamp |
 | `POST` | `/kb/documents/{id}/edit` | Partial edit against `expected_revision` |
 | `GET` | `/kb/documents/{id}/revisions` | Revision history |
 | `POST` | `/kb/search` | Search (exact, full-text, vector, fused) |
@@ -826,3 +829,15 @@ by boot and the Agents view. Sessions use the scoped delivery tools.
 | GET `/agent-instances/{id}/export` | Read a portable definition without runtime state or grants |
 
 The SDK exposes `agentInstances`. See [Persistent agents](./assistant.md#persistent-agents).
+
+## Shared global memories
+
+Use the reserved `project_id` value `@global` on memory endpoints to explicitly select
+global records, including history, revert and import. Ordinary REST project lists
+remain project-only. For global mutations supply the [operator credential](./configuration.md#global-memory-operator)
+in `X-ORC-Memory-Operator` alongside standard API authentication. SDK clients use
+`createOrcClient({ memoryOperator })` with a securely supplied value.
+
+Use `PUT /api/memory-writers/{instance}` with `{"enabled":true}` to authorize a
+provisioned named agent, or `{"enabled":false}` to revoke it. The SDK method is
+`client.memories.setWriter(instance, enabled)`. The built-in Assistant needs no grant.

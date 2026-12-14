@@ -176,7 +176,7 @@ export class Catalog {
   kb(id: string): KbRow | null {
     return this.db
       .query(
-        `SELECT k.*, (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count
+        `SELECT k.*, (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id AND d.deleted_at IS NULL) AS document_count
          FROM knowledge_bases k WHERE k.id = ?`,
       )
       .get(id) as KbRow | null;
@@ -184,7 +184,7 @@ export class Catalog {
 
   doc(id: string): DocRow | null {
     return this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE id = ?`)
+      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND id = ?`)
       .get(id) as DocRow | null;
   }
 

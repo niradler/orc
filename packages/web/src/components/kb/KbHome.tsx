@@ -15,7 +15,6 @@ import { type ReactNode, useState } from "react";
 import { api } from "@/api/client";
 import { BulkActionBar } from "@/components/BulkActionBar";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,6 +23,7 @@ import { useInvalidateKb, useKbMaintenance } from "@/hooks/useKnowledge";
 import { useListSelection } from "@/hooks/useListSelection";
 import { saveFile } from "@/lib/save-file";
 import { cn } from "@/lib/utils";
+import { KbTrash } from "./KbTrash";
 
 const SHELF = 4;
 
@@ -261,6 +261,7 @@ export function KbHome({
           </button>
         </div>
       </header>
+      {kb.editable_by.includes("ui") && <KbTrash key={kb.id} kbId={kb.id} />}
 
       {intake && (intake.processing > 0 || intake.failed > 0) && (
         <section
@@ -666,7 +667,7 @@ export function KbHome({
       <ConfirmDialog
         open={confirmDelete}
         title={`Delete ${selection.selectedIds.length} document${selection.selectedIds.length === 1 ? "" : "s"}?`}
-        description="Deleting removes the documents and their revision history. This cannot be undone."
+        description="Move the selected documents to Trash? You can restore them with their revision history."
         isPending={busy}
         confirmLabel="Delete"
         onCancel={() => setConfirmDelete(false)}

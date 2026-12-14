@@ -77,7 +77,7 @@ export class KbDigestStore {
     return (
       this.sqlite
         .query<{ n: number }, [string]>(
-          "SELECT count(*) AS n FROM kb_comments WHERE kb_id = ? AND status = 'open'",
+          "SELECT count(*) AS n FROM kb_comments c LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.kb_id = ? AND d.deleted_at IS NULL AND c.status = 'open'",
         )
         .get(kbId)?.n ?? 0
     );

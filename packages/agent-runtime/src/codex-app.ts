@@ -642,6 +642,10 @@ export class CodexAppSession implements AgentSession {
         const key = `mcp_servers.orc_runtime_${this.id}`;
         args.push("-c", `${key}.url=${JSON.stringify(mcp.url)}`, "-c", `${key}.required=true`);
         if (mode !== "default") args.push("-c", `${key}.default_tools_approval_mode="approve"`);
+        if (mcp.headers?.["X-ORC-Turn"]) {
+          env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+          args.push("-c", `${key}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+        }
         if (mcp.headers?.Authorization) {
           env.ORC_CODEX_MCP_TOKEN = mcp.headers.Authorization.slice(7);
           args.push("-c", `${key}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
@@ -653,7 +657,7 @@ export class CodexAppSession implements AgentSession {
         stdout: "pipe",
         stderr: "pipe",
         env,
-        passEnv: ["ORC_CODEX_MCP_TOKEN", ...Object.keys(this.opts.env ?? {})],
+        passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
       });
       const child = this.child;
       const stderr = stderrTail(child.proc.stderr, this.readerAbort.signal);
