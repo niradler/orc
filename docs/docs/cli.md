@@ -166,6 +166,10 @@ Markdown). Adding a URL the KB already has refetches it instead of creating a du
 revision that flags derived documents as stale. A private or failed fetch leaves an open KB
 comment naming the URL and the error, so the digest sees it.
 
+Use a shareable HTTP or HTTPS link. ORC rejects embedded usernames and passwords.
+The submitted URL, including its query string, is visible to KB readers. Keep access
+tokens and signed links out of it.
+
 ## Jobs
 
 | Command | Main flags |

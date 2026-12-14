@@ -255,7 +255,7 @@ export function kbCommand() {
   cmd
     .command("add <kb> [files...]")
     .description(
-      "Upload files, or fetch a web page with --url as a cited source (Markdown/text become editable documents; PDF/Office/HTML are parsed)",
+      "Upload files (Markdown/text uploads are editable) or fetch an immutable cited source with --url",
     )
     .option("--url <url>", "Fetch this web page into the knowledge base")
     .option("-t, --title <title>", "Title (single file only)")

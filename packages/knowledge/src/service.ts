@@ -1664,9 +1664,11 @@ export class KnowledgeService {
     this.requireEditable(ctx, kb);
     const input = KbUrlAddSchema.parse(raw);
     const url = normalizeUrl(input.url);
-    const existing = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? AND source_url = ?`)
-      .get(kbId, url) as DocRow | null;
+    const findSource = () =>
+      this.db
+        .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? AND source_url = ?`)
+        .get(kbId, url) as DocRow | null;
+    const existing = findSource();
     if (existing) return this.refetchUrl(ctx, existing.id);
     const meta = UploadMetaSchema.parse({
       title: input.title,
@@ -1676,11 +1678,19 @@ export class KnowledgeService {
       note: input.note,
     });
     const { bytes, ext, name, finalUrl } = await this.fetchUrlSource(ctx, kbId, url, null);
+    this.requireEditable(ctx, this.kbOrThrow(kbId));
+    const hash = sha256(bytes);
+    const concurrent = findSource();
+    if (concurrent) {
+      if (concurrent.content_hash === hash) return toDoc(concurrent);
+      throw new ConflictError(
+        "URL added concurrently with different content. Refetch to update it.",
+      );
+    }
     const labels = normalizeLabels(meta.labels ?? []);
     const title = meta.title ?? uploadTitle(name, ext, bytes);
     const path = meta.path ?? this.freePath(kbId, name);
     if (meta.path) this.assertPathFree(kbId, path);
-    const hash = sha256(bytes);
     const now = Date.now();
     const id = ulid();
     const rel = this.engine.storage.putOriginal(kbId, id, 1, ext, bytes);
@@ -1727,20 +1737,24 @@ export class KnowledgeService {
 
   /** Fetches a URL source again: a changed page becomes a new revision; failures leave a comment. */
   async refetchUrl(ctx: KbCallContext, id: string): Promise<KbDocument> {
-    const cur = this.docOrThrow(id);
-    this.requireEditable(ctx, this.kbOrThrow(cur.kb_id));
-    if (!cur.source_url)
+    const initial = this.docOrThrow(id);
+    this.requireEditable(ctx, this.kbOrThrow(initial.kb_id));
+    if (!initial.source_url)
       throw new ValidationError(
         "This document was not added from a URL; there is nothing to refetch",
       );
-    const url = cur.source_url;
-    const { bytes, ext, name, finalUrl } = await this.fetchUrlSource(ctx, cur.kb_id, url, id);
+    const url = initial.source_url;
+    const { bytes, ext, name, finalUrl } = await this.fetchUrlSource(ctx, initial.kb_id, url, id);
+    const cur = this.docOrThrow(id);
+    this.requireEditable(ctx, this.kbOrThrow(cur.kb_id));
     const hash = sha256(bytes);
     const now = Date.now();
     if (hash === cur.content_hash) {
       this.db.run("UPDATE kb_documents SET fetched_at = ? WHERE id = ?", [now, id]);
       return toDoc({ ...cur, fetched_at: now });
     }
+    if (cur.revision !== initial.revision)
+      throw new ConflictError("Document changed concurrently. Reload and retry.");
     const revision = cur.revision + 1;
     const rel = this.engine.storage.putOriginal(cur.kb_id, id, revision, ext, bytes);
     const next: DocRow = {

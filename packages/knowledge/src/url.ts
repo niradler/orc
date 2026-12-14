@@ -50,9 +50,9 @@ export function urlFileName(url: string, ext: string): string {
   }
   const stem =
     segment
-      .replace(/\.[^.]+$/, "")
+      .replace(/\.[a-z][a-z0-9]{0,9}$/i, "")
       // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters
-      .replace(/[:\\\u0000-\u001f]/g, "-")
+      .replace(/[:/\\\u0000-\u001f]/g, "-")
       .trim()
       .slice(0, 120) || u.hostname;
   return `${stem}.${ext}`;
@@ -72,7 +72,10 @@ export async function fetchUrlBytes(
       redirect: "follow",
       headers: { "User-Agent": "ORC-Knowledge/1.0", Accept: "*/*" },
     });
-    if (!res.ok) throw new ValidationError(`Fetch failed: HTTP ${res.status} for ${url}`);
+    if (!res.ok) {
+      controller.abort();
+      throw new ValidationError(`Fetch failed: HTTP ${res.status} for ${url}`);
+    }
     const chunks: Uint8Array[] = [];
     let total = 0;
     const reader = res.body?.getReader();
@@ -98,7 +101,15 @@ export async function fetchUrlBytes(
     }
     const contentType =
       (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    return { bytes, contentType, finalUrl: res.url || url };
+    // Redirects can add temporary signing parameters that do not belong in revision notes.
+    const target = new URL(res.url || url);
+    if (target.href !== url) {
+      target.search = "";
+      target.hash = "";
+      target.username = "";
+      target.password = "";
+    }
+    return { bytes, contentType, finalUrl: target.href };
   } catch (e) {
     if (e instanceof ValidationError) throw e;
     if (controller.signal.aborted)

@@ -51,7 +51,7 @@ beforeEach(async () => {
         return new Response("# Notes\n\nMarkdown source body.\n", {
           headers: { "Content-Type": "text/markdown" },
         });
-      if (path === "/redirect") return Response.redirect(`${baseUrl}/page.html`, 302);
+      if (path === "/redirect") return Response.redirect(`${baseUrl}/page.html?temporary=1`, 302);
       return new Response(pageBody, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     },
   });
@@ -66,6 +66,27 @@ afterEach(async () => {
 });
 
 describe("URL sources", () => {
+  test("rejects embedded credentials before writing a citation or failure comment", async () => {
+    const kb = svc.createKb(human(), { name: "Web", project_id: null });
+    const url = new URL(baseUrl);
+    url.username = "reader";
+    await expect(svc.addUrl(human(), kb.id, { url: url.href })).rejects.toThrow(/credentials/);
+    expect(svc.listComments(kb.id)).toHaveLength(0);
+  });
+
+  test("simultaneous adds and changed refetches share a single revision per body", async () => {
+    const kb = svc.createKb(human(), { name: "Web", project_id: null });
+    const url = `${baseUrl}/page.html`;
+    const add = () => svc.addUrl(human(), kb.id, { url });
+    const [first, second] = await Promise.all([add(), add()]);
+    expect(second.id).toBe(first.id);
+    pageBody += "<p>New edition</p>";
+    const refetch = () => svc.refetchUrl(human(), first.id);
+    const results = await Promise.all([refetch(), refetch()]);
+    expect(results.map((r) => r.revision)).toEqual([2, 2]);
+    expect(svc.revisions(first.id)).toHaveLength(2);
+  });
+
   test("addUrl fetches, parses and stores the page with URL, fetch date and hash", async () => {
     const kb = svc.createKb(human(), { name: "Web", project_id: null });
     const url = `${baseUrl}/page.html`;
@@ -195,6 +216,7 @@ describe("URL sources", () => {
     const doc = await svc.addUrl(human(), kb.id, { url: `${baseUrl}/redirect` });
     expect(doc.source_url).toBe(`${baseUrl}/redirect`);
     expect(svc.revisions(doc.id).some((r) => r.note.includes("redirected to"))).toBe(true);
+    expect(svc.revisions(doc.id).every((r) => !r.note.includes("temporary"))).toBe(true);
   });
 });
 
@@ -212,6 +234,8 @@ describe("url helpers", () => {
   });
 
   test("urlFileName derives a safe name", () => {
+    expect(urlFileName("https://arxiv.org/pdf/1706.03762", "pdf")).toBe("1706.03762.pdf");
+    expect(urlFileName("https://example.org/a%2Fb", "html")).toBe("a-b.html");
     expect(urlFileName("https://x.dev/docs/My%20Page.html", "html")).toBe("My Page.html");
     expect(urlFileName("https://x.dev/", "html")).toBe("x.dev.html");
   });

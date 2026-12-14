@@ -183,11 +183,11 @@ export const KbUrlAddSchema = KbDocumentUpdateSchema.pick({
       .refine((v) => {
         try {
           const u = new URL(v);
-          return u.protocol === "http:" || u.protocol === "https:";
+          return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password;
         } catch {
           return false;
         }
-      }, "Use an absolute http:// or https:// URL"),
+      }, "Use an absolute http:// or https:// URL without embedded credentials"),
   })
   .strict();
 export type KbUrlAdd = z.input<typeof KbUrlAddSchema>;
