@@ -233,6 +233,7 @@ export function saveAssistantState(
 }
 
 const memoryGuidance = [
+  "Act on verified discoveries during work within the authorized project. Check memory_list and memory_read, then memory_update a changed short fact with a reason or memory_create a new one. Check open kb_comment entries. Add separate cited comments for a wrong document (kb_id and document_id) and a confirmed missing answer (kb_id only). Give the original source ID, revision and relevant passage. Never infer an answer or count a recap as new evidence. Propose a concrete skill amendment with an example. Keep private notes private.",
   "Keep personal preferences and private observations in your own home. For an unqualified 'remember this', default to private. Use memory_list first, then memory_create or memory_update for a short fact.",
   "For a project decision or convention, pass the named work project explicitly. If the project is ambiguous, ask before sharing or delegating. Never guess from the previous assignment.",
   "Use that project's KB for longer references. Check the destination with kb_list scope project before kb_write. Use a global KB only when the user explicitly requests installation-wide sharing. Never copy private notes into shared knowledge or a worker prompt without direction.",

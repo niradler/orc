@@ -224,6 +224,28 @@ describe("digests", () => {
     ]);
   });
 
+  test("scheduled input receipts survive restart, preserve deferred work and cap attempts", () => {
+    const kb = svc.createKb(human, { name: "Queue", project_id: null });
+    svc.setDigest(human, kb.id, {});
+    const store = new KbDigestStore(db);
+    expect(store.claim(kb.id, 600, true)).toBeNull();
+    for (let i = 0; i < 31; i++) svc.addComment(human, kb.id, { body: `Question ${i}` });
+    const first = store.claim(kb.id, 600, true);
+    if (!first) throw new Error("Missing batch");
+    expect(first.comments.length).toBe(30);
+    store.complete(first.token, "no_change", "open questions", "codex");
+    for (let i = 0; i < 3; i++) {
+      const retry = new KbDigestStore(db).claim(kb.id, 600, true);
+      if (!retry) throw new Error("Missing deferred comment");
+      expect(retry.comments.map((c) => c.body)).toEqual(["Question 30"]);
+      store.fail(retry.token, "timeout");
+    }
+    expect(store.openCommentCount(kb.id)).toBe(31);
+    expect(store.claim(kb.id, 600, true)).toBeNull();
+    svc.addComment(human, kb.id, { body: "New evidence" });
+    expect(store.claim(kb.id, 600, true)?.comments.map((c) => c.body)).toEqual(["New evidence"]);
+  });
+
   test("claim, complete and fail move the watermark only on completion", () => {
     const kb = svc.createKb(human, { name: "K", project_id: null });
     svc.setDigest(human, kb.id, {});

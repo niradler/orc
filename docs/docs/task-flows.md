@@ -46,6 +46,54 @@ human, timer, gate and terminal steps. Recreate local bindings and execution
 steps in chat. Imported files require preview and save under a unique name.
 No schedules, run history, approvals or project access transfer with a file.
 
+### Review new project evidence
+
+Ask Assistant, for example, “Clone Wiki Curator for Larch. Use economical batches,
+check for completed tasks and ask me before changing the Packing guide. Show the
+flow and schedule before enabling anything.” Give the project and document.
+For a fact, choose Dreaming and name the memory. A project copy stays unchanged
+until you save a revision. A saved copy has no schedule by default.
+
+Choose the effort and permission separately.
+
+| Effort | Batch | Execution budget |
+| --- | --- | --- |
+| Economical (default) | Up to four sources | 600 seconds and 40,000 reported tokens |
+| Thorough | Up to eight sources in independent turns | 900 seconds and 80,000 reported tokens |
+
+Economical runs can opt into native Claude continuation from intake to a compatible
+synthesis step. Verification starts fresh. Token checks use provider results
+between turns. A single response can cross the budget.
+
+| Permission | What happens |
+| --- | --- |
+| Suggest (default) | Inspect recommendations in the run. No project records change. |
+| Approve | Review the exact proposed text, source passage and target revision in the human step. Approve, reject or mark one-off. |
+| Automatic | Authorize the specific Job policy once in Requests. Only a single verbatim `Lesson:` line from a reviewed task can create a new project record. Existing topics and sensitive decisions need review. |
+
+For a human edit, select an authored project document up to 3,000 characters or
+a versioned project memory. The verifier supplies an exact replacement and a
+quote from task, review or KB feedback. Changed evidence or a changed destination
+blocks the write. Inspect the apply step for a revision receipt or review reason.
+When original evidence changes, the backed revision is withheld from ordinary
+retrieval. A skill, script or agent instruction remains a recommendation.
+
+Use one cron Job with a flow action and a pinned saved revision. An approval binding can look like this.
+
+```json
+{"type":"flow","flow_id":"your-copy-id","learning":{"revision":1,"effort":"economical","mode":"approve","target":{"kind":"kb","kb_id":"project-kb-id","document_id":"packing-guide-id"},"on_completion":true}}
+```
+
+Pause the existing Learnings or destination digest before scheduling this flow.
+A scheduled check waits for three inputs or a day by default, with an hour
+between starts. Task completion can wake the same Job early, subject to that
+interval. It never claims the task. Inputs include completed tasks, review
+comments, project session summaries, memory changes, KB feedback and skill change
+reasons. These go to the configured provider and remain in flow history.
+Only import native project notes that you have explicitly chosen to share.
+Disable the Job to stop new batches and block pending writes.
+
+
 ## Saved flows in Assistant
 
 Describe a process in chat. For example, “In my app project, start from an

@@ -189,6 +189,18 @@ export function installKnowledgeBases(sqlite: Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS kb_digest_inputs (
+      kb_id TEXT NOT NULL REFERENCES kb_digests(kb_id) ON DELETE CASCADE,
+      source TEXT NOT NULL, revision INTEGER NOT NULL,
+      attempts INTEGER NOT NULL, claim TEXT, completed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(kb_id,source)
+    );
+    INSERT OR IGNORE INTO kb_digest_inputs(kb_id,source,revision,attempts,completed)
+      SELECT kb_id,'baseline',coalesce(last_success_at/1000,0),0,1 FROM kb_digests;
+    CREATE TRIGGER IF NOT EXISTS kb_digest_baseline AFTER INSERT ON kb_digests BEGIN
+      INSERT INTO kb_digest_inputs(kb_id,source,revision,attempts,completed) VALUES(new.kb_id,'baseline',0,0,1);
+    END;
+    CREATE INDEX IF NOT EXISTS kb_digest_inputs_claim ON kb_digest_inputs(claim) WHERE claim IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_job_idx ON kb_digests(job_id);
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_token_idx ON kb_digests(token) WHERE token IS NOT NULL;
 

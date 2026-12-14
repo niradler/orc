@@ -15,6 +15,7 @@ import {
   type ReadUsage,
   rankItems,
 } from "./read-usage.js";
+import { currentLesson } from "./task-audit.js";
 
 // A memory is a skill-shaped DB row: a name (unique per project), a short description that
 // lists and search use, and short content that memory_read returns. Long guidance is a skill.
@@ -240,11 +241,13 @@ export class MemoryStore {
       addReads(stats, row.source, row.read_count, row.last_read_at);
       usage.set(id, stats);
     }
-    const items = rows.map((row): MemoryListItem => {
-      const key = `${row.project_id}/${row.name}`;
-      const stats = usage.get(key) ?? emptyReadUsage();
-      return { ...row, ...stats, key, activity_at: stats.last_read_at ?? row.updated_at };
-    });
+    const items = rows
+      .filter((r) => currentLesson(this.sqlite, { project: r.project_id, memory: r.name }))
+      .map((row): MemoryListItem => {
+        const key = `${row.project_id}/${row.name}`;
+        const stats = usage.get(key) ?? emptyReadUsage();
+        return { ...row, ...stats, key, activity_at: stats.last_read_at ?? row.updated_at };
+      });
     return rankItems(items, COMPARE[opts.sort ?? "reads"], opts.q);
   }
 
@@ -255,7 +258,8 @@ export class MemoryStore {
 
   get(projectId: string, name: string): Memory {
     const memory = this.find(projectId, name);
-    if (!memory) throw new NotFoundError("Memory", name);
+    if (!memory || !currentLesson(this.sqlite, { project: projectId, memory: name }))
+      throw new NotFoundError("Memory", name);
     return memory;
   }
 

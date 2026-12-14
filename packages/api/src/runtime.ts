@@ -8,7 +8,12 @@ import { closeDb, getSqlite } from "@orc/db/client";
 import { importConfigMcpPrompts } from "@orc/db/mcp-prompts";
 import { ProjectSecretStore } from "@orc/db/project-secrets";
 import { startChannelRuntime } from "@orc/gateway/channel-runtime";
-import { closeKnowledgeService, startKnowledgeMaintenance } from "@orc/knowledge";
+import {
+  closeKnowledgeService,
+  getKnowledgeService,
+  startKnowledgeMaintenance,
+} from "@orc/knowledge";
+import { setLessonWriter } from "@orc/runner/factory-ledger";
 import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { reconcileChatTurnLeases } from "./chat-recovery.js";
@@ -184,7 +189,26 @@ const channels = startChannelRuntime(undefined, (instanceId) => {
   return async () => {};
 });
 // Recover interrupted knowledge jobs and start folder rescans; failures must not stop the API.
-startKnowledgeMaintenance().catch((err) => logger.error("Knowledge service failed to start", err));
+startKnowledgeMaintenance()
+  .then(async () => {
+    const service = await getKnowledgeService();
+    setLessonWriter((project, kb, title, content, note, edit) =>
+      edit
+        ? service.updateDocument(
+            { source: "api", project_id: project, actor: { name: "Reviewed lesson" } },
+            edit.id,
+            { expected_revision: edit.revision, content },
+            { note },
+          )
+        : service.createDocument(
+            { source: "api", project_id: project, actor: { name: "Reviewed lesson" } },
+            kb,
+            { title, content },
+            note,
+          ),
+    );
+  })
+  .catch((err) => logger.error("Knowledge service failed to start", err));
 
 logger.info(`API server running on http://${config.api.host}:${config.api.port}`);
 logger.info(`OpenAPI spec: http://${config.api.host}:${config.api.port}/openapi.json`);

@@ -461,10 +461,14 @@ export async function executeKbTool(
       return `${head.join("\n")}\n\n${d.content}`;
     }
     case "kb_documents": {
-      const list = svc.listDocuments(args.kb_id as string, {
-        ...(args.folder ? { folder: args.folder as string } : {}),
-        ...(args.label ? { label: args.label as string } : {}),
-      });
+      const list = svc.listDocuments(
+        args.kb_id as string,
+        {
+          ...(args.folder ? { folder: args.folder as string } : {}),
+          ...(args.label ? { label: args.label as string } : {}),
+        },
+        ctx,
+      );
       if (!list.documents.length) return "No documents.";
       return list.documents
         .map(

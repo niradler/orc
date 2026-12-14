@@ -9,6 +9,7 @@ import { getSqlite } from "@orc/db/client";
 import {
   assertOwner,
   bindTurn,
+  compatiblePredecessor,
   finishTurn,
   heartbeat,
   previousTurn,
@@ -249,6 +250,10 @@ async function runTurn(
 export async function runFactoryWorker(ctx: FactoryContext): Promise<FactoryResult> {
   const worker = resolveFactoryAgent(ctx.node, ctx.project_id, ctx.cwd);
   let prior = previousTurn(ctx);
+  const predecessor =
+    !prior && worker.assistant && worker.backend === "claude"
+      ? compatiblePredecessor(ctx, worker.hash)
+      : undefined;
   let reminder = prior?.step_id === ctx.step_id && prior.phase !== "opening";
   if (reminder && prior?.diagnostic)
     throw new Error("Report recovery already attempted. Inspect the interrupted agent.");
@@ -257,7 +262,7 @@ export async function runFactoryWorker(ctx: FactoryContext): Promise<FactoryResu
       prior &&
       prior.cwd === ctx.cwd &&
       (prior.step_id === ctx.step_id || !ctx.node.reset_on_revisit);
-    const native = resume ? (prior?.runtime_session_id ?? undefined) : undefined;
+    const native = resume ? (prior?.runtime_session_id ?? undefined) : predecessor;
     if (reminder && !native)
       throw new Error(
         "Interrupted worker has no resumable session. Inspect its work before retrying.",

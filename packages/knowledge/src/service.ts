@@ -62,6 +62,7 @@ import { PathValidationError, validateCollectionPath } from "@orc/core/validate"
 import { AuditLog } from "@orc/db/audit";
 import { projectLearnings } from "@orc/db/kb";
 import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
+import { currentLesson } from "@orc/db/task-audit";
 import { deleteJob } from "@orc/db/tx";
 import { Cron } from "croner";
 import { strToU8, zipSync } from "fflate";
@@ -509,11 +510,28 @@ export class KnowledgeService {
 
   // --- Documents: reads ----------------------------------------------------------------------
 
-  listDocuments(kbId: string, filter: { folder?: string; label?: string } = {}): KbDocumentListing {
+  private visible(ctx: KbCallContext | undefined, document: string, revision: number) {
+    return currentLesson(this.db, {
+      document,
+      revision,
+      agent: ctx?.source === "mcp" || !!ctx?.actor.session_id,
+      project: ctx?.project_id,
+      projects: ctx?.project_ids,
+    });
+  }
+
+  listDocuments(
+    kbId: string,
+    filter: { folder?: string; label?: string } = {},
+    ctx?: KbCallContext,
+  ): KbDocumentListing {
     this.kbOrThrow(kbId);
     const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
-      .all(kbId) as DocRow[];
+      .query<DocRow, [string]>(
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`,
+      )
+      .all(kbId)
+      .filter((d) => this.visible(ctx, d.id, d.revision));
     const folders = new Set<string>();
     const reads = this.usage.documentReads(kbId);
     const labels = new Map<string, KbLabelIndex>();
@@ -552,6 +570,7 @@ export class KnowledgeService {
     opts: DocumentReadOptions = {},
   ): KbDocumentWithContent {
     const doc = this.docOrThrow(id);
+    if (!this.visible(ctx, id, doc.revision)) throw new NotFoundError("Document", id);
     const text = documentText(this.engine, doc);
     let content = text?.markdown ?? "";
     const blocks = text?.blocks ?? [];
@@ -1648,7 +1667,9 @@ export class KnowledgeService {
   // --- Search --------------------------------------------------------------------------------
 
   async search(ctx: KbCallContext, req: KbSearchRequest): Promise<KbSearchResult> {
-    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id);
+    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id, (id, rev) =>
+      this.visible(ctx, id, rev),
+    );
     this.usage.record(
       ctx,
       "search_hit",
@@ -1662,7 +1683,9 @@ export class KnowledgeService {
   }
 
   async evidence(ctx: KbCallContext, req: KbEvidenceRequest): Promise<KbEvidencePack> {
-    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id);
+    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id, (id, rev) =>
+      this.visible(ctx, id, rev),
+    );
     const kbOf = new Map<string, string>();
     for (const i of pack.items)
       if (!kbOf.has(i.document_id))

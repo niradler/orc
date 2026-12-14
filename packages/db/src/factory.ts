@@ -51,6 +51,18 @@ export function installFactory(db: Database) {
  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
  PRIMARY KEY(run_id,task_id));
  CREATE INDEX IF NOT EXISTS factory_task ON factory_links(task_id,run_id);
+ CREATE TABLE IF NOT EXISTS learning_inputs (
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ flow_id TEXT NOT NULL,source TEXT NOT NULL, version TEXT NOT NULL, run_id TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1,
+ PRIMARY KEY(project_id,flow_id,source,version));
+ CREATE TABLE IF NOT EXISTS learning_runs (
+ run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ job_id TEXT NOT NULL, policy TEXT NOT NULL, task_id TEXT, review_id TEXT, source_hash TEXT,
+ baseline TEXT, evidence_hash TEXT, proposal TEXT, digest TEXT, decision TEXT, reason TEXT, document_id TEXT,
+ memory_name TEXT, target_revision TEXT, created_at INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS learning_doc ON learning_runs(document_id);
+ CREATE INDEX IF NOT EXISTS learning_recent ON learning_runs(project_id,created_at);
+ CREATE INDEX IF NOT EXISTS learning_memory ON learning_runs(project_id,memory_name);
  CREATE TABLE IF NOT EXISTS factory_events (
  id TEXT PRIMARY KEY, flow_id TEXT NOT NULL REFERENCES factory_flows(id) ON DELETE CASCADE,
  event TEXT NOT NULL, correlation TEXT NOT NULL, delivery TEXT NOT NULL, payload TEXT NOT NULL,
