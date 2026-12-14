@@ -15,7 +15,6 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronsDownUp,
-  Focus,
   History,
   ListPlus,
   LoaderCircle,
@@ -624,16 +623,6 @@ export function ChatPanel({
   const desktop = useBreakpoint("xl");
   const phone = !useBreakpoint("md");
   const compactViewport = useCompactViewport();
-  // Focus chat is in-memory view state for the open conversation, never a saved
-  // global mode: another chat, a closed chat or a reload starts unfocused.
-  const [focusChat, setFocusChat] = useState(false);
-  const focusScope = `${activeKey}:${open ? "open" : "closed"}`;
-  const [focusAt, setFocusAt] = useState(focusScope);
-  if (focusAt !== focusScope) {
-    // Adjust during render so a new or closed chat never paints one focused frame.
-    setFocusAt(focusScope);
-    setFocusChat(false);
-  }
   // A blank thread puts the heading and composer together around the middle.
   // The software keyboard compacts the viewport, and then the composer docks so
   // it stays reachable instead of pushing the hero off screen.
@@ -901,19 +890,6 @@ export function ChatPanel({
           Session settings
         </button>
       )}
-      <button
-        type="button"
-        data-testid="chat-focus-menu"
-        aria-pressed={focusChat}
-        className={actionButton}
-        onClick={() => {
-          setActionsOpen(false);
-          setFocusChat((value) => !value);
-        }}
-      >
-        <Focus size={17} />
-        {focusChat ? "Exit focus chat" : "Focus chat"}
-      </button>
       {!assistant && !terminalCenter && (
         <ChatContinueInTerminal
           control={terminalControl}
@@ -973,28 +949,6 @@ export function ChatPanel({
   const dictation = useDictation(input, setDraft);
   const voice = useVoiceMode(thread?.id, streaming);
   const activeCommandOption = promptMenu.matches[promptMenu.index];
-  const promptMenuOpen = useRef(false);
-  promptMenuOpen.current = promptMenu.open;
-  // Escape leaves focus chat, except while an overlay or an IME composition owns
-  // the key: a dialog, a menu, the prompt list, the selection toolbar or IME.
-  useEffect(() => {
-    if (!focusChat) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
-      // A popover, dialog or menu consumed the key first; it closes, focus stays.
-      if (event.defaultPrevented) return;
-      if (promptMenuOpen.current) return;
-      if (
-        document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-testid="chat-selection-toolbar"]',
-        )
-      )
-        return;
-      setFocusChat(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [focusChat]);
   const inputBackdrop = useRef<HTMLDivElement>(null);
   const plainPaste = useRef(false);
   const [taskFromSelection, setTaskFromSelection] = useState<{
@@ -1139,7 +1093,6 @@ export function ChatPanel({
       data-testid="chat-panel"
       data-chat-surface={surface}
       data-streaming={streaming ? "true" : "false"}
-      data-focus={focusChat ? "true" : "false"}
       style={embedded ? undefined : { width: panel.width, maxWidth: "50vw" }}
       className={cn(
         "relative h-full flex min-h-0 min-w-0 bg-background",
@@ -1182,9 +1135,6 @@ export function ChatPanel({
               phone
                 ? "flex items-center px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
-              // Focus chat narrows the chrome: tighter padding, no strip detail
-              // and a one-line phone title.
-              focusChat && (phone ? "py-0.5" : "px-2"),
               !assistant && !docked && !rail && !phone && "pl-40",
             )}
           >
@@ -1248,23 +1198,21 @@ export function ChatPanel({
                   >
                     {title ?? "New session"}
                   </h2>
-                  {!focusChat && (
-                    <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                      {headerState && (
-                        <StateBadge
-                          state={headerState}
-                          compact
-                          testId="chat-header-state"
-                          className="shrink-0"
-                        />
-                      )}
-                      <span className="truncate">
-                        <span data-testid="session-project-breadcrumb">{projectName}</span>
-                        {" · "}
-                        {(viewId ? viewed?.host : thread?.host) ?? THIS_SERVER}
-                      </span>
-                    </p>
-                  )}
+                  <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                    {headerState && (
+                      <StateBadge
+                        state={headerState}
+                        compact
+                        testId="chat-header-state"
+                        className="shrink-0"
+                      />
+                    )}
+                    <span className="truncate">
+                      <span data-testid="session-project-breadcrumb">{projectName}</span>
+                      {" · "}
+                      {(viewId ? viewed?.host : thread?.host) ?? THIS_SERVER}
+                    </span>
+                  </p>
                 </div>
                 {streaming && !viewId && (
                   <LoaderCircle
@@ -1325,11 +1273,10 @@ export function ChatPanel({
                 <span className="min-w-0 truncate">{title ?? "New session"}</span>
               </h2>
             ) : null}
-            {!phone && !focusChat && Boolean(title || fullscreen) && (
+            {!phone && Boolean(title || fullscreen) && (
               <span aria-hidden="true" className="h-3 w-px shrink-0 bg-outline-variant" />
             )}
             {!phone &&
-              !focusChat &&
               headerState &&
               !(headerState === "working" && headerWide && !terminalCenter && !viewId) && (
                 <StateBadge
@@ -1539,7 +1486,7 @@ export function ChatPanel({
                     </div>
                   )}
                   <ChatForkNotice thread={thread ?? undefined} />
-                  {!focusChat && <SessionLineage sessionId={thread?.id ?? null} />}
+                  <SessionLineage sessionId={thread?.id ?? null} />
                   <ThreadPrimitive.Messages>
                     {({ message }) => {
                       const custom = message.metadata.custom;
@@ -1731,27 +1678,17 @@ export function ChatPanel({
                 </div>
               )}
             </div>
-            {(streaming || (!focusChat && background.length > 0)) && (
+            {(streaming || background.length > 0) && (
               <ChatWorkStatus
                 agent={streamingAgent}
                 streaming={streaming}
                 startedAt={turn?.startedAt}
                 activity={activity}
-                items={focusChat ? [] : background}
-                error={focusChat ? null : backgroundError}
+                items={background}
+                error={backgroundError}
                 onOpen={(sessionId, native) => void openBackground(sessionId, native)}
                 onStop={(sessionId) => void stopBackground(sessionId)}
               />
-            )}
-            {focusChat && backgroundError && (
-              // Focus hides the background rows, never a failure raised from them.
-              <p
-                role="alert"
-                data-testid="chat-background-error"
-                className="px-4 pb-1 text-xs text-error"
-              >
-                {backgroundError}
-              </p>
             )}
             <ChatLiveAnnouncer
               streaming={streaming}
@@ -1880,7 +1817,7 @@ export function ChatPanel({
                   onRevise={(feedback) => void send(feedback)}
                 />
               )}
-            {!focusChat && queued.length + answers.length + queuedSessionMessages.length > 0 && (
+            {queued.length + answers.length + queuedSessionMessages.length > 0 && (
               <details
                 key={activeKey}
                 open={queueDisclosure.key === activeKey && queueDisclosure.open}

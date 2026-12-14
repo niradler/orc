@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET, gotoView, repoRoot } from "./_helpers";
 
 test("desktop composer keeps the full workspace controls in both themes", async ({
@@ -42,7 +43,7 @@ test("desktop composer keeps the full workspace controls in both themes", async 
     });
     expect(response.ok()).toBe(true);
     await gotoView(page, "tasks");
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
     await panel.getByTestId("chat-input").fill("Review the workspace changes before sending.");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import {
   API_SECRET,
@@ -120,7 +121,7 @@ test("Codex chat streams and keeps history while switching between desktop and m
     API_SECRET,
   );
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(
     page.getByTestId("chat-agent-model-button").filter({ visible: true }),
   ).toHaveAccessibleName(/Codex/);
@@ -136,7 +137,7 @@ test("Codex chat streams and keeps history while switching between desktop and m
   // Below 1280px the chat button opens the Chat page, and the side chat and the
   // Chat page hold independent sessions: the closed side chat is not carried over.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("session-home")).toBeVisible();
   // The phone chat page has no close button: Back returns to the page that opened it.
   await page.goBack();
@@ -144,7 +145,7 @@ test("Codex chat streams and keeps history while switching between desktop and m
   await expect(page).toHaveURL(/\/tasks\?/);
   // The desktop side chat still holds its own conversation.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("chat-messages")).toContainText(marker);
 });
 

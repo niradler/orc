@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { apiPost, gotoView, tid } from "./_helpers";
 
 for (const width of [390, 1440]) {
@@ -11,9 +12,7 @@ for (const width of [390, 1440]) {
       );
       await page.setViewportSize({ width, height: 900 });
       await gotoView(page, "activity");
-      const open = page.getByTestId("chat-open-button");
-      await expect(open).toBeVisible();
-      await open.click();
+      await openChatSurface(page);
       const input = page.getByTestId("chat-input").filter({ visible: true });
       await input.fill("[Example](https://example.com/chat-link)");
       await input.press("Enter");

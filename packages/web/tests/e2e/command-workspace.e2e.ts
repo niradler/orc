@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import {
   browseWorkspace,
   closeWorkspaceFolder,
+  openChatSurface,
   openWorkspaceFolder,
   setWorkspaceFolder,
   setWorkspaceWorktree,
@@ -139,7 +140,7 @@ test("should share recent folders and last selection between chat and terminal, 
     API_SECRET,
   );
   await page.goto("/");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await setWorkspaceFolder(page, cwd);
   await expect(page.getByTestId("chat-workspace-folder")).toHaveAttribute("title", `Local: ${cwd}`);
   await browseWorkspace(page);
@@ -162,8 +163,7 @@ test("should share recent folders and last selection between chat and terminal, 
   await expect(page.getByTestId("terminal-cwd")).toHaveValue(join(cwd, "nested"));
   await page.screenshot({ path: "/tmp/orc-terminal-recent-folders.png", fullPage: true });
   await page.keyboard.press("Escape");
-  const open = page.getByTestId("chat-open-button");
-  if (await open.isVisible()) await open.click();
+  await openChatSurface(page);
   await openWorkspaceFolder(page);
   await page.getByTestId("chat-workspace-recent-option").filter({ hasText: cwd }).last().click();
   await setWorkspaceWorktree(page, true);
