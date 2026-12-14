@@ -63,6 +63,57 @@ describe("createDb", () => {
     }
   });
 
+  test("pauses the digests ORC created for starter Learnings KBs once and keeps the KBs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-kb-starters-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        CREATE TABLE kb_starters (scope_key TEXT PRIMARY KEY, kb_id TEXT, created_at INTEGER NOT NULL);
+        INSERT INTO projects(id, name) VALUES ('p1', 'one'), ('p2', 'two');
+        INSERT INTO knowledge_bases(id, name, project_id, created_at, updated_at) VALUES
+          ('auto', 'Learnings', 'p1', 1000, 1000), ('own', 'Learnings', 'p2', 1000, 1000);
+        INSERT INTO jobs(id, name, command, trigger_type, cron_expr, enabled) VALUES
+          ('j-auto', 'kb-digest:auto', '__orc_kb_digest__:auto', 'cron', '0 3 * * *', 1),
+          ('j-own', 'kb-digest:own', '__orc_kb_digest__:own', 'cron', '0 3 * * *', 1);
+        INSERT INTO kb_digests(kb_id, instructions, backend, job_id, created_at, updated_at) VALUES
+          ('auto', 'x', 'claude', 'j-auto', 2001, 2001),
+          ('own', 'x', 'claude', 'j-own', 900000000, 900000000);
+        INSERT INTO kb_starters VALUES ('p1', 'auto', 2000), ('p2', 'own', 2000);
+      `);
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    const migrated = getSqlite(createDb(path));
+    try {
+      // The digest ORC created with the starter is paused; one the user added later is not.
+      expect(migrated.query("SELECT id, enabled FROM jobs ORDER BY id").all()).toEqual([
+        { id: "j-auto", enabled: 0 },
+        { id: "j-own", enabled: 1 },
+      ]);
+      expect(
+        migrated.query("SELECT 1 FROM sqlite_master WHERE name = 'kb_starters'").get(),
+      ).toBeNull();
+      expect(migrated.query("SELECT count(*) AS n FROM knowledge_bases").get()).toEqual({ n: 2 });
+      // A user re-enabling the digest afterwards is not undone on the next start.
+      migrated.exec("UPDATE jobs SET enabled = 1 WHERE id = 'j-auto'");
+    } finally {
+      stopChangeTracking(migrated);
+      migrated.close();
+    }
+    const reopened = getSqlite(createDb(path));
+    try {
+      expect(reopened.query("SELECT enabled FROM jobs WHERE id = 'j-auto'").get()).toEqual({
+        enabled: 1,
+      });
+    } finally {
+      stopChangeTracking(reopened);
+      reopened.close();
+    }
+  });
+
   test("migrates manual task links and keeps managed run ownership", () => {
     const dir = mkdtempSync(join(tmpdir(), "orc-session-meta-"));
     tempDirs.push(dir);

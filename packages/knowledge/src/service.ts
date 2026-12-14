@@ -1411,60 +1411,6 @@ export class KnowledgeService {
   }
 
   /**
-   * Gives each active project one starter "Learnings" KB with the template digest, once per
-   * project. Returns the ids of the KBs it created.
-   */
-  ensureLearningsKbs(): string[] {
-    const projects = this.db
-      .query("SELECT id FROM projects WHERE status = 'active' ORDER BY id")
-      .all() as { id: string }[];
-    const created: string[] = [];
-    for (const { id: projectId } of projects) {
-      if (this.db.query("SELECT 1 FROM kb_starters WHERE scope_key = ?").get(projectId)) continue;
-      const own = this.db
-        .query(
-          "SELECT id FROM knowledge_bases WHERE project_id = ? AND name = 'Learnings' COLLATE NOCASE",
-        )
-        .get(projectId) as { id: string } | null;
-      if (own) {
-        // The project already has its own Learnings KB; leave it as the user made it.
-        this.db.run("INSERT INTO kb_starters (scope_key, kb_id, created_at) VALUES (?, ?, ?)", [
-          projectId,
-          own.id,
-          Date.now(),
-        ]);
-        continue;
-      }
-      try {
-        created.push(this.createLearningsKb(projectId));
-      } catch (err) {
-        console.error(`[knowledge] starter KB for ${projectId} failed: ${(err as Error).message}`);
-      }
-    }
-    return created;
-  }
-
-  private createLearningsKb(projectId: string): string {
-    const ctx: KbCallContext = { source: "api", actor: { name: "orc" }, project_id: projectId };
-    const kb = this.createKb(ctx, {
-      name: "Learnings",
-      description:
-        "Lessons, procedures and decisions learned in this project, kept current by its digest",
-      project_id: projectId,
-    });
-    this.db.run("INSERT INTO kb_starters (scope_key, kb_id, created_at) VALUES (?, ?, ?)", [
-      projectId,
-      kb.id,
-      Date.now(),
-    ]);
-    // The starter digest runs on the default backend. If that backend cannot enforce the digest's
-    // tool whitelist it still runs, without the whitelist, which the settings and run output warn
-    // about; the user may switch to a capable backend at any time.
-    this.setDigest(ctx, kb.id, {});
-    return kb.id;
-  }
-
-  /**
    * Intake for a file. Markdown/text becomes an authored (editable) document; other formats keep
    * their immutable original and are parsed in the background.
    */
@@ -2241,7 +2187,6 @@ export class KnowledgeService {
   maintain() {
     try {
       this.jobs.recoverExpired();
-      this.ensureLearningsKbs();
       this.scanAllSources();
       this.usage.prune(this.cfg().usage_retention_days);
       this.db.run("DELETE FROM kb_jobs WHERE status IN ('done', 'superseded') AND updated_at < ?", [

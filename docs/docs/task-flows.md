@@ -466,7 +466,7 @@ are not injected, and conflicting authored instructions must be surfaced explici
 | --- | --- |
 | Start/resume/rework | Call context, read task/ledger/feedback, read relevant memories, search knowledge bases, and verify guidance against current code. |
 | Meaningful progress | Update task comments/session events. Save short durable project facts as memories; check memory_list before writing. |
-| Before any outcome | Review this work unit's memory changes, reconcile contradictions, and record verified reusable knowledge in the project Learnings KB. |
+| Before any outcome | Review this work unit's memory changes, reconcile contradictions, and record verified reusable knowledge in the project's learnings KB, if it has one. |
 | Delivery/handoff | Log the work unit and include Knowledge in the outcome summary: sources reused, discoveries, KB updates or no durable learning, and unavailable tools. |
 
 Tasks/sessions track progress; memories hold short project facts and decisions; KB

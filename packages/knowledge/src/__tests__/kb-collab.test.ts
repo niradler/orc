@@ -271,58 +271,11 @@ describe("digests", () => {
   });
 });
 
-describe("starter Learnings KBs", () => {
-  test("each active project gets one with a digest, once", () => {
-    db.exec(
-      "INSERT INTO projects(id, name) VALUES ('p1', 'one'), ('p2', 'two'); INSERT INTO projects(id, name, status) VALUES ('p3', 'old', 'archived')",
-    );
-    svc.createKb(human, { name: "learnings", project_id: "p2" });
-
-    const created = svc.ensureLearningsKbs();
-    expect(created).toHaveLength(1);
-    const kbs = svc.listKbs(human, "all").filter((k) => k.name === "Learnings");
-    expect(kbs.map((k) => k.project_id)).toEqual(["p1"]);
-    const p1 = kbs[0];
-    expect(svc.getDigest(p1?.id as string)).toMatchObject({
-      backend: "claude",
-      instructions: KB_DIGEST_TEMPLATE,
-      schedule: { type: "cron", cron: "0 3 * * *" },
-      enabled: true,
-    });
-
-    // A deleted starter is not created again; the user's own KB in p2 is left alone.
-    svc.deleteKb(human, p1?.id as string);
-    expect(svc.ensureLearningsKbs()).toEqual([]);
-    expect(svc.listKbs(human, "all").map((k) => k.name)).toEqual(["learnings"]);
-  });
-
-  test("a starter KB gets its digest on a default backend that cannot enforce the whitelist", async () => {
-    db.exec("INSERT INTO projects(id, name) VALUES ('p7', 'codex-default')");
-    const config: KnowledgeConfig = { ...OrcConfigSchema.parse({}).knowledge, root };
-    const codexSvc = await KnowledgeService.open({
-      db,
-      config: () => config,
-      root,
-      embedder: null,
-      defaultBackend: () => "codex",
-    });
-    try {
-      const created = codexSvc.ensureLearningsKbs();
-      expect(created).toHaveLength(1);
-      // Warning semantics: the starter digest exists on the default backend even when that
-      // backend cannot enforce the whitelist; the settings and run output show the warning.
-      expect(codexSvc.getDigest(created[0] as string)).toMatchObject({
-        backend: "codex",
-        enabled: true,
-        schedule: { type: "cron", cron: "0 3 * * *" },
-      });
-      expect(
-        db.query("SELECT 1 FROM jobs WHERE command = ?").get(kbDigestCommand(created[0] as string)),
-      ).not.toBeNull();
-      expect(actions()).toContain("kb.digest.set");
-      expect(codexSvc.ensureLearningsKbs()).toEqual([]);
-    } finally {
-      codexSvc.close();
-    }
+describe("Learnings is opt-in", () => {
+  test("maintenance creates no KB or digest for an active project", () => {
+    db.exec("INSERT INTO projects(id, name) VALUES ('p1', 'one')");
+    svc.maintain();
+    expect(svc.listKbs(human, "all")).toEqual([]);
+    expect(db.query("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
   });
 });

@@ -97,17 +97,17 @@ Prefer updating the existing lesson to creating overlapping documents. Reconcile
 contradictions against current evidence and preserve historical decisions where
 conditions differ. No durable learning means no forced document or memory write.
 
-1. Inspect the project's Learnings KB, its `editable_by` and current digest with
-   `kb_digest` action `get` / `orc kb digest show Learnings`. Active projects get
-   a starter KB/digest, but verify what exists; do not recreate one the user removed.
+1. Inspect the project's learnings KB (if any), its `editable_by` and current digest
+   with `kb_digest` action `get` / `orc kb digest show <kb>`. Learnings is opt-in:
+   ORC creates none on its own, and a digest is added only when the user asks for one.
 2. For authorized setup, obtain `kb_digest` action `template`, adapt ownership,
    sources and maintenance instructions, then action `set` with KB, backend and
    manual/cron schedule. CLI: `orc kb digest template`, then
-   `orc kb digest set Learnings --backend <backend> --manual --instructions <file>`.
+   `orc kb digest set <kb> --backend <backend> --manual --instructions <file>`.
    Choose cron only when recurring agent work is intended; inspect backend readiness
    and use the scheduler host's timezone. An API-only process does not run the scheduler.
-3. Within scope use action `run` / `orc kb digest run Learnings`, then action `runs`
-   / `orc kb digest runs Learnings`. Scheduled runs can skip when nothing new has
+3. Within scope use action `run` / `orc kb digest run <kb>`, then action `runs`
+   / `orc kb digest runs <kb>`. Scheduled runs can skip when nothing new has
    happened since completion; manual runs always run. Inspect logs/session evidence,
    comments resolved, actual document revisions and `kb_maintenance` stale/failed items.
 4. The **assigned digest agent** handles open comments first, stays within its KB,

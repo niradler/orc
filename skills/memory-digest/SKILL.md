@@ -35,7 +35,7 @@ Never promote `user-profile` or `agent-notes`.
 
 ## 3. Promote: KB first, verify, then delete
 
-1. `kb_list` for the project; pick the editable KB (the starter `Learnings` KB if
+1. `kb_list` for the project; pick the editable KB (the project's learnings KB if
    present). `kb_search` for the topic doc titled `Project knowledge`; create it with
    `kb_write` with headings `## Decisions`, `## Conventions`, `## Lessons` when missing.
 2. `kb_read` it, then `kb_document` action `edit` with `expected_revision` to add the

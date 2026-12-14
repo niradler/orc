@@ -184,15 +184,8 @@ export function installKnowledgeBases(sqlite: Database): void {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_job_idx ON kb_digests(job_id);
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_token_idx ON kb_digests(token) WHERE token IS NOT NULL;
-
-    -- Scopes ('global' or a project id) already given their starter Learnings KB, so one that a
-    -- user deletes is not created again.
-    CREATE TABLE IF NOT EXISTS kb_starters (
-      scope_key TEXT PRIMARY KEY,
-      kb_id TEXT,
-      created_at INTEGER NOT NULL
-    );
   `);
+  pauseStarterDigests(sqlite);
   // Existing revisions keep the original segmentation, including after an index rebuild.
   sqlite
     .transaction(() => {
@@ -203,6 +196,31 @@ export function installKnowledgeBases(sqlite: Database): void {
         sqlite.exec(
           "ALTER TABLE kb_document_revisions ADD COLUMN chunk_version INTEGER NOT NULL DEFAULT 1",
         );
+    })
+    .immediate();
+}
+
+/**
+ * Older versions gave every active project a "Learnings" KB with an enabled daily digest, without
+ * being asked; kb_starters recorded them. Learnings is now opt-in: once, pause the digests ORC
+ * created that way (created together with their kb_starters row) and drop the table. The KBs and
+ * their documents stay; a user re-enables a digest explicitly.
+ */
+function pauseStarterDigests(sqlite: Database): void {
+  const exists = sqlite
+    .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kb_starters'")
+    .get();
+  if (!exists) return;
+  sqlite
+    .transaction(() => {
+      sqlite.exec(`
+        UPDATE jobs SET enabled = 0, next_run_at = NULL WHERE id IN (
+          SELECT d.job_id FROM kb_starters s
+          JOIN kb_digests d ON d.kb_id = s.kb_id
+          WHERE abs(d.created_at - s.created_at) < 60000
+        );
+        DROP TABLE kb_starters;
+      `);
     })
     .immediate();
 }
