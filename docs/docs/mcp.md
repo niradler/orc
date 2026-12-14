@@ -515,7 +515,8 @@ A default project applies when `project` is omitted; pass any project to work el
 | `kb_read`         | Read a document (whole, one section, a line range) or a passage by citation handle |
 | `kb_documents`    | List documents in a knowledge base                                                 |
 | `kb_write`        | Create a Markdown document or fully replace one                                    |
-| `kb_document`     | Change one document                                                                |
+| `kb_add_url`      | Fetch a web page into a KB as a cited source (URL, fetch date, content hash); a known URL is refetched. Failed fetches leave a KB comment |
+| `kb_document`     | Change one document (`refetch` checks a URL source for changes)                    |
 | `kb_manage`       | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest.                                          |
 | `kb_comment`      | Comments on a KB or document: requests, corrections, sources to digest             |
 | `kb_digest`       | Manage the digest agent. New schedules default to paused unless you pass `enabled: true`                                    |

@@ -140,6 +140,25 @@ export const kbToolDefinitions = [
     }),
   },
   {
+    name: "kb_add_url",
+    description:
+      "Add a web page to a KB as a cited source document: fetches the URL, parses it (HTML becomes Markdown), " +
+      "and stores the original with its URL, fetch date and content hash. Adding a URL the KB already has refetches " +
+      "it instead of duplicating. Private or failed fetches leave a KB comment. Check a stored source for changes " +
+      "with kb_document action refetch.",
+    inputSchema: z.object({
+      project: projectParam,
+      kb_id: z.string().describe("Knowledge base to add the page to"),
+      url: z.string().trim().min(1).max(2000).describe("Absolute http:// or https:// URL"),
+      title: KbDocumentCreateSchema.shape.title.optional(),
+      path: KbDocumentCreateSchema.shape.path,
+      description: KbDocumentCreateSchema.shape.description,
+      labels: KbDocumentUpdateSchema.shape.labels,
+      note: z.string().trim().min(1).max(1000).optional(),
+      session_id: sessionParam,
+    }),
+  },
+  {
     name: "kb_maintenance",
     description:
       "Upkeep queue for a KB: stale derived documents (a source changed), failed files, links to missing documents.",
@@ -168,10 +187,11 @@ export const kbToolDefinitions = [
       "text or {start_line, end_line, new} for whole lines (end_line = start_line - 1 inserts); all edits refer to " +
       "expected_revision as read (kb_read with start_line/end_line shows numbered lines), so later edits never " +
       "shift. update: title, path (move), description or labels. history: revisions. restore: bring back a past " +
-      "revision. delete: remove the document. Pass document_id (or its legacy alias id).",
+      "revision. refetch: fetch a URL source again (a changed page becomes a new revision). delete: remove the " +
+      "document. Pass document_id (or its legacy alias id).",
     inputSchema: z.object({
       project: projectParam,
-      action: z.enum(["edit", "update", "history", "restore", "delete"]),
+      action: z.enum(["edit", "update", "history", "restore", "refetch", "delete"]),
       document_id: z
         .string()
         .min(1)
@@ -451,6 +471,9 @@ export async function executeKbTool(
       const head = [
         `${d.title} (${d.path}) id:${d.id} rev:${d.revision} kb:${d.kb_id}`,
         d.labels.length ? `labels: ${d.labels.join(", ")}` : "",
+        d.source_url
+          ? `source: ${d.source_url} (fetched ${new Date(d.fetched_at ?? 0).toISOString()})`
+          : "",
         d.stale ? "STALE: a source this was derived from has changed" : "",
         d.warnings.length ? `warnings: ${d.warnings.join("; ")}` : "",
         !args.heading && d.outline.length > 3
@@ -500,6 +523,17 @@ export async function executeKbTool(
         ...fields,
       });
       return `Created ${d.id} "${d.title}" at ${d.path} (revision 1).`;
+    }
+    case "kb_add_url": {
+      const d = await svc.addUrl(ctx, need(args, "kb_id", "kb_add_url"), {
+        url: need(args, "url", "kb_add_url"),
+        ...(args.title ? { title: args.title as string } : {}),
+        ...(args.path ? { path: args.path as string } : {}),
+        ...(args.description !== undefined ? { description: args.description as string } : {}),
+        ...(args.labels ? { labels: args.labels as string[] } : {}),
+        ...(args.note ? { note: args.note as string } : {}),
+      });
+      return `Stored ${d.id} "${d.title}" at ${d.path} (revision ${d.revision}) from ${d.source_url}.`;
     }
     case "kb_maintenance": {
       const q = svc.maintenanceQueue(args.kb_id as string);
@@ -566,7 +600,7 @@ export async function executeKbTool(
       if (args.document_id !== undefined && args.id !== undefined && args.document_id !== args.id)
         throw new ValidationError("document_id and id must match when both are supplied");
       const id = need({ document_id: args.document_id ?? args.id }, "document_id", "kb_document");
-      switch (args.action as "edit" | "update" | "history" | "restore" | "delete") {
+      switch (args.action as "edit" | "update" | "history" | "restore" | "refetch" | "delete") {
         case "edit": {
           const { document: d, changed } = svc.editDocument(ctx, id, {
             expected_revision: needRevision(args),
@@ -611,6 +645,10 @@ export async function executeKbTool(
             args.note as string | undefined,
           );
           return `Restored ${d.id} to the content of revision ${args.revision} as revision ${d.revision}.`;
+        }
+        case "refetch": {
+          const d = await svc.refetchUrl(ctx, id);
+          return `Refetched ${d.id} "${d.title}" (revision ${d.revision}) from ${d.source_url}.`;
         }
         case "delete": {
           const d = svc.getDocument(ctx, id, { record: false });

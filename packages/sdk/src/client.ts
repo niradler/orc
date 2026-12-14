@@ -48,6 +48,7 @@ import type {
   KbSourceScan,
   KbStatus,
   KbUpdate,
+  KbUrlAdd,
   KbUsageStats,
   KnowledgeBase,
 } from "@orc/core/kb";
@@ -1182,6 +1183,8 @@ export function createOrcClient(options?: OrcClientOptions) {
         for (const [k, v] of Object.entries(fields)) if (v !== undefined) form.set(k, v);
         return c<KbDocument>("POST", `/kb/bases/${e(kbId)}/upload`, form);
       },
+      addUrl: (kbId: string, input: KbUrlAdd) =>
+        c<KbDocument>("POST", `/kb/bases/${e(kbId)}/url`, input),
       document: (id: string, opts: { heading?: string; ordinal?: number; record?: boolean } = {}) =>
         c<KbDocumentWithContent>("GET", `/kb/documents/${e(id)}`, undefined, {
           heading: opts.heading,
@@ -1215,6 +1218,7 @@ export function createOrcClient(options?: OrcClientOptions) {
       originalUrl: (id: string, revision?: number) =>
         `${baseUrl}/api/kb/documents/${e(id)}/original${revision ? `?revision=${revision}` : ""}`,
       reparse: (id: string) => c<KbDocument>("POST", `/kb/documents/${e(id)}/reparse`),
+      refetch: (id: string) => c<KbDocument>("POST", `/kb/documents/${e(id)}/refetch`),
       documentUsage: (id: string) => c<KbUsageStats>("GET", `/kb/documents/${e(id)}/usage`),
       citation: (handle: string) => c<KbDocumentWithContent>("GET", `/kb/citations/${e(handle)}`),
 

@@ -60,6 +60,9 @@ export function installKnowledgeBases(sqlite: Database): void {
       external_path TEXT,
       -- An external copy edited in ORC stops following its folder file.
       folder_detached INTEGER NOT NULL DEFAULT 0,
+      -- URL sources: the fetched page and its last fetch time; one document per URL per KB.
+      source_url TEXT,
+      fetched_at INTEGER,
       parse_state TEXT NOT NULL DEFAULT 'pending',
       index_state TEXT NOT NULL DEFAULT 'pending',
       parser_id TEXT,
@@ -215,6 +218,16 @@ export function installKnowledgeBases(sqlite: Database): void {
         sqlite.exec(
           "ALTER TABLE kb_document_revisions ADD COLUMN chunk_version INTEGER NOT NULL DEFAULT 1",
         );
+      const docColumns = sqlite.query("PRAGMA table_info(kb_documents)").all() as {
+        name: string;
+      }[];
+      if (!docColumns.some((c) => c.name === "source_url"))
+        sqlite.exec("ALTER TABLE kb_documents ADD COLUMN source_url TEXT");
+      if (!docColumns.some((c) => c.name === "fetched_at"))
+        sqlite.exec("ALTER TABLE kb_documents ADD COLUMN fetched_at INTEGER");
+      sqlite.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS kb_documents_url_idx ON kb_documents(kb_id, source_url) WHERE source_url IS NOT NULL",
+      );
     })
     .immediate();
 }
