@@ -7,6 +7,7 @@ import {
   envScript,
   execHostFor,
   forwardedEnv,
+  hostExec,
   hostIsDirectory,
   hostMakeDirectory,
   LOCAL_HOST,
@@ -103,7 +104,36 @@ export function sessionDirDeps(deps: LaunchDeps, host: ExecHost = LOCAL_HOST): S
   };
 }
 
-export async function launchOnHost(host: ExecHost, launch: Launch): Promise<Launch> {
+async function openCodeTerminal(host: ExecHost, launch: Launch): Promise<Launch> {
+  if (!launch.openCode) return launch;
+  const { argv, ...overrides } = launch.openCode;
+  const binary = argv[0];
+  if (!binary) throw new ValidationError("OpenCode executable is missing");
+  const version = await hostExec(host, [binary, "--version"], { timeoutMs: 5000 });
+  if (version.code !== 0 || !/^(?:opencode\s+)?v?2\./i.test(version.stdout.trim())) return launch;
+
+  // OpenCode 2's shared server ignores per-process config, and its TUI rejects --model and --agent.
+  const raw =
+    launch.env?.OPENCODE_CONFIG_CONTENT ??
+    (host.kind === "local" ? process.env.OPENCODE_CONFIG_CONTENT : undefined);
+  let base: unknown;
+  try {
+    base = raw?.trim() ? JSON.parse(raw) : {};
+  } catch {
+    throw new ValidationError("OPENCODE_CONFIG_CONTENT must be a JSON object");
+  }
+  if (!base || typeof base !== "object" || Array.isArray(base)) {
+    throw new ValidationError("OPENCODE_CONFIG_CONTENT must be a JSON object");
+  }
+  return {
+    ...launch,
+    argv: [...argv, "--standalone"],
+    env: { ...launch.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, ...overrides }) },
+  };
+}
+
+export async function launchOnHost(host: ExecHost, input: Launch): Promise<Launch> {
+  const launch = await openCodeTerminal(host, input);
   if (host.kind === "local") return { ...launch, host: null };
   await ensureSshMaster(host);
   const envFile = remoteTempPath(".env");

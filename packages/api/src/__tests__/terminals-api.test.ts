@@ -1294,6 +1294,43 @@ test("native terminal provider environment and model stay out of metadata and pl
   }
 });
 
+test("should apply OpenCode 2 terminal options in a private server without changing defaults", async () => {
+  const binary = join(binDir, process.platform === "win32" ? "opencode.cmd" : "opencode");
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  try {
+    writeFileSync(
+      binary,
+      process.platform === "win32"
+        ? "@echo opencode v2.4.1\r\n"
+        : "#!/bin/sh\necho 'opencode v2.4.1'\n",
+    );
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ theme: "dark", model: "old/model" });
+    const input = {
+      kind: "opencode",
+      host: null,
+      cwd: root,
+      model: "provider/new",
+      permissionMode: "plan",
+    };
+    const response = await req(app, "POST", "/terminals", input);
+    expect(response.status).toBe(201);
+    await req(app, "DELETE", `/terminals/${(await response.json()).id}`);
+    const pty = ptys.at(-1);
+    expect(pty?.argv.slice(1)).toEqual(["--standalone"]);
+    expect(JSON.parse(pty?.options.env.OPENCODE_CONFIG_CONTENT ?? "{}")).toEqual({
+      theme: "dark",
+      model: "provider/new",
+      default_agent: "plan",
+    });
+    process.env.OPENCODE_CONFIG_CONTENT = "invalid";
+    expect((await req(app, "POST", "/terminals", input)).status).toBe(400);
+  } finally {
+    installFakeBinary("opencode");
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  }
+});
+
 test("new agent terminals map model, effort and mode to each CLI's flags", async () => {
   const launch = (body: Record<string, unknown>) =>
     req(app, "POST", "/terminals", { cwd: root, host: null, ...body });
