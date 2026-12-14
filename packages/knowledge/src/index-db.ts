@@ -281,7 +281,9 @@ export class IndexDb {
     for (let offset = 0; offset < unique.length; offset += 500) {
       const batch = unique.slice(offset, offset + 500);
       const rows = this.db
-        .query(`SELECT * FROM chunks WHERE id IN (${batch.map(() => "?").join(",")})`)
+        .query(
+          `SELECT c.* FROM chunks c JOIN chunks_fts f ON f.rowid=c.id WHERE c.id IN (${batch.map(() => "?").join(",")})`,
+        )
         .all(...batch) as (ChunkRow & { input_hash?: string })[];
       chunks.push(...rows.map(({ input_hash: _, ...r }) => toChunk(r)));
     }
@@ -290,7 +292,9 @@ export class IndexDb {
 
   documentChunks(documentId: string): IndexedChunk[] {
     const rows = this.db
-      .query("SELECT * FROM chunks WHERE document_id = ? ORDER BY ordinal")
+      .query(
+        "SELECT c.* FROM chunks c JOIN chunks_fts f ON f.rowid=c.id WHERE c.document_id = ? ORDER BY c.ordinal",
+      )
       .all(documentId) as (ChunkRow & { input_hash?: string })[];
     return rows.map(({ input_hash: _, ...r }) => toChunk(r));
   }
@@ -523,7 +527,7 @@ export class IndexDb {
     return !this.db
       .query(
         `SELECT 1 FROM chunks c LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-         WHERE c.document_id = ? AND v.chunk_id IS NULL LIMIT 1`,
+         WHERE c.document_id = ? AND v.chunk_id IS NULL AND EXISTS (SELECT 1 FROM chunks_fts f WHERE f.rowid=c.id) LIMIT 1`,
       )
       .get(profile, documentId);
   }

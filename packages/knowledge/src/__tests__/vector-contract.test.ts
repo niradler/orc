@@ -25,6 +25,7 @@ test("Trash preserves shared embeddings only while another active chunk needs th
     expect(index.cachedEmbedding("profile", first.hash)).not.toBeNull();
     expect(index.matchingDocuments({ kb_ids: ["kb"] })).toEqual(["two"]);
     index.hideDocument("two");
+    expect(index.getChunks(rows.map((r) => r.chunk_id))).toEqual([]);
     index.putVectors("profile", rows);
     expect(index.cachedEmbedding("profile", first.hash)).toBeNull();
     expect(index.pendingEmbeddings("profile", 10)).toEqual([]);

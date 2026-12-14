@@ -99,7 +99,8 @@ describe("document trash", () => {
     expect(() => svc.revisions(doc.id)).toThrow();
     expect(svc.getDocument(human(), other.id).links[0]?.document_id).toBeNull();
     expect(await hits()).not.toContain(doc.id);
-    expect(svc.engine.idx.documentChunks(doc.id).length).toBeGreaterThan(0);
+    expect(svc.engine.idx.documentChunkCounts().get(doc.id)).toBeGreaterThan(0);
+    expect(svc.engine.idx.documentChunks(doc.id)).toEqual([]);
     expect(svc.engine.idx.pendingEmbeddingCount(embedder.profile)).toBe(0);
     expect(() =>
       svc.createDocument(human(), kb.id, { title: "X", path: doc.path, content: "other" }),
@@ -133,6 +134,7 @@ describe("document trash", () => {
     }
     expect(() => svc.undeleteDocument(human(), doc.id)).toThrow("Purge");
     svc.purgeDocument(human(), doc.id, input);
+    expect(svc.engine.idx.documentChunkCounts().has(doc.id)).toBe(false);
     expect(existsSync(path)).toBe(false);
     expect(svc.listTrash(human(), kb.id)).toEqual([]);
     expect(svc.engine.idx.documentChunks(doc.id)).toEqual([]);
