@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatUiCatalogText } from "./chat-ui.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { HTML_PAD_GUIDANCE, HTML_PAD_STARTER } from "./scratchpad.js";
 
 export const McpPromptNameSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 
@@ -69,6 +70,7 @@ Request: ${REQUEST_SLOT}`,
 - Pad tools do not default to the active project: pass project as the name the request gives, else the active project's name (call context if you do not know it). Call pad_list with it and q set to topic keywords (if nothing matches, retry once with unassigned:true instead of project); open a likely match with pad_get.
 - To continue a pad, merge your change into the full text pad_get returned (content replaces the whole file) and call pad_update with if_revision set to the revision you read. If that fails, the pad changed: re-read, merge and retry.
 - Otherwise call pad_create with title, project, content and kind: doc for plans and notes (Markdown; mermaid blocks render as diagrams), diagram for a freeform Excalidraw canvas, or html for a standalone dashboard page. An html page embeds a current snapshot of its data gathered with ORC tools and inlines its code (or pins CDN scripts with integrity); window.orc.fetch works only when the human opts in, so check for window.orc and fall back to the snapshot.
+- HTML pads: ${HTML_PAD_GUIDANCE} Preserve existing kit pins and intentional custom designs. ${HTML_PAD_STARTER}
 - For very large content, create the pad empty, then pad_update with via:"url" and upload the file to the returned URL with curl -T.
 - Reply with the pad's title and link.
 
