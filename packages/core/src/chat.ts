@@ -142,10 +142,22 @@ export const ChatSettingsSchema = z
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettingsSchema>;
 
+const ChatAgentIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i);
 export const AssistantSettingsSchema = z
   .object({
+    // null keeps the legacy automatic choice: first enabled Claude provider, then Codex.
+    agent: ChatAgentIdSchema.refine((id) => NATIVE_CHAT_AGENTS.includes(id), {
+      message: "The Assistant requires an agent that can resume its conversation in chat.",
+    })
+      .nullable()
+      .default(null),
     providerId: ChatSettingsSchema.shape.providerId.unwrap().nullable().default(null),
     model: ChatModelSchema.default(""),
+    effort: z
+      .string()
+      .regex(/^$|^[a-z][a-z0-9_-]{0,31}$/i)
+      .default(""),
+    agentOptions: ChatAgentOptionsMapSchema.default({}),
     idleSeconds: z.number().int().min(5).max(86400).default(300),
     handoffPercent: z.number().int().min(1).max(100).default(40),
     burstPercent: z.number().int().min(1).max(100).default(70),
@@ -154,7 +166,6 @@ export const AssistantSettingsSchema = z
   })
   .strict();
 export type AssistantSettings = z.infer<typeof AssistantSettingsSchema>;
-const ChatAgentIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i);
 export const FavoriteModelSchema = z
   .object({ agent: ChatAgentIdSchema, id: ChatModelSchema.refine((value) => value.length > 0) })
   .strict();

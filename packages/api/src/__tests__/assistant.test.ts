@@ -10,7 +10,11 @@ import {
   type SessionOpts,
 } from "@orc/agent-runtime";
 import { AgentDefinitionSchema } from "@orc/core/agent-instances";
-import { ASSISTANT_HANDOFF_HEADINGS, type ChatThread } from "@orc/core/chat";
+import {
+  ASSISTANT_HANDOFF_HEADINGS,
+  type AssistantSettings,
+  type ChatThread,
+} from "@orc/core/chat";
 import { resetConfig } from "@orc/core/config";
 import { orcHome } from "@orc/core/home";
 import { createPackage, packageRevision, updatePackage } from "@orc/core/package-service";
@@ -793,3 +797,68 @@ test("Assistant and Reviewer can use ordinary MCP in both directions with a queu
     else process.env.ORC_API_BASE = prior;
   }
 }, 20000);
+
+test("Assistant settings carry agent, model, effort and runtime options for every native agent", async () => {
+  const scope = join(orcHome(), "assistant");
+  const saved = await req(app, "PUT", "/settings/assistant", {
+    agent: "opencode",
+    model: "opencode-model",
+    effort: "high",
+    agentOptions: { opencode: { runtime: "opencode", options: {} } },
+  });
+  expect(saved.status).toBe(200);
+  const { settings } = await saved.json<{ settings: AssistantSettings }>();
+  expect(settings.agent).toBe("opencode");
+  expect(settings.effort).toBe("high");
+  const read = await req(app, "GET", "/settings/assistant");
+  expect(read.status).toBe(200);
+  expect((await read.json<{ settings: AssistantSettings }>()).settings).toEqual(settings);
+  const launch = assistantLaunch(true, scope);
+  expect(launch.config.agent).toBe("opencode");
+  expect(launch.config.model).toBe("opencode-model");
+  expect(launch.config.permissionMode).toBe("default");
+  expect(launch.config.agentOptions).toEqual({
+    opencode: { runtime: "opencode", options: { effort: "high" } },
+  });
+  const mismatch = await req(app, "PUT", "/settings/assistant", {
+    ...settings,
+    providerId: provider,
+  });
+  expect(mismatch.status).toBe(400);
+  const gemini = await req(app, "PUT", "/settings/assistant", { agent: "gemini", effort: "high" });
+  expect(gemini.status).toBe(200);
+  const geminiLaunch = assistantLaunch(true, scope);
+  expect(geminiLaunch.config.agent).toBe("gemini");
+  expect(geminiLaunch.config.agentOptions).toEqual({});
+});
+
+test("seeded read-only routines fall back to an allowlist-capable agent", async () => {
+  createPackage("routines-fallback", "name: routines-fallback\nversion: 1.0.0\n", [
+    {
+      path: ".apm/agents/worker.agent.md",
+      content: "---\nname: worker\ndescription: Worker\n---\nWork.",
+    },
+  ]);
+  const id = "routines-fallback";
+  saveDefinition(
+    AgentDefinitionSchema.parse({
+      id,
+      profile: "routines-fallback/worker",
+      settings: { agent: "opencode" },
+      routines: ["memory-digest", "morning-brief"],
+    }),
+  );
+  const project = assistantProject(id);
+  await seedAssistant(project, id);
+  const jobs = getSqlite()
+    .query<{ name: string; action: string }, [string]>(
+      "SELECT name, action FROM jobs WHERE project_id = ? ORDER BY name",
+    )
+    .all(project.id);
+  expect(jobs.map((job) => job.name)).toEqual([
+    "routines-fallback-memory-digest",
+    "routines-fallback-morning-brief",
+  ]);
+  for (const job of jobs)
+    expect((JSON.parse(job.action) as { agent: string }).agent).toBe("claude");
+});

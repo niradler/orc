@@ -25,10 +25,16 @@ export function resolveAssistantSettings(id: string): AssistantSettings {
 }
 
 export function selectedAssistantProvider(settings: AssistantSettings) {
-  const supported = readProviderSettings().providers.filter(
-    (provider) => provider.enabled && (provider.agent === "claude" || provider.agent === "codex"),
+  const enabled = readProviderSettings().providers.filter((provider) => provider.enabled);
+  if (settings.providerId) {
+    const provider = enabled.find((item) => item.id === settings.providerId);
+    return provider && (!settings.agent || provider.agent === settings.agent)
+      ? provider
+      : undefined;
+  }
+  if (settings.agent) return enabled.find((item) => item.agent === settings.agent);
+  const legacy = enabled.filter(
+    (provider) => provider.agent === "claude" || provider.agent === "codex",
   );
-  return settings.providerId
-    ? supported.find((item) => item.id === settings.providerId)
-    : (supported.find((item) => item.agent === "claude") ?? supported[0]);
+  return legacy.find((item) => item.agent === "claude") ?? legacy[0];
 }

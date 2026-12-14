@@ -1,4 +1,5 @@
-import type { AssistantSettings } from "@orc/core/chat";
+import { type AssistantSettings, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
+import { agentLabel } from "@orc/core/coding-agents";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
@@ -8,10 +9,22 @@ import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
 import { useProviders } from "@/hooks/useAgents";
+import {
+  agentEffortChoices,
+  liveEffortChoices,
+  type PermissionMode,
+  permissionModes,
+  permissionText,
+} from "@/lib/composer-chips";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 
 const assistantSettingsKey = ["assistant-settings"];
-const ASSISTANT_AGENTS = ["claude", "codex"];
+const LEGACY_ASSISTANT_AGENTS = ["claude", "codex"];
+const CUSTOM_MODEL = "__custom__";
+const selectControl =
+  "block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm";
 
 function Field({
   id,
@@ -100,12 +113,49 @@ export function AgentSettingsFields({
   setDraft: (value: AssistantSettings) => void;
 }) {
   const providers = useProviders();
-  const choices =
-    providers.data?.providers.filter(
-      (profile) => profile.enabled && ASSISTANT_AGENTS.includes(profile.agent),
-    ) ?? [];
+  const [customModel, setCustomModel] = useState(false);
+  const enabled = providers.data?.providers.filter((profile) => profile.enabled) ?? [];
+  const selectedProvider = settings.providerId
+    ? enabled.find((profile) => profile.id === settings.providerId)
+    : undefined;
+  const agent =
+    settings.agent ??
+    selectedProvider?.agent ??
+    enabled.find((profile) => profile.agent === "claude")?.agent ??
+    enabled.find((profile) => profile.agent === "codex")?.agent ??
+    "claude";
+  const choices = enabled.filter((profile) =>
+    settings.agent
+      ? profile.agent === settings.agent
+      : LEGACY_ASSISTANT_AGENTS.includes(profile.agent),
+  );
   const providerMissing =
-    settings.providerId && !choices.some((profile) => profile.id === settings.providerId);
+    settings.providerId && !enabled.some((profile) => profile.id === settings.providerId);
+  const catalog = useQuery({
+    queryKey: ["chat-models", agent, settings.providerId, providers.data?.revision],
+    queryFn: () =>
+      api.chat.models(agent, undefined, undefined, undefined, settings.providerId ?? undefined),
+    ...modelCatalogQuery,
+  });
+  const capabilities = useAgentCapabilities(agent);
+  const models = catalog.data?.models ?? [];
+  const modelWarning = catalog.isError
+    ? "Models could not be loaded. Saved and custom models are available."
+    : catalog.data?.warning;
+  const modelEntry = models.find((model) => model.id === settings.model);
+  const modelEfforts =
+    modelEntry && (modelEntry.efforts ?? (models.some((model) => model.efforts) ? [] : undefined));
+  const efforts =
+    agent === "opencode"
+      ? liveEffortChoices(capabilities?.effortChoices ?? catalog.data?.effortChoices)
+      : agentEffortChoices(agent, modelEfforts);
+  const modes = permissionModes(capabilities);
+  const permissionChoices = Array.from(
+    new Set<PermissionMode>([
+      ...(modes.length ? modes : (["default"] as PermissionMode[])),
+      settings.permissionMode,
+    ]),
+  );
   const number = (
     key: "idleSeconds" | "handoffPercent" | "burstPercent" | "handoffTokens",
     value: string,
@@ -113,16 +163,57 @@ export function AgentSettingsFields({
   return (
     <>
       <Field
+        id={`${prefix}-agent`}
+        label="Agent"
+        help="Automatic prefers the first enabled Claude provider, then Codex. Pick a harness to use any enabled provider of that agent."
+      >
+        <select
+          id={`${prefix}-agent`}
+          data-testid={`${prefix}-agent`}
+          className={selectControl}
+          value={settings.agent ?? ""}
+          onChange={(event) => {
+            setCustomModel(false);
+            setDraft({
+              ...settings,
+              agent: event.target.value || null,
+              providerId: null,
+              model: "",
+              effort: "",
+              permissionMode: "default",
+            });
+          }}
+        >
+          <option value="">Automatic</option>
+          {NATIVE_CHAT_AGENTS.map((id) => (
+            <option key={id} value={id}>
+              {agentLabel(id)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field
         id={`${prefix}-provider`}
         label="Provider"
-        help="Automatic prefers the first enabled Claude provider, then Codex. A restricted tool list requires Claude."
+        help="Automatic uses the first enabled provider for the chosen agent. Picking a provider selects its harness."
       >
         <select
           id={`${prefix}-provider`}
           value={settings.providerId ?? ""}
           data-testid={`${prefix}-provider`}
-          className="block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm"
-          onChange={(event) => setDraft({ ...settings, providerId: event.target.value || null })}
+          className={selectControl}
+          onChange={(event) => {
+            const profile = choices.find((item) => item.id === event.target.value);
+            setCustomModel(false);
+            setDraft({
+              ...settings,
+              providerId: event.target.value || null,
+              agent: profile ? profile.agent : settings.agent,
+              model: "",
+              effort: "",
+              permissionMode: "default",
+            });
+          }}
         >
           <option value="">Automatic</option>
           {choices.map((profile) => (
@@ -141,20 +232,83 @@ export function AgentSettingsFields({
         )}
         {providers.isSuccess && !choices.length && (
           <Link className="text-sm underline" to="/settings?settingsSection=agents">
-            Enable a Claude or Codex provider
+            Enable a provider
           </Link>
         )}
       </Field>
       <Field
+        id={`${prefix}-model`}
+        label="Model"
+        help="Pick a listed model, or choose Custom model to enter an id. Provider default uses the provider's own model."
+      >
+        <select
+          id={`${prefix}-model`}
+          data-testid={`${prefix}-model`}
+          className={selectControl}
+          value={customModel ? CUSTOM_MODEL : settings.model}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === CUSTOM_MODEL) {
+              setCustomModel(true);
+              return;
+            }
+            setCustomModel(false);
+            setDraft({ ...settings, model: value });
+          }}
+        >
+          <option value="">Provider default</option>
+          {settings.model && !models.some((model) => model.id === settings.model) && (
+            <option value={settings.model}>{settings.model}</option>
+          )}
+          {models.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.label}
+            </option>
+          ))}
+          <option value={CUSTOM_MODEL}>Custom model…</option>
+        </select>
+        {customModel && (
+          <Input
+            id={`${prefix}-model-custom`}
+            data-testid={`${prefix}-model-custom`}
+            placeholder="Custom model id"
+            value={settings.model}
+            onChange={(event) => setDraft({ ...settings, model: event.target.value })}
+          />
+        )}
+        {modelWarning && <p className="text-sm text-muted-foreground">{modelWarning}</p>}
+      </Field>
+      <Field
+        id={`${prefix}-effort`}
+        label="Effort"
+        help="Reasoning effort for the chosen agent and model. Agent default leaves it to the adapter."
+      >
+        <select
+          id={`${prefix}-effort`}
+          data-testid={`${prefix}-effort`}
+          className={selectControl}
+          value={settings.effort}
+          disabled={!efforts.length}
+          onChange={(event) => setDraft({ ...settings, effort: event.target.value })}
+        >
+          <option value="">{efforts.length ? "Agent default" : "Not adjustable"}</option>
+          {efforts.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field
         id={`${prefix}-permission`}
         label="Permission mode"
-        help="For Claude this limits job and worker permissions. For Codex it controls approvals and shell access. Bypass allows an unsandboxed shell."
+        help="Limits what the agent may do without approval. The available modes depend on the chosen agent."
       >
         <select
           id={`${prefix}-permission`}
           value={settings.permissionMode}
           data-testid={`${prefix}-permission-mode`}
-          className="block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm"
+          className={selectControl}
           onChange={(event) =>
             setDraft({
               ...settings,
@@ -162,25 +316,12 @@ export function AgentSettingsFields({
             })
           }
         >
-          <option value="default">Default (ask)</option>
-          <option value="acceptEdits">Accept edits</option>
-          <option value="auto">Auto</option>
-          <option value="bypassPermissions">Bypass permissions</option>
-          <option value="plan">Plan</option>
+          {permissionChoices.map((mode) => (
+            <option key={mode} value={mode}>
+              {permissionText(mode, capabilities).label}
+            </option>
+          ))}
         </select>
-      </Field>
-      <Field
-        id={`${prefix}-model`}
-        label="Model"
-        help="Leave blank to use the default model for this provider."
-      >
-        <Input
-          id={`${prefix}-model`}
-          data-testid={`${prefix}-model`}
-          placeholder="Provider default"
-          value={settings.model}
-          onChange={(event) => setDraft({ ...settings, model: event.target.value })}
-        />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field

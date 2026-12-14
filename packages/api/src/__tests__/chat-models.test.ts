@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChatModelsSchema } from "@orc/core/chat";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { setupTestApp, teardownTestApp } from "./helpers";
+import { removeTempTree, setupTestApp, teardownTestApp } from "./helpers";
 
 test("catalogs share in-flight probes, retry busy scopes and keep successful results during failures", async () => {
   const app = setupTestApp();
@@ -113,6 +113,6 @@ for await (const line of createInterface({ input: process.stdin })) {
     await Promise.allSettled(requests);
     clock.mockRestore();
     teardownTestApp();
-    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    await removeTempTree(root);
   }
 }, 45_000);

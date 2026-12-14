@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { backendSupportsToolAllowlist, chatBackendFor, hasBackend } from "@orc/agent-runtime";
 import { agentDefinition } from "@orc/core/agent-instance-files";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
+import { selectedAssistantProvider } from "@orc/core/assistant-runtime";
 import { AssistantSettingsSchema } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
 import type { FlowNode } from "@orc/core/flow";
@@ -27,23 +28,32 @@ export function resolveFactoryAgent(node: FlowNode, projectId: string, workspace
   const assistant = node.agent === "$assistant";
   const definition = assistant ? agentDefinition("assistant") : undefined;
   const settings = definition?.settings ?? AssistantSettingsSchema.parse(config.assistant ?? {});
-  const providers = readProviderSettings().providers.filter(
-    (p) => p.enabled && ["claude", "codex"].includes(p.agent),
-  );
-  const selected = assistant
-    ? settings.providerId
-      ? providers.find((p) => p.id === settings.providerId)
-      : (providers.find((p) => p.agent === "claude") ?? providers[0])
-    : undefined;
+  const selected = assistant ? selectedAssistantProvider(settings) : undefined;
   if (assistant && !selected) throw new Error("Configure an enabled Assistant provider");
-  const candidate = selected
-    ? chatBackendFor(selected.agent)
+  // The router runs with an enforced empty allowlist; fall back to a capable provider
+  // when the chat assistant's agent cannot enforce it.
+  const capable = (agent: string) => backendSupportsToolAllowlist(chatBackendFor(agent));
+  let routerProvider = selected;
+  if (assistant && selected && !capable(selected.agent)) {
+    routerProvider = readProviderSettings()
+      .providers.filter((p) => p.enabled && capable(p.agent))
+      .sort((a, b) => Number(b.agent === "claude") - Number(a.agent === "claude"))[0];
+    if (!routerProvider)
+      throw new Error(
+        "The Assistant router needs an enabled Claude or Pi provider to enforce its tool allowlist",
+      );
+  }
+  const candidate = routerProvider
+    ? chatBackendFor(routerProvider.agent)
     : (node.backend ?? config.agent_loop.default_backend);
   const backend =
     candidate === "codex" && !config.agent_loop.acp_commands?.codex ? "codex-cli" : candidate;
   if (!hasBackend(backend) && !config.agent_loop.acp_commands?.[backend])
     throw new Error(`Unknown worker backend ${backend}`);
-  const provider = providerForAgent(selected?.agent ?? backend.replace(/-cli$/, ""), selected?.id);
+  const provider = providerForAgent(
+    routerProvider?.agent ?? backend.replace(/-cli$/, ""),
+    routerProvider?.id,
+  );
   const profile = node.agent && !assistant ? readAgent(node.agent, cwd) : null;
   if (node.agent && !assistant && !profile)
     throw new Error(`Agent profile ${node.agent} is unavailable`);
@@ -88,7 +98,9 @@ export function resolveFactoryAgent(node: FlowNode, projectId: string, workspace
     .filter(Boolean)
     .join("\n\n");
   const model =
-    (node.model ?? profile?.fields.model ?? (assistant ? settings.model : "")) ||
+    (node.model ??
+      profile?.fields.model ??
+      (assistant && routerProvider === selected ? settings.model : "")) ||
     provider?.model ||
     undefined;
   const autoApprove = !assistant && config.agent_loop.worker_auto_approve;

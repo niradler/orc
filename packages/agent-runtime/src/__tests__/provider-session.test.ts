@@ -123,7 +123,14 @@ test("model discovery forwards the configured environment into the actual child"
       { kind: "local" },
       [process.execPath, "-e", script],
       process.cwd(),
-      { AWS_PROFILE: "fixture-profile", ANTHROPIC_BASE_URL: "http://127.0.0.1:4000" },
+      {
+        AWS_PROFILE: "fixture-profile",
+        ANTHROPIC_BASE_URL: "http://127.0.0.1:4000",
+        ANTHROPIC_MODEL: "",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "",
+      },
     ),
   ).toEqual([{ id: "fixture-model", label: "Fixture" }]);
 });

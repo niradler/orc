@@ -14,6 +14,7 @@ import { loadConfig } from "@orc/core/config";
 import type { FactoryContext, FactoryRun } from "@orc/core/factory";
 import { FlowNodeSchema } from "@orc/core/flow";
 import { createPackage } from "@orc/core/package-service";
+import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
 import { getDb, getSqlite } from "@orc/db/client";
 import { projects, tasks } from "@orc/db/schema";
 import { executeTool } from "@orc/mcp/tools";
@@ -449,5 +450,43 @@ test("isolated Assistant classifies and diagnoses idle workers without MCP, appr
     release();
     cfg.session_idle_timeout_minutes = idle;
     registerBackend("claude", () => original);
+  }
+});
+
+test("the Assistant router falls back to a capable provider when the chat agent cannot enforce its allowlist", () => {
+  bootstrapAssistant();
+  const previous = assistantSettings().settings;
+  const routerNode = FlowNodeSchema.parse({
+    kind: "agent",
+    agent: "$assistant",
+    outcomes: ["ok", "blocked"],
+  });
+  saveAssistantSettings({ ...previous, agent: "codex", model: "chat-only-model" });
+  try {
+    const frozen = freezeFactoryAgent(routerNode, "prj");
+    expect(frozen.backend).toBe("claude");
+    expect(frozen.model).not.toBe("chat-only-model");
+    const providers = readProviderSettings();
+    const capable = providers.providers.filter((p) => p.agent === "claude" || p.agent === "pi");
+    saveProviderSettings({
+      ...providers,
+      providers: providers.providers.map((p) =>
+        p.agent === "claude" || p.agent === "pi" ? { ...p, enabled: false } : p,
+      ),
+    });
+    try {
+      expect(validateFactoryAgent(routerNode, "prj")[0]).toContain("Claude or Pi");
+    } finally {
+      const current = readProviderSettings();
+      saveProviderSettings({
+        ...current,
+        providers: current.providers.map((p) => {
+          const original = capable.find((item) => item.id === p.id);
+          return original ? { ...p, enabled: original.enabled } : p;
+        }),
+      });
+    }
+  } finally {
+    saveAssistantSettings(previous);
   }
 });

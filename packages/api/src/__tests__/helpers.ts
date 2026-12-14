@@ -8,6 +8,15 @@ import { closeSessionArchive } from "../sessions/archive.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;
 const originalOrcHome = process.env.ORC_HOME;
+// Ambient custom-endpoint vars would leak into model-catalog probes and add real models.
+const anthropicEnvKeys = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+];
+const originalAnthropicEnv = anthropicEnvKeys.map((key) => [key, process.env[key]] as const);
 let testHome: string | null = null;
 
 // A test run must never read or write the real ~/.orc: ORC_HOME is inherited
@@ -22,6 +31,7 @@ function isolateHome() {
 // process; without a reset the app keeps a secret cached by an earlier file and answers 401.
 export function setupTestApp() {
   isolateHome();
+  for (const key of anthropicEnvKeys) delete process.env[key];
   process.env.ORC_API_SECRET = "test-secret";
   process.env.ORC_DB_PATH = ":memory:";
   process.env.ORC_ACTIVE_PROJECT = "";
@@ -35,6 +45,10 @@ export function teardownTestApp() {
   closeDb();
   delete process.env.ORC_API_SECRET;
   delete process.env.ORC_DB_PATH;
+  for (const [key, value] of originalAnthropicEnv) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   if (originalActiveProject === undefined) delete process.env.ORC_ACTIVE_PROJECT;
   else process.env.ORC_ACTIVE_PROJECT = originalActiveProject;
   if (originalOrcHome === undefined) delete process.env.ORC_HOME;

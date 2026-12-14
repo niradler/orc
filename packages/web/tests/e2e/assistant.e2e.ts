@@ -252,13 +252,18 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
   await form.getByTestId("assistant-idle").fill("120");
   await form.getByTestId("assistant-handoff").fill("35");
   await form.getByTestId("assistant-burst").fill("80");
-  await form.getByTestId("assistant-model").fill("assistant-e2e-model");
+  await form.getByTestId("assistant-agent").selectOption("claude");
+  await form.getByTestId("assistant-effort").selectOption("high");
+  await form.getByTestId("assistant-model").selectOption("__custom__");
+  await form.getByTestId("assistant-model-custom").fill("assistant-e2e-model");
   await form.getByTestId("assistant-settings-save").click();
   await expect(form.getByRole("status")).toHaveText("Saved");
   await expectNoHorizontalOverflow(page);
   await page.screenshot({ path: test.info().outputPath("assistant-settings-phone.png") });
   const saved = await request.get("/api/settings/assistant", { headers });
   expect((await saved.json()).settings).toMatchObject({
+    agent: "claude",
+    effort: "high",
     idleSeconds: 120,
     handoffPercent: 35,
     burstPercent: 80,
@@ -266,9 +271,66 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
   });
   await page.reload();
   await expect(form.getByTestId("assistant-idle")).toHaveValue("120");
+  await expect(form.getByTestId("assistant-model")).toHaveValue("assistant-e2e-model");
+  await expect(form.getByTestId("assistant-effort")).toHaveValue("high");
   await request.put("/api/settings/assistant", {
     headers,
-    data: { providerId: null, model: "", idleSeconds: 300, handoffPercent: 40, burstPercent: 70 },
+    data: {
+      agent: null,
+      providerId: null,
+      model: "",
+      effort: "",
+      idleSeconds: 300,
+      handoffPercent: 40,
+      burstPercent: 70,
+    },
+  });
+});
+
+test("Assistant settings offer every native agent with model listing and effort on desktop", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/settings?settingsSection=assistant");
+  const form = page.getByTestId("assistant-settings");
+  const agent = form.getByTestId("assistant-agent");
+  await expect(agent).toBeVisible();
+  await expect(agent.locator("option")).toHaveCount(6);
+  for (const id of ["claude", "codex", "gemini", "opencode", "pi"])
+    await expect(agent.locator(`option[value="${id}"]`)).toHaveCount(1);
+  await agent.selectOption("claude");
+  const model = form.getByTestId("assistant-model");
+  await expect(model.locator("option[value='']")).toHaveText("Provider default");
+  await expect(model.locator("option[value='__custom__']")).toHaveText("Custom model…");
+  await expect(form.getByTestId("assistant-effort")).toBeEnabled();
+  await form.getByTestId("assistant-effort").selectOption("high");
+  await model.selectOption("__custom__");
+  await form.getByTestId("assistant-model-custom").fill("assistant-desktop-model");
+  await expect(form.getByTestId("assistant-permission-mode")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({
+    path: test.info().outputPath("assistant-settings-desktop.png"),
+    fullPage: true,
+  });
+  await form.getByTestId("assistant-settings-save").click();
+  await expect(form.getByRole("status")).toHaveText("Saved");
+  const saved = await request.get("/api/settings/assistant", { headers });
+  expect((await saved.json()).settings).toMatchObject({
+    agent: "claude",
+    effort: "high",
+    model: "assistant-desktop-model",
+  });
+  await request.put("/api/settings/assistant", {
+    headers,
+    data: {
+      agent: null,
+      providerId: null,
+      model: "",
+      effort: "",
+      idleSeconds: 300,
+      handoffPercent: 40,
+      burstPercent: 70,
+    },
   });
 });
 

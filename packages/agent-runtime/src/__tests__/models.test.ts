@@ -229,6 +229,14 @@ describe("native model discovery", () => {
         { kind: "local" },
         [process.execPath, "-e", script],
         process.cwd(),
+        // Clear ambient custom-endpoint vars so only the fixture catalog is returned.
+        {
+          ANTHROPIC_BASE_URL: "",
+          ANTHROPIC_MODEL: "",
+          ANTHROPIC_DEFAULT_OPUS_MODEL: "",
+          ANTHROPIC_DEFAULT_SONNET_MODEL: "",
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: "",
+        },
       ),
     ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
   }, 20_000);
