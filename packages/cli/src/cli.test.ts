@@ -624,18 +624,20 @@ describe("CLI - kb round-trip", () => {
       await api("/projects", { method: "POST", body: JSON.stringify({ name: "cli-kb-url" }) });
       await cli("--json", "kb", "create", "cli-web", "-p", "cli-kb-url");
       const url = `http://127.0.0.1:${fixture.port}/page.html`;
-      const added = await cli("--json", "kb", "add", "cli-web", "--url", url);
+      const project = ["-p", "cli-kb-url"];
+      const added = await cli("--json", "kb", "add", "cli-web", "--url", url, ...project);
       expect(added.exitCode).toBe(0);
       const { documents, failed } = JSON.parse(added.stdout);
       expect(failed).toBe(0);
       const doc = documents[0];
       expect(doc.source_url).toBe(url);
 
-      const got = await cli("kb", "get", doc.id);
+      const got = await cli("kb", "get", doc.id, ...project);
       expect(got.stdout).toContain(`source: ${url}`);
 
       page = page.replace("zebrapage", "quailpage");
-      const refetched = await cli("--json", "kb", "refetch", doc.id);
+      expect((await cli("kb", "refetch", doc.id, "--no-project")).exitCode).toBe(1);
+      const refetched = await cli("--json", "kb", "refetch", doc.id, ...project);
       expect(refetched.exitCode).toBe(0);
       expect(JSON.parse(refetched.stdout).revision).toBe(2);
 
@@ -645,10 +647,11 @@ describe("CLI - kb round-trip", () => {
         "cli-web",
         "--url",
         `http://127.0.0.1:${fixture.port}/gone`,
+        ...project,
       );
       expect(bad.exitCode).toBe(1);
       expect(bad.stderr).toContain("HTTP 404");
-      const comments = await cli("--json", "kb", "comment", "list", "cli-web");
+      const comments = await cli("--json", "kb", "comment", "list", "cli-web", ...project);
       expect(comments.stdout).toContain("/gone");
 
       const both = await cli("kb", "add", "cli-web", "--url", url, "somefile.md");
