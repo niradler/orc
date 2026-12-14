@@ -15,6 +15,7 @@ import {
   proxyWebsocket,
 } from "../../../api/src/port-proxy/ws.js";
 import { createApp } from "../../../api/src/server.js";
+import { listenLoopback } from "../../scripts/api-fixture.js";
 
 const home = process.env.ORC_HOME;
 if (!home) throw new Error("Fixture needs an isolated ORC_HOME");
@@ -182,11 +183,14 @@ async function startApp(mode: string, base: string, port = 0): Promise<ViteDevSe
       hmr: { protocol: "wss", clientPort: server.port },
     },
   });
-  await vite.listen();
-  const address = vite.httpServer?.address();
-  if (!address || typeof address === "string" || address.address !== "127.0.0.1")
-    throw new Error("Fixture must bind loopback");
-  return vite;
+  try {
+    if (!vite.httpServer) throw new Error("Preview fixture needs an HTTP server");
+    await listenLoopback(vite.httpServer, port);
+    return vite;
+  } catch (error) {
+    await vite.close();
+    throw error;
+  }
 }
 
 rootVite = await startApp("hostname", "/");
