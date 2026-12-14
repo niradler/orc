@@ -21,11 +21,12 @@ Call `flow_preview` with `project` and a definition like this one.
 {
   "name": "verify-release",
   "entry": "check",
+  "isolation": "worktree",
   "limits": {"execution_timeout_secs": 900, "max_tokens": 30000},
   "nodes": {
     "check": {"kind":"command","command":"bun test","max_visits":3},
-    "repair": {"kind":"agent","agent":"developer","prompt":"Repair the failing test and report ready.","max_visits":2},
-    "decision": {"kind":"human","prompt":"Approve this revision?"},
+    "repair": {"kind":"agent","backend":"claude","role":"worker","outcomes":["ready"],"prompt":"Repair the failing test, then report the ready outcome with flow_report.","max_visits":2},
+    "decision": {"kind":"human","outcomes":["approve","reject"],"prompt":"Approve this revision?"},
     "accepted": {"kind":"terminal"},
     "declined": {"kind":"terminal"}
   },
@@ -39,13 +40,20 @@ Call `flow_preview` with `project` and a definition like this one.
 }
 ```
 
-Use a real available agent and set `isolation` to `worktree` for concurrent
-Git changes. Choose the limits per assignment. An ordered edge selects the
-first match by default. For fan-out set `routing` to `all` and converge on a
-gate with `join: {"mode":"all","from":["lint","test"]}`. A terminal ends all
-branches. Use a separate terminal for each final verdict. Set `task_status`
-only for intended transitions. A task step with a title and body reports
-`created`. A subflow takes a same-project `flow_id` and reports `passed` on
+`isolation` is a top-level definition field — `shared` (the default) or
+`worktree` for concurrent Git changes — never a per-node field. An agent node
+runs on a worker `backend` such as `claude`; omit it to use the install's
+default. `agent` optionally names an agent profile installed in the project
+workspace, and `role` is `worker` or `reviewer`. Declare `outcomes` on agent
+and human nodes and route every declared outcome with an outgoing edge.
+`$task.skill_name`, `$task.agent_backend` and `$task.agent_model` defer to the
+attached task when a run starts; `flow_preview` does not resolve them, so
+preview concrete values. Choose the limits per assignment. An ordered edge
+selects the first match by default. For fan-out set `routing` to `all` and
+converge on a gate with `join: {"mode":"all","from":["lint","test"]}`. A
+terminal ends all branches. Use a separate terminal for each final verdict.
+Set `task_status` only for intended transitions. A task step with a title and
+body reports `created`. A subflow takes a same-project `flow_id` and reports `passed` on
 completion or `failed` on interruption. Avoid cycles between flows.
 
 - An agent reports a declared outcome using `flow_report` with its assigned
