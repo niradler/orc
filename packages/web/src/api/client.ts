@@ -2008,8 +2008,6 @@ export const api = {
     list: (opts: { scope?: KbScope; project_id?: string } = {}) =>
       req<{ knowledge_bases: KnowledgeBase[] }>("GET", "/kb/bases", undefined, opts),
     get: (id: string) => req<KnowledgeBase>("GET", `/kb/bases/${enc(id)}`),
-    enableLearnings: (project_id: string) =>
-      req<KnowledgeBase>("POST", "/kb/learnings", { project_id }),
     create: (input: KbCreate) => req<KnowledgeBase>("POST", "/kb/bases", input),
     update: (id: string, input: KbUpdate) =>
       req<KnowledgeBase>("PATCH", `/kb/bases/${enc(id)}`, input),

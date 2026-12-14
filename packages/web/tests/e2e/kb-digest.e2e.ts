@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openFinalFormStep } from "./_form-ui";
 import {
   API_BASE,
   AUTH_HEADERS,
@@ -56,14 +57,25 @@ test.describe("Knowledge base digest", () => {
   }) => {
     const name = tid("Studio");
     const project = await apiPost<{ id: string }>(request, "/projects", { name });
-    await gotoView(page, "knowledge");
-    await page.getByTestId("kb-create").click();
-    await page.getByTestId("kb-owner-select").click();
-    await page.getByRole("option", { name, exact: true }).click();
-    const optIn = page.getByTestId("kb-learnings-opt-in");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoView(page, "projects");
+    const row = page.locator(`[data-testid="project-row"][data-project-name="${name}"]`);
+    await row.getByRole("button", { name: `Edit project: ${name}`, exact: true }).click();
+    await page.getByTestId("form-step-configuration").click();
+    const optIn = page.getByTestId("project-learnings-enabled");
     await expect(optIn).not.toBeChecked();
     await optIn.check();
-    await page.setViewportSize({ width: 1440, height: 900 });
+    const help = page.getByTestId("project-learnings-help");
+    const helpText = page.getByTestId("project-learnings-help-content");
+    await help.hover();
+    await expect(helpText).toBeVisible();
+    await page.keyboard.press("Escape");
+    await optIn.focus();
+    await page.keyboard.press("Tab");
+    await expect(help).toBeFocused();
+    await expect(helpText).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(helpText).toBeHidden();
     await page.screenshot({
       animations: "disabled",
       path: test.info().outputPath("learnings-dark.png"),
@@ -74,18 +86,38 @@ test.describe("Knowledge base digest", () => {
       path: test.info().outputPath("learnings-light.png"),
     });
     await page.setViewportSize({ width: 390, height: 844 });
+    await optIn.scrollIntoViewIfNeeded();
     await page.screenshot({
       animations: "disabled",
       path: test.info().outputPath("learnings-phone.png"),
     });
-    await page.getByTestId("kb-create-submit").click();
-    await expect(page.getByTestId("kb-overview-name")).toHaveText(`${name} learnings`);
-    const kb = await apiPost<Kb>(request, "/kb/learnings", { project_id: project.id });
+    await help.click();
+    await expect(helpText).toBeVisible();
+    await help.click();
+    await expect(helpText).toBeHidden();
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).toHaveCount(0);
+    const data = await apiGet<{ knowledge_bases: Kb[] }>(
+      request,
+      `/kb/bases?project_id=${project.id}`,
+    );
+    const kb = data.knowledge_bases.find((item) => item.name === `${name} learnings`);
+    if (!kb) throw new Error("Learnings missing");
     const saved = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
     expect(saved.digest).toMatchObject({
       enabled: true,
       schedule: { type: "cron", cron: "0 3 * * *" },
     });
+    await row.getByTestId("project-open").click();
+    await page.getByTestId("form-step-configuration").click();
+    await expect(optIn).toBeChecked();
+    await optIn.uncheck();
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).toHaveCount(0);
+    const paused = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+    expect(paused.digest.enabled).toBe(false);
   });
   test("add a digest from the template, edit it and remove it", async ({ page, request }) => {
     const kb = await createKb(request, tid("pw-kb-digest"));

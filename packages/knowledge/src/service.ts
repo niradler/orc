@@ -60,6 +60,7 @@ import {
 } from "@orc/core/kb";
 import { PathValidationError, validateCollectionPath } from "@orc/core/validate";
 import { AuditLog } from "@orc/db/audit";
+import { projectLearnings } from "@orc/db/kb";
 import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
 import { deleteJob } from "@orc/db/tx";
 import { Cron } from "croner";
@@ -1417,6 +1418,12 @@ export class KnowledgeService {
       .all(row.job_id, Math.min(Math.max(limit, 1), 100)) as KbDigestRun[];
   }
 
+  setProjectLearnings(ctx: KbCallContext, projectId: string, enabled: boolean) {
+    if (enabled) return this.enableLearnings(ctx, projectId);
+    const current = projectLearnings(this.db, projectId);
+    if (current?.enabled) this.setDigest(ctx, current.id, { enabled: false });
+  }
+
   enableLearnings(ctx: KbCallContext, projectId: string): KnowledgeBase {
     const project = this.db
       .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=? AND status='active'")
@@ -1424,10 +1431,7 @@ export class KnowledgeService {
     if (!project) throw new NotFoundError("Active project", projectId);
     return this.db
       .transaction(() => {
-        const previous = this.db.query<{ id: string }, [string, string]>(
-          "SELECT k.id FROM kb_starters s JOIN knowledge_bases k ON k.id=s.kb_id AND k.project_id=s.scope_key WHERE s.scope_key=? AND (s.opted_in_at IS NOT NULL OR k.description=?)",
-        );
-        const row = previous.get(projectId, LEARNINGS_DESCRIPTION);
+        const row = projectLearnings(this.db, projectId);
         const kb = row
           ? this.getKb(row.id)
           : this.createKb(ctx, {

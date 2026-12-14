@@ -22,15 +22,18 @@ import {
   WorkspaceEnvironmentSchema,
 } from "@orc/core/workspace-environment";
 import { getDb, getSqlite } from "@orc/db/client";
-import { projectKbCount } from "@orc/db/kb";
+import { projectKbCount, projectLearnings } from "@orc/db/kb";
 import { NotificationStore } from "@orc/db/notifications";
 import { comments, projects } from "@orc/db/schema";
 import { restoreTtl, scheduleTtl } from "@orc/db/ttl";
+import { getKnowledgeService } from "@orc/knowledge";
 import { and, desc, eq } from "drizzle-orm";
+import { withKbJobHooks } from "../kb-jobs.js";
 import { createRouter } from "../lib/router.js";
 import { projectSkillCount, purgeProject } from "../project-purge.js";
 import { reconcileSessionProjects } from "../session-watcher.js";
 import { invalidateProjectFolderCache } from "../sessions/common.js";
+import { kbContext } from "./knowledge.js";
 
 const app = createRouter();
 const logger = createLogger("api:projects");
@@ -64,6 +67,7 @@ const ProjectSchema = z
     scope: z.string().nullable(),
     host: ProjectHostSchema.nullable(),
     git_remote_url: z.string().nullable(),
+    learnings_enabled: z.boolean(),
     github_sync: GithubSyncConfigSchema.nullable(),
     github_sync_state: GithubSyncStateSchema.nullable(),
     tags: z.array(z.string()).nullable(),
@@ -90,6 +94,7 @@ const CreateProjectSchema = z
     scope: z.string().optional(),
     host: ProjectHostSchema.nullable().optional(),
     git_remote_url: GitRemoteUrlSchema.optional(),
+    learnings_enabled: z.boolean().optional(),
     github_sync: GithubSyncConfigSchema.nullable().optional(),
     tags: z.array(z.string()).optional(),
     obsidian_path: z.string().optional(),
@@ -112,6 +117,7 @@ const UpdateProjectSchema = z
     scope: z.string().nullable().optional(),
     host: ProjectHostSchema.nullable().optional(),
     git_remote_url: GitRemoteUrlSchema.optional(),
+    learnings_enabled: z.boolean().optional(),
     github_sync: GithubSyncConfigSchema.nullable().optional(),
     tags: z.array(z.string()).nullable().optional(),
     obsidian_path: z.string().optional(),
@@ -294,6 +300,7 @@ function prepareWorkspace(
 function toDto(p: typeof projects.$inferSelect) {
   return {
     ...p,
+    learnings_enabled: !!projectLearnings(getSqlite(), p.id)?.enabled,
     host: p.host ?? null,
     max_workers: p.max_workers ?? null,
     upload_directory: p.upload_directory ?? null,
@@ -309,6 +316,7 @@ function toDto(p: typeof projects.$inferSelect) {
 function rawToDto(row: Record<string, unknown>) {
   return {
     ...row,
+    learnings_enabled: !!projectLearnings(getSqlite(), String(row.id))?.enabled,
     tags: typeof row.tags === "string" ? JSON.parse(row.tags) : row.tags,
     github_sync:
       typeof row.github_sync === "string" ? JSON.parse(row.github_sync) : row.github_sync,
@@ -438,7 +446,7 @@ app.openapi(createRoute_, async (c) => {
   const now = new Date();
   const id = ulid();
 
-  await db.insert(projects).values({
+  const insert = db.insert(projects).values({
     id,
     name: body.name,
     description: body.description,
@@ -460,6 +468,15 @@ app.openapi(createRoute_, async (c) => {
     updated_at: now,
   });
 
+  const knowledge = body.learnings_enabled
+    ? withKbJobHooks(await getKnowledgeService())
+    : undefined;
+  getSqlite()
+    .transaction(() => {
+      insert.run();
+      knowledge?.enableLearnings(kbContext(c), id);
+    })
+    .immediate();
   const project = await db.query.projects.findFirst({
     where: eq(projects.id, id),
   });
@@ -493,7 +510,7 @@ app.openapi(updateRoute, async (c) => {
     (body.name !== undefined && body.name !== existing.name) ||
     (body.status !== undefined && body.status !== existing.status) ||
     (body.git_remote_url !== undefined && body.git_remote_url !== existing.git_remote_url);
-  await db
+  const update = db
     .update(projects)
     .set({
       ...(body.name !== undefined ? { name: body.name } : {}),
@@ -528,6 +545,18 @@ app.openapi(updateRoute, async (c) => {
       updated_at: new Date(),
     })
     .where(eq(projects.id, id));
+
+  const enabled = body.learnings_enabled;
+  if (enabled === undefined) update.run();
+  else {
+    const knowledge = withKbJobHooks(await getKnowledgeService());
+    getSqlite()
+      .transaction(() => {
+        update.run();
+        knowledge.setProjectLearnings(kbContext(c), id, enabled);
+      })
+      .immediate();
+  }
 
   const updated = await db.query.projects.findFirst({
     where: eq(projects.id, id),

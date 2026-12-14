@@ -240,22 +240,19 @@ export function CreateKbDialog({
   const action = useAction();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [starter, setStarter] = useState(false);
   const [owner, setOwner] = useState(projectId ?? GLOBAL);
   const [editableBy, setEditableBy] = useState<KbCallSource[]>([...KB_CALL_SOURCES]);
   const [parser, setParser] = useState<string | null>(null);
   async function submit(e: FormEvent) {
     e.preventDefault();
     const kb = await action.run(() =>
-      starter
-        ? api.kb.enableLearnings(owner)
-        : api.kb.create({
-            name: name.trim(),
-            description: description.trim(),
-            project_id: owner === GLOBAL ? null : owner,
-            editable_by: editableBy,
-            parser,
-          }),
+      api.kb.create({
+        name: name.trim(),
+        description: description.trim(),
+        project_id: owner === GLOBAL ? null : owner,
+        editable_by: editableBy,
+        parser,
+      }),
     );
     if (!kb) return;
     await invalidate();
@@ -264,40 +261,30 @@ export function CreateKbDialog({
   return (
     <Shell open={open} onClose={onClose} title="New knowledge base">
       <form onSubmit={submit} className="space-y-4">
-        {!starter && (
-          <>
-            <Field label="Name">
-              <Input
-                aria-label="Name"
-                data-testid="kb-name-input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Runbooks"
-                autoFocus
-              />
-            </Field>
-            <Field label="Description">
-              <Textarea
-                aria-label="Description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-              />
-            </Field>
-          </>
-        )}
+        <Field label="Name">
+          <Input
+            aria-label="Name"
+            data-testid="kb-name-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Runbooks"
+            autoFocus
+          />
+        </Field>
+        <Field label="Description">
+          <Textarea
+            aria-label="Description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+          />
+        </Field>
         <Field
           label="Belongs to"
           help="Project knowledge bases are visible in that project; global ones in every project."
           helpTestId="kb-owner-help"
         >
-          <Select
-            value={owner}
-            onValueChange={(value) => {
-              setOwner(value);
-              if (value === GLOBAL) setStarter(false);
-            }}
-          >
+          <Select value={owner} onValueChange={setOwner}>
             <SelectTrigger aria-label="Belongs to" data-testid="kb-owner-select">
               <SelectValue />
             </SelectTrigger>
@@ -311,25 +298,10 @@ export function CreateKbDialog({
             </SelectContent>
           </Select>
         </Field>
-        {owner !== GLOBAL && (
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              data-testid="kb-learnings-opt-in"
-              checked={starter}
-              onChange={(e) => setStarter(e.target.checked)}
-            />
-            Enable project Learnings and its daily digest at 03:00
-          </label>
-        )}
-        {!starter && (
-          <>
-            <EditableByFields value={editableBy} onChange={setEditableBy} />
-            <Field label="Parser for uploads">
-              <ParserSelect value={parser} onChange={setParser} />
-            </Field>
-          </>
-        )}
+        <EditableByFields value={editableBy} onChange={setEditableBy} />
+        <Field label="Parser for uploads">
+          <ParserSelect value={parser} onChange={setParser} />
+        </Field>
         <ErrorLine error={action.error} />
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -338,9 +310,9 @@ export function CreateKbDialog({
           <Button
             type="submit"
             data-testid="kb-create-submit"
-            disabled={(!starter && !name.trim()) || action.pending}
+            disabled={!name.trim() || action.pending}
           >
-            {action.pending ? "Saving…" : starter ? "Enable Learnings" : "Create"}
+            {action.pending ? "Creating…" : "Create"}
           </Button>
         </DialogFooter>
       </form>

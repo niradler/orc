@@ -526,13 +526,15 @@ export async function executeKbTool(
     case "kb_manage": {
       if (args.action === "enable_learnings") {
         if (!projectId || args.global) throw new ValidationError("Select a project for Learnings");
-        const kb = svc.jobHooks
-          ? svc.enableLearnings(ctx, projectId)
-          : await orcApi<{ name: string; id: string }>("POST", "/kb/learnings", {
-              body: { project_id: projectId },
-              headers: apiHeaders(ctx),
-            });
-        return `Enabled knowledge base ${kb.id} "${kb.name}" and its digest.`;
+        if (svc.jobHooks) {
+          const kb = svc.enableLearnings(ctx, projectId);
+          return `Enabled knowledge base ${kb.id} "${kb.name}" and its digest.`;
+        }
+        const project = await orcApi<{ name: string }>("PATCH", `/projects/${enc(projectId)}`, {
+          body: { learnings_enabled: true },
+          headers: apiHeaders(ctx),
+        });
+        return `Enabled Learnings and its digest for ${project.name}.`;
       }
       const action = args.action as "create" | "update" | "delete";
       if (action === "create") {

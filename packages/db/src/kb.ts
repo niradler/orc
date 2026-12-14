@@ -262,6 +262,17 @@ export function migrateStarterDigests(db: Database) {
   }
 }
 
+export function projectLearnings(db: Database, projectId: string) {
+  return db
+    .query<{ id: string; enabled: number }, [string, string]>(`
+    SELECT k.id, coalesce(j.enabled, 0) AS enabled
+    FROM kb_starters s JOIN knowledge_bases k ON k.id=s.kb_id AND k.project_id=s.scope_key
+    LEFT JOIN kb_digests d ON d.kb_id=k.id LEFT JOIN jobs j ON j.id=d.job_id
+    WHERE s.scope_key=? AND (s.opted_in_at IS NOT NULL OR k.description=?)
+  `)
+    .get(projectId, LEARNINGS_DESCRIPTION);
+}
+
 /** Project deletion must refuse while the project still owns KBs (no silent re-scoping). */
 export function projectKbCount(sqlite: Database, projectId: string): number {
   const row = sqlite

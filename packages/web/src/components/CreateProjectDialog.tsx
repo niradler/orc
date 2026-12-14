@@ -10,6 +10,7 @@ import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { FormDialog } from "@/components/FormDialog";
 import { GithubSyncFields } from "@/components/GithubSyncFields";
 import { HelpPopover } from "@/components/HelpPopover";
+import { ProjectLearningsField } from "@/components/ProjectLearningsField";
 import { Button } from "@/components/ui/button";
 import { DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -61,6 +62,7 @@ export function CreateProjectDialog({
   const [host, setHost] = useState("");
   const { data: ssh } = useSsh();
   const [gitRemoteUrl, setGitRemoteUrl] = useState("");
+  const [learnings, setLearnings] = useState(false);
   const [githubSync, setGithubSync] = useState<GithubSyncConfig>({
     enabled: false,
     status_labels: DEFAULT_GITHUB_STATUS_LABELS,
@@ -81,6 +83,7 @@ export function CreateProjectDialog({
       gitRemoteUrl,
       maxWorkers,
       firstTask,
+      learnings,
       githubSync,
       workspace,
     ]) !==
@@ -94,6 +97,7 @@ export function CreateProjectDialog({
       "",
       "",
       allowFirstTask,
+      false,
       { enabled: false, status_labels: DEFAULT_GITHUB_STATUS_LABELS },
       defaultWorkspaceEnvironment(),
     ]);
@@ -106,6 +110,7 @@ export function CreateProjectDialog({
     setScope(initialScope ?? "");
     setHost("");
     setGitRemoteUrl("");
+    setLearnings(false);
     setGithubSync({ enabled: false, status_labels: DEFAULT_GITHUB_STATUS_LABELS });
     setMaxWorkers("");
     setFirstTask(allowFirstTask);
@@ -135,6 +140,7 @@ export function CreateProjectDialog({
       scope: scope.trim() || undefined,
       host: host.trim() || undefined,
       git_remote_url: gitRemoteUrl.trim() || undefined,
+      ...(learnings ? { learnings_enabled: true } : {}),
       github_sync: githubSync,
       max_workers: maxWorkers ? Number(maxWorkers) : undefined,
       workspace: parsedWorkspace.data,
@@ -340,6 +346,11 @@ export function CreateProjectDialog({
                       Create the first task after saving
                     </label>
                   )}
+                  <ProjectLearningsField
+                    enabled={learnings}
+                    onChange={setLearnings}
+                    active={status === "active"}
+                  />
                   <GithubSyncFields value={githubSync} onChange={setGithubSync} />
                 </FormStepPanel>
                 <FormStepPanel steps={steps} id="workspace">

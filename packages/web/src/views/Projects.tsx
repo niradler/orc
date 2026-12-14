@@ -21,6 +21,7 @@ import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { FormDialog } from "@/components/FormDialog";
 import { GithubSyncFields } from "@/components/GithubSyncFields";
 import { HelpPopover } from "@/components/HelpPopover";
+import { ProjectLearningsField } from "@/components/ProjectLearningsField";
 import { ProjectSecretsSettings } from "@/components/ProjectSecretsSettings";
 import { ResponsiveFilters } from "@/components/ResponsiveFilters";
 import { TaskDetailSheet } from "@/components/TaskDetailSheet";
@@ -604,6 +605,7 @@ function EditProjectDialog({
   const scopeFolderTrigger = useRef<HTMLButtonElement>(null);
   const { data: ssh } = useSsh();
   const [gitRemoteUrl, setGitRemoteUrl] = useState(project.git_remote_url ?? "");
+  const [learnings, setLearnings] = useState(project.learnings_enabled ?? false);
   const [githubSync, setGithubSync] = useState(
     project.github_sync ?? { enabled: false, status_labels: DEFAULT_GITHUB_STATUS_LABELS },
   );
@@ -627,6 +629,7 @@ function EditProjectDialog({
       scope,
       host,
       gitRemoteUrl,
+      learnings,
       githubSync,
       maxWorkers,
       uploadDirectory,
@@ -640,6 +643,7 @@ function EditProjectDialog({
       project.scope ?? "",
       project.host ?? "",
       project.git_remote_url ?? "",
+      project.learnings_enabled ?? false,
       project.github_sync ?? { enabled: false, status_labels: DEFAULT_GITHUB_STATUS_LABELS },
       project.max_workers != null ? String(project.max_workers) : "",
       project.upload_directory ?? "",
@@ -670,6 +674,9 @@ function EditProjectDialog({
       scope: scope.trim() || null,
       host: host.trim() || null,
       git_remote_url: gitRemoteUrl.trim() || null,
+      ...(learnings !== (project.learnings_enabled ?? false)
+        ? { learnings_enabled: learnings }
+        : {}),
       github_sync: githubSync,
       max_workers: maxWorkers ? Number(maxWorkers) : null,
       upload_directory: uploadDirectory.trim() || null,
@@ -888,6 +895,11 @@ function EditProjectDialog({
                       placeholder=".orc/sessions"
                     />
                   </div>
+                  <ProjectLearningsField
+                    enabled={learnings}
+                    onChange={setLearnings}
+                    active={status === "active"}
+                  />
                   <GithubSyncFields
                     value={githubSync}
                     onChange={setGithubSync}
