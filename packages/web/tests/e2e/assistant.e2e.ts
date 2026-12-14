@@ -304,6 +304,93 @@ test("Assistant goes from the side panel to full screen and back on the same thr
   await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
 });
 
+test("Assistant side panel lists only persistent agents and full chat opens regular sessions", async ({
+  page,
+  request,
+}) => {
+  const regular = randomUUID();
+  await seedThread(request, {
+    id: regular,
+    title: "REGULAR-SESSION",
+    config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
+    backend: "claude",
+    runtimeId: null,
+    host: null,
+    sourceId: null,
+    updatedAt: Date.now(),
+    messages: [message("user", "REGULAR-QUESTION"), message("assistant", "REGULAR-ANSWER")],
+  });
+  const row = (container: ReturnType<Page["locator"]>) =>
+    container.locator(`[data-history-id="chat:${regular}"] button`).first();
+
+  const pkg = await request.post("/api/agent-packages", {
+    headers,
+    data: {
+      name: "picker-fixture",
+      format: "apm",
+      content: "name: picker-fixture\nversion: 1.0.0\n",
+      files: [
+        {
+          path: ".apm/agents/reviewer.agent.md",
+          content: "---\nname: Reviewer\ndescription: Review changes\n---\nReview.",
+        },
+      ],
+    },
+  });
+  expect(pkg.ok()).toBe(true);
+  const created = await request.put("/api/agent-instances/reviewer", {
+    headers,
+    data: { definition: { id: "reviewer", profile: "picker-fixture/reviewer" } },
+  });
+  expect(created.ok()).toBe(true);
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const side = page.getByTestId("side-chat");
+  const picker = side.getByTestId("persistent-sessions");
+  await expect(picker).toHaveValue("assistant");
+  await expect(side.getByTestId("chat-sessions-button")).toHaveCount(0);
+  await expect(side.getByTestId("chat-clear-button")).toHaveCount(0);
+  await expect(picker.locator('option[value="assistant"]')).toHaveCount(1);
+  await expect(picker).not.toContainText("REGULAR-SESSION");
+  await expect(picker.locator('option[value="reviewer"]')).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("assistant-persistent-side.png") });
+  await picker.selectOption("reviewer");
+  await expect(picker).toHaveValue("reviewer");
+  await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
+  await picker.selectOption("assistant");
+  await expect(picker).toHaveValue("assistant");
+
+  await page.goto("/chat?project=all&assistant=1");
+  const sidebar = page.getByTestId("chat-session-sidebar");
+  await expect(sidebar).toBeVisible();
+  await sidebar.getByTestId("session-navigation-recents").click();
+  await expect(row(sidebar)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("assistant-sessions-sidebar-desktop.png") });
+  await row(sidebar).click();
+  await expect(page).toHaveURL(
+    (url) => !url.searchParams.has("assistant") && url.searchParams.get("chatThread") === regular,
+  );
+  await expect(page.getByTestId("session-home").getByText("REGULAR-ANSWER")).toBeVisible();
+
+  await page.goto("/chat?project=all&assistant=1");
+  await expect(sidebar).toBeVisible();
+  await sidebar.getByTestId("chat-history-new").click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
+  await expect(page.getByRole("textbox", { name: "Message Assistant" })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/chat?project=all&assistant=1");
+  await page.getByTestId("chat-sessions-button").click();
+  const sessions = page.getByTestId("chat-sessions-dialog");
+  await expect(sessions).toBeVisible();
+  await sessions.getByTestId("session-navigation-recents").click();
+  await row(sessions).click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
+  await expect(page.getByText("REGULAR-ANSWER")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("assistant-sessions-phone.png") });
+});
+
 test("A job session link opens its read-only view instead of a resume error", async ({ page }) => {
   const id = randomUUID();
   const seeded = spawnSync(

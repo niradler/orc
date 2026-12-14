@@ -3,7 +3,9 @@
 The ORC Assistant is one persistent conversation in the web side panel that operates
 every ORC project through ORC's own MCP tools: tasks, flows, worker sessions on any
 coding agent, KB, memory, pads, skills and jobs. Open it with **Assistant** in the
-workspace header. On a phone it opens full screen.
+workspace header. Use the side panel selector to switch between the Assistant and
+other persistent agents. Open full-screen chat for regular session history and new
+conversations. On a phone the Assistant opens full screen.
 
 ## How it runs
 
