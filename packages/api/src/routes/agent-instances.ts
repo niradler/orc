@@ -1,8 +1,15 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { agentDefinition } from "@orc/core/agent-instance-files";
 import { AgentDefinitionSchema, AgentInventorySchema } from "@orc/core/agent-instances";
-import { AgentInstanceIdSchema, ChatThreadSchema } from "@orc/core/chat";
+import {
+  AgentInstanceIdSchema,
+  AssistantConversationSchema,
+  AssistantSelectionSchema,
+  ChatThreadSchema,
+} from "@orc/core/chat";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { ChatStore } from "@orc/db/chat";
+import { getSqlite } from "@orc/db/client";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import {
@@ -15,7 +22,7 @@ import {
   saveDefinition,
 } from "../sessions/agent-definitions.js";
 import { assistantProject, assistantProvider } from "../sessions/assistant.js";
-import { currentAssistant, rearmAssistantHandoff, seedAssistant } from "./chat.js";
+import { currentAssistant, openAssistant, rearmAssistantHandoff, seedAssistant } from "./chat.js";
 
 const app = createRouter();
 const params = z.object({ id: AgentInstanceIdSchema });
@@ -154,13 +161,62 @@ app.openapi(
   }),
   (c) => {
     const { id } = c.req.valid("param");
-    const saved = agentDefinition(id);
-    if (id !== "assistant") {
-      if (!saved) throw new NotFoundError("Agent", id);
-      requireProfile(saved.profile, saved.scope);
-    }
+    requireInstance(id);
     return c.json(currentAssistant(id), 200);
   },
 );
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/agent-instances/{id}/conversations",
+    tags,
+    request: { params },
+    responses: {
+      200: {
+        description: "Conversations, newest activity first",
+        content: { "application/json": { schema: z.array(AssistantConversationSchema) } },
+      },
+    },
+  }),
+  (c) => {
+    const { id } = c.req.valid("param");
+    requireInstance(id);
+    return c.json(new ChatStore(getSqlite()).assistantConversations(id), 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/agent-instances/{id}/conversations",
+    tags,
+    request: {
+      params,
+      body: {
+        required: true,
+        content: { "application/json": { schema: AssistantSelectionSchema } },
+      },
+    },
+    responses: {
+      200: {
+        description: "Selected conversation",
+        content: { "application/json": { schema: ChatThreadSchema } },
+      },
+    },
+  }),
+  (c) => {
+    const { id } = c.req.valid("param");
+    requireInstance(id);
+    return c.json(openAssistant(id, c.req.valid("json")), 200);
+  },
+);
+
+function requireInstance(id: string) {
+  if (id === "assistant") return;
+  const saved = agentDefinition(id);
+  if (!saved) throw new NotFoundError("Agent", id);
+  requireProfile(saved.profile, saved.scope);
+}
 
 export { app as agentInstancesRouter };

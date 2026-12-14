@@ -68,11 +68,13 @@ export function MobileChatShell({
   enabled,
   home,
   context,
+  sessions,
   children,
 }: {
   enabled: boolean;
   home: SessionHomeNav;
   context: SessionContext;
+  sessions?: ReactNode;
   children: ReactNode;
 }) {
   const openPanel: MobilePanelTarget | null = home.drawer
@@ -112,7 +114,7 @@ export function MobileChatShell({
           dragging={dragTarget === "sessions"}
           register={registerPanel}
         >
-          <MobileSessionsPage home={home} />
+          {sessions ?? <MobileSessionsPage home={home} />}
         </PanelWrapper>
       )}
       {mounted("inspector") && (

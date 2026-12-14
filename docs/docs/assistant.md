@@ -4,12 +4,17 @@ The ORC Assistant is one persistent conversation in the web side panel that oper
 every ORC project through ORC's own MCP tools: tasks, flows, worker sessions on any
 coding agent, KB, memory, pads, skills and jobs. Open it with **Assistant** in the
 workspace header. Use the side panel selector to switch between the Assistant and
-other persistent agents. Open full-screen chat for regular session history and new
-conversations. On a phone the Assistant opens full screen.
+other persistent agents. Use **Session history** to resume a conversation with the selected agent. Each agent
+has its own list, ordered by recent activity. On a phone the Assistant opens full screen.
+Choose **Back to chat** in full screen to return to regular sessions.
+
+**New session** starts an empty conversation with the same agent and persistent memory.
+It carries over no transcript, provider session or handoff. Wait for a reply to finish
+before switching. If another tab switches conversations, resume yours before sending.
 
 ## How it runs
 
-- **One conversation, chained sessions.** Each Assistant session is a chat thread in the
+- **Automatic handoffs stay in one conversation.** Each Assistant session is a chat thread in the
   `assistant` project (folder `<ORC_HOME>/assistant`). When a session's context grows, ORC
   writes a handoff and the next message opens a new session linked to the previous one.
   Scroll up in the panel to read earlier sessions; a **New session · handoff** divider
@@ -104,6 +109,8 @@ turn. The Assistant receives the card as context at the start of your next messa
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` `PUT` | `/settings/assistant` | `providerId`, `model`, `effort`, `agentOptions`, `nativeTools`, `permissionMode`, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
+| `GET` | `/agent-instances/{id}/conversations` | List conversation heads for `assistant` or a named agent |
+| `POST` | `/agent-instances/{id}/conversations` | Send `{"action":"new"}` or `{"action":"resume","threadId":"…"}` to select the active conversation |
 | `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
 | `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
 

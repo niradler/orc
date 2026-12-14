@@ -24,6 +24,7 @@ import { changes } from "@orc/core/changes";
 import {
   AGENT_COMMAND_PATTERN,
   ASSISTANT_ID,
+  type AssistantSelection,
   AssistantSettingsResponseSchema,
   AssistantSettingsSchema,
   appendChatActivity,
@@ -1148,12 +1149,31 @@ app.openapi(
 );
 
 export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
+  return openAssistant(instanceId);
+}
+
+export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
   const project = assistantProject(instanceId);
   const existing = store().latestAssistant(instanceId);
   if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
     throw new ConflictError("Persistent agent conversation ownership mismatch.");
   void seedAssistant(project, instanceId);
-  if (existing && !existing.assistant?.handoff) return existing;
+  if (selection && existing && threadRun(existing.id))
+    throw new ConflictError("Wait for the current reply to finish before switching sessions.");
+  if (selection?.action === "resume") {
+    const selected = store().get(selection.threadId);
+    if (
+      selected?.assistant?.id !== instanceId ||
+      selected.projectId !== project.id ||
+      selected.cwd !== project.scope
+    )
+      throw new NotFoundError("Conversation", selection.threadId);
+    const resumed = store().activateAssistant(instanceId, selected.id);
+    rearmAssistantHandoff(instanceId);
+    changes.publish("sessions");
+    return resumed;
+  }
+  if (!selection && existing && !existing.assistant?.handoff) return existing;
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
@@ -1168,7 +1188,7 @@ export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
     updatedAt: Date.now(),
     projectId: project.id,
   };
-  const created = store().saveAssistant(thread, existing?.id ?? null);
+  const created = store().saveAssistant(thread, existing?.id ?? null, selection?.action === "new");
   if (existing && created.id !== existing.id) {
     clearTimeout(assistantHandoffTimers.get(existing.id));
     assistantHandoffTimers.delete(existing.id);
@@ -3526,6 +3546,14 @@ async function openChat(
     if (text.startsWith("/") && text !== "/compact")
       throw new ValidationError("The Assistant supports only the /compact command.");
     const latest = store().latestAssistant(instanceId);
+    // A stale tab may follow its own automatic handoff, never a different conversation.
+    let ancestor = latest;
+    while (ancestor && ancestor.id !== body.threadId && ancestor.assistant?.previous)
+      ancestor = store().get(ancestor.assistant.previous);
+    if (ancestor?.id !== body.threadId)
+      throw new ConflictError(
+        "Another conversation is active. Resume this session before sending.",
+      );
     if (text === "/compact" && latest?.assistant?.handoff)
       throw new ValidationError(
         "This session already wrote its handoff; your next message starts a new session.",
