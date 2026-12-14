@@ -819,6 +819,17 @@ export const ASSISTANT_ID = "assistant";
 export const AgentInstanceIdSchema = z
   .string()
   .regex(/^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z][a-z0-9-]{0,47}$/);
+export const AssistantConversationSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string(),
+  updatedAt: z.number(),
+});
+export type AssistantConversation = z.infer<typeof AssistantConversationSchema>;
+export const AssistantSelectionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("new") }).strict(),
+  z.object({ action: z.literal("resume"), threadId: z.string().uuid() }).strict(),
+]);
+export type AssistantSelection = z.infer<typeof AssistantSelectionSchema>;
 export const AssistantSettingsResponseSchema = z.object({
   id: z.literal(ASSISTANT_ID),
   settings: AssistantSettingsSchema,

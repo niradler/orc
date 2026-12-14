@@ -2259,6 +2259,7 @@ export interface paths {
                                 title: string;
                                 updatedAt: number;
                                 running: boolean;
+                                assistantId?: string;
                                 workingChildren: number;
                                 waitingChildren: number;
                                 agent?: string | null;
@@ -21242,6 +21243,496 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-instances/{id}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Conversations, newest activity first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            updatedAt: number;
+                        }[];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "new";
+                    } | {
+                        /** @enum {string} */
+                        action: "resume";
+                        /** Format: uuid */
+                        threadId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Selected conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            config: {
+                                providerId?: string;
+                                /** @default codex */
+                                agent: string;
+                                /** @default  */
+                                model: string;
+                                /** @default [] */
+                                models: {
+                                    agent: string;
+                                    id: string;
+                                }[];
+                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                system: string;
+                                /** @default false */
+                                autoApprove: boolean;
+                                /** @enum {string} */
+                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                /**
+                                 * @default steer
+                                 * @enum {string}
+                                 */
+                                sendWhileRunning: "steer" | "queue";
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /**
+                                 * @default orc
+                                 * @enum {string}
+                                 */
+                                mcp: "orc" | "native";
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
+                            };
+                            cwd: string;
+                            host: string | null;
+                            runtimeId: string | null;
+                            runtimeModel?: string;
+                            backend: string;
+                            capabilities?: {
+                                /** @enum {number} */
+                                version: 1;
+                                /** @enum {string} */
+                                source: "unknown" | "adapter" | "negotiated";
+                                resume: boolean;
+                                modelSelection: boolean;
+                                images: boolean;
+                                toolOutput: boolean;
+                                approvals: boolean;
+                                questions: boolean;
+                                livePermissions: boolean;
+                                interrupt: boolean;
+                                steering: boolean;
+                                mcp: boolean;
+                                fork: boolean;
+                                rollback: boolean;
+                                subagents?: boolean;
+                                approvalFeedback?: boolean;
+                                permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
+                                permissionLabels?: {
+                                    default?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    plan?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    acceptEdits?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    auto?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    bypassPermissions?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                };
+                                effortChoices?: {
+                                    value: string;
+                                    label: string;
+                                }[];
+                            };
+                            sourceId: string | null;
+                            toolAllowlist?: string[];
+                            messages: {
+                                id: string;
+                                /** @enum {string} */
+                                role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction" | "handoff";
+                                content: string;
+                                timestamp: number;
+                                turn?: {
+                                    startedAt: number;
+                                    finishedAt?: number;
+                                    durationMs?: number;
+                                    /** @enum {string} */
+                                    outcome?: "completed" | "stopped" | "failed" | "interrupted";
+                                    error?: string;
+                                    idleCompaction?: {
+                                        preTokens?: number;
+                                        postTokens?: number;
+                                    };
+                                    usage?: {
+                                        input_tokens: number;
+                                        cached_input_tokens: number;
+                                        context_tokens?: number;
+                                        context_window?: number;
+                                    };
+                                };
+                                agent?: string;
+                                model?: string;
+                                activity?: ({
+                                    /** @enum {string} */
+                                    type: "thinking";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "tool";
+                                    id: string;
+                                    name: string;
+                                    input: string;
+                                    result?: string;
+                                    isError?: boolean;
+                                    startedAt?: number;
+                                    /** @enum {string} */
+                                    background?: "command" | "subagent";
+                                } | {
+                                    /** @enum {string} */
+                                    type: "status";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    id: string;
+                                    title?: string;
+                                    entries: {
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "pending" | "in_progress" | "completed" | "failed";
+                                        content: string;
+                                    }[];
+                                    /** @enum {string} */
+                                    type: "plan";
+                                } | {
+                                    id: string;
+                                    parentId?: string;
+                                    title?: string;
+                                    /** @enum {string} */
+                                    status: "running" | "waiting" | "completed" | "failed" | "stopped";
+                                    startedAt?: number;
+                                    durationMs?: number;
+                                    tokens?: number;
+                                    activity: ({
+                                        /** @enum {string} */
+                                        type: "thinking";
+                                        id: string;
+                                        text: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "tool";
+                                        id: string;
+                                        name: string;
+                                        input: string;
+                                        result?: string;
+                                        isError?: boolean;
+                                        startedAt?: number;
+                                        /** @enum {string} */
+                                        background?: "command" | "subagent";
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "status";
+                                        id: string;
+                                        text: string;
+                                    })[];
+                                    text?: string;
+                                    /** @enum {string} */
+                                    type: "subagent";
+                                })[];
+                                providerActivity?: {
+                                    id: string;
+                                    kind: string;
+                                    data?: {
+                                        [key: string]: unknown;
+                                    };
+                                }[];
+                                attachments?: {
+                                    id: string;
+                                    name: string;
+                                    path: string;
+                                    size: number;
+                                    mimeType: string;
+                                    description?: string;
+                                }[];
+                                deliveries?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                }[];
+                            }[];
+                            historyBefore?: number | null;
+                            importedMessages?: number;
+                            projectId?: string;
+                            secretRefs?: {
+                                [key: string]: string;
+                            };
+                            transcriptMark?: string;
+                            forkedFrom?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                /** @enum {string} */
+                                mode: "native" | "context";
+                                sourceTitle?: string;
+                                fallbackReason?: string;
+                                partial?: boolean;
+                            };
+                            forkPending?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                sourceRuntimeId: string;
+                                sourceBackend: string;
+                                sourceHost: string | null;
+                                sourceAgent: string;
+                                sourceCwd: string;
+                            };
+                            forkContext?: {
+                                messageCount: number;
+                                truncated: boolean;
+                                includesActivity: boolean;
+                            };
+                            providerSwitch?: {
+                                from: string;
+                            };
+                            systemPromptDelivered?: boolean;
+                            handoffBriefing?: string;
+                            turn?: {
+                                /** Format: uuid */
+                                runId: string;
+                                startedAt: number;
+                                /** @enum {string} */
+                                status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
+                                lastHeartbeatAt?: number;
+                                host?: string;
+                                pid?: number;
+                                epoch?: number;
+                                backgroundTasks?: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            providerRefs?: {
+                                backend: string;
+                                host: string | null;
+                                runtimeId: string;
+                                cwd: string;
+                                attachedAt: number;
+                                /** @enum {string} */
+                                source: "started" | "resumed";
+                            }[];
+                            recovery?: {
+                                at: number;
+                                /** @enum {string} */
+                                mode: "transcript_handoff";
+                                reason: string;
+                            };
+                            lostBackgroundWork?: {
+                                at: number;
+                                /** @enum {string} */
+                                cause: "server_restart" | "provider_exit";
+                                items: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            spawnedBy?: {
+                                sessionId: string;
+                                requestId?: string;
+                                at: number;
+                                notify: boolean;
+                                prompt?: string;
+                                cancelled?: boolean;
+                                startError?: string;
+                            };
+                            issueOrigin?: string;
+                            issueStart?: {
+                                prompt: string;
+                                sendAt: number | null;
+                                error?: string;
+                            };
+                            hidden?: boolean;
+                            updatedAt: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/package-tools": {
         parameters: {
             query?: never;
@@ -34675,6 +35166,7 @@ export interface components {
             /** @description Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default. */
             host: string | null;
             git_remote_url: string | null;
+            learnings_enabled: boolean;
             github_sync: {
                 enabled: boolean;
                 /**
@@ -34743,6 +35235,7 @@ export interface components {
             /** @description Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default. */
             host?: string | null;
             git_remote_url?: string | null;
+            learnings_enabled?: boolean;
             github_sync?: {
                 enabled: boolean;
                 /**
@@ -34796,6 +35289,7 @@ export interface components {
             /** @description Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default. */
             host?: string | null;
             git_remote_url?: string | null;
+            learnings_enabled?: boolean;
             github_sync?: {
                 enabled: boolean;
                 /**

@@ -67,7 +67,7 @@ function entryHost(entry: ChatHistoryEntry): string | null {
 export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
   const history = useSessionHistory({ home, forceOpen: true });
   const {
-    chat,
+    attention,
     setOpen,
     search,
     setSearch,
@@ -167,11 +167,6 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
   }, []);
   const projectName = (id?: string | null) =>
     id ? (projects?.find((project) => project.id === id)?.name ?? "Unknown project") : null;
-  const attention = chat.tabs.filter(
-    (tab) =>
-      tab.key !== chat.activeKey &&
-      (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
-  ).length;
   return (
     <section
       ref={sectionRef}

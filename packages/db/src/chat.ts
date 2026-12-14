@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
+  type AssistantConversation,
   type ChatLostBackgroundWorkItem,
   type ChatMessage,
   type ChatProviderRef,
@@ -10,6 +11,7 @@ import {
 import { ConflictError } from "@orc/core/errors";
 
 type ChatSummary = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
+  assistantId: string | null;
   agent: string | null;
   backend: string | null;
   runtimeId: string | null;
@@ -50,6 +52,7 @@ export class ChatStore {
     return this.db
       .query<ChatSummary, []>(
         `SELECT id, title, updated_at AS updatedAt,
+          CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') END AS assistantId,
           CASE WHEN json_valid(data) THEN
             CASE WHEN json_type(data, '$.config.agent') = 'text'
               THEN json_extract(data, '$.config.agent') END
@@ -112,6 +115,69 @@ export class ChatStore {
       .get(instanceId);
     return row ? this.get(row.id) : null;
   }
+  assistantChainIncludes(instanceId: string, head: string, target: string): boolean {
+    if (head === target) return true;
+    // UNION stops on a repeated id even if a legacy link is cyclic.
+    return !!this.db
+      .query(`WITH RECURSIVE chain(id) AS (
+      SELECT ? UNION SELECT json_extract(t.data, '$.assistant.previous')
+      FROM chat_threads t JOIN chain c ON t.id=c.id
+      WHERE json_extract(t.data, '$.assistant.id')=?
+    ) SELECT 1 FROM chain WHERE id=?`)
+      .get(head, instanceId, target);
+  }
+  assistantConversations(instanceId: string): AssistantConversation[] {
+    // Project only the first prompt, never whole transcripts or handoff instructions.
+    const rows = this.db
+      .query<AssistantConversation & { previous: string | null }, [string]>(
+        `SELECT id, updated_at AS updatedAt, json_extract(data, '$.assistant.previous') AS previous,
+        (SELECT substr(json_extract(m.value, '$.content'), 1, 96)
+         FROM json_each(data, '$.messages') m
+         WHERE json_extract(m.value, '$.role') = 'user'
+           AND json_extract(m.value, '$.automation') IS NULL LIMIT 1) AS title
+       FROM chat_threads WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') = ? END
+       ORDER BY updated_at DESC, json_extract(data, '$.assistant.startedOrder') DESC`,
+      )
+      .all(instanceId);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const parents = new Set(rows.map((row) => row.previous));
+    return rows
+      .filter((row) => !parents.has(row.id))
+      .map(({ id, updatedAt }) => {
+        let root = byId.get(id);
+        const seen = new Set<string>();
+        while (root?.previous && byId.has(root.previous) && !seen.has(root.id)) {
+          seen.add(root.id);
+          root = byId.get(root.previous);
+        }
+        return { id, updatedAt, title: root?.title?.trim() || "New session" };
+      });
+  }
+
+  activateAssistant(instanceId: string, id: string): ChatThread {
+    return this.db
+      .transaction(() => {
+        const current = this.latestAssistant(instanceId);
+        const selected = this.get(id);
+        if (
+          !current ||
+          selected?.assistant?.id !== instanceId ||
+          this.db
+            .query(
+              "SELECT 1 FROM chat_threads WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id')=? AND json_extract(data, '$.assistant.previous')=? END LIMIT 1",
+            )
+            .get(instanceId, id)
+        )
+          throw new ConflictError("Conversation unavailable. Refresh the session list.");
+        if (current.id !== id) {
+          selected.assistant.startedOrder = (current.assistant?.startedOrder ?? 0) + 1;
+          this.save(selected);
+        }
+        return selected;
+      })
+      .immediate();
+  }
+
   assistantIds(instanceId = "assistant"): string[] {
     const rows = this.db
       .query<{ id: string; runtime: string | null; refs: string | null }, [string]>(
@@ -130,7 +196,7 @@ export class ChatStore {
     }
     return [...ids];
   }
-  saveAssistant(thread: ChatThread, previousId: string | null): ChatThread {
+  saveAssistant(thread: ChatThread, previousId: string | null, fresh = false): ChatThread {
     return this.db
       .transaction(() => {
         if (!thread.assistant) throw new Error("Expected an Assistant conversation");
@@ -141,7 +207,7 @@ export class ChatStore {
           assistant: {
             ...thread.assistant,
             startedOrder: (existing?.assistant?.startedOrder ?? 0) + 1,
-            ...(existing ? { previous: existing.id } : {}),
+            ...(existing && !fresh ? { previous: existing.id } : {}),
           },
         };
         this.save(created);

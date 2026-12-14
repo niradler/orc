@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { API_SECRET, repoRoot } from "./_helpers";
+import { API_SECRET, repoRoot, toggleThemeInPlace } from "./_helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -408,7 +408,7 @@ test("Assistant goes from the side panel to full screen and back on the same thr
   await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
 });
 
-test("Assistant side panel lists only persistent agents and full chat opens regular sessions", async ({
+test("@sanity Assistant sessions stay separate across agents and return to regular chat", async ({
   page,
   request,
 }) => {
@@ -424,9 +424,6 @@ test("Assistant side panel lists only persistent agents and full chat opens regu
     updatedAt: Date.now(),
     messages: [message("user", "REGULAR-QUESTION"), message("assistant", "REGULAR-ANSWER")],
   });
-  const row = (container: ReturnType<Page["locator"]>) =>
-    container.locator(`[data-history-id="chat:${regular}"] button`).first();
-
   const pkg = await request.post("/api/agent-packages", {
     headers,
     data: {
@@ -452,47 +449,98 @@ test("Assistant side panel lists only persistent agents and full chat opens regu
   const side = page.getByTestId("side-chat");
   const picker = side.getByTestId("persistent-sessions");
   await expect(picker).toHaveValue("assistant");
-  await expect(side.getByTestId("chat-sessions-button")).toHaveCount(0);
-  await expect(side.getByTestId("chat-clear-button")).toHaveCount(0);
+  await expect(side.getByTestId("chat-sessions-button")).toBeVisible();
+  await expect(side.getByTestId("chat-clear-button")).toBeVisible();
   await expect(picker.locator('option[value="assistant"]')).toHaveCount(1);
   await expect(picker).not.toContainText("REGULAR-SESSION");
   await expect(picker.locator('option[value="reviewer"]')).toHaveCount(1);
+  const send = async (text: string) => {
+    await side.getByRole("textbox", { name: "Message Assistant" }).fill(text);
+    await side.getByTestId("chat-send-button").click();
+    await expect(side.getByTestId("chat-message").last()).toContainText(
+      text.replace("Reply with exactly: ", ""),
+    );
+    await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+  };
+  await side.getByTestId("chat-clear-button").click();
+  await expect(side.getByTestId("chat-message")).toHaveCount(0);
+  await send("Reply with exactly: Review the release notes");
+  await side.getByTestId("chat-clear-button").click();
+  await expect(side.getByTestId("chat-message")).toHaveCount(0);
+  await send("Reply with exactly: Plan the next milestone");
+  await side.getByTestId("chat-sessions-button").click();
+  const drawer = page.getByTestId("chat-sessions-dialog");
+  await drawer.getByTestId("session-navigation-recents").click();
+  const rows = page.locator("[data-history-id]");
+  await expect(drawer.getByTestId("chat-session-search")).toBeVisible();
+  await expect(drawer).not.toContainText("REGULAR-SESSION");
+  await expect(rows.first()).toContainText("Plan the next milestone");
   await page.screenshot({ path: test.info().outputPath("assistant-persistent-side.png") });
+  await drawer.getByTestId("chat-session-search").fill("release notes");
+  await expect(rows).toHaveCount(1);
+  await rows.filter({ hasText: "Review the release notes" }).locator("button").first().click();
+  await expect(side.getByTestId("chat-message").last()).toContainText("Review the release notes");
+  await send("Reply with exactly: Ready to publish");
   await picker.selectOption("reviewer");
   await expect(picker).toHaveValue("reviewer");
   await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
+  await side.getByTestId("chat-sessions-button").click();
+  await drawer.getByTestId("chat-session-search").clear();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).not.toContainText("release notes");
+  await page.keyboard.press("Escape");
   await picker.selectOption("assistant");
   await expect(picker).toHaveValue("assistant");
 
   await page.goto("/chat?project=all&assistant=1");
+  await page.setViewportSize({ width: 1440, height: 900 });
   const sidebar = page.getByTestId("chat-session-sidebar");
   await expect(sidebar).toBeVisible();
-  await sidebar.getByTestId("session-navigation-recents").click();
-  await expect(row(sidebar)).toBeVisible();
+  await expect(sidebar).not.toContainText("REGULAR-SESSION");
+  await expect(page.getByTestId("chat-message").last()).toContainText("Ready to publish");
+  await expect(rows.filter({ hasText: "Plan the next milestone" })).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath("assistant-sessions-sidebar-desktop.png") });
-  await row(sidebar).click();
-  await expect(page).toHaveURL(
-    (url) => !url.searchParams.has("assistant") && url.searchParams.get("chatThread") === regular,
-  );
-  await expect(page.getByTestId("session-home").getByText("REGULAR-ANSWER")).toBeVisible();
-
-  await page.goto("/chat?project=all&assistant=1");
-  await expect(sidebar).toBeVisible();
-  await sidebar.getByTestId("chat-history-new").click();
+  await toggleThemeInPlace(page);
+  await page.screenshot({
+    path: test.info().outputPath("assistant-sessions-light.png"),
+    animations: "disabled",
+  });
+  await sidebar.getByTestId("session-list-collapse").click();
+  await expect(page.getByTestId("session-rail")).toBeVisible();
+  await page.getByTestId("session-list-expand").click();
+  await expect(sidebar.getByTestId("chat-session-search")).toBeVisible();
+  const assistantId = new URL(page.url()).searchParams.get("chatThread");
+  expect(assistantId).toBeTruthy();
+  await page.getByTestId("assistant-back-to-chat").click();
   await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
-  await expect(page.getByRole("textbox", { name: "Message Assistant" })).toHaveCount(0);
-
+  const regularSidebar = page.getByTestId("chat-session-sidebar");
+  await regularSidebar.getByTestId("session-navigation-recents").click();
+  await expect(regularSidebar.locator(`[data-history-id="chat:${assistantId}"]`)).toHaveCount(0);
+  await regularSidebar.locator(`[data-history-id="chat:${regular}"] button`).first().click();
+  await expect(page.getByText("REGULAR-ANSWER")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/chat?project=all&assistant=1");
   await page.getByTestId("chat-sessions-button").click();
-  const sessions = page.getByTestId("chat-sessions-dialog");
-  await expect(sessions).toBeVisible();
-  await sessions.getByTestId("session-navigation-recents").click();
-  await row(sessions).click();
-  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
-  await expect(page.getByText("REGULAR-ANSWER")).toBeVisible();
+  await expect(drawer).toBeVisible();
+  await expect(drawer).not.toContainText("REGULAR-SESSION");
+  await drawer.getByTestId("session-navigation-recents").click();
   await expectNoHorizontalOverflow(page);
-  await page.screenshot({ path: test.info().outputPath("assistant-sessions-phone.png") });
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("assistant-sessions-phone.png"),
+  });
+  await rows.filter({ hasText: "Plan the next milestone" }).locator("button").first().click();
+  await expect(page.getByTestId("chat-message").last()).toContainText("Plan the next milestone");
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("assistant-back-phone.png"),
+  });
+  await page.getByTestId("chat-clear-button").click();
+  await expect(page.getByTestId("chat-message")).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+  await page.getByTestId("assistant-back-to-chat").click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
+  await expect(page.getByRole("textbox", { name: "Message your agent" })).toBeVisible();
 });
 
 test("A job session link opens its read-only view instead of a resume error", async ({ page }) => {

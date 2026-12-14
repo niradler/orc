@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrcConfigSchema } from "@orc/core/config";
 import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import { KB_DIGEST_TEMPLATE, type KbCallContext } from "@orc/core/kb";
+import { KB_DIGEST_TEMPLATE, type KbCallContext, LEARNINGS_DESCRIPTION } from "@orc/core/kb";
 import { createTestDb, getSqlite } from "@orc/db";
+import { migrateStarterDigests } from "@orc/db/kb";
 import { KbDigestStore, kbDigestCommand } from "@orc/db/kb-digest";
 import type { KnowledgeConfig } from "../engine.js";
 import { digestBackendWarning, KnowledgeService } from "../service.js";
@@ -151,7 +152,7 @@ describe("digests", () => {
       instructions: KB_DIGEST_TEMPLATE,
       backend: "claude",
       schedule: { type: "cron", cron: "0 3 * * *" },
-      enabled: true,
+      enabled: false,
       open_comments: 0,
       last_run: null,
     });
@@ -188,7 +189,7 @@ describe("digests", () => {
     // Choosing a backend that cannot enforce the whitelist is valid; the digest runs without it.
     expect(svc.setDigest(human, kb.id, { backend: "opencode" })).toMatchObject({
       backend: "opencode",
-      enabled: true,
+      enabled: false,
     });
     expect(digestBackendWarning("opencode")).toContain("runs without the whitelist");
     expect(digestBackendWarning("claude")).toBeNull();
@@ -254,7 +255,7 @@ describe("digests", () => {
   test("next_run_at is the next cron start while the schedule is on", () => {
     const kb = svc.createKb(human, { name: "K", project_id: null });
     const before = Date.now();
-    const daily = svc.setDigest(human, kb.id, {});
+    const daily = svc.setDigest(human, kb.id, { enabled: true });
     const next = new Date(daily.next_run_at as number);
     expect(next.getTime()).toBeGreaterThan(before);
     expect(next.getTime() - before).toBeLessThanOrEqual(86_400_000);
@@ -272,28 +273,53 @@ describe("digests", () => {
 });
 
 describe("starter Learnings KBs", () => {
-  test("each active project gets one with a digest, once", () => {
-    db.exec(
-      "INSERT INTO projects(id, name) VALUES ('p1', 'one'), ('p2', 'two'); INSERT INTO projects(id, name, status) VALUES ('p3', 'old', 'archived')",
-    );
-    svc.createKb(human, { name: "learnings", project_id: "p2" });
-
-    const created = svc.ensureLearningsKbs();
-    expect(created).toHaveLength(1);
-    const kbs = svc.listKbs(human, "all").filter((k) => k.name === "Learnings");
-    expect(kbs.map((k) => k.project_id)).toEqual(["p1"]);
-    const p1 = kbs[0];
-    expect(svc.getDigest(p1?.id as string)).toMatchObject({
-      backend: "claude",
-      instructions: KB_DIGEST_TEMPLATE,
-      schedule: { type: "cron", cron: "0 3 * * *" },
+  test("only explicit opt-in creates a project KB and scheduled job", () => {
+    db.exec("INSERT INTO projects(id,name) VALUES ('p1','one'),('p2','two')");
+    svc.maintain();
+    expect(svc.listKbs(human, "all")).toEqual([]);
+    expect(db.query("SELECT * FROM kb_digests").all()).toEqual([]);
+    const kb = svc.enableLearnings(human, "p1");
+    expect(kb.name).toBe("one learnings");
+    expect(svc.enableLearnings(human, "p1").id).toBe(kb.id);
+    expect(svc.getDigest(kb.id)).toMatchObject({
       enabled: true,
+      schedule: { type: "cron", cron: "0 3 * * *" },
     });
+    expect(db.query("SELECT name,description FROM jobs WHERE project_id='p1'").all()).toEqual([
+      { name: expect.stringContaining("one"), description: expect.stringContaining("one") },
+    ]);
+    svc.maintain();
+    expect(svc.listKbs(human, "all")).toHaveLength(1);
+  });
 
-    // A deleted starter is not created again; the user's own KB in p2 is left alone.
-    svc.deleteKb(human, p1?.id as string);
-    expect(svc.ensureLearningsKbs()).toEqual([]);
-    expect(svc.listKbs(human, "all").map((k) => k.name)).toEqual(["learnings"]);
+  test("migration pauses only unedited starter schedules and leaves user KBs alone", () => {
+    for (const project of ["untouched", "edited", "owned", "toggled"]) {
+      db.query("INSERT INTO projects(id,name) VALUES (?,?)").run(project, project);
+      const ctx: KbCallContext =
+        project === "owned" ? human : { source: "api", actor: { name: "orc" } };
+      const kb = svc.createKb(ctx, {
+        name: "Learnings",
+        description: LEARNINGS_DESCRIPTION,
+        project_id: project,
+      });
+      db.query("INSERT INTO kb_starters(scope_key,kb_id,created_at) VALUES (?,?,?)").run(
+        project,
+        kb.id,
+        Date.now(),
+      );
+      const digest = svc.setDigest(ctx, kb.id, {});
+      db.query(
+        `UPDATE jobs SET enabled=1, name=?,description='Digest for knowledge base "Learnings"',updated_at=created_at+10,last_run_at=created_at+10 WHERE id=?`,
+      ).run(`kb-digest:${kb.id}`, digest.job_id);
+      if (project === "edited") svc.setDigest(human, kb.id, { instructions: "Keep this schedule" });
+      if (project === "toggled")
+        db.query("UPDATE jobs SET updated_at=created_at+20 WHERE id=?").run(digest.job_id);
+      migrateStarterDigests(db);
+      expect(svc.getKb(kb.id).name).toBe(
+        project === "owned" ? "Learnings" : `${project} learnings`,
+      );
+      expect(svc.getDigest(kb.id)?.enabled).toBe(project !== "untouched");
+    }
   });
 
   test("a starter KB gets its digest on a default backend that cannot enforce the whitelist", async () => {
@@ -307,20 +333,19 @@ describe("starter Learnings KBs", () => {
       defaultBackend: () => "codex",
     });
     try {
-      const created = codexSvc.ensureLearningsKbs();
-      expect(created).toHaveLength(1);
+      const created = codexSvc.enableLearnings(human, "p7");
       // Warning semantics: the starter digest exists on the default backend even when that
       // backend cannot enforce the whitelist; the settings and run output show the warning.
-      expect(codexSvc.getDigest(created[0] as string)).toMatchObject({
+      expect(codexSvc.getDigest(created.id)).toMatchObject({
         backend: "codex",
         enabled: true,
         schedule: { type: "cron", cron: "0 3 * * *" },
       });
       expect(
-        db.query("SELECT 1 FROM jobs WHERE command = ?").get(kbDigestCommand(created[0] as string)),
+        db.query("SELECT 1 FROM jobs WHERE command = ?").get(kbDigestCommand(created.id)),
       ).not.toBeNull();
       expect(actions()).toContain("kb.digest.set");
-      expect(codexSvc.ensureLearningsKbs()).toEqual([]);
+      expect(codexSvc.enableLearnings(human, "p7").id).toBe(created.id);
     } finally {
       codexSvc.close();
     }

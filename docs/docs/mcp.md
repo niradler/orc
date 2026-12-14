@@ -516,9 +516,9 @@ A default project applies when `project` is omitted; pass any project to work el
 | `kb_documents`    | List documents in a knowledge base                                                 |
 | `kb_write`        | Create a Markdown document or fully replace one                                    |
 | `kb_document`     | Change one document                                                                |
-| `kb_manage`       | Create, update or delete a knowledge base                                          |
+| `kb_manage`       | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest.                                          |
 | `kb_comment`      | Comments on a KB or document: requests, corrections, sources to digest             |
-| `kb_digest`       | Manage the digest agent that keeps a KB current                                    |
+| `kb_digest`       | Manage the digest agent. New schedules default to paused unless you pass `enabled: true`                                    |
 | `kb_maintenance`  | Upkeep queue: stale derived documents, failed files, broken links                  |
 | `digest_complete` | Finish an assigned digest run                                                      |
 

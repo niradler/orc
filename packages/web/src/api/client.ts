@@ -8,7 +8,14 @@ import type {
   ChannelSend,
   ChannelView,
 } from "@orc/core/channels";
-import type { ChatHistoryPage, ChatMessage, ChatModels, ChatThread } from "@orc/core/chat";
+import type {
+  AssistantConversation,
+  AssistantSelection,
+  ChatHistoryPage,
+  ChatMessage,
+  ChatModels,
+  ChatThread,
+} from "@orc/core/chat";
 import type { ChatAnalytics } from "@orc/core/chat-analytics";
 import type { TerminalLaunchOptions } from "@orc/core/chat-options";
 import type { PreviewFile, PreviewRequest } from "@orc/core/desktop-preview";
@@ -777,6 +784,17 @@ export const api = {
         definition,
         previous,
       }),
+    conversations: (id: string) =>
+      req<AssistantConversation[]>(
+        "GET",
+        `/agent-instances/${encodeURIComponent(id)}/conversations`,
+      ),
+    selectConversation: (id: string, selection: AssistantSelection) =>
+      req<ChatThread>(
+        "POST",
+        `/agent-instances/${encodeURIComponent(id)}/conversations`,
+        selection,
+      ),
     thread: (id: string) =>
       req<ChatThread>("POST", `/agent-instances/${encodeURIComponent(id)}/thread`),
     export: (id: string) =>
@@ -1033,6 +1051,7 @@ export const api = {
           title: string;
           updatedAt: number;
           running: boolean;
+          assistantId?: string | null;
           workingChildren: number;
           waitingChildren: number;
           agent?: string | null;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { createMcpServer } from "../server.js";
 import { executeTool } from "../tools.js";
@@ -275,6 +275,10 @@ describe("MCP kb management, edits, comments and digests", () => {
 
     const svc = await getKnowledgeService();
     svc.jobHooks = { sync: () => {}, run: async () => "run-1" };
+    getSqlite().exec("INSERT INTO projects(id,name) VALUES ('abc123','studio')");
+    expect(
+      await executeTool("kb_manage", { action: "enable_learnings", project: "studio" }),
+    ).toContain("studio learnings");
     const set = await executeTool("kb_digest", {
       action: "set",
       kb_id: kb,

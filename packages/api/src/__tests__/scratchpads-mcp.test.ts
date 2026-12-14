@@ -30,6 +30,34 @@ async function tool(name: string, args: Record<string, unknown>) {
 }
 
 describe("scratchpad MCP tools", () => {
+  test("human links use the dashboard URL even when forwarding is disabled", async () => {
+    const path = "/settings/port-proxy";
+    const before = await (await req(app, "GET", path)).json();
+    const dashboard = "https://orc.example.com";
+    try {
+      const saved = await req(app, "PUT", path, {
+        ...before,
+        enabled: false,
+        dashboard_origin: dashboard,
+      });
+      expect(saved.status).toBe(200);
+      const created = await tool("pad_create", {
+        kind: "doc",
+        title: "Shared notes",
+        project: "pad-mcp",
+      });
+      expect(created.status).toBe(200);
+      const id = idOf(created.result);
+      const link = `${dashboard}/knowledge/scratchpads/${id}`;
+      expect(created.result).toContain(link);
+      expect(await executeTool("pad_get", { id }, options)).toContain(link);
+      const project = await tool("project_create", { name: "link-example" });
+      expect(project.result).toContain(`${dashboard}/tasks?project=link-example`);
+    } finally {
+      expect((await req(app, "PUT", path, before)).status).toBe(200);
+    }
+  });
+
   test("should create a pad linked to the agent session and return a deep link", async () => {
     const created = await executeTool(
       "pad_create",

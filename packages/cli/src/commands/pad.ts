@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolveApiBase } from "@orc/core/config";
+import { resolveDashboardBase } from "@orc/core/config";
 import { SCRATCHPAD_KINDS, scratchpadFilename } from "@orc/core/scratchpad";
 import { createOrcClient } from "@orc/sdk/client";
 import type { ApiResult, Scratchpad, ScratchpadKind } from "@orc/sdk/types";
@@ -32,7 +32,7 @@ function formatTime(epochSeconds: number): string {
 }
 
 function padLink(id: string): string {
-  return new URL(`/knowledge/scratchpads/${id}`, resolveApiBase()).toString();
+  return new URL(`/knowledge/scratchpads/${id}`, resolveDashboardBase()).toString();
 }
 
 function parseKind(kind: string): ScratchpadKind {

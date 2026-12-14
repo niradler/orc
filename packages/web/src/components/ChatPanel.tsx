@@ -34,6 +34,7 @@ import {
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -50,6 +51,7 @@ import {
   AssistantHandoffReply,
   handoffReplyIds,
 } from "@/components/AssistantHandoff";
+import { AssistantSessionContext } from "@/components/AssistantSessions";
 import { ChatActivityList } from "@/components/ChatActivityList";
 import { ChatAgentModelPicker } from "@/components/ChatAgentModelPicker";
 import { ChatPermissionPrompt, ChatPlanReview } from "@/components/ChatApprovalCard";
@@ -216,6 +218,7 @@ interface ChatPanelProps {
   onToggleFullscreen?: () => void;
   onSidePanel?: () => void;
   historyStart?: ReactNode;
+  onBackToChat?: () => void;
 }
 const iconButton =
   "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40";
@@ -340,6 +343,7 @@ export function ChatPanel({
   onToggleFullscreen,
   onSidePanel,
   historyStart,
+  onBackToChat,
 }: ChatPanelProps) {
   const {
     surface,
@@ -392,6 +396,7 @@ export function ChatPanel({
     projectId,
     openThread,
   } = useChat();
+  const assistantSessions = useContext(AssistantSessionContext);
   const assistant = !!thread?.assistant;
   const namedInstance =
     thread?.assistant && thread.assistant.id !== "assistant" ? thread.assistant.id : undefined;
@@ -1155,7 +1160,7 @@ export function ChatPanel({
           {...panel.handleProps}
         />
       )}
-      {!persistentSide && !(fullscreen && phone) && (
+      {!(fullscreen && phone) && (
         <ChatSessionPicker
           enabled={open}
           docked={docked}
@@ -1175,9 +1180,22 @@ export function ChatPanel({
               phone
                 ? "flex items-center px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
-              !persistentSide && !docked && !rail && !phone && "pl-40",
+              !docked && !rail && !phone && (persistentSide ? "pl-20" : "pl-40"),
             )}
           >
+            {onBackToChat && (
+              <button
+                type="button"
+                data-testid="assistant-back-to-chat"
+                aria-label="Back to chat"
+                title="Back to chat"
+                onClick={onBackToChat}
+                className={cn(iconButton, "mr-2 shrink-0 gap-1", phone && "min-h-11 min-w-11")}
+              >
+                <ArrowLeft size={17} />
+                {headerWide && <span className="text-sm">Back to chat</span>}
+              </button>
+            )}
             {!phone && terminalBack}
             {parentSession && (
               <ActionHelp label={`Back to ${parentSession.title}`}>
@@ -1211,16 +1229,21 @@ export function ChatPanel({
                   data-testid="chat-clear-button"
                   aria-label="New session"
                   title="New session"
-                  disabled={tabs.some(
-                    (tab) =>
-                      tab.key !== activeKey &&
-                      (tab.permissions.length ||
-                        tab.questions.length ||
-                        tab.attention ||
-                        tab.error),
-                  )}
+                  disabled={
+                    assistantSessions
+                      ? assistantSessions.disabled
+                      : tabs.some(
+                          (tab) =>
+                            tab.key !== activeKey &&
+                            (tab.permissions.length ||
+                              tab.questions.length ||
+                              tab.attention ||
+                              tab.error),
+                        )
+                  }
                   className={cn(iconButton, "min-h-11 min-w-11")}
                   onClick={() => {
+                    if (assistantSessions) return assistantSessions.choose({ action: "new" });
                     leaveAssistant();
                     newTab();
                     if (ownsSessionHome) home.go({ terminalId: null });
@@ -1293,14 +1316,11 @@ export function ChatPanel({
                 className="flex min-w-0 shrink items-center gap-1.5 text-sm font-medium"
                 title={fullscreen ? `${projectName} / ${title ?? "New session"}` : title}
               >
-                {fullscreen && (
+                {fullscreen && !assistant && (
                   <>
                     <span
                       data-testid="session-project-breadcrumb"
-                      className={cn(
-                        assistant ? "max-w-[12rem]" : "max-w-[40%]",
-                        "truncate text-muted-foreground",
-                      )}
+                      className={cn("max-w-[40%]", "truncate text-muted-foreground")}
                     >
                       {projectName}
                     </span>
@@ -1432,6 +1452,11 @@ export function ChatPanel({
               </ActionHelp>
             )}
           </header>
+          {assistantSessions?.error && (
+            <p role="alert" className="px-4 text-sm text-error">
+              {assistantSessions.error}
+            </p>
+          )}
           {(linkError || parentError) && (
             <p role="alert" className="px-4 py-1 text-xs text-error">
               {linkError ?? parentError}

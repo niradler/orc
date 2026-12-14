@@ -57,6 +57,9 @@ const editableBySchema = z
   .max(KB_CALL_SOURCES.length)
   .transform((s) => KB_CALL_SOURCES.filter((x) => s.includes(x)));
 
+export const LEARNINGS_DESCRIPTION =
+  "Lessons, procedures and decisions learned in this project, kept current by its digest";
+export const learningsName = (project: string) => `${project.slice(0, 110)} learnings`;
 export const KbCreateSchema = z
   .object({
     name: nameSchema,

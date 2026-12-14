@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, getApiUrl } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { TagInput } from "@/components/TagInput";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,7 +15,7 @@ type Draft = {
   enabled: boolean;
   dashboard_origin: string;
   hostname_template: string;
-  allowed_ports: string;
+  allowed_ports: string[];
   max_ttl_minutes: string;
   max_forwards: string;
 };
@@ -25,7 +26,7 @@ function draftFrom(settings: ProxySettings): Draft {
     dashboard_origin:
       settings.dashboard_origin ?? new URL(getApiUrl() || location.origin, location.origin).origin,
     hostname_template: settings.hostname_template ?? "",
-    allowed_ports: settings.allowed_ports.join(", "),
+    allowed_ports: settings.allowed_ports.map(String),
     max_ttl_minutes: String(settings.max_ttl_minutes),
     max_forwards: String(settings.max_forwards),
   };
@@ -46,11 +47,7 @@ export function PortProxySettings({ active }: { active: boolean }) {
         ...values,
         dashboard_origin: values.dashboard_origin.trim() || undefined,
         hostname_template: values.hostname_template.trim() || undefined,
-        allowed_ports: values.allowed_ports
-          .trim()
-          .split(/[\s,]+/)
-          .filter(Boolean)
-          .map(Number),
+        allowed_ports: values.allowed_ports.map(Number),
         max_ttl_minutes: Number(values.max_ttl_minutes),
         max_forwards: Number(values.max_forwards),
       });
@@ -83,14 +80,14 @@ export function PortProxySettings({ active }: { active: boolean }) {
       key: "dashboard_origin",
       label: "Dashboard URL",
       placeholder: "https://orc.example.com",
-      help: "The public URL you use to open ORC. HTTPS is required outside local development. No path, query or fragment.",
+      help: "The public URL you use to open ORC. Agents use it for dashboard links even when forwarding is off. HTTPS is required outside local development. No path, query or fragment.",
       inputMode: "url",
     },
     {
       key: "allowed_ports",
       label: "Allowed ports",
-      placeholder: "3000, 5173, 8080",
-      help: "Separate ports with commas or spaces. Only these local dev-server ports can be forwarded; ORC's own listeners stay blocked.",
+      placeholder: "Type a port and press Space",
+      help: "Press Space after each port or paste a list separated by spaces or commas. Only listed ports from 1024 to 65535 can be forwarded. ORC's own listeners stay blocked.",
       inputMode: "text",
     },
     {
@@ -156,19 +153,30 @@ export function PortProxySettings({ active }: { active: boolean }) {
                     {field.help}
                   </HelpPopover>
                 </div>
-                <Input
-                  id={`proxy-${field.key}`}
-                  data-testid={`proxy-${field.key}`}
-                  value={values[field.key]}
-                  type={"min" in field ? "number" : "text"}
-                  min={"min" in field ? field.min : undefined}
-                  max={"max" in field ? field.max : undefined}
-                  step={1}
-                  placeholder={"placeholder" in field ? field.placeholder : undefined}
-                  required={"min" in field || values.enabled}
-                  className="min-h-11 text-base md:min-h-8 md:text-sm"
-                  onChange={(event) => change({ [field.key]: event.target.value })}
-                />
+                {field.key === "allowed_ports" ? (
+                  <TagInput
+                    id="proxy-allowed_ports"
+                    data-testid="proxy-allowed_ports"
+                    aria-label={field.label}
+                    placeholder={field.placeholder}
+                    value={values.allowed_ports}
+                    onChange={(allowed_ports) => change({ allowed_ports })}
+                  />
+                ) : (
+                  <Input
+                    id={`proxy-${field.key}`}
+                    data-testid={`proxy-${field.key}`}
+                    value={values[field.key]}
+                    type={"min" in field ? "number" : "text"}
+                    min={"min" in field ? field.min : undefined}
+                    max={"max" in field ? field.max : undefined}
+                    step={1}
+                    placeholder={"placeholder" in field ? field.placeholder : undefined}
+                    required={"min" in field || values.enabled}
+                    className="min-h-11 text-base md:min-h-8 md:text-sm"
+                    onChange={(event) => change({ [field.key]: event.target.value })}
+                  />
+                )}
               </div>
             ))}
           </div>

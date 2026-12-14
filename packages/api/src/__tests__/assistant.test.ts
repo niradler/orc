@@ -523,6 +523,41 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(worker.toolAllowlist ?? null).toBeNull();
 });
 
+test("new conversations isolate replies, resume the chain head and reject other owners", async () => {
+  const path = "/agent-instances/assistant/conversations";
+  const previous = await current();
+  const fresh = await req(app, "POST", path, { action: "new" });
+  expect(fresh.status).toBe(200);
+  const next = await fresh.json<ChatThread>();
+  expect(next.id).not.toBe(previous.id);
+  expect(next.messages).toEqual([]);
+  expect(next.assistant?.previous).toBeUndefined();
+  expect(next.runtimeId).toBeNull();
+  const summaries = await (await req(app, "GET", "/chat/threads")).json<{
+    threads: { id: string; assistantId?: string }[];
+  }>();
+  expect(summaries.threads.find((t) => t.id === next.id)?.assistantId).toBe("assistant");
+  const history = await req(app, "GET", path);
+  const ids = (await history.json<{ id: string }[]>()).map((row) => row.id);
+  expect(ids).toContain(previous.id);
+  expect(ids).toContain(next.id);
+  expect(ids).not.toContain(previous.assistant?.previous);
+  const stale = await req(app, "POST", "/chat/stream", {
+    threadId: previous.id,
+    clientMessageId: crypto.randomUUID(),
+    messages: [{ role: "user", content: "Wrong tab" }],
+  });
+  expect(stale.status).toBe(409);
+  expect((await current()).messages).toEqual([]);
+  expect(
+    (await req(app, "POST", path, { action: "resume", threadId: crypto.randomUUID() })).status,
+  ).toBe(404);
+  expect((await req(app, "POST", path, { action: "resume", threadId: previous.id })).status).toBe(
+    200,
+  );
+  expect((await current()).id).toBe(previous.id);
+});
+
 test("handoff evidence keeps every task id from a batch, and validation sees the stored text", () => {
   const evidence = handoffEvidence([
     {
@@ -616,6 +651,12 @@ test("two instances of one package isolate state and wake authority across a dat
   };
   const a = await open("north");
   const b = await open("south");
+  const foreign = await req(app, "POST", "/agent-instances/north/conversations", {
+    action: "resume",
+    threadId: b.thread.id,
+  });
+  expect(foreign.status).toBe(404);
+  expect(currentAssistant("north").id).toBe(a.thread.id);
   const rulesOnly = saveDefinition({
     ...a.definition,
     id: "reviewer",

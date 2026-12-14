@@ -51,6 +51,42 @@ describe("/api/kb collaboration", () => {
   let kbId: string;
   let docId: string;
 
+  test("project opt-in, pause and resume keep the same knowledge base and documents", async () => {
+    const create = await req(app, "POST", "/projects", { name: "studio", learnings_enabled: true });
+    expect(create.status).toBe(201);
+    const project = await create.json();
+    expect(project.learnings_enabled).toBe(true);
+    const list = async () =>
+      (await (await call("GET", `/bases?project_id=${project.id}`)).json()).knowledge_bases;
+    const [kb] = await list();
+    expect(kb.name).toBe("studio learnings");
+    const doc = await (
+      await call("POST", `/bases/${kb.id}/documents`, { title: "Notes", content: "Keep me" })
+    ).json();
+    const digest = async () => (await (await call("GET", `/bases/${kb.id}/digest`)).json()).digest;
+    const first = await digest();
+    for (const enabled of [false, true]) {
+      const saved = await req(app, "PATCH", `/projects/${project.id}`, {
+        learnings_enabled: enabled,
+      });
+      expect((await saved.json()).learnings_enabled).toBe(enabled);
+      expect(
+        (await (await req(app, "GET", `/projects/${project.id}`)).json()).learnings_enabled,
+      ).toBe(enabled);
+      expect(await digest()).toMatchObject({ enabled, job_id: first.job_id });
+      expect(await list()).toMatchObject([{ id: kb.id, document_count: 1 }]);
+      expect(
+        await (await call("GET", `/documents/${doc.id}/lines?start=1&end=1`)).text(),
+      ).toContain("Keep me");
+    }
+    const failed = await req(app, "PATCH", `/projects/${project.id}`, {
+      status: "paused",
+      learnings_enabled: true,
+    });
+    expect(failed.status).toBe(404);
+    expect((await (await req(app, "GET", `/projects/${project.id}`)).json()).status).toBe("active");
+  });
+
   test("partial edits, numbered lines and restore", async () => {
     kbId = (await (await call("POST", "/bases", { name: "Learnings", project_id: null })).json())
       .id;

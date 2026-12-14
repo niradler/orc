@@ -366,6 +366,7 @@ export type SessionDetail = Session & {
 
 export type ProjectStatus = "active" | "archived" | "paused";
 export type Project = {
+  learnings_enabled?: boolean;
   github_sync?: GithubSyncConfig | null;
   github_sync_state?: GithubSyncState | null;
   upload_directory?: string | null;
@@ -618,6 +619,7 @@ export type CreateTaskLinkInput = {
 };
 
 export type CreateProjectInput = {
+  learnings_enabled?: boolean;
   github_sync?: { enabled: boolean; status_labels?: GithubSyncConfig["status_labels"] } | null;
   upload_directory?: string | null;
   name: string;
@@ -633,6 +635,7 @@ export type CreateProjectInput = {
 };
 
 export type UpdateProjectInput = {
+  learnings_enabled?: boolean;
   github_sync?: { enabled: boolean; status_labels?: GithubSyncConfig["status_labels"] } | null;
   upload_directory?: string | null;
   name?: string;

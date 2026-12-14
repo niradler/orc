@@ -1090,7 +1090,15 @@ function useChatStore(desktopViewport: boolean) {
   );
 
   const initialLinks = useRef(initialChatSurfaceLinks(pathname, search, desktopViewport));
+  const initialAssistant = useRef(new URLSearchParams(search).get("assistant"));
   useEffect(() => {
+    // Explicit Assistant URLs own the selection even before a thread id is known.
+    // Restore drafts and tabs in the background without replacing that selection.
+    const restorePage =
+      !initialLinks.current.pageLinked &&
+      initialAssistant.current !== "1" &&
+      !(initialAssistant.current === "side" && initialLinks.current.redirecting);
+    const restoreSide = !initialLinks.current.sideLinked && initialAssistant.current !== "side";
     const stored = parseChatTabs(readStorage(CHAT_TABS_KEY));
     const restoredDrafts = (stored.draftTabs ?? []).map((saved) => ({
       ...blankTab(defaults.current, saved.projectId),
@@ -1102,9 +1110,8 @@ function useChatStore(desktopViewport: boolean) {
       for (const tab of restoredDrafts) awaitingSettings.current.add(tab.key);
       mutate((current) => [...current, ...restoredDrafts]);
     }
-    if (stored.activeKey && !stored.active && !initialLinks.current.pageLinked)
-      activate("page", stored.activeKey);
-    if (stored.sideActiveKey && !stored.sideActive && !initialLinks.current.sideLinked)
+    if (stored.activeKey && !stored.active && restorePage) activate("page", stored.activeKey);
+    if (stored.sideActiveKey && !stored.sideActive && restoreSide)
       activate("side", stored.sideActiveKey);
     const restoreSideId =
       stored.sideActive !== undefined
@@ -1115,8 +1122,8 @@ function useChatStore(desktopViewport: boolean) {
     void Promise.allSettled(stored.threads.map((id) => api.chat.get(id))).then((results) => {
       for (const result of results) {
         if (result.status !== "fulfilled") continue;
-        const activatePage = !initialLinks.current.pageLinked && result.value.id === stored.active;
-        const activateSide = !initialLinks.current.sideLinked && result.value.id === restoreSideId;
+        const activatePage = restorePage && result.value.id === stored.active;
+        const activateSide = restoreSide && result.value.id === restoreSideId;
         const key = openThread("page", result.value, {
           activate: activatePage,
           projectId: stored.projectIds?.[result.value.id],

@@ -55,9 +55,12 @@ import {
   KbUpdateSchema,
   type KbUsageStats,
   type KnowledgeBase,
+  LEARNINGS_DESCRIPTION,
+  learningsName,
 } from "@orc/core/kb";
 import { PathValidationError, validateCollectionPath } from "@orc/core/validate";
 import { AuditLog } from "@orc/db/audit";
+import { projectLearnings } from "@orc/db/kb";
 import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
 import { deleteJob } from "@orc/db/tx";
 import { Cron } from "croner";
@@ -1316,13 +1319,18 @@ export class KnowledgeService {
     const existing = this.getDigest(kbId);
     const schedule: KbDigestSchedule = input.schedule ??
       existing?.schedule ?? { type: "cron", cron: KB_DIGEST_DEFAULT_CRON };
-    const enabled = input.enabled ?? existing?.enabled ?? true;
+    const enabled = input.enabled ?? existing?.enabled ?? false;
     const backend = input.backend ?? existing?.backend ?? this.defaultBackend();
     const timeout = input.timeout_secs ?? existing?.timeout_secs ?? DIGEST_TIMEOUT_SECS;
     const cron = schedule.type === "cron" ? schedule.cron : null;
     const now = Date.now();
     const nowSecs = Math.floor(now / 1000);
     const jobId = existing?.job_id ?? ulid();
+    const project = kb.project_id
+      ? this.db
+          .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=?")
+          .get(kb.project_id)?.name
+      : undefined;
     this.db.transaction(() => {
       if (existing) {
         this.db.run(
@@ -1339,8 +1347,8 @@ export class KnowledgeService {
            VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'skip', ?, ?, ?, ?)`,
           [
             jobId,
-            kbDigestJobName(kbId),
-            `Digest for knowledge base "${kb.name}"`,
+            kbDigestJobName(kbId, project),
+            `Digest for knowledge base "${kb.name}"${project ? ` in ${project}` : ""}`,
             kbDigestCommand(kbId),
             schedule.type,
             cron,
@@ -1410,58 +1418,38 @@ export class KnowledgeService {
       .all(row.job_id, Math.min(Math.max(limit, 1), 100)) as KbDigestRun[];
   }
 
-  /**
-   * Gives each active project one starter "Learnings" KB with the template digest, once per
-   * project. Returns the ids of the KBs it created.
-   */
-  ensureLearningsKbs(): string[] {
-    const projects = this.db
-      .query("SELECT id FROM projects WHERE status = 'active' ORDER BY id")
-      .all() as { id: string }[];
-    const created: string[] = [];
-    for (const { id: projectId } of projects) {
-      if (this.db.query("SELECT 1 FROM kb_starters WHERE scope_key = ?").get(projectId)) continue;
-      const own = this.db
-        .query(
-          "SELECT id FROM knowledge_bases WHERE project_id = ? AND name = 'Learnings' COLLATE NOCASE",
-        )
-        .get(projectId) as { id: string } | null;
-      if (own) {
-        // The project already has its own Learnings KB; leave it as the user made it.
-        this.db.run("INSERT INTO kb_starters (scope_key, kb_id, created_at) VALUES (?, ?, ?)", [
-          projectId,
-          own.id,
-          Date.now(),
-        ]);
-        continue;
-      }
-      try {
-        created.push(this.createLearningsKb(projectId));
-      } catch (err) {
-        console.error(`[knowledge] starter KB for ${projectId} failed: ${(err as Error).message}`);
-      }
-    }
-    return created;
+  setProjectLearnings(ctx: KbCallContext, projectId: string, enabled: boolean) {
+    if (enabled) return this.enableLearnings(ctx, projectId);
+    const current = projectLearnings(this.db, projectId);
+    if (current?.enabled) this.setDigest(ctx, current.id, { enabled: false });
   }
 
-  private createLearningsKb(projectId: string): string {
-    const ctx: KbCallContext = { source: "api", actor: { name: "orc" }, project_id: projectId };
-    const kb = this.createKb(ctx, {
-      name: "Learnings",
-      description:
-        "Lessons, procedures and decisions learned in this project, kept current by its digest",
-      project_id: projectId,
-    });
-    this.db.run("INSERT INTO kb_starters (scope_key, kb_id, created_at) VALUES (?, ?, ?)", [
-      projectId,
-      kb.id,
-      Date.now(),
-    ]);
-    // The starter digest runs on the default backend. If that backend cannot enforce the digest's
-    // tool whitelist it still runs, without the whitelist, which the settings and run output warn
-    // about; the user may switch to a capable backend at any time.
-    this.setDigest(ctx, kb.id, {});
-    return kb.id;
+  enableLearnings(ctx: KbCallContext, projectId: string): KnowledgeBase {
+    const project = this.db
+      .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=? AND status='active'")
+      .get(projectId);
+    if (!project) throw new NotFoundError("Active project", projectId);
+    return this.db
+      .transaction(() => {
+        const row = projectLearnings(this.db, projectId);
+        const kb = row
+          ? this.getKb(row.id)
+          : this.createKb(ctx, {
+              name: learningsName(project.name),
+              description: LEARNINGS_DESCRIPTION,
+              project_id: projectId,
+            });
+        this.requireEditable(ctx, this.kbOrThrow(kb.id));
+        const now = Date.now();
+        this.db.run(
+          `INSERT INTO kb_starters (scope_key,kb_id,created_at,opted_in_at) VALUES (?,?,?,?)
+        ON CONFLICT(scope_key) DO UPDATE SET kb_id=excluded.kb_id, opted_in_at=excluded.opted_in_at`,
+          [projectId, kb.id, now, now],
+        );
+        if (!this.getDigest(kb.id)?.enabled) this.setDigest(ctx, kb.id, { enabled: true });
+        return kb;
+      })
+      .immediate();
   }
 
   /**
@@ -2241,7 +2229,6 @@ export class KnowledgeService {
   maintain() {
     try {
       this.jobs.recoverExpired();
-      this.ensureLearningsKbs();
       this.scanAllSources();
       this.usage.prune(this.cfg().usage_retention_days);
       this.db.run("DELETE FROM kb_jobs WHERE status IN ('done', 'superseded') AND updated_at < ?", [

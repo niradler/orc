@@ -9,7 +9,8 @@ export const kbDigestKbId = (command: string) =>
   command.startsWith(KB_DIGEST_COMMAND_PREFIX)
     ? command.slice(KB_DIGEST_COMMAND_PREFIX.length)
     : null;
-export const kbDigestJobName = (kbId: string) => `kb-digest:${kbId}`;
+export const kbDigestJobName = (kbId: string, project?: string) =>
+  project ? `kb-digest:${kbId} · ${project}` : `kb-digest:${kbId}`;
 /** Agent name the digest's own sessions are recorded under, so a run never digests itself. */
 export const KB_DIGEST_AGENT = "kb-digest";
 

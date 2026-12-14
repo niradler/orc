@@ -217,6 +217,7 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | --- | --- | --- |
 | `GET` `POST` | `/projects` | List (`status`, `tag`, `limit`, `offset`) / create |
 | `GET` `PATCH` `DELETE` | `/projects/{id}` | Read / update / delete (archives first; `?ttl_days=30` default, `0` deletes now) |
+| `POST` / `PATCH` | `/projects` / `/projects/{id}` | Set `learnings_enabled` to opt in or pause the project digest. Defaults to off. |
 | `POST` | `/projects/{id}/restore` | Restore an archived project and cancel its scheduled deletion |
 | `GET` | `/projects/by-name/{name}` | Look up by name (case-insensitive) |
 | `GET` | `/projects/{id}/summary` | Task, memory and job counts |

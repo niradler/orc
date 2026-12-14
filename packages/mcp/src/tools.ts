@@ -10,7 +10,12 @@ import {
 import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
 import type { ChatAgentOptions } from "@orc/core/chat-options";
 import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orc/core/coding-agents";
-import { clearSetupDismissal, loadConfig, resolveApiBase } from "@orc/core/config";
+import {
+  clearSetupDismissal,
+  loadConfig,
+  resolveApiBase,
+  resolveDashboardBase,
+} from "@orc/core/config";
 import {
   ConflictError,
   ForbiddenError,
@@ -125,7 +130,7 @@ import { executeJob } from "@orc/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orc/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { orcApi, orcApiBase } from "./api-client.js";
+import { orcApi } from "./api-client.js";
 import type { ElicitFn } from "./code-mode.js";
 import { callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
@@ -1720,7 +1725,7 @@ function memoryWriter(options: ToolOptions): { author: string; session_id: strin
 function padLink(id: string, options: ToolOptions): string {
   return new URL(
     `/knowledge/scratchpads/${id}`,
-    options.publicApiBaseUrl ?? orcApiBase(),
+    resolveDashboardBase(options.publicApiBaseUrl),
   ).toString();
 }
 
@@ -2817,7 +2822,7 @@ async function runTool(
               still,
               new URL(
                 `/chat?chatThread=${encodeURIComponent(current.session_id)}&project=${encodeURIComponent(current.project_id ?? "all")}`,
-                options.publicApiBaseUrl ?? orcApiBase(),
+                resolveDashboardBase(options.publicApiBaseUrl),
               ).toString(),
             );
           break;
@@ -3961,7 +3966,7 @@ async function runTool(
       clearSetupDismissal();
       const link = new URL(
         `/tasks?project=${encodeURIComponent(name)}`,
-        options.publicApiBaseUrl ?? orcApiBase(),
+        resolveDashboardBase(options.publicApiBaseUrl),
       ).toString();
       return `Created project ${name} [id: ${id}]\nlink: ${link}`;
     }
@@ -3988,7 +3993,7 @@ async function runTool(
       if (!row) throw new NotFoundError("Project", id);
       const link = new URL(
         `/tasks?project=${encodeURIComponent(row.name)}`,
-        options.publicApiBaseUrl ?? orcApiBase(),
+        resolveDashboardBase(options.publicApiBaseUrl),
       ).toString();
       if (input.restore) {
         await orcApi("POST", `/projects/${encodeURIComponent(id)}/restore`);

@@ -5,6 +5,7 @@ import {
   type ProjectStatus,
   type UpdateProjectInput,
 } from "@/api/client";
+import { useInvalidateKb } from "@/hooks/useKnowledge";
 import { applyBulkAction } from "@/lib/bulk-actions";
 
 export function useProjects(params?: { status?: string }) {
@@ -33,18 +34,30 @@ export function useProjectSummary(id: string | null) {
 
 export function useCreateProject() {
   const qc = useQueryClient();
+  const invalidateKb = useInvalidateKb();
   return useMutation({
     mutationFn: (data: CreateProjectInput) => api.projects.create(data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: (_, input) => {
+      if (input.learnings_enabled) {
+        void invalidateKb();
+        void qc.invalidateQueries({ queryKey: ["jobs"] });
+      }
+      return qc.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
 }
 
 export function useUpdateProject() {
   const qc = useQueryClient();
+  const invalidateKb = useInvalidateKb();
   return useMutation({
     mutationFn: ({ id, ...data }: { id: string } & UpdateProjectInput) =>
       api.projects.update(id, data),
-    onSuccess: () => {
+    onSuccess: (_, input) => {
+      if (input.learnings_enabled !== undefined) {
+        void invalidateKb();
+        void qc.invalidateQueries({ queryKey: ["jobs"] });
+      }
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["project"] });
       qc.invalidateQueries({ queryKey: ["project-summary"] });
