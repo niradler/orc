@@ -145,9 +145,10 @@ Memories are short project facts. Every subcommand takes `-p, --project` (defaul
 | `orc kb get <ref>` | Document ID or citation `kb:<doc>@<rev>#<n>`; `-H, --heading` |
 | `orc kb search <query>` | `-p`, `--no-project`, `-s`, `-k, --kb <ids>`, `--labels`, `-m, --mode`, `-l, --limit` (default 10) |
 | `orc kb evidence <query>` | Same filters as search, plus `-b, --budget <tokens>` (default 6000) |
-| `orc kb add <kb> <files...>` | `-t, --title`, `--path`, `--labels`, `-d` |
+| `orc kb add <kb> [files...]` | `--url <url>` to fetch a web page instead of files; `-t, --title`, `--path`, `--labels`, `-d` |
 | `orc kb rm <document>` | |
 | `orc kb reparse <document>` | |
+| `orc kb refetch <document>` | Fetch a URL source again; a changed page becomes a new revision |
 | `orc kb history <document>` | |
 | `orc kb lines <document> [start] [end]` | Numbered lines for partial edits |
 | `orc kb usage <id>` | `--doc` when the ID is a document |
@@ -157,6 +158,13 @@ Memories are short project facts. Every subcommand takes `-p, --project` (defaul
 | `orc kb digest show\|template\|set\|run\|runs\|rm` | Digest agent; `set` takes `-b, --backend` (any backend; one that cannot enforce a tool whitelist runs the digest without it), `--cron` or `--manual`, `-i, --instructions <file>`, `--enable`/`--disable`, `--timeout` |
 | `orc kb sources list\|add\|scan\|rm` | Local folders synced into a KB; `add` takes `--pattern <glob>` |
 | `orc kb docling status\|install\|remove` | Optional Docling parser |
+
+`orc kb add <kb> --url <url>` fetches a web page and stores it as an immutable cited source: the
+original bytes plus the URL, fetch date and content hash, parsed like an upload (HTML becomes
+Markdown). Adding a URL the KB already has refetches it instead of creating a duplicate;
+`orc kb refetch <document>` checks a stored source for changes, and a changed page becomes a new
+revision that flags derived documents as stale. A private or failed fetch leaves an open KB
+comment naming the URL and the error, so the digest sees it.
 
 ## Jobs
 

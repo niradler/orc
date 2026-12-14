@@ -426,6 +426,56 @@ describe("/api/kb", () => {
     expect((await cleared.json()).embedding.api_key_set).toBe(false);
   });
 
+  test("adds a web page by URL, refetches it, and records failed fetches as comments", async () => {
+    let page =
+      "<html><head><title>URL Fixture</title></head><body><h1>URL Fixture</h1><p>url intake zebrapage.</p></body></html>";
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/missing") return new Response("gone", { status: 404 });
+        return new Response(page, { headers: { "Content-Type": "text/html" } });
+      },
+    });
+    try {
+      const url = `http://127.0.0.1:${fixture.port}/page.html`;
+      const added = await call("POST", `/kb/bases/${kbId}/url`, { url, labels: ["web"] });
+      expect(added.status).toBe(201);
+      const doc = await added.json();
+      expect(doc.source_url).toBe(url);
+      expect(doc.fetched_at).toBeGreaterThan(0);
+      expect(doc.title).toBe("URL Fixture");
+      await idle();
+      const read = await (await call("GET", `/kb/documents/${doc.id}`)).json();
+      expect(read.content).toContain("zebrapage");
+
+      const again = await call("POST", `/kb/bases/${kbId}/url`, { url });
+      expect((await again.json()).id).toBe(doc.id);
+
+      page = page.replace("zebrapage", "quailpage");
+      const refetched = await call("POST", `/kb/documents/${doc.id}/refetch`);
+      expect(refetched.status).toBe(200);
+      expect((await refetched.json()).revision).toBe(2);
+      await idle();
+
+      expect((await call("POST", `/kb/documents/${docId}/refetch`)).status).toBe(400);
+      expect((await call("POST", `/kb/bases/${kbId}/url`, { url: "ftp://x.dev/a" })).status).toBe(
+        400,
+      );
+
+      const failed = await call("POST", `/kb/bases/${kbId}/url`, {
+        url: `http://127.0.0.1:${fixture.port}/missing`,
+      });
+      expect(failed.status).toBe(400);
+      const comments = await (await call("GET", `/kb/bases/${kbId}/comments`)).json();
+      expect(JSON.stringify(comments)).toContain("/missing");
+      expect((await call("DELETE", `/kb/documents/${doc.id}`)).status).toBe(204);
+    } finally {
+      fixture.stop(true);
+    }
+  });
+
   test("delete document and KBs; then the project can be deleted", async () => {
     expect((await call("DELETE", `/kb/documents/${docId}`)).status).toBe(204);
     expect((await call("GET", `/kb/documents/${docId}`)).status).toBe(404);

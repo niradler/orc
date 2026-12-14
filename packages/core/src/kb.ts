@@ -166,6 +166,32 @@ export const KbDocumentUpdateSchema = z
   .strict();
 export type KbDocumentUpdate = z.input<typeof KbDocumentUpdateSchema>;
 
+/** A web page fetched into a KB as an immutable cited source; a known URL is refetched instead. */
+export const KbUrlAddSchema = KbDocumentUpdateSchema.pick({
+  title: true,
+  path: true,
+  description: true,
+  labels: true,
+  note: true,
+})
+  .extend({
+    url: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .refine((v) => {
+        try {
+          const u = new URL(v);
+          return u.protocol === "http:" || u.protocol === "https:";
+        } catch {
+          return false;
+        }
+      }, "Use an absolute http:// or https:// URL"),
+  })
+  .strict();
+export type KbUrlAdd = z.input<typeof KbUrlAddSchema>;
+
 export type KbParserProvenance = { id: string; version: string; options_hash: string };
 
 export type KbDocument = {
@@ -188,6 +214,9 @@ export type KbDocument = {
   warnings: string[];
   /** External copies: `following` the folder file, or `detached` after an edit in ORC. */
   folder_sync: "following" | "detached" | null;
+  /** URL sources: the page this document was fetched from, and when it was last fetched. */
+  source_url: string | null;
+  fetched_at: number | null;
   /** Agent-derived documents become stale when a recorded source changes. */
   stale: boolean;
   derived_from: string[];
