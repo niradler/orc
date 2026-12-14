@@ -229,15 +229,17 @@ export function spawnDirectionalPreamble(input: {
   parentSessionId: string;
   parentTitle?: string | undefined;
   reportToParent?: boolean | undefined;
+  requestId?: string | undefined;
 }): string {
   const parent = input.parentSessionId;
   const title = input.parentTitle?.trim();
+  const replyTo = input.requestId ? `,"reply_to":"${input.requestId}"` : "";
   return [
     `You were spawned by session \`${parent}\`${title ? ` (${title})` : ""}. Messages typed in this chat are from a human — answer them here, in this chat. Never send your answers to the human to the parent or any other session.`,
-    `Messages in an ORC envelope are from other sessions. When a reply is needed, reply with session_send {"session_id": "<sender>"}; do not answer them in this chat — the human here is not the sender.`,
+    `Messages in an ORC envelope are from other sessions. When a reply is needed, reply with session_send {"session_id": "<sender>","reply_to":"<message id>"}; do not answer them in this chat — the human here is not the sender.`,
     input.reportToParent === false
       ? "Do not report back to the spawning session; answer the human only."
-      : `When your task is complete, report the result to the parent with session_send {"session_id": "${parent}"}.`,
+      : `When your task is complete, report the result to the parent with session_send {"session_id": "${parent}"${replyTo}}.`,
   ].join("\n");
 }
 
@@ -301,7 +303,9 @@ export function sessionMessageContext(
         fence(message.body),
         ...(links.length ? ["Links:", ...links] : []),
         ...(message.sender_session_id
-          ? [`To answer, use session_send {"session_id":"${message.sender_session_id}"}.`]
+          ? [
+              `To answer, use session_send {"session_id":"${message.sender_session_id}","reply_to":"${message.id}"}.`,
+            ]
           : []),
       ].join("\n"),
     );

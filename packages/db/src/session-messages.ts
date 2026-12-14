@@ -6,6 +6,7 @@ import { ulid } from "@orc/core/ids";
 import {
   SESSION_MESSAGE_HOP_LIMIT,
   SESSION_MESSAGE_HOURLY_LIMIT,
+  SESSION_MESSAGE_MAX_BODY,
   SESSION_MESSAGE_RETENTION_MS,
   type SessionDelivery,
   SessionDeliverySchema,
@@ -529,6 +530,95 @@ export class SessionMessageStore {
       .immediate();
   }
 
+  /**
+   * The durable spawn request a child answers with reply_to. Recorded as already
+   * delivered — the spawn prompt itself is the delivery — and bypasses hop/rate
+   * limits because it is lineage, not conversation. Lookup-first keeps restarts idempotent.
+   */
+  spawnRequest(input: {
+    target: {
+      id: string;
+      projectId?: string | null | undefined;
+      backend: string;
+      runtimeId?: string | null | undefined;
+    };
+    parent: SessionMessageSender;
+    body: string;
+  }): SessionMessage {
+    const senderKey = this.senderKey(input.parent);
+    const requestId = `spawn:${input.target.id}`.slice(0, 128);
+    return this.db
+      .transaction(() => {
+        const existing = this.db
+          .query<MessageRow, [string, string]>(
+            "SELECT * FROM session_messages WHERE sender_key = ? AND request_id = ?",
+          )
+          .get(senderKey, requestId);
+        if (existing) return toMessage(existing);
+        const now = this.now();
+        const message: SessionMessage = SessionMessageSchema.parse({
+          id: ulid(),
+          project_id: input.target.projectId ?? null,
+          target_session_id: input.target.id,
+          target_native_id: input.target.runtimeId ?? null,
+          target_backend: sessionMessageBackend(input.target.backend),
+          sender_kind: input.parent.kind,
+          sender_session_id: input.parent.session_id ?? null,
+          sender_native_id: input.parent.native_id ?? null,
+          sender_backend: input.parent.backend ?? null,
+          sender_label: input.parent.label,
+          body: input.body.slice(0, SESSION_MESSAGE_MAX_BODY) || "(spawn request)",
+          delivery: null,
+          position: 0,
+          hop: 0,
+          state: "delivered",
+          delivered_via: "chat",
+          delivery_error: null,
+          request_id: requestId,
+          reply_to: null,
+          created_at: now,
+          updated_at: now,
+          delivered_at: now,
+        });
+        this.db
+          .query(
+            `INSERT INTO session_messages
+             (id,project_id,target_session_id,target_native_id,target_backend,sender_kind,
+              sender_session_id,sender_native_id,sender_backend,sender_label,sender_key,body,delivery,
+              position,hop,state,delivered_via,delivery_error,request_id,reply_to,created_at,updated_at,delivered_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          )
+          .run(
+            message.id,
+            message.project_id,
+            message.target_session_id,
+            message.target_native_id,
+            message.target_backend,
+            message.sender_kind,
+            message.sender_session_id,
+            message.sender_native_id,
+            message.sender_backend,
+            message.sender_label,
+            senderKey,
+            message.body,
+            null,
+            message.position,
+            message.hop,
+            message.state,
+            message.delivered_via,
+            message.delivery_error,
+            message.request_id,
+            message.reply_to,
+            message.created_at,
+            message.updated_at,
+            message.delivered_at,
+          );
+        this.audit(message, "session_message.created");
+        return message;
+      })
+      .immediate();
+  }
+
   take(id: string): boolean {
     return (
       this.db
@@ -755,29 +845,49 @@ export class SessionMessageStore {
       .run(now).changes;
   }
 
-  /** True when `senderSessionId` already delivered a reply to `targetSessionId` for one of these requests. */
-  hasDeliveredReply(input: {
+  /** Messages delivered to a target (chat or native id) at or after `since`. */
+  deliveredRequests(input: {
+    sessionId: string;
+    nativeId?: string | null;
+    since: number;
+  }): { id: string; sender_session_id: string | null; sender_kind: string }[] {
+    return this.db
+      .query<
+        { id: string; sender_session_id: string | null; sender_kind: string },
+        [string, string | null, string | null, number]
+      >(
+        `SELECT id, sender_session_id, sender_kind FROM session_messages
+         WHERE (target_session_id = ? OR (? IS NOT NULL AND target_native_id = ?))
+           AND state IN ('delivered','delivering')
+           AND delivered_at >= ?`,
+      )
+      .all(input.sessionId, input.nativeId ?? null, input.nativeId ?? null, input.since);
+  }
+
+  /**
+   * True when `senderSessionId` has a durable reply for every one of these requests.
+   * Queued and in-flight replies count, so a restart or a not-yet-delivered answer
+   * still suppresses the duplicate automatic forward; one answered request in a
+   * multi-request batch does not.
+   */
+  hasReplyForRequest(input: {
     senderSessionId: string;
     targetSessionId: string;
     requestIds: readonly string[];
   }): boolean {
     if (!input.requestIds.length) return false;
-    const placeholders = input.requestIds.map(() => "?").join(",");
+    const requestIds = [...new Set(input.requestIds)];
+    const placeholders = requestIds.map(() => "?").join(",");
     const row = this.db
-      .query<{ id: string }, string[]>(
-        `SELECT id FROM session_messages
+      .query<{ answered: number }, string[]>(
+        `SELECT COUNT(DISTINCT reply_to) AS answered FROM session_messages
          WHERE sender_session_id = ?
            AND (target_session_id = ? OR target_native_id = ?)
-           AND state = 'delivered' AND reply_to IN (${placeholders})
-         LIMIT 1`,
+           AND state IN ('delivered','queued','delivering')
+           AND reply_to IN (${placeholders})`,
       )
-      .get(
-        input.senderSessionId,
-        input.targetSessionId,
-        input.targetSessionId,
-        ...input.requestIds,
-      );
-    return Boolean(row);
+      .get(input.senderSessionId, input.targetSessionId, input.targetSessionId, ...requestIds);
+    return (row?.answered ?? 0) >= requestIds.length;
   }
 
   /** Destinations with queued messages, for idle or exited session delivery. */

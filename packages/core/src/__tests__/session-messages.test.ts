@@ -274,10 +274,17 @@ describe("notify policy and directional contract (#767)", () => {
     expect(preamble).toContain("Messages typed in this chat are from a human");
     expect(preamble).toContain("Never send your answers to the human to the parent");
     expect(preamble).toContain("Messages in an ORC envelope are from other sessions");
-    expect(preamble).toContain('session_send {"session_id": "<sender>"}');
+    expect(preamble).toContain('session_send {"session_id": "<sender>","reply_to":"<message id>"}');
     expect(preamble).toContain(
       'When your task is complete, report the result to the parent with session_send {"session_id": "parent-1"}',
     );
+
+    // A spawn request id lets the child correlate its report so the automatic forward is suppressed.
+    const correlated = spawnDirectionalPreamble({
+      parentSessionId: "parent-1",
+      requestId: "spawn-7",
+    });
+    expect(correlated).toContain('session_send {"session_id": "parent-1","reply_to":"spawn-7"}');
 
     const quiet = spawnDirectionalPreamble({
       parentSessionId: "parent-1",
@@ -296,7 +303,9 @@ describe("notify policy and directional contract (#767)", () => {
     expect(context).toContain(
       "From session session-a (claude) (message 01J00000000000000000000000, hop 1; your parent):",
     );
-    expect(context).toContain('To answer, use session_send {"session_id":"session-a"}.');
+    expect(context).toContain(
+      'To answer, use session_send {"session_id":"session-a","reply_to":"01J00000000000000000000000"}.',
+    );
     expect(context).toContain("This turn was started by session `session-a`, not by the human.");
     expect(context).toContain("You were woken by this message. Do not poll; end your turn");
     expect(context).toContain("A reply does not obligate another reply");

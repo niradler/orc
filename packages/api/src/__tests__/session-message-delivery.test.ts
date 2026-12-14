@@ -1,9 +1,14 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentBackend } from "@orc/agent-runtime";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import type { PushTarget } from "../human-request-delivery.js";
 import { deliverIdleSessionMessages } from "../session-message-delivery.js";
+import { registryIdle } from "../sessions/claude.js";
+import type { ChatTurnOptions } from "../sessions/turns.js";
 
 const target: PushTarget = {
   sourceId: "session-a",
@@ -32,6 +37,7 @@ function fixture(sessionBackend = "claude", runtimeBackend = sessionBackend) {
   ).run(sessionBackend);
   const store = new SessionMessageStore(db);
   const prompts: string[] = [];
+  const options: (ChatTurnOptions | undefined)[] = [];
   const resumed: string[] = [];
   const deps = {
     store,
@@ -41,12 +47,13 @@ function fixture(sessionBackend = "claude", runtimeBackend = sessionBackend) {
       resumed.push(entry.sourceId);
     },
     backend: () => ({}) as AgentBackend,
-    chatTurn: (_target: PushTarget, prompt: string) => {
+    chatTurn: (_target: PushTarget, prompt: string, turn?: ChatTurnOptions) => {
       prompts.push(prompt);
+      options.push(turn);
       return Promise.resolve();
     },
   };
-  return { db, store, deps, prompts, resumed };
+  return { db, store, deps, prompts, options, resumed };
 }
 
 const human = { kind: "human" as const, label: "human relay (test)" };
@@ -89,6 +96,80 @@ test("keeps a queued message when the target is still live", async () => {
     expect(store.get(message.id).state).toBe("queued");
   } finally {
     db.close();
+  }
+});
+
+test("attributes the whole batch to the human in either order when a human relay is present", async () => {
+  const relay = { session_id: "session-a", body: "human relay note" };
+  const request = {
+    session_id: "session-a",
+    body: "session request",
+  };
+  const sender = { kind: "session" as const, session_id: "parent-1", label: "session parent-1" };
+
+  for (const humanFirst of [true, false]) {
+    const { db, store, deps, prompts, options } = fixture();
+    try {
+      if (humanFirst) {
+        store.create(relay, human);
+        store.create(request, sender);
+      } else {
+        store.create(request, sender);
+        store.create(relay, human);
+      }
+      await deliverIdleSessionMessages(deps);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("human relay note");
+      expect(prompts[0]).toContain("session request");
+      // A human relay anywhere in the batch keeps the turn human (AC9).
+      expect(prompts[0]).not.toContain("This turn was started by session");
+      expect(options[0]).toMatchObject({ origin: "human" });
+      expect(options[0]?.originRequestIds).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test("keeps a session-started batch attributed to its session", async () => {
+  const { db, store, deps, prompts, options } = fixture();
+  const sender = { kind: "session" as const, session_id: "parent-1", label: "session parent-1" };
+  try {
+    store.create({ session_id: "session-a", body: "request one" }, sender);
+    store.create({ session_id: "session-a", body: "request two" }, sender);
+    await deliverIdleSessionMessages(deps);
+    expect(prompts[0]).toContain("This turn was started by session `parent-1`");
+    expect(options[0]).toMatchObject({ origin: "session", originSessionId: "parent-1" });
+  } finally {
+    db.close();
+  }
+});
+
+test("reads the live Claude registry instead of a synced idle status", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orc-registry-idle-"));
+  const write = (status: string, waitingFor?: string) =>
+    writeFileSync(
+      join(dir, "native-a.json"),
+      JSON.stringify({
+        pid: process.pid,
+        sessionId: "native-a",
+        cwd: process.cwd(),
+        status,
+        ...(waitingFor ? { waitingFor } : {}),
+      }),
+    );
+  try {
+    write("idle");
+    expect(registryIdle("native-a", dir)).toBe(true);
+    write("busy");
+    expect(registryIdle("native-a", dir)).toBe(false);
+    write("waiting", "input needed");
+    expect(registryIdle("native-a", dir)).toBe(false);
+    write("shell");
+    expect(registryIdle("native-a", dir)).toBe(true);
+    expect(registryIdle("missing", dir)).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

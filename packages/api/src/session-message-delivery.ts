@@ -3,6 +3,7 @@ import { createLogger } from "@orc/core/logger";
 import {
   type SessionMessage,
   sessionDeliveryFromMessage,
+  sessionMessageBackend,
   sessionMessageContext,
 } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
@@ -18,6 +19,7 @@ import {
   pushTargetForSession,
   sessionIdle,
 } from "./human-request-delivery.js";
+import { registryIdle } from "./sessions/claude.js";
 import { requireAgentWake, sessionRelationship } from "./sessions/control.js";
 import {
   activeTurns,
@@ -71,7 +73,10 @@ async function managedNativeIdle(target: PushTarget): Promise<boolean | null> {
     where: eq(gateway_sessions.id, target.sourceId),
   });
   if (!row || !getTerminalManager().findByLiveSession(row.id)) return null;
-  // ORC launched this terminal, so its registry status is the safe idle signal.
+  // ORC launched this terminal. Claude writes a live registry file, so busy/waiting
+  // means a turn is in flight; the synced gateway status can lag behind it.
+  if (sessionMessageBackend(row.backend) === "claude" && row.runtime_session_id)
+    return registryIdle(row.runtime_session_id);
   return row.status === "idle";
 }
 
@@ -162,7 +167,9 @@ function deliver(
         woken: true,
         relationshipOf: (message) =>
           sessionRelationship(target.sourceId, message.sender_session_id),
-        ...(messages.some((message) => message.sender_kind === "session")
+        // A mixed batch that carries any human input belongs to the human, so it
+        // must not claim a session started the turn (AC9).
+        ...(messages.every((message) => message.sender_kind === "session")
           ? {
               turnStartedBySessionId:
                 [...messages]
@@ -174,6 +181,9 @@ function deliver(
       }),
     deliveries: (claimed) => claimed.map(sessionDeliveryFromMessage),
     turnOptions: (messages) => {
+      // Any human input in the batch keeps the whole turn human, in either order.
+      if (!messages.every((message) => message.sender_kind === "session"))
+        return { origin: "human" };
       const sender = [...messages]
         .reverse()
         .find((message) => message.sender_kind === "session" && message.sender_session_id);

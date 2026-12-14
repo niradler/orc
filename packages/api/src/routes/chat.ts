@@ -3623,7 +3623,18 @@ async function openChat(
     thread = await settleBusyTurn(thread, body.confirmBusy);
   }
   if (!body.threadId && spawnedBy) {
-    thread.spawnedBy = spawnedBy;
+    const mails = new SessionMessageStore(getSqlite());
+    const spawnMessage = mails.spawnRequest({
+      target: {
+        id: thread.id,
+        projectId: thread.projectId ?? null,
+        backend: thread.backend,
+        runtimeId: thread.runtimeId,
+      },
+      parent: mails.resolveSender(spawnedBy.sessionId),
+      body: [...body.messages].reverse().find((message) => message.role === "user")?.content ?? "",
+    });
+    thread.spawnedBy = { ...spawnedBy, messageId: spawnMessage.id };
     if (body.system) applyInventoryInstructions(thread, body.system);
   }
   if (!body.threadId && toolAllowlist) thread.toolAllowlist = toolAllowlist;
@@ -3772,12 +3783,14 @@ async function openChat(
     ids: claimed.map((message) => message.id),
   };
 
+  const spawnRequestId = thread.spawnedBy?.messageId ?? spawnedBy?.requestId;
   const agentInput =
     spawnedBy && !body.threadId
       ? `${spawnDirectionalPreamble({
           parentSessionId: spawnedBy.sessionId,
           parentTitle: store().get(spawnedBy.sessionId)?.title,
           reportToParent: spawnedBy.reportToParent,
+          requestId: spawnRequestId,
         })}\n\n${input}`
       : input;
   const started = beginTurn(thread, agentInput, {
@@ -3788,7 +3801,7 @@ async function openChat(
       ? {
           origin: "spawn" as const,
           originSessionId: spawnedBy.sessionId,
-          ...(spawnedBy.requestId ? { originRequestIds: [spawnedBy.requestId] } : {}),
+          ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
         }
       : {}),
     continuation,
@@ -5331,7 +5344,18 @@ async function queueChild(
       throw new ValidationError("Choose a Git repository folder to create a worktree.");
     thread.cwd = cwd;
   }
-  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt };
+  const mails = new SessionMessageStore(getSqlite());
+  const spawnMessage = mails.spawnRequest({
+    target: {
+      id: thread.id,
+      projectId: thread.projectId ?? null,
+      backend: thread.backend,
+      runtimeId: thread.runtimeId,
+    },
+    parent: mails.resolveSender(spawnedBy.sessionId),
+    body: input.prompt,
+  });
+  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt, messageId: spawnMessage.id };
   thread.updatedAt = Date.now();
   store().save(thread);
   spawnsPending = true;
@@ -5393,16 +5417,18 @@ function startPendingChildren(): void {
     const prompt = spawn?.prompt;
     if (!prompt || !spawn || threadRun(thread.id)) continue;
     delete spawn.prompt;
+    const spawnRequestId = spawn.messageId ?? spawn.requestId;
     const wrapped = `${spawnDirectionalPreamble({
       parentSessionId: spawn.sessionId,
       parentTitle: store().get(spawn.sessionId)?.title,
       reportToParent: spawn.reportToParent,
+      requestId: spawnRequestId,
     })}\n\n${prompt}`;
     beginTurn(thread, wrapped, {
       title: prompt,
       origin: "spawn",
       originSessionId: spawn.sessionId,
-      ...(spawn.requestId ? { originRequestIds: [spawn.requestId] } : {}),
+      ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
     }).catch((error) => {
       logger.warn("A queued child session could not start", { error, threadId: thread.id });
       const saved = store().get(thread.id);

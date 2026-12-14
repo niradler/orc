@@ -315,7 +315,7 @@ An enabled provider can still require CLI installation or login.
 | `worktree: true` | A new git worktree under `.orc/worktrees/` on a new branch cut from the resolved folder's committed HEAD (uncommitted edits stay behind)                     |
 | `base`           | With `worktree`, the branch it branches from; omitted uses the checkout's current HEAD                                                                       |
 | `profile`        | Composer profile id or name from Settings (`agent`, `provider_id`, `model`, `effort`, `permission_mode`), overridden by any explicit field                   |
-| `notify`         | How the child reports to its parent: `auto` (default), `all`, `final` or `none`; omitted inherits the caller chat's **Child sessions report** setting        |
+| `notify`         | How the child reports to its parent: `auto` (default), `all`, `final` or `none`; omitted inherits the global Settings → Agents → Chat → **Child sessions report** (`spawnNotify`) default |
 | `report_to_parent` | Default `true`, which tells the child in the spawn wrapper to report its result to the parent; `false` makes it answer the human only                      |
 
 The resolved folder must exist on the resolved host.
@@ -324,17 +324,21 @@ When all four chat workers are busy, `session_start` still returns at once: the 
 
 ### Child reports, wake and the communication contract
 
-Each spawn records a `notify` policy on the child's lineage. Set it per spawn
-(`session_start`), for a chat's children under Settings → Agents → Chat →
-**Child sessions report** (`spawnNotify`), or change it later with
+Each spawn records a `notify` policy on the child's lineage — on the chat
+lineage for ORC chat children, on the gateway row for managed native children.
+Set it per spawn (`session_start`), for chat children under Settings → Agents →
+Chat → **Child sessions report** (`spawnNotify`), or change it later with
 `session_update` or `PATCH /api/sessions/live/{id}`; a change applies from the
-child's next turn end. A legacy `true`/`false` is read as `all`/`none`.
+child's next turn end. Only the session that started the child, one of its
+ancestors, or a human may change the policy. For a managed native child, the
+session watcher reads the gateway row's policy when it observes the child's
+status transitions. A legacy `true`/`false` is read as `all`/`none`.
 
 | `notify` | Child reports to its parent |
 | --- | --- |
-| `auto` (default) | Lifecycle events (start, waiting for a human, failed, stopped, interrupted) always as compact cards; the reply excerpt only when the parent or another ancestor started the turn. A finished turn the human started is never forwarded, and a human or mixed turn reports lifecycle status only, without private text. |
+| `auto` (default) | Lifecycle events (waiting for a human, failed, stopped, interrupted) always as compact cards; the reply excerpt only when the parent or another ancestor started the turn. A finished turn the human started is never forwarded, and a human or mixed turn reports lifecycle status only, without private text. |
 | `all` | Every lifecycle event with the reply excerpt (the pre-#767 behavior). |
-| `final` | One compact report when the child finishes, fails, stops or is interrupted; no per-event cards and no reply excerpt. |
+| `final` | One compact report per child session, sent at its first finished, failed, stopped or interrupted outcome; later turns are deduped into that single card. No per-event cards and no reply excerpt. |
 | `none` | Nothing. |
 
 `auto` is the smart default: a child that is only talking to the human in its
@@ -368,8 +372,13 @@ ORC injects a short wrapper before a spawned child's prompt. It names the parent
 session (and title), says that messages typed in the child's chat are from a
 human and must be answered there, that messages in an ORC envelope are from
 other sessions and must be answered with
-`session_send {"session_id": "<sender>"}`, and — unless `report_to_parent` is
-false — tells the child to report its result to the parent when it is done.
+`session_send {"session_id": "<sender>", "reply_to": "<message id>"}`, and —
+unless `report_to_parent` is false — tells the child to report its result to the
+parent with `reply_to` set to the spawn-request message id. Each spawn stores
+that durable spawn-request message (parent → child, already delivered), so the
+report is correlated with the request that started the child; when the child's
+explicit report answers the turn's triggering request, the automatic reply
+forward is suppressed so the parent sees one result, not two.
 
 A delivered envelope names the sender, its relation to the recipient (`your
 parent`, `your child` or `peer`), and the exact reply call. When a
@@ -391,7 +400,9 @@ workers:
 - **Queued or nested chat child** — starts when a worker frees; its notice
   waits meanwhile.
 - **ORC-managed native terminal that is idle** — ORC wakes it because it owns
-  the process and can trust its registry status.
+  the process; for Claude it reads the live registry file rather than the last
+  synced status, so a busy or waiting agent is never woken into a duplicate
+  turn (a missing registry entry falls back to the synced status).
 - **External terminal** (a session ORC did not launch) — ORC never injects
   into a running turn. The message waits for the agent's next hook safe point;
   the human sees the waiting state, and a running agent must finish or emit a

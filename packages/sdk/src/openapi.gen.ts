@@ -1504,6 +1504,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -2213,6 +2214,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -2736,6 +2738,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -3192,6 +3195,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -3651,6 +3655,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -4169,6 +4174,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -4634,6 +4640,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -5381,6 +5388,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -5911,6 +5919,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -6564,6 +6573,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -7078,6 +7088,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -21292,6 +21303,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;
@@ -21788,6 +21800,7 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
                                 notify?: boolean | ("auto" | "all" | "final" | "none");
                                 reportToParent?: boolean;

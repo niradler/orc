@@ -700,6 +700,8 @@ export type ChatForkContext = z.infer<typeof ChatForkContextSchema>;
 export const ChatSpawnSchema = z.object({
   sessionId: z.string().min(1).max(200),
   requestId: z.string().min(1).max(128).optional(),
+  /** The durable spawn-request message the child's report answers with reply_to. */
+  messageId: z.string().min(1).max(200).optional(),
   at: z.number().int().nonnegative(),
   notify: SessionNotifySchema.optional(),
   reportToParent: z.boolean().optional(),

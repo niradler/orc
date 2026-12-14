@@ -276,3 +276,68 @@ test("migrates a legacy session_messages table missing the delivery column", () 
     db.close();
   }
 });
+
+test("durable queued and in-flight replies answer a request; a whole batch is required", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const first = store.create({ session_id: "child", body: "first question" }, agent("parent"));
+  const second = store.create({ session_id: "child", body: "second question" }, agent("parent"));
+  const reply = store.create(
+    { session_id: "parent", body: "answer one", reply_to: first.id },
+    agent("child"),
+  );
+
+  // A queued reply is durable: a restart before delivery must not re-forward.
+  expect(reply.state).toBe("queued");
+  expect(
+    store.hasReplyForRequest({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [first.id],
+    }),
+  ).toBe(true);
+
+  // An in-flight reply still answers the request.
+  store.claimTarget("parent");
+  expect(store.get(reply.id).state).toBe("delivering");
+  expect(
+    store.hasReplyForRequest({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [first.id],
+    }),
+  ).toBe(true);
+
+  // Answering one request in a multi-request batch is not the whole batch.
+  expect(
+    store.hasReplyForRequest({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [first.id, second.id],
+    }),
+  ).toBe(false);
+});
+
+test("a cancelled or failed reply no longer counts as answered", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const reply = store.create(
+    { session_id: "parent", body: "answer", reply_to: request.id },
+    agent("child"),
+  );
+  store.claimTarget("parent");
+  store.failed([reply.id], "delivery failed");
+  // A failure keeps the automatic forward visible, so it must not suppress it.
+  expect(
+    store.hasReplyForRequest({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toBe(false);
+});

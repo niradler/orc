@@ -1519,6 +1519,47 @@ function canChangeSessionAssociations(
     : !!gateway && (gateway.id === callerId || gateway.runtime_session_id === callerId);
 }
 
+function addSessionIds(ids: Set<string>, id: string | null | undefined): void {
+  if (!id || ids.has(id)) return;
+  ids.add(id);
+  const ref = resolveSessionRef(id);
+  if (!ref) return;
+  for (const value of [ref.canonicalId, ref.chatId, ref.liveId, ref.nativeId])
+    if (value && !ids.has(value)) ids.add(value);
+}
+
+/** Chat and gateway ids of the sessions that started this session, nearest first. */
+function sessionAncestorIds(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+): Set<string> {
+  const ids = new Set<string>();
+  const { thread, gateway } = session;
+  if (thread) for (const id of spawnChain(thread.id)) addSessionIds(ids, id);
+  const seen = new Set<string>();
+  let parent = gateway?.spawned_from_session_id ?? gateway?.parent_session_id ?? null;
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    addSessionIds(ids, parent);
+    const ref = resolveSessionRef(parent);
+    parent = ref?.gateway?.spawned_from_session_id ?? ref?.gateway?.parent_session_id ?? null;
+  }
+  return ids;
+}
+
+/** Only the session that started the target, or one of its ancestors, may change reporting. */
+function canChangeSessionNotify(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+  callerId: string,
+): boolean {
+  const ref = resolveSessionRef(callerId);
+  const callerIds = new Set<string>([callerId]);
+  if (ref)
+    for (const value of [ref.canonicalId, ref.chatId, ref.liveId, ref.nativeId])
+      if (value) callerIds.add(value);
+  for (const id of sessionAncestorIds(session)) if (callerIds.has(id)) return true;
+  return false;
+}
+
 app.openapi(liveTranscriptRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { offset, limit, q } = c.req.valid("query");
@@ -1612,6 +1653,11 @@ app.openapi(liveUpdateRoute, async (c) => {
           : "Only a session or its ancestor can change its associations",
       );
     }
+  }
+  if (callerId && body.notify !== undefined && !canChangeSessionNotify(resolved, callerId)) {
+    throw new ForbiddenError(
+      "Only the session that started this session (or one of its ancestors) can change its report policy",
+    );
   }
   if (body.association) {
     if (Object.keys(body).length !== 1)
