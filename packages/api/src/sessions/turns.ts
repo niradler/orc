@@ -1,5 +1,5 @@
 import type { ChatQuestion, ChatThread } from "@orc/core/chat";
-import type { SessionDelivery, SessionUpdate } from "@orc/core/session-messages";
+import type { SessionDelivery, SessionTurnOrigin, SessionUpdate } from "@orc/core/session-messages";
 
 export const activeTurns = new Set<string>();
 
@@ -12,6 +12,10 @@ export type ChatTarget = NativeSession | { threadId: string };
 
 export type ChatTurnOptions = {
   deliveries?: SessionDelivery[];
+  /** Who started the turn; recorded on the lease for the end-of-turn forward decision. */
+  origin?: SessionTurnOrigin;
+  originSessionId?: string | null;
+  originRequestIds?: string[];
 };
 
 export type ChatControl = {

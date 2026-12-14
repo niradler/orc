@@ -55,7 +55,7 @@ test("shared project knowledge stays available without disclosing another instan
         id: crypto.randomUUID(),
         assistant: undefined,
         projectId: shared.id,
-        spawnedBy: { sessionId: dev.id, at: 1, notify: false },
+        spawnedBy: { sessionId: dev.id, at: 1, notify: "none" as const },
       };
       new ChatStore(getSqlite()).save(worker);
       loadConfig().activeProject = "release";

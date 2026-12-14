@@ -96,11 +96,11 @@ settings are refreshed from the live defaults on every request, so children
 inherit those same values even when the defaults change after the coordinator
 was created. Manual edits to a coordinator thread's own chat settings do not
 persist across MCP requests — bind with `?session=` for a fixed configuration.
-Coordinator children default `notify` to false — follow them with
+Coordinator children default `notify` to `none` — follow them with
 `session_wait`/`session_status`. There is no push channel to an external MCP
-client: `notify: true` only makes ORC run the coordinator session's own turn to
-process the note, which is useful for a self-driving orchestrator and wasteful
-otherwise.
+client: enabling a report (`notify: "all"`, or legacy `true` read as `all`)
+only makes ORC run the coordinator session's own turn to process the note,
+which is useful for a self-driving orchestrator and wasteful otherwise.
 
 A coordinator can hand work to the Assistant or a persistent agent the same way
 a person can: `session_send {"session_id":"assistant","mode":"queue"}` starts a
@@ -638,14 +638,14 @@ The `enabled` flag reflects configuration, not CLI installation or login health.
 | Tool              | Description                                                                                                                                                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_handoff` | Move a Claude Code or Codex session to ORC                                                                                                                                                                                                    |
-| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat). Omitted mode steers into the running turn when supported and permitted, else falls back to `queue` (next safe point). Explicit modes: `queue`, `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). Target `assistant` reaches the current ORC Assistant conversation |
+| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat). Omitted mode follows the target chat's `send_while_running` (default steer) when supported and permitted, else falls back to `queue` (next safe point). Explicit modes: `queue`, `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). `reply_to` answers the recorded sender of a message this session received. Target `assistant` reaches the current ORC Assistant conversation |
 | `speak`           | Say a short line to the user: posted to the chat and spoken when voice mode is on. Needs a conversation-bound connection; auto-approved                                                                                                       |
-| `session_start`   | Start a headless child session with a prompt; `project` (inherits its folder and configured `host`), `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running` configure where and how it runs; returns its id at once |
+| `session_start`   | Start a headless child session with a prompt; `project` (inherits its folder and configured `host`), `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `notify` (`auto` default, `all`, `final`, `none`) and `report_to_parent` configure where, how and what it reports; returns its id at once |
 | `session_status`  | Status of an ORC chat or discovered native session: last reply, queue, parent and children                                                                                                                                                    |
 | `session_wait`    | Block until one or several sessions stop running, wait for a human, or reply                                                                                                                                                                  |
 | `session_answer`  | Answer the question a session waits on (`pending_question` from `session_wait`)                                                                                                                                                               |
 | `session_list`    | Unified, deduplicated, paginated list of ORC chats and discovered native sessions (`scope: all\|children\|chats\|native`, `project`, `parent`, `agent`, `status`, `host`, `include_hidden`, `q`, `sync`, `limit`, `offset`). Hidden sessions are omitted unless `include_hidden` is set |
-| `session_update` | Update title, visibility, project, or chat settings. |
+| `session_update` | Update title, visibility, project, chat settings, or `notify` (effective at the next turn end). |
 | `session_associate` | Attach or detach a task, GitHub issue or pull request. Set `target` to `{ "kind": "task", "id": "task-id" }`, `{ "kind": "github_issue", "url": "issue-url" }` or `{ "kind": "github_pr", "url": "pull-request-url" }`. A chat connection defaults to its current session. |
 | `session_attach_image` | Attach a saved PNG, JPEG, GIF, WebP or BMP image up to 800 KB from the current session's workspace. In chat, the result appears in the message and Inspector image gallery. |
 | `session_delete`  | Hide a failed, stopped or finished session you started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript stays readable                                                                                       |

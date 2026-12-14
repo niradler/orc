@@ -1,18 +1,24 @@
 import { describe, expect, test } from "bun:test";
+import { ChatSpawnSchema } from "../chat.js";
 import {
   childOutcomeSummary,
+  DEFAULT_SESSION_NOTIFY,
   deliverySummary,
   parseChildNotice,
   parseSessionDeliveryEnvelope,
   SESSION_MESSAGE_MAX_BODY,
   type SessionMessage,
   SessionMessageSchema,
+  SessionNotifySchema,
+  SessionSpawnSchema,
+  SessionUpdateSchema,
   sessionDeliveryFromMessage,
   sessionMessageBackend,
   sessionMessageContext,
   sessionMessageHookSupported,
   sessionMessageReceipt,
   sessionMessageSenderLabel,
+  spawnDirectionalPreamble,
 } from "../session-messages.js";
 
 function message(overrides: Partial<SessionMessage> = {}): SessionMessage {
@@ -238,5 +244,75 @@ describe("session message helpers", () => {
     expect(sessionMessageReceipt("resume")).toMatchObject({ status: "resumed" });
     expect(sessionMessageReceipt("unsupported")).toMatchObject({ status: "unsupported" });
     expect(sessionMessageReceipt("chat").note).toContain("Do not poll");
+  });
+});
+
+describe("notify policy and directional contract (#767)", () => {
+  test("migrates legacy booleans and keeps enum values on spawn, update and stored threads", () => {
+    expect(SessionNotifySchema.parse(true)).toBe("all");
+    expect(SessionNotifySchema.parse(false)).toBe("none");
+    for (const value of ["auto", "all", "final", "none"] as const)
+      expect(SessionNotifySchema.parse(value)).toBe(value);
+
+    expect(SessionSpawnSchema.parse({ prompt: "x" }).notify).toBeUndefined();
+    expect(SessionSpawnSchema.parse({ prompt: "x", notify: true }).notify).toBe("all");
+    expect(SessionSpawnSchema.parse({ prompt: "x", notify: false }).notify).toBe("none");
+    expect(SessionUpdateSchema.parse({ notify: false }).notify).toBe("none");
+    expect(DEFAULT_SESSION_NOTIFY).toBe("auto");
+
+    // Stored legacy threads parse through the same schema, so true/false never linger.
+    const stored = ChatSpawnSchema.parse({ sessionId: "parent-1", at: 1, notify: true });
+    expect(stored.notify).toBe("all");
+  });
+
+  test("spawn wrapper names the parent, the human chat, the envelope direction and the report line", () => {
+    const preamble = spawnDirectionalPreamble({
+      parentSessionId: "parent-1",
+      parentTitle: "Architect",
+    });
+    expect(preamble).toContain("You were spawned by session `parent-1` (Architect)");
+    expect(preamble).toContain("Messages typed in this chat are from a human");
+    expect(preamble).toContain("Never send your answers to the human to the parent");
+    expect(preamble).toContain("Messages in an ORC envelope are from other sessions");
+    expect(preamble).toContain('session_send {"session_id": "<sender>"}');
+    expect(preamble).toContain(
+      'When your task is complete, report the result to the parent with session_send {"session_id": "parent-1"}',
+    );
+
+    const quiet = spawnDirectionalPreamble({
+      parentSessionId: "parent-1",
+      reportToParent: false,
+    });
+    expect(quiet).not.toContain("When your task is complete");
+    expect(quiet).toContain("Do not report back to the spawning session");
+  });
+
+  test("delivery context adds sender relationship, reply direction, wake and turn-start attribution", () => {
+    const context = sessionMessageContext([message({ sender_session_id: "session-a", hop: 1 })], {
+      relationshipOf: () => "parent",
+      turnStartedBySessionId: "session-a",
+      woken: true,
+    });
+    expect(context).toContain(
+      "From session session-a (claude) (message 01J00000000000000000000000, hop 1; your parent):",
+    );
+    expect(context).toContain('To answer, use session_send {"session_id":"session-a"}.');
+    expect(context).toContain("This turn was started by session `session-a`, not by the human.");
+    expect(context).toContain("You were woken by this message. Do not poll; end your turn");
+    expect(context).toContain("A reply does not obligate another reply");
+    // Round-trip: the new relationship and answer lines do not break envelope parsing.
+    const parsed = parseSessionDeliveryEnvelope(context);
+    expect(parsed).toHaveLength(1);
+    expect(parsed?.[0]).toMatchObject({ id: "01J00000000000000000000000", hop: 1 });
+  });
+
+  test("describes peer and child relationships without a turn-start claim", () => {
+    expect(sessionMessageContext([message()], { relationshipOf: () => "peer" })).toContain(
+      "; peer):",
+    );
+    expect(sessionMessageContext([message()], { relationshipOf: () => "child" })).toContain(
+      "; your child):",
+    );
+    expect(sessionMessageContext([message()])).not.toContain("This turn was started by session");
   });
 });

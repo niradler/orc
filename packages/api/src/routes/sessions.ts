@@ -1586,10 +1586,11 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.project_id !== undefined ||
     nextTitle !== undefined ||
     body.hidden !== undefined ||
+    body.notify !== undefined ||
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, association, project_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, association, project_id, notify, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1649,6 +1650,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     (nextTitle !== undefined ||
       body.hidden !== undefined ||
       body.project_id !== undefined ||
+      body.notify !== undefined ||
       hasChatConfigPatch)
   ) {
     const updater = chatControl().updateThread;
@@ -1671,6 +1673,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     if (nextTitle !== undefined) patch.display_title = nextTitle;
     if (body.hidden !== undefined)
       patch.hidden_at = body.hidden ? (row.hidden_at ?? new Date()) : null;
+    if (body.notify !== undefined) patch.notify = body.notify;
     if (Object.keys(patch).length > 0) {
       await db
         .update(gateway_sessions)
@@ -1684,6 +1687,7 @@ app.openapi(liveUpdateRoute, async (c) => {
         ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
         ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
         ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
+        ...(body.notify !== undefined ? { notify: body.notify } : {}),
       },
     ]);
     if (dto) {

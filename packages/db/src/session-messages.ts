@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { ASSISTANT_ID } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, NotFoundError } from "@orc/core/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
 import {
   SESSION_MESSAGE_HOP_LIMIT,
@@ -39,6 +39,7 @@ type MessageRow = {
   delivered_via: string | null;
   delivery_error: string | null;
   request_id: string | null;
+  reply_to: string | null;
   created_at: number;
   updated_at: number;
   delivered_at: number | null;
@@ -193,6 +194,7 @@ export class SessionMessageStore {
       delivered_via TEXT,
       delivery_error TEXT,
       request_id TEXT,
+      reply_to TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       delivered_at INTEGER
@@ -209,6 +211,8 @@ export class SessionMessageStore {
       .map((column) => column.name);
     if (!columns.includes("delivery"))
       db.exec("ALTER TABLE session_messages ADD COLUMN delivery TEXT");
+    if (!columns.includes("reply_to"))
+      db.exec("ALTER TABLE session_messages ADD COLUMN reply_to TEXT");
   }
 
   private audit(message: SessionMessage, action: string): void {
@@ -416,9 +420,10 @@ export class SessionMessageStore {
       ...sender,
       backend: sender.backend ? sessionMessageBackend(sender.backend) : sender.backend,
     };
+    if (!input.session_id) throw new ValidationError("session_id or reply_to is required");
     return this.db
       .transaction(() => {
-        const target = this.resolveSession(input.session_id);
+        const target = this.resolveSession(input.session_id as string);
         if (!target)
           throw new NotFoundError(
             "Session",
@@ -480,6 +485,7 @@ export class SessionMessageStore {
           delivered_via: null,
           delivery_error: null,
           request_id: input.request_id ?? null,
+          reply_to: input.reply_to ?? null,
           created_at: now,
           updated_at: now,
           delivered_at: null,
@@ -489,8 +495,8 @@ export class SessionMessageStore {
             `INSERT INTO session_messages
              (id,project_id,target_session_id,target_native_id,target_backend,sender_kind,
               sender_session_id,sender_native_id,sender_backend,sender_label,sender_key,body,delivery,
-              position,hop,state,delivered_via,delivery_error,request_id,created_at,updated_at,delivered_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              position,hop,state,delivered_via,delivery_error,request_id,reply_to,created_at,updated_at,delivered_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(
             message.id,
@@ -512,6 +518,7 @@ export class SessionMessageStore {
             message.delivered_via,
             message.delivery_error,
             message.request_id,
+            message.reply_to,
             message.created_at,
             message.updated_at,
             message.delivered_at,
@@ -746,6 +753,31 @@ export class SessionMessageStore {
         "UPDATE session_messages SET state = 'interrupted', delivery_error = 'ORC restarted while delivering this message', updated_at = ? WHERE state = 'delivering'",
       )
       .run(now).changes;
+  }
+
+  /** True when `senderSessionId` already delivered a reply to `targetSessionId` for one of these requests. */
+  hasDeliveredReply(input: {
+    senderSessionId: string;
+    targetSessionId: string;
+    requestIds: readonly string[];
+  }): boolean {
+    if (!input.requestIds.length) return false;
+    const placeholders = input.requestIds.map(() => "?").join(",");
+    const row = this.db
+      .query<{ id: string }, string[]>(
+        `SELECT id FROM session_messages
+         WHERE sender_session_id = ?
+           AND (target_session_id = ? OR target_native_id = ?)
+           AND state = 'delivered' AND reply_to IN (${placeholders})
+         LIMIT 1`,
+      )
+      .get(
+        input.senderSessionId,
+        input.targetSessionId,
+        input.targetSessionId,
+        ...input.requestIds,
+      );
+    return Boolean(row);
   }
 
   /** Destinations with queued messages, for idle or exited session delivery. */

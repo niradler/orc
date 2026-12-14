@@ -348,6 +348,7 @@ export const gateway_sessions = sqliteTable(
     runtime_session_id: text("runtime_session_id"),
     parent_session_id: text("parent_session_id"),
     spawned_from_session_id: text("spawned_from_session_id"),
+    notify: text("notify", { enum: ["auto", "all", "final", "none"] }),
     execution_host: text("execution_host"),
     cwd: text("cwd"),
     acpx_agent: text("acpx_agent"),

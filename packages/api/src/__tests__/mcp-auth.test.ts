@@ -305,7 +305,7 @@ describe("MCP HTTP session caller identity and code mode integration", () => {
       backend: "opencode",
       runtimeId: "ses_child_521",
       sourceId: null,
-      spawnedBy: { sessionId: parentId, notify: true, at: now },
+      spawnedBy: { sessionId: parentId, notify: "all", at: now },
       config: baseConfig,
       messages: [],
       updatedAt: now,

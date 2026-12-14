@@ -51,7 +51,7 @@ test("a peer delivery grant does not grant access to private notes or transcript
       id: crypto.randomUUID(),
       assistant: undefined,
       runtimeId: "child-native",
-      spawnedBy: { sessionId: owner.id, at: 1, notify: false },
+      spawnedBy: { sessionId: owner.id, at: 1, notify: "none" },
     });
     const shared = await (await req(app, "POST", "/projects", { name: "shared" })).json<{
       id: string;
@@ -337,7 +337,7 @@ test("Assistant saves and runs only the Flow action approved for the live turn",
       ...live,
       id: crypto.randomUUID(),
       assistant: undefined,
-      spawnedBy: { sessionId: thread.id, at: 1, notify: false },
+      spawnedBy: { sessionId: thread.id, at: 1, notify: "none" as const },
     };
     chats.save(worker);
     const denied = await tool("flow_save", save, worker.id);

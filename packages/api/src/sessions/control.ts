@@ -11,12 +11,14 @@ import { execHostFor, hostRuntime } from "@orc/core/exec-host";
 import { createLogger } from "@orc/core/logger";
 import {
   childOutcomeSummary,
+  DEFAULT_SESSION_NOTIFY,
   deliverySummary,
   SESSION_MESSAGE_MAX_BODY,
   type SessionDelivery,
   type SessionLineage,
   type SessionMessage,
   type SessionMessageCreate,
+  type SessionMessageRelationship,
   type SessionMessageResult,
   type SessionMessageSender,
   type SessionSubagents,
@@ -57,6 +59,26 @@ export function spawnChain(threadId: string): string[] {
   return chain;
 }
 
+/** The recipient's view of the sender, resolved server-side from the spawn lineage. */
+export function sessionRelationship(
+  targetId: string,
+  senderId: string | null | undefined,
+): SessionMessageRelationship | undefined {
+  if (!senderId || senderId === targetId) return undefined;
+  if (spawnChain(targetId).includes(senderId)) return "parent";
+  if (spawnChain(senderId).includes(targetId)) return "child";
+  const sqlite = getSqlite();
+  const parentOf = (id: string) =>
+    sqlite
+      .query<{ spawned_from_session_id: string | null }, [string]>(
+        "SELECT spawned_from_session_id FROM gateway_sessions WHERE id=?",
+      )
+      .get(id)?.spawned_from_session_id ?? null;
+  if (parentOf(targetId) === senderId) return "parent";
+  if (parentOf(senderId) === targetId) return "child";
+  return "peer";
+}
+
 export function requireAncestor(sender: SessionMessageSender, targetId: string): void {
   if (sender.kind !== "session") return;
   if (!sender.session_id || !spawnChain(targetId).includes(sender.session_id))
@@ -77,8 +99,16 @@ async function steerQueuedMessage(
   try {
     const steered = await chatControl().steer(
       { threadId: message.target_session_id },
-      sessionMessageContext([message]),
-      { deliveries: [sessionDeliveryFromMessage(message)] },
+      sessionMessageContext([message], {
+        relationshipOf: () =>
+          sessionRelationship(message.target_session_id, message.sender_session_id),
+      }),
+      {
+        deliveries: [sessionDeliveryFromMessage(message)],
+        origin: "session",
+        originSessionId: message.sender_session_id,
+        originRequestIds: [message.id],
+      },
     );
     if (!steered) {
       mails.release(message.id);
@@ -134,26 +164,46 @@ export async function sendToSession(
   const chats = new ChatStore(getSqlite());
   const { title, summary, links, ...messageInput } = request;
   const explicitMode = messageInput.mode !== undefined;
+  const notify = messageInput.mode === "notify";
   let mode = messageInput.mode ?? "steer";
-  const notify = mode === "notify";
   if (!notify && (title || summary || links))
     throw new ValidationError("title, summary and links are only for mode notify");
+  if (!messageInput.session_id && !messageInput.reply_to)
+    throw new ValidationError("session_id or reply_to is required");
   const alias =
-    request.session_id === ASSISTANT_ID
+    messageInput.session_id === ASSISTANT_ID
       ? ASSISTANT_ID
-      : request.session_id.startsWith("agent:")
-        ? AgentInstanceIdSchema.parse(request.session_id.slice(6))
+      : messageInput.session_id?.startsWith("agent:")
+        ? AgentInstanceIdSchema.parse(messageInput.session_id.slice(6))
         : undefined;
   if (alias && !notify) requireAgentWake(alias, sender);
-  const sessionId = alias
-    ? (chats.latestAssistant(alias)?.id ??
-      (alias === ASSISTANT_ID ? undefined : chatControl().currentAssistant?.(alias).id))
-    : request.session_id;
+  let sessionId: string | undefined;
+  if (messageInput.reply_to) {
+    // Destination is the verified sender of the request, never caller-supplied.
+    const source = mails.get(messageInput.reply_to);
+    const addressed =
+      sender.kind === "session" &&
+      sender.session_id != null &&
+      (source.target_session_id === sender.session_id ||
+        source.target_native_id === sender.session_id);
+    if (!addressed)
+      throw new ForbiddenError("reply_to must name a message delivered to this session");
+    if (source.sender_kind !== "session" || !source.sender_session_id)
+      throw new ValidationError("That request has no session sender to reply to");
+    sessionId = source.sender_session_id;
+  } else {
+    sessionId = alias
+      ? (chats.latestAssistant(alias)?.id ??
+        (alias === ASSISTANT_ID ? undefined : chatControl().currentAssistant?.(alias).id))
+      : messageInput.session_id;
+  }
   if (!sessionId)
     throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
   const input = { ...messageInput, session_id: sessionId };
   let target = mails.target(input.session_id);
   let chat = target.status === "chat";
+  // An omitted mode follows the target chat's while-running setting (default steer).
+  if (!explicitMode && chat) mode = chats.get(target.id)?.config.sendWhileRunning ?? "steer";
   if (mode !== "queue" && !notify) {
     try {
       requireAncestor(sender, target.id);
@@ -173,6 +223,8 @@ export async function sendToSession(
       effectiveInput = { ...input, session_id: adopted.id };
       target = mails.target(adopted.id);
       chat = true;
+      if (!explicitMode && mode !== "queue")
+        mode = chats.get(target.id)?.config.sendWhileRunning ?? "steer";
     }
   }
   if (notify && !chat)
@@ -433,13 +485,53 @@ function outcomeText(outcome: ChildOutcome): string {
   return outcome;
 }
 
+/** Whether this turn was started by the spawn request or by a parent/ancestor session. */
+function turnStartedByParent(thread: ChatThread): boolean {
+  const lease = thread.turn;
+  // A turn that predates origin tracking keeps the old forwarding behavior.
+  if (!lease?.origin) return true;
+  if (lease.origin === "spawn") return true;
+  if (lease.origin !== "session") return false;
+  const sender = lease.originSessionId;
+  if (!sender) return false;
+  const parent = thread.spawnedBy?.sessionId;
+  return sender === parent || spawnChain(thread.id).includes(sender);
+}
+
 export function notifySpawner(thread: ChatThread, eventId: string, outcome: ChildOutcome): void {
   const spawn = thread.spawnedBy;
-  if (!spawn?.notify) return;
+  if (!spawn) return;
+  const policy = spawn.notify ?? DEFAULT_SESSION_NOTIFY;
+  if (policy === "none") return;
+  const waiting = outcome === "question" || outcome === "approval";
+  const terminal =
+    outcome === "finished" ||
+    outcome === "failed" ||
+    outcome === "stopped" ||
+    outcome === "interrupted";
+  const parentStarted = turnStartedByParent(thread);
+  // Human-started finished turns are never forwarded.
+  if (policy === "auto" && outcome === "finished" && !parentStarted) return;
+  // final reports only the terminal session outcome, once.
+  if (policy === "final" && !terminal) return;
+  const triggers = thread.turn?.originRequestIds ?? [];
+  if (
+    parentStarted &&
+    triggers.length > 0 &&
+    new SessionMessageStore(getSqlite()).hasDeliveredReply({
+      senderSessionId: thread.id,
+      targetSessionId: spawn.sessionId,
+      requestIds: triggers,
+    })
+  )
+    return;
+  // auto: excerpts only for parent-started turns. all: today's behavior. final: compact.
+  const includeReply =
+    policy === "all" ? !waiting : policy === "final" ? false : parentStarted && !waiting;
   const head = `[orc child-session id=${thread.id} outcome=${outcome}]\nChild session "${thread.title}" ${outcomeText(outcome)}.`;
   const tail = `Read more with session_status {"session_id":"${thread.id}"}; reply with session_send.`;
   const room = SESSION_MESSAGE_MAX_BODY - head.length - tail.length - 40;
-  const reply = outcome === "question" || outcome === "approval" ? "" : lastReply(thread);
+  const reply = includeReply ? lastReply(thread) : "";
   const trimmedReply = reply
     ? reply.length > room
       ? `${reply.slice(0, room)}\n[truncated]`

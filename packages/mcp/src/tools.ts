@@ -77,6 +77,7 @@ import { registerRedactedSecrets } from "@orc/core/secret-redactor";
 import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orc/core/session-archive";
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orc/core/session-handoff";
 import {
+  DEFAULT_SESSION_NOTIFY,
   SESSION_MESSAGE_MAX_BODY,
   SessionAssociationSchema,
   SessionListResponseSchema,
@@ -84,6 +85,7 @@ import {
   SessionMessageCreateSchema,
   SessionMessageModeSchema,
   SessionMessageResultSchema,
+  SessionNotifySchema,
   SessionSpawnSchema,
   type SessionStatus,
   SessionStatusSchema,
@@ -204,9 +206,13 @@ const sessionSendToolSchema = z
       .string()
       .min(1)
       .max(200)
+      .optional()
       .describe(
-        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation.',
+        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation. Omit when replying with reply_to.',
       ),
+    reply_to: SessionMessageCreateSchema.shape.reply_to.describe(
+      "Reply to an incoming request message id; the destination is the request's verified sender, so session_id is not needed.",
+    ),
     prompt: z
       .string()
       .trim()
@@ -226,16 +232,16 @@ const sessionSendToolSchema = z
       "notify only: links shown on the card: {kind:'pad',id}, {kind:'task',id}, {kind:'kb',kb_id,document_id} or {kind:'url',url}, each with an optional label.",
     ),
   })
-  .strict();
+  .strict()
+  .refine((input) => input.session_id || input.reply_to, {
+    message: "Provide session_id or reply_to.",
+  });
 const sessionSpawnToolSchema = SessionSpawnSchema.omit({ project_id: true, notify: true }).extend({
   project: projectParam,
   agent: harnessParam,
-  notify: z
-    .boolean()
-    .optional()
-    .describe(
-      "Push the child's final reply, failure, stop or human question into this session (default true; coordinator connections default to false and use session_wait/session_status instead). On a coordinator connection, true makes ORC run the coordinator session's own turn to process the note.",
-    ),
+  notify: SessionNotifySchema.optional().describe(
+    'What to forward from the child into this session: "auto" (default) sends lifecycle cards always and replies only for turns you started; "all" forwards every lifecycle event plus replies; "final" sends one compact report at the child\'s terminal outcome; "none" sends nothing. Coordinator connections default to "none" and use session_wait/session_status instead.',
+  ),
 });
 const sessionListToolSchema = z
   .object({
@@ -2717,7 +2723,7 @@ async function runTool(
           await orcApi("POST", "/sessions/live/spawn", {
             body: {
               ...input,
-              notify: input.notify ?? !coordinator,
+              notify: input.notify ?? (coordinator ? "none" : DEFAULT_SESSION_NOTIFY),
               ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),

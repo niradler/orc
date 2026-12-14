@@ -460,7 +460,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `GET` | `/sessions/{id}` | Session detail with events |
 | `GET` | `/sessions/live` | Top-level coding-agent sessions seen by the file watcher; `include_hidden=true` also returns hidden ones, `include_children=true` adds the subagent sessions of the listed ones at any depth (Claude Code, Codex, Cursor, OpenCode), each with `parent_id` set to its parent's id. `spawned_from_id` is the id of the session that started a top-level session as an independent one (Claude Desktop `start_session`). `model` is the model the transcript last reported and `permission_mode` the latest permission mode (Claude `permissionMode`, Codex `approval_policy/sandbox_policy`, OpenCode agent such as `build` or `plan`); both are `null` when unknown. `waiting_for` says why a session waits for a human (`permission`, `question` or `dialog`) and which `tool` waits (Claude permissions and questions; Codex `request_user_input` questions; OpenCode questions, with `tool` `null`); `background_work` is `true` while a session idles between turns with background work still running (Claude Code background shells); `working_children` and `waiting_children` count child sessions and native subagents with a turn in flight or parked on a human question or approval, so a parent whose own turn ended still reads as working while its children work — its `status` itself stays turn-truth |
 | `GET` | `/sessions/live/{id}` | One discovered session, for the read-only viewer |
-| `PATCH` | `/sessions/live/{id}` | Attach or detach a task, GitHub issue or pull request, rename (`display_title`) or hide (`hidden`) a live session |
+| `PATCH` | `/sessions/live/{id}` | Attach or detach a task, GitHub issue or pull request, rename (`display_title`), hide (`hidden`), or update an ORC chat's `notify`, `send_while_running`, model, effort or permission mode |
 | `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
 | `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
 | `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub links and up to 20 recent associated flow runs (`flow_runs`) |
@@ -470,7 +470,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `GET` | `/sessions/live/{id}/cache` | Recorded prompt-cache usage |
 | `GET` | `/sessions/live/{id}/subagents` | The subagents a session ran at any depth, in start order, each with `tool_call_id`: the tool call that started it (null for Cursor, which records none), and `parent_id`: the subagent that spawned it, or null when the session itself did |
 | `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |
-| `GET` `POST` | `/sessions/live/{id}/messages` | Read or queue a message for a live session |
+| `GET` `POST` | `/sessions/live/{id}/messages` | Read or queue a message for a live session (`mode`, `reply_to`) |
 | `POST` | `/session-messages` | Queue a message from an agent session (`X-ORC-Session`) |
 | `POST` | `/session-messages/{id}/cancel` | Cancel a queued message |
 | `POST` | `/session-messages/{id}/move` | Reorder a queued message |
@@ -608,7 +608,9 @@ them alongside work created by the session. Attaching an issue does not write to
 GitHub or create a task. `GET /github/issue?url=…` reads the current title and
 state from GitHub using the existing credential configuration.
 For settings, the route accepts `display_title` (a trimmed name of 1–200 characters, or null to fall back to the
-agent's title) and `hidden` (true or false). `display_title` and `hidden_at` are
+agent's title), `hidden` (true or false), and, on an ORC chat, `notify`
+(`auto`/`all`/`final`/`none`, effective at the next turn end),
+`send_while_running`, `model`, `effort` and `permission_mode`. `display_title` and `hidden_at` are
 stored on the session row, so a re-sync that rewrites the agent title or notices
 new activity keeps both. `GET /sessions/live` and `/sessions/live/search` omit
 hidden rows unless asked with `include_hidden=true`.

@@ -252,7 +252,7 @@ describe("MCP coordinator identity", () => {
       provider_id: "claude",
     });
     // Coordinators have no live turn; notifications default off so notes do not pile up.
-    expect(thread(childId)?.spawnedBy?.notify).toBe(false);
+    expect(thread(childId)?.spawnedBy?.notify).toBe("none");
     expect(thread(coordinatorId)?.title).toBe("MCP coordinator (grok-bot)");
 
     const wait = await call(client, "session_wait", {
@@ -432,7 +432,7 @@ describe("MCP coordinator identity", () => {
     expect(child.data.parent_session_id).toBe(parentId);
     expect(child.data.coordinator_session_id).toBeUndefined();
     expect(child.data.defaults).toBeUndefined();
-    expect(thread(child.data.session_id as string)?.spawnedBy?.notify).toBe(true);
+    expect(thread(child.data.session_id as string)?.spawnedBy?.notify).toBe("auto");
     const boundList = await call(bound, "session_list");
     expect(boundList.data.coordinator_session_id).toBeUndefined();
     expect((boundList.data.sessions as SessionStatus[]).map((s) => s.session_id)).toContain(

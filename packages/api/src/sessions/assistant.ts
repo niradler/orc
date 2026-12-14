@@ -20,6 +20,7 @@ import { orcHome } from "@orc/core/home";
 import { ulid } from "@orc/core/ids";
 import { providerEffectiveHome } from "@orc/core/provider-service";
 import { copyRuleTemplate } from "@orc/core/rule-catalog";
+import { DEFAULT_SESSION_NOTIFY } from "@orc/core/session-messages";
 import { readSkill, renderSkillInstructions } from "@orc/core/skill-service";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
@@ -319,6 +320,7 @@ export function assistantLaunch(
       ? settings.permissionMode
       : "default",
     sendWhileRunning: "steer",
+    spawnNotify: DEFAULT_SESSION_NOTIFY,
     agentOptions: options ? { [agent]: options } : {},
   } as const;
   const instructions = assistantInstructions(scope, instanceId);

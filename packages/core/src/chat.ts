@@ -3,7 +3,11 @@ import { ChatAgentOptionsMapSchema, ChatPermissionModeSchema } from "./chat-opti
 import { chatUiCatalogText } from "./chat-ui.js";
 import { SecretRefsMapSchema } from "./project-secrets.js";
 import { SessionFileSchema } from "./session-file-types.js";
-import { SessionDeliverySchema } from "./session-messages.js";
+import {
+  SessionDeliverySchema,
+  SessionNotifySchema,
+  SessionTurnOriginSchema,
+} from "./session-messages.js";
 import { AgentCapabilitiesSchema } from "./types.js";
 
 export const NATIVE_CHAT_AGENTS = ["claude", "codex", "gemini", "opencode", "pi"];
@@ -138,6 +142,9 @@ export const ChatSettingsSchema = z
     sendWhileRunning: z.enum(["steer", "queue"]).default("steer"),
     agentOptions: ChatAgentOptionsMapSchema.default({}),
     mcp: z.enum(["orc", "native"]).default("orc"),
+    // Default forward policy for sessions this one spawns: auto forwards activity
+    // only for turns the parent started; all/final/none are explicit overrides.
+    spawnNotify: SessionNotifySchema.optional(),
   })
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettingsSchema>;
@@ -694,7 +701,8 @@ export const ChatSpawnSchema = z.object({
   sessionId: z.string().min(1).max(200),
   requestId: z.string().min(1).max(128).optional(),
   at: z.number().int().nonnegative(),
-  notify: z.boolean(),
+  notify: SessionNotifySchema.optional(),
+  reportToParent: z.boolean().optional(),
   prompt: z.string().max(100000).optional(),
   cancelled: z.boolean().optional(),
   startError: z.string().max(2000).optional(),
@@ -783,6 +791,11 @@ export const ChatTurnLeaseSchema = z.object({
    * read as epoch 0.
    */
   epoch: z.number().int().nonnegative().optional(),
+  /** Recorded when the turn starts so the end-of-turn forward decision cannot be spoofed. */
+  origin: SessionTurnOriginSchema.optional(),
+  originSessionId: z.string().min(1).max(200).optional(),
+  /** Request ids (spawn request or parent message id) that triggered this turn. */
+  originRequestIds: z.array(z.string().min(1).max(128)).max(20).optional(),
   backgroundTasks: z.array(ChatLostBackgroundWorkItemSchema).max(20).optional(),
 });
 export type ChatTurnLease = z.infer<typeof ChatTurnLeaseSchema>;
