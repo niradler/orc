@@ -4,9 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChatModelsSchema } from "@orc/core/chat";
 import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { setupTestApp, teardownTestApp } from "./helpers";
+import { removeTempTree, setupTestApp, teardownTestApp } from "./helpers";
 
 test("catalogs share in-flight probes, retry busy scopes and keep successful results during failures", async () => {
+  // The host shell may export ANTHROPIC_* model overrides; the catalog merges them into every list.
+  const envKeys = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  ];
+  const savedEnv = envKeys.map((key) => [key, process.env[key]] as const);
+  for (const key of envKeys) delete process.env[key];
   const app = setupTestApp();
   const root = mkdtempSync(join(tmpdir(), "orc-model-catalog-"));
   const source = join(root, "provider.ts");
@@ -109,10 +119,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     expect(latest).toEqual({ models: [{ id: "new-model", label: "new-model" }], warning: null });
   } finally {
+    for (const [key, value] of savedEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     for (const dir of [one, two]) rmSync(join(dir, "hold"), { force: true });
     await Promise.allSettled(requests);
     clock.mockRestore();
     teardownTestApp();
-    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    await removeTempTree(root);
   }
 }, 45_000);
