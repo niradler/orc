@@ -189,6 +189,8 @@ export type OrcClientOptions = {
   source?: KbCallSource;
   /** Attribution for knowledge writes and reads. Defaults to ORC_AGENT / ORC_SESSION_ID when set. */
   actor?: { name?: string; session_id?: string };
+  /** Require exact KB ownership on targeted calls. null selects global only. */
+  kbOwner?: string | null;
   /** Active project for knowledge scope: its KBs plus global ones. */
   project_id?: string;
 };
@@ -204,6 +206,7 @@ function identityHeaders(options?: OrcClientOptions): Record<string, string> {
     ...(options?.source ? { "X-Orc-Source": options.source } : {}),
     ...(actor.name ? { "X-Orc-Actor-Name": actor.name } : {}),
     ...(actor.session_id ? { "X-Orc-Session-Id": actor.session_id } : {}),
+    ...(options?.kbOwner !== undefined ? { "X-Orc-Kb-Owner": options.kbOwner ?? "global" } : {}),
     ...(options?.project_id ? { "X-Orc-Project-Id": options.project_id } : {}),
   };
 }

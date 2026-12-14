@@ -501,6 +501,8 @@ function scratch(prefix: string): string {
 describe("CLI - kb round-trip", () => {
   test("orc kb create, add, docs, get and search agree with each other", async () => {
     const dir = scratch("orc-cli-kb-");
+    const previous = process.env.ORC_ACTIVE_PROJECT;
+    process.env.ORC_ACTIVE_PROJECT = "cli-kb-test";
     process.env.ORC_KNOWLEDGE_ROOT = join(dir, "knowledge");
     resetConfig();
     try {
@@ -511,14 +513,26 @@ describe("CLI - kb round-trip", () => {
       expect(kb.name).toBe("cli-runbooks");
 
       const listed = await cli("kb", "list", "-p", "cli-kb-test");
-      expect(listed.stdout).toContain(`${kb.id}  cli-runbooks [project] 0 docs`);
+      expect(listed.stdout).toContain(`${kb.id}  cli-runbooks [project: cli-kb-test] 0 docs`);
 
       const file = join(dir, "deploy.md");
       writeFileSync(file, "# Deploy\n\nRoll the zebracanary fleet before the main fleet.\n");
+      await api("/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: "cli-kb-other", scope: process.cwd() }),
+      });
+      const other = await cli("--json", "kb", "create", "cli-runbooks", "-p", "cli-kb-other");
+      expect(other.exitCode).toBe(0);
+      expect((await cli("kb", "add", kb.id, file, "-p", "cli-kb-other")).stderr).toContain(
+        "selected project",
+      );
+      expect((await cli("kb", "add", kb.id, file)).stderr).toContain("Current directory belongs");
       const added = await cli(
         "--json",
         "kb",
         "add",
+        "-p",
+        "cli-kb-test",
         "cli-runbooks",
         file,
         "--path",
@@ -532,6 +546,13 @@ describe("CLI - kb round-trip", () => {
       const docId = documents[0].id;
 
       const docs = await cli("--json", "kb", "docs", "cli-runbooks");
+      expect(JSON.parse(docs.stdout).project).toBe("cli-kb-test");
+      expect(
+        (await cli("kb", "digest", "show", "-p", "cli-kb-other", "cli-runbooks")).stdout,
+      ).toContain("project: cli-kb-other");
+      expect((await cli("kb", "get", "-p", "cli-kb-other", docId)).stderr).toContain(
+        "selected project",
+      );
       const listing = JSON.parse(docs.stdout).documents;
       expect(listing).toHaveLength(1);
       expect(listing[0]).toMatchObject({ id: docId, path: "runbooks/deploy.md", labels: ["ops"] });
@@ -545,12 +566,14 @@ describe("CLI - kb round-trip", () => {
       expect(found.exitCode).toBe(0);
       expect(JSON.parse(found.stdout).hits[0].document_id).toBe(docId);
 
-      const removed = await cli("kb", "rm", docId);
+      const removed = await cli("kb", "rm", docId, "-p", "cli-kb-test");
       expect(removed.stdout).toContain(`Deleted ${docId}`);
       expect(
         JSON.parse((await cli("--json", "kb", "docs", "cli-runbooks")).stdout).documents,
       ).toEqual([]);
     } finally {
+      if (previous === undefined) delete process.env.ORC_ACTIVE_PROJECT;
+      else process.env.ORC_ACTIVE_PROJECT = previous;
       await closeKnowledgeService();
       delete process.env.ORC_KNOWLEDGE_ROOT;
       resetConfig();

@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetConfig } from "@orc/core/config";
+import { ASSISTANT_ID, ChatSettingsSchema } from "@orc/core/chat";
+import { loadConfig, resetConfig } from "@orc/core/config";
+import { ChatStore } from "@orc/db/chat";
 import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { createMcpServer } from "../server.js";
 import { executeTool } from "../tools.js";
@@ -329,4 +332,78 @@ describe("MCP kb management, edits, comments and digests", () => {
     ]);
     expect(seen.every((s) => s.source === "mcp" && s.session === "sess-mcp-2")).toBe(true);
   });
+});
+
+test("KB list identifies owners and moves require live Assistant approval", async () => {
+  getSqlite().run("INSERT INTO projects(id,name) VALUES ('scopea','ScopeA'),('scopeb','ScopeB')");
+  const svc = await getKnowledgeService();
+  const ctx = { source: "ui" as const, actor: {} };
+  const a = svc.createKb(ctx, { name: "Same", project_id: "scopea" });
+  const b = svc.createKb(ctx, { name: "Same", project_id: "scopeb" });
+  const result = await executeTool("kb_list", { scope: "all" });
+  expect(result).toContain("Same [project: ScopeA]");
+  expect(result).toContain("Same [project: ScopeB]");
+  await expect(
+    executeTool("kb_move", { source_kb_id: a.id, destination_kb_id: b.id, document_ids: ["d"] }),
+  ).rejects.toThrow("Assistant");
+});
+
+test("Assistant previews the exact selection, waits for human consent, then enforces the new scope", async () => {
+  const db = getSqlite();
+  db.run("INSERT INTO projects(id,name) VALUES ('mvfrom','From'),('mvto','To')");
+  const svc = await getKnowledgeService();
+  const ctx = { source: "ui" as const, actor: {} };
+  const a = svc.createKb(ctx, { name: "Move", project_id: "mvfrom" });
+  const b = svc.createKb(ctx, { name: "Move", project_id: "mvto" });
+  const doc = svc.createDocument(ctx, a.id, { title: "Selected", content: "private fixture" });
+  await svc.jobs.idle();
+  const id = crypto.randomUUID();
+  db.run("INSERT INTO projects(id,name) VALUES ('mvhome','AssistantHome')");
+  loadConfig().assistant_state = { project_id: "mvhome", seeded_jobs: [] };
+  const chats = new ChatStore(db);
+  chats.saveAssistant(
+    {
+      id,
+      title: "Assistant",
+      assistant: { id: ASSISTANT_ID },
+      config: ChatSettingsSchema.parse({ agent: "codex" }),
+      backend: "codex",
+      runtimeId: null,
+      cwd: root,
+      host: null,
+      sourceId: null,
+      messages: [],
+      updatedAt: Date.now(),
+      projectId: "mvhome",
+      turn: { status: "running", runId: crypto.randomUUID(), startedAt: Date.now() },
+    },
+    null,
+  );
+  const store = new HumanRequestStore(db);
+  for (const approved of [false, true]) {
+    const moving = executeTool(
+      "kb_move",
+      { source_kb_id: a.id, destination_kb_id: b.id, document_ids: [doc.id] },
+      { agentSessionId: id, signal: AbortSignal.timeout(3500) },
+    );
+    await Bun.sleep(10);
+    const request = store
+      .list()
+      .find((r) => r.status === "pending" && r.input.action?.tool === "kb_move");
+    if (!request) throw new Error("Missing move preview");
+    expect(request.input.prompt).toContain(doc.path);
+    expect(request.input.prompt).not.toContain("private fixture");
+    expect(svc.getDocument(ctx, doc.id).kb_id).toBe(a.id);
+    store.respond(request.id, request.version, { kind: "approval", approved });
+    if (approved) expect(await moving).toContain("Moved 1 document");
+    else await expect(moving).rejects.toThrow("denied");
+  }
+  expect(svc.getDocument(ctx, doc.id).kb_id).toBe(b.id);
+  await expect(executeTool("kb_read", { project: "From", id: doc.id })).rejects.toThrow(
+    "selected project",
+  );
+  expect(await executeTool("kb_read", { project: "To", id: doc.id })).toContain("private fixture");
+  expect(
+    db.query("SELECT project_id FROM audit_log WHERE action LIKE 'kb.documents.moved_%'").all(),
+  ).toHaveLength(2);
 });

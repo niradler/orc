@@ -764,6 +764,146 @@ export class KnowledgeService {
     return toDoc(doc);
   }
 
+  previewMove(ctx: KbCallContext, from: string, to: string, ids: string[]) {
+    if (!ids.length || ids.length > 50 || new Set(ids).size !== ids.length)
+      throw new ValidationError("Select 1-50 distinct documents");
+    const endpoint = (id: string) => {
+      const kb = this.kbOrThrow(id);
+      const project =
+        kb.project_id &&
+        this.db
+          .query<{ name: string }, [string]>(
+            "SELECT name FROM projects WHERE id=? AND status='active'",
+          )
+          .get(kb.project_id);
+      if (!project || !kb.project_id) throw new ValidationError("Select two active project KBs");
+      this.requireEditable(ctx, kb);
+      return {
+        id,
+        name: kb.name,
+        project: project.name,
+        project_id: kb.project_id,
+        updated_at: kb.updated_at,
+      };
+    };
+    const source = endpoint(from);
+    const destination = endpoint(to);
+    if (source.project_id === destination.project_id)
+      throw new ValidationError("Select different projects");
+    const selected = new Set(ids);
+    const documents = ids.map((id) => {
+      const doc = this.catalog.doc(id);
+      if (!doc || doc.kb_id !== from)
+        throw new ValidationError("Selection does not belong to the source KB");
+      this.assertPathFree(to, doc.path);
+      if (doc.origin === "external" || doc.source_id || doc.external_path)
+        throw new ValidationError("Folder sources cannot move across projects");
+      if (
+        this.db
+          .query("SELECT 1 FROM kb_jobs WHERE document_id=? AND status IN ('queued','running')")
+          .get(id)
+      )
+        throw new ConflictError("Wait for document processing to finish");
+      if (this.db.query("SELECT 1 FROM kb_comments WHERE document_id=?").get(id))
+        throw new ValidationError("Document comments cannot cross projects");
+      for (const revision of this.db
+        .query<{ content: string | null; note: string }, [string]>(
+          "SELECT content,note FROM kb_document_revisions WHERE document_id=?",
+        )
+        .iterate(id)) {
+        const text = `${revision.content ?? ""}\n${revision.note}`;
+        if (text.includes("/kb/assets/"))
+          throw new ValidationError("KB assets cannot cross projects");
+        for (const match of text.matchAll(/kb:([A-Za-z0-9_-]+)@\d+#\d+/g)) {
+          if (!selected.has(match[1] ?? ""))
+            throw new ValidationError(
+              "Include cited documents in the selection or keep this document in its current project",
+            );
+        }
+      }
+      const dependencies = JSON.parse(doc.derived_from) as string[];
+      if (
+        dependencies.some((d) => !selected.has(d)) ||
+        this.db
+          .query(
+            "SELECT 1 FROM kb_documents d,json_each(d.derived_from) j WHERE j.value=? AND d.id NOT IN (SELECT value FROM json_each(?))",
+          )
+          .get(id, JSON.stringify(ids))
+      )
+        throw new ValidationError(
+          "Move dependent documents and their sources together. Out-of-scope dependencies cannot move.",
+        );
+      return {
+        id,
+        title: doc.title,
+        path: doc.path,
+        revision: doc.revision,
+        updated_at: doc.updated_at,
+        hash: doc.content_hash,
+      };
+    });
+    return { source, destination, documents };
+  }
+
+  moveDocuments(ctx: KbCallContext, preview: ReturnType<KnowledgeService["previewMove"]>) {
+    const { source, destination, documents } = preview;
+    const undo: Array<() => void> = [];
+    try {
+      this.db
+        .transaction(() => {
+          const ids = documents.map((d) => d.id);
+          const current = this.previewMove(ctx, source.id, destination.id, ids);
+          if (JSON.stringify(current) !== JSON.stringify(preview))
+            throw new ConflictError("Move preview changed. Review again.");
+          for (const id of ids) {
+            undo.push(this.engine.storage.relocate(source.id, destination.id, id));
+            for (const rev of this.db
+              .query<{ original_rel: string }, [string]>(
+                "SELECT original_rel FROM kb_document_revisions WHERE document_id=? AND original_rel IS NOT NULL",
+              )
+              .all(id)) {
+              const prefix = `originals/${source.id}/${id}/`;
+              if (!rev.original_rel.startsWith(prefix))
+                throw new ConflictError("Unexpected original location");
+              const rel = `originals/${destination.id}/${id}/${rev.original_rel.slice(prefix.length)}`;
+              if (!statSync(this.engine.storage.resolveRel(rel)).isFile())
+                throw new ConflictError("Missing original");
+              this.db.run(
+                "UPDATE kb_document_revisions SET original_rel=? WHERE document_id=? AND original_rel=?",
+                [rel, id, rev.original_rel],
+              );
+            }
+            this.db.run(
+              "UPDATE kb_documents SET kb_id=?,index_state='pending',updated_at=? WHERE id=?",
+              [destination.id, Date.now(), id],
+            );
+            this.db.run("UPDATE kb_jobs SET kb_id=? WHERE document_id=?", [destination.id, id]);
+            this.db.run("UPDATE kb_links SET kb_id=? WHERE from_id=?", [destination.id, id]);
+            this.db.run("UPDATE kb_usage_totals SET kb_id=? WHERE document_id=?", [
+              destination.id,
+              id,
+            ]);
+            this.catalog.enqueue(destination.id, id, this.docOrThrow(id).revision, "index", ulid());
+          }
+          resolveKbLinks(this.db, source.id);
+          resolveKbLinks(this.db, destination.id);
+          this.audit(ctx, "kb.documents.moved_out", [source.id, ...ids], source.project_id);
+          this.audit(
+            ctx,
+            "kb.documents.moved_in",
+            [destination.id, ...ids],
+            destination.project_id,
+          );
+        })
+        .immediate();
+    } catch (error) {
+      for (const restore of undo.reverse()) restore();
+      throw error;
+    }
+    this.engine.kick();
+    changes.publish("knowledge");
+  }
+
   private validDerivedFrom(ids: string[]): string[] {
     if (!ids.length) return [];
     const found = new Set(

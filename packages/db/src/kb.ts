@@ -295,3 +295,20 @@ export function detachLegacyKnowledgeCollections(sqlite: Database, projectId: st
     .query("UPDATE knowledge_collections SET project_id = NULL WHERE project_id = ?")
     .run(projectId);
 }
+
+/** Resolve IDs against current ownership, including old citations after a transfer. */
+export function kbOwner(db: Database, kind: string, id: string) {
+  const lookup =
+    kind === "documents"
+      ? "SELECT kb_id FROM kb_documents WHERE id=?"
+      : kind === "comments"
+        ? "SELECT kb_id FROM kb_comments WHERE id=?"
+        : kind === "sources"
+          ? "SELECT kb_id FROM kb_sources WHERE id=?"
+          : "SELECT ?";
+  return db
+    .query<{ project_id: string | null }, [string]>(
+      `SELECT project_id FROM knowledge_bases WHERE id=(${lookup})`,
+    )
+    .get(id)?.project_id;
+}

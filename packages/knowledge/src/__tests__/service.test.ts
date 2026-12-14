@@ -675,3 +675,75 @@ describe("storage", () => {
     ).toThrow();
   });
 });
+
+describe("project transfers", () => {
+  function pair() {
+    db.run("INSERT INTO projects(id,name) VALUES ('pa','Alpha'),('pb','Beta')");
+    const a = svc.createKb(human(), { name: "Handbook", project_id: "pa" });
+    const b = svc.createKb(human(), { name: "Handbook", project_id: "pb" });
+    return { a, b };
+  }
+  test("retains citations, originals and history while stale chunks cannot match the source", async () => {
+    const { a, b } = pair();
+    const doc = svc.createDocument(agent(), a.id, { title: "Handbook", content: "lodestar" });
+    const file = svc.upload(human(), a.id, {
+      name: "report.html",
+      bytes: new TextEncoder().encode("<h1>Sample</h1><p>milestone</p>"),
+    });
+    await svc.jobs.idle();
+    const query = { query: "lodestar" };
+    const before = await svc.search({ ...agent(), project_id: "pa" }, query);
+    expect(before.hits[0]?.document_id).toBe(doc.id);
+    const preview = svc.previewMove(agent(), a.id, b.id, [doc.id, file.id]);
+    expect(svc.getDocument(agent(), doc.id).kb_id).toBe(a.id);
+    await svc.stop();
+    svc.moveDocuments(agent(), preview);
+    expect((await svc.search({ ...agent(), project_id: "pa" }, query)).hits).toEqual([]);
+    expect(existsSync(join(root, "documents", a.id, `${doc.id}.md`))).toBe(false);
+    expect(existsSync(join(root, "documents", b.id, `${doc.id}.md`))).toBe(true);
+    expect(existsSync(join(root, "originals", b.id, file.id))).toBe(true);
+    svc.start();
+    await svc.jobs.idle();
+    expect(
+      (await svc.search({ ...agent(), project_id: "pb" }, query)).hits[0]?.passages[0]?.citation,
+    ).toBe(before.hits[0]?.passages[0]?.citation);
+    expect(svc.readCitation(agent(), doc.id, 1, 0).content).toContain("lodestar");
+    expect((await svc.search({ ...agent(), project_id: "pa" }, query)).hits).toEqual([]);
+  });
+  test("a late storage conflict restores earlier files and catalog ownership", async () => {
+    const { a, b } = pair();
+    const first = svc.createDocument(agent(), a.id, { title: "Left", content: "left" });
+    const second = svc.createDocument(agent(), a.id, { title: "Right", content: "right" });
+    await svc.jobs.idle();
+    const plan = svc.previewMove(agent(), a.id, b.id, [first.id, second.id]);
+    svc.engine.storage.putProjection(b.id, second.id, "occupied");
+    expect(() => svc.moveDocuments(agent(), plan)).toThrow("storage conflict");
+    expect(svc.engine.storage.hasProjection(a.id, first.id)).toBe(true);
+    expect(svc.engine.storage.hasProjection(b.id, first.id)).toBe(false);
+    expect(svc.getDocument(human(), first.id).kb_id).toBe(a.id);
+    expect(svc.getDocument(human(), second.id).kb_id).toBe(a.id);
+  });
+  test("stale preview, conflict, dependencies and lost edit rights leave the entire batch in place", async () => {
+    const { a, b } = pair();
+    const first = svc.createDocument(agent(), a.id, { title: "First", content: "original" });
+    const second = svc.createDocument(agent(), a.id, {
+      title: "Second",
+      content: "derived",
+      derived_from: [first.id],
+    });
+    await svc.jobs.idle();
+    const plan = () => svc.previewMove(agent(), a.id, b.id, [first.id, second.id]);
+    expect(() => svc.previewMove(agent(), a.id, b.id, [first.id])).toThrow("dependent");
+    const before = plan();
+    svc.updateDocument(agent(), second.id, { expected_revision: 1, content: "revised" });
+    await svc.jobs.idle();
+    expect(() => svc.moveDocuments(agent(), before)).toThrow(ConflictError);
+    const next = plan();
+    svc.createDocument(agent(), b.id, { title: "Second", content: "collision" });
+    expect(() => svc.moveDocuments(agent(), next)).toThrow(ConflictError);
+    svc.updateKb(human(), b.id, { editable_by: ["ui"] });
+    expect(() => svc.moveDocuments(agent(), next)).toThrow(ForbiddenError);
+    expect(svc.getDocument(agent(), first.id).kb_id).toBe(a.id);
+    expect(svc.getDocument(agent(), second.id).kb_id).toBe(a.id);
+  });
+});

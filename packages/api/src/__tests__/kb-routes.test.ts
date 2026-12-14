@@ -101,6 +101,13 @@ describe("/api/kb", () => {
     expect(global.knowledge_bases.map((k: { id: string }) => k.id)).toEqual([learnId]);
   });
 
+  test("CLI selected owner rejects mismatched direct and nested targets", async () => {
+    const headers = { "X-Orc-Source": "cli", "X-Orc-Kb-Owner": "other" };
+    for (const suffix of ["", "/documents", "/digest"])
+      expect((await call("GET", `/kb/bases/${kbId}${suffix}`, undefined, headers)).status).toBe(
+        403,
+      );
+  });
   test("project deletion refuses while it owns a KB", async () => {
     const res = await req(app, "DELETE", `/projects/${projectId}`);
     expect(res.status).toBe(409);

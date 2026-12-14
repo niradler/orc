@@ -507,13 +507,18 @@ A default project applies when `project` is omitted; pass any project to work el
 
 ### Knowledge bases
 
+Ask Assistant to move selected documents, for example “Move Tide schedule from Alpha’s Reference KB to Beta’s Reference KB, keeping its history.” Assistant can find the two IDs with `kb_list` using `scope: "all"` and select documents with `kb_documents`. Check the source, destination, paths, IDs and revisions in the approval request. Approve within two minutes or decline to leave everything in place.
+
+`kb_move` requires an active built-in Assistant chat and edit access to both project KBs. It moves 1–50 documents together, including revision history, uploaded originals and stable citations. Search in the destination becomes available as indexing completes. A changed selection or occupied path requires a fresh review. Wait for processing to finish first. Include cited documents, originals and derived documents together. Folder sources, KB assets and document comments cannot transfer across projects.
+
 | Tool              | Description                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------- |
-| `kb_list`         | Knowledge bases visible from the project, with document counts and edit rights     |
+| `kb_list`         | Owning project or global scope, document counts and edit rights     |
 | `kb_search`       | Search documents (exact title/path, full-text and vectors, fused)                  |
 | `kb_evidence`     | Budgeted evidence pack of cited passages for a question                            |
 | `kb_read`         | Read a document (whole, one section, a line range) or a passage by citation handle |
 | `kb_documents`    | List documents in a knowledge base                                                 |
+| `kb_move` | Request approval with `source_kb_id`, `destination_kb_id` and `document_ids` |
 | `kb_write`        | Create a Markdown document or fully replace one                                    |
 | `kb_document`     | Change one document                                                                |
 | `kb_manage`       | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest.                                          |

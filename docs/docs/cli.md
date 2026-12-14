@@ -136,6 +136,10 @@ Memories are short project facts. Every subcommand takes `-p, --project` (defaul
 
 ## Knowledge bases
 
+Use `-p <name>` or `--project <name>` on each KB command that targets a base, document, comment, source or digest. For example, run `orc kb docs -p Beta Reference` before `orc kb add -p Beta Reference notes.md`. An explicit project requires a matching owner, even for IDs and citation handles. Use `--no-project` to target global knowledge and `--global` to create a global KB.
+
+Without a selection, the active project and global KBs are visible. If your directory is inside another local project's folder, writes stop until you choose explicitly. Check the owner in `orc kb list --scope all`, `orc kb docs` or `orc kb digest show`. JSON output includes `project` (null for global). To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-bases).
+
 | Command | Main flags |
 | --- | --- |
 | `orc kb list` | `-p`, `--no-project`, `-s, --scope default\|project\|global\|all` |

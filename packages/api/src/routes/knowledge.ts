@@ -21,6 +21,8 @@ import {
   KbUpdateSchema,
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
+import { getSqlite } from "@orc/db/client";
+import { kbOwner } from "@orc/db/kb";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -73,6 +75,31 @@ export function kbContext(c: Context): KbCallContext {
     ...(project ? { project_id: project } : {}),
   };
 }
+
+// The CLI carries its selected owner through direct IDs, which bypass list filtering.
+app.use("/kb/:kind/:target/*", async (c, next) => {
+  const { kind, target } = c.req.param();
+  const expected = c.req.header("x-orc-kb-owner");
+  const ctx = kbContext(c);
+  if (
+    (expected !== undefined || (ctx.source === "cli" && ctx.project_id)) &&
+    ["bases", "documents", "comments", "sources", "citations"].includes(kind)
+  ) {
+    const citation = kind === "citations" ? parseCitation(target) : null;
+    const owner = kbOwner(
+      getSqlite(),
+      citation ? "documents" : kind,
+      citation?.document_id ?? target,
+    );
+    if (
+      expected !== undefined
+        ? owner !== (expected === "global" ? null : expected)
+        : owner !== null && owner !== ctx.project_id
+    )
+      throw new ForbiddenError("Target does not belong to the selected project");
+  }
+  return next();
+});
 
 const Json = z.any().openapi({ type: "object" });
 const ok = (description: string) => ({
