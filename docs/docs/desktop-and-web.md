@@ -536,6 +536,16 @@ root `index.md` with `okf_version`, and `log.md`. `verified`, `generated`, `stat
 deprioritized. Use folder registration to bring in an Obsidian vault and Upload for a
 Notion Markdown export. Notion databases are not imported.
 
+To collect project lessons, open **Knowledge → New knowledge base**, choose a project
+under **Belongs to**, then select **Enable project Learnings** and confirm. ORC creates
+a KB named after the project and enables a daily digest at 03:00 in the scheduler’s
+time zone. The default backend runs the digest. Check its tool permissions under
+**Digest**. Choose **Pause schedule** there to stop future runs and keep the documents.
+
+New projects start without Learnings. On upgrade, ORC pauses unchanged automatic
+starter schedules and keeps existing documents. New digest schedules created
+separately start paused unless explicitly enabled. Use **Resume schedule** to turn one on.
+
 Each knowledge base can have a digest agent that maintains it on a schedule, which makes
 the KB an active personal or company brain: personal brains are project KBs, company
 brains are global KBs every agent can read. The digest asks for a tool whitelist;

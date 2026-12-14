@@ -1,5 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
-import { API_BASE, AUTH_HEADERS, apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
+import {
+  API_BASE,
+  AUTH_HEADERS,
+  apiDelete,
+  apiGet,
+  apiPost,
+  gotoView,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
 import { openKbContext, selectKnowledgeBase } from "./_knowledge-ui";
 
 type Kb = { id: string; name: string };
@@ -41,6 +50,43 @@ async function digestBackends(request: Parameters<typeof apiGet>[0]): Promise<Ba
 }
 
 test.describe("Knowledge base digest", () => {
+  test("project Learnings requires opt-in and enables one daily digest", async ({
+    page,
+    request,
+  }) => {
+    const name = tid("Studio");
+    const project = await apiPost<{ id: string }>(request, "/projects", { name });
+    await gotoView(page, "knowledge");
+    await page.getByTestId("kb-create").click();
+    await page.getByTestId("kb-owner-select").click();
+    await page.getByRole("option", { name, exact: true }).click();
+    const optIn = page.getByTestId("kb-learnings-opt-in");
+    await expect(optIn).not.toBeChecked();
+    await optIn.check();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-dark.png"),
+    });
+    await toggleThemeInPlace(page);
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-light.png"),
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-phone.png"),
+    });
+    await page.getByTestId("kb-create-submit").click();
+    await expect(page.getByTestId("kb-overview-name")).toHaveText(`${name} learnings`);
+    const kb = await apiPost<Kb>(request, "/kb/learnings", { project_id: project.id });
+    const saved = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+    expect(saved.digest).toMatchObject({
+      enabled: true,
+      schedule: { type: "cron", cron: "0 3 * * *" },
+    });
+  });
   test("add a digest from the template, edit it and remove it", async ({ page, request }) => {
     const kb = await createKb(request, tid("pw-kb-digest"));
     try {
@@ -136,6 +182,8 @@ test.describe("Knowledge base digest", () => {
       await dialog.getByTestId("kb-digest-save").click();
       await expect(dialog).toHaveCount(0);
       await expect(section.getByTestId("kb-digest-summary")).toContainText("Mondays at 04:00");
+      await expect(section.getByTestId("kb-digest-enabled")).toHaveText("Paused");
+      await section.getByTestId("kb-digest-toggle").click();
       await expect(section.getByTestId("kb-digest-next-run")).toContainText("next run");
       await expect(section.getByTestId("kb-digest-enabled")).toHaveText("On");
       await expect(section.getByTestId("kb-digest-toggle")).toHaveText("Pause schedule");

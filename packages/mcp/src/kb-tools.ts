@@ -148,11 +148,11 @@ export const kbToolDefinitions = [
   {
     name: "kb_manage",
     description:
-      "Create, update or delete a knowledge base. create: name (+ description) in the project, or global:true. " +
+      "enable_learnings opts a project into a Learnings KB and enabled daily digest. Create, update or delete a knowledge base. create: name (+ description) in the project, or global:true. " +
       "update/delete need a KB that allows mcp (kb_list shows editable). delete removes every document and the " +
       "digest; pass confirm = the KB's exact name.",
     inputSchema: z.object({
-      action: z.enum(["create", "update", "delete"]),
+      action: z.enum(["create", "update", "delete", "enable_learnings"]),
       kb_id: z.string().optional().describe("For update and delete"),
       name: KbCreateSchema.shape.name.optional(),
       description: KbUpdateSchema.shape.description,
@@ -524,6 +524,16 @@ export async function executeKbTool(
       return lines.length ? lines.join("\n") : "Nothing to maintain.";
     }
     case "kb_manage": {
+      if (args.action === "enable_learnings") {
+        if (!projectId || args.global) throw new ValidationError("Select a project for Learnings");
+        const kb = svc.jobHooks
+          ? svc.enableLearnings(ctx, projectId)
+          : await orcApi<{ name: string; id: string }>("POST", "/kb/learnings", {
+              body: { project_id: projectId },
+              headers: apiHeaders(ctx),
+            });
+        return `Enabled knowledge base ${kb.id} "${kb.name}" and its digest.`;
+      }
       const action = args.action as "create" | "update" | "delete";
       if (action === "create") {
         if (!args.name) throw new ValidationError("create needs name");

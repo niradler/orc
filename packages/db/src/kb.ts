@@ -1,4 +1,11 @@
 import type { Database } from "bun:sqlite";
+import {
+  KB_DIGEST_DEFAULT_CRON,
+  KB_DIGEST_TEMPLATE,
+  LEARNINGS_DESCRIPTION,
+  learningsName,
+} from "@orc/core/kb";
+import { kbDigestCommand, kbDigestJobName } from "./kb-digest.js";
 
 /**
  * Knowledge base catalog in orc.db - authoritative for KBs, documents, revisions, labels, links,
@@ -185,17 +192,22 @@ export function installKnowledgeBases(sqlite: Database): void {
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_job_idx ON kb_digests(job_id);
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_token_idx ON kb_digests(token) WHERE token IS NOT NULL;
 
-    -- Scopes ('global' or a project id) already given their starter Learnings KB, so one that a
-    -- user deletes is not created again.
+    -- A null opt-in time identifies a legacy starter marker.
     CREATE TABLE IF NOT EXISTS kb_starters (
       scope_key TEXT PRIMARY KEY,
       kb_id TEXT,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      opted_in_at INTEGER
     );
   `);
   // Existing revisions keep the original segmentation, including after an index rebuild.
   sqlite
     .transaction(() => {
+      const starters = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_starters)").all();
+      if (!starters.some((c) => c.name === "opted_in_at")) {
+        sqlite.exec("ALTER TABLE kb_starters ADD COLUMN opted_in_at INTEGER");
+        if (sqlite.query("SELECT 1 FROM kb_starters LIMIT 1").get()) migrateStarterDigests(sqlite);
+      }
       const columns = sqlite.query("PRAGMA table_info(kb_document_revisions)").all() as {
         name: string;
       }[];
@@ -205,6 +217,49 @@ export function installKnowledgeBases(sqlite: Database): void {
         );
     })
     .immediate();
+}
+
+// Legacy markers also recorded pre-existing user KBs. Match the original creator's
+// signature and preserve manual names, replacement jobs and edited schedules.
+export function migrateStarterDigests(db: Database) {
+  const rows = db
+    .query<
+      { id: string; project: string; job: string | null; untouched: number },
+      [string, string, string]
+    >(`
+    SELECT k.id, p.name AS project, j.id AS job,
+      (d.updated_at=d.created_at AND d.instructions=? AND j.trigger_type='cron' AND j.cron_expr=?
+        AND j.timeout_secs=1800 AND j.updated_at IN (j.created_at,j.last_run_at)
+        AND NOT EXISTS (SELECT 1 FROM audit_log a, json_each(a.subject_ids) x
+          WHERE x.value=j.id AND (a.action='job.updated' OR
+            (a.action='kb.digest.set' AND (a.actor!='orc' OR a.note!='defaults'))))) AS untouched
+    FROM kb_starters s JOIN knowledge_bases k ON k.id=s.kb_id AND k.project_id=s.scope_key
+    JOIN projects p ON p.id=s.scope_key
+    LEFT JOIN kb_digests d ON d.kb_id=k.id AND d.created_at BETWEEN s.created_at AND s.created_at+5000
+    LEFT JOIN jobs j ON j.id=d.job_id AND j.project_id=k.project_id
+    WHERE s.opted_in_at IS NULL AND k.name='Learnings' AND k.description=?
+      AND s.created_at BETWEEN k.created_at AND k.created_at+5000
+      AND NOT EXISTS (SELECT 1 FROM audit_log a,json_each(a.subject_ids) x
+        WHERE a.action='kb.created' AND x.value=k.id AND a.actor!='orc')
+  `)
+    .all(KB_DIGEST_TEMPLATE, KB_DIGEST_DEFAULT_CRON, LEARNINGS_DESCRIPTION);
+  for (const row of rows) {
+    const name = learningsName(row.project);
+    db.query("UPDATE OR IGNORE knowledge_bases SET name=? WHERE id=?").run(name, row.id);
+    if (!row.job) continue;
+    db.query(`UPDATE jobs SET name=?, description=?,
+      enabled=CASE WHEN ? THEN 0 ELSE enabled END,
+      next_run_at=CASE WHEN ? THEN NULL ELSE next_run_at END
+      WHERE id=? AND name=? AND command=? AND description='Digest for knowledge base "Learnings"'`).run(
+      kbDigestJobName(row.id, row.project),
+      `Digest for knowledge base "${name}"`,
+      row.untouched,
+      row.untouched,
+      row.job,
+      kbDigestJobName(row.id),
+      kbDigestCommand(row.id),
+    );
+  }
 }
 
 /** Project deletion must refuse while the project still owns KBs (no silent re-scoping). */

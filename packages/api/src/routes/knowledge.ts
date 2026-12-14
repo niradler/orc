@@ -19,6 +19,7 @@ import {
   KbLabelManageSchema,
   KbSearchSchema,
   KbUpdateSchema,
+  LearningsInputSchema,
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
@@ -106,6 +107,18 @@ app.openapi(
     c.json({
       knowledge_bases: (await svc()).listKbs(kbContext(c), c.req.valid("query").scope),
     }),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/learnings",
+    tags,
+    summary: "Enable project Learnings and its daily digest",
+    request: json(LearningsInputSchema),
+    responses: ok("Project Learnings knowledge base"),
+  }),
+  async (c) => c.json((await svc()).enableLearnings(kbContext(c), c.req.valid("json").project_id)),
 );
 
 app.openapi(

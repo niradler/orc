@@ -275,6 +275,7 @@ setup.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `POST` | `/kb/learnings` | Enable Learnings for an active project with `{"project_id":"…"}`. Returns the project KB and enables its digest. |
 | `GET` `POST` | `/kb/bases` | List / create knowledge bases |
 | `GET` `PATCH` `DELETE` | `/kb/bases/{id}` | Read / update / delete |
 | `GET` `POST` | `/kb/bases/{id}/documents` | List / create Markdown documents |

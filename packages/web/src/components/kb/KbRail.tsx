@@ -150,7 +150,12 @@ export function KbRail({
                   onClick={() => onSelectKb(base.id)}
                 >
                   <BookOpen size={14} className="shrink-0 text-outline" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{base.name}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{base.name}</span>
+                    <span className="block truncate text-xs font-normal text-outline">
+                      {projectName(base.project_id)}
+                    </span>
+                  </span>
                   <span className="text-xs font-normal tabular-nums text-outline">
                     {base.document_count}
                   </span>
