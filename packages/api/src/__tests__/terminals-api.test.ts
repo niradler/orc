@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +30,7 @@ import {
   terminalSocketTarget,
   terminalWebsocket,
 } from "../terminals/ws.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 class FakePty implements PtyHandle {
   pid = 7;
@@ -129,14 +128,16 @@ beforeAll(async () => {
   );
 });
 
-afterAll(() => {
+afterAll(async () => {
   getTerminalManager().shutdown();
   setTerminalManager(null);
   process.env.PATH = originalPath;
   delete process.env.ORC_TERMINALS_ENABLED;
   teardownTestApp();
   resetConfig();
-  rmSync(root, { recursive: true, force: true });
+  // Executed probe binaries can keep Windows handles open past exit under
+  // load; Bun ignores rmSync maxRetries, so retry EBUSY explicitly.
+  await removeTempTree(root);
 });
 
 describe("per-terminal hosts", () => {

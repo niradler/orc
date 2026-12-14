@@ -1,7 +1,6 @@
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { expect, type Page, test } from "@playwright/test";
-import { holdChatStream } from "./_chat-stream";
-import { openChatActions } from "./_chat-ui";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 const headers = { Authorization: `Bearer ${API_SECRET}` };
@@ -23,123 +22,11 @@ test.beforeEach(async ({ page, request }) => {
 async function openBlankChat(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   const panel = page.getByTestId("chat-panel").filter({ visible: true });
   await expect(panel.getByTestId("chat-input")).toBeVisible();
   return panel;
 }
-
-test("focus chat hides the header state and queue while keeping the composer, Stop and errors", async ({
-  page,
-}) => {
-  const panel = await openBlankChat(page, 1440);
-  const release = await holdChatStream(page);
-  try {
-    await panel.getByTestId("chat-input").fill("Respond after 3000ms. Reply with exactly: FIRST.");
-    await panel.getByTestId("chat-send-button").click();
-    await expect(panel).toHaveAttribute("data-streaming", "true");
-    await panel.getByTestId("chat-input").fill("Reply with exactly: SECOND.");
-    await panel.getByTestId("chat-send-button").click();
-    await expect(panel.getByTestId("chat-message-queue")).toHaveCount(1);
-    // The header's session state is the detail focus mode removes.
-    await expect(panel.getByTestId("chat-header-state")).toBeVisible();
-
-    await expect(panel.getByTestId("chat-focus-toggle")).toHaveCount(0);
-    await openChatActions(page);
-    await page.getByTestId("chat-focus-menu").click();
-    await expect(panel).toHaveAttribute("data-focus", "true");
-    // Focus hides the chrome a reader does not need mid-conversation.
-    await expect(panel.getByTestId("chat-header-state")).toHaveCount(0);
-    await expect(panel.getByTestId("chat-message-queue")).toHaveCount(0);
-    // But never the working controls or the transcript.
-    await expect(panel.getByTestId("chat-composer-box")).toBeVisible();
-    await expect(panel.getByTestId("chat-input")).toBeVisible();
-    await expect(panel.getByTestId("chat-cancel-button")).toBeVisible();
-    await expect(panel.getByTestId("chat-messages")).toBeVisible();
-  } finally {
-    await release();
-  }
-  await expect(panel).toHaveAttribute("data-streaming", "false");
-  await expect(panel.getByTestId("chat-message-content").last()).toContainText("SECOND");
-
-  // Escape leaves focus, and the header state comes back.
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveAttribute("data-focus", "false");
-  await expect(panel.getByTestId("chat-header-state")).toBeVisible();
-
-  // The session actions menu toggles it again, and keeps Escape for itself.
-  await openChatActions(page);
-  await expect(page.getByTestId("chat-focus-menu")).toHaveAttribute("aria-pressed", "false");
-  await page.getByTestId("chat-focus-menu").click();
-  await expect(panel).toHaveAttribute("data-focus", "true");
-  await expect(panel.getByTestId("chat-header-state")).toHaveCount(0);
-  await openChatActions(page);
-  await expect(page.getByTestId("chat-actions-menu")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("chat-actions-menu")).toBeHidden();
-  await expect(panel).toHaveAttribute("data-focus", "true");
-
-  // An error stays visible and Send stays usable in focus.
-  await page.route("**/api/chat/stream", async (route) => {
-    if (route.request().postDataJSON()?.messages?.[0]?.content === "FAIL PLEASE") {
-      await route.fulfill({
-        status: 400,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Selected agent is unavailable." }),
-      });
-      return;
-    }
-    await route.continue();
-  });
-  await panel.getByTestId("chat-input").fill("FAIL PLEASE");
-  await panel.getByTestId("chat-send-button").click();
-  await expect(panel.getByTestId("chat-error")).toContainText("Selected agent is unavailable");
-  await expect(panel.getByTestId("chat-composer-box")).toBeVisible();
-  await expect(panel).toHaveAttribute("data-focus", "true");
-
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveAttribute("data-focus", "false");
-});
-
-test("focus chat keeps the phone composer reachable without overflow", async ({ page }) => {
-  const panel = await openBlankChat(page, 390);
-  // The phone title's project · host line is the detail focus removes.
-  await expect(panel.getByTestId("session-project-breadcrumb")).toBeVisible();
-  await panel.getByTestId("chat-options-button").click();
-  await page.getByTestId("chat-focus-menu").click();
-  await expect(panel).toHaveAttribute("data-focus", "true");
-  await expect(panel.getByTestId("session-project-breadcrumb")).toHaveCount(0);
-  await expect(panel.getByTestId("chat-composer-box")).toBeVisible();
-
-  const input = await panel.getByTestId("chat-input").boundingBox();
-  expect(input?.y ?? -1).toBeGreaterThanOrEqual(0);
-  expect((input?.y ?? 0) + (input?.height ?? 0)).toBeLessThanOrEqual(900);
-  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
-  // Every phone control keeps its 44px target.
-  for (const id of ["chat-options-button", "chat-send-button", "chat-attach-button"]) {
-    const box = await panel.getByTestId(id).boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-  }
-
-  const release = await holdChatStream(page);
-  try {
-    await panel.getByTestId("chat-input").fill("Respond after 3000ms. Reply with exactly: PHONE.");
-    await panel.getByTestId("chat-send-button").click();
-    await expect(panel.getByTestId("chat-cancel-button")).toBeVisible();
-  } finally {
-    await release();
-  }
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveAttribute("data-focus", "false");
-
-  // Focus belongs to this chat: starting another chat leaves focus.
-  await panel.getByTestId("chat-options-button").click();
-  await page.getByTestId("chat-focus-menu").click();
-  await expect(panel).toHaveAttribute("data-focus", "true");
-  await panel.getByTestId("chat-clear-button").click();
-  await expect(panel).toHaveAttribute("data-focus", "false");
-});
 
 for (const width of [1440, 390]) {
   test(`blank chat centres the hero composer and the first send docks it at ${width}px`, async ({

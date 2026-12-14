@@ -252,13 +252,20 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
   await form.getByTestId("assistant-idle").fill("120");
   await form.getByTestId("assistant-handoff").fill("35");
   await form.getByTestId("assistant-burst").fill("80");
-  await form.getByTestId("assistant-model").fill("assistant-e2e-model");
+  await form.getByTestId("assistant-provider").selectOption("claude");
+  await form.getByTestId("assistant-effort").selectOption("high");
+  await form.getByTestId("assistant-model").selectOption("__custom__");
+  await form.getByTestId("assistant-model-custom").fill("assistant-e2e-model");
   await form.getByTestId("assistant-settings-save").click();
   await expect(form.getByRole("status")).toHaveText("Saved");
   await expectNoHorizontalOverflow(page);
+  await form.getByTestId("assistant-provider").scrollIntoViewIfNeeded();
+  await expect(form.getByTestId("assistant-agent")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("assistant-settings-phone.png") });
   const saved = await request.get("/api/settings/assistant", { headers });
   expect((await saved.json()).settings).toMatchObject({
+    providerId: "claude",
+    effort: "high",
     idleSeconds: 120,
     handoffPercent: 35,
     burstPercent: 80,
@@ -266,9 +273,78 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
   });
   await page.reload();
   await expect(form.getByTestId("assistant-idle")).toHaveValue("120");
+  await expect(form.getByTestId("assistant-model")).toHaveValue("assistant-e2e-model");
+  await expect(form.getByTestId("assistant-effort")).toHaveValue("high");
   await request.put("/api/settings/assistant", {
     headers,
-    data: { providerId: null, model: "", idleSeconds: 300, handoffPercent: 40, burstPercent: 70 },
+    data: {
+      providerId: null,
+      model: "",
+      effort: "",
+      idleSeconds: 300,
+      handoffPercent: 40,
+      burstPercent: 70,
+    },
+  });
+});
+
+test("Assistant settings derive the runtime from the provider with model listing and effort on desktop", async ({
+  page,
+  request,
+}) => {
+  await page.route("**/api/chat/models?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const id = params.get("providerId");
+    return route.fulfill({
+      json: {
+        models: [{ id: `${id}-model`, label: `${params.get("agent")} model` }],
+        warning: null,
+      },
+    });
+  });
+  await page.goto("/settings?settingsSection=assistant");
+  const form = page.getByTestId("assistant-settings");
+  await expect(form.getByTestId("assistant-agent")).toHaveCount(0);
+  await form.getByTestId("assistant-provider").selectOption("claude");
+  const model = form.getByTestId("assistant-model");
+  await expect(model.locator("option[value='claude-model']")).toHaveText("claude model");
+  await model.selectOption("claude-model");
+  await form.getByTestId("assistant-effort").selectOption("high");
+  await form.getByTestId("assistant-provider").selectOption("codex");
+  await expect(model.locator("option[value='codex-model']")).toHaveText("codex model");
+  await expect(model).toHaveValue("");
+  await expect(form.getByTestId("assistant-effort")).toHaveValue("");
+  await form.getByTestId("assistant-provider").selectOption("claude");
+  await expect(model.locator("option[value='']")).toHaveText("Provider default");
+  await expect(model.locator("option[value='__custom__']")).toHaveText("Custom model…");
+  await expect(form.getByTestId("assistant-effort")).toBeEnabled();
+  await form.getByTestId("assistant-effort").selectOption("high");
+  await model.selectOption("__custom__");
+  await form.getByTestId("assistant-model-custom").fill("assistant-desktop-model");
+  await expect(form.getByTestId("assistant-permission-mode")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({
+    path: test.info().outputPath("assistant-settings-desktop.png"),
+    fullPage: true,
+  });
+  await form.getByTestId("assistant-settings-save").click();
+  await expect(form.getByRole("status")).toHaveText("Saved");
+  const saved = await request.get("/api/settings/assistant", { headers });
+  expect((await saved.json()).settings).toMatchObject({
+    providerId: "claude",
+    effort: "high",
+    model: "assistant-desktop-model",
+  });
+  await request.put("/api/settings/assistant", {
+    headers,
+    data: {
+      providerId: null,
+      model: "",
+      effort: "",
+      idleSeconds: 300,
+      handoffPercent: 40,
+      burstPercent: 70,
+    },
   });
 });
 
@@ -294,14 +370,105 @@ test("Assistant goes from the side panel to full screen and back on the same thr
   await expect(page).toHaveURL(/\/chat\?.*assistant=1/);
   await expect(page.getByTestId("session-home").getByText("ROUNDTRIP-ANSWER")).toBeVisible();
   await page.getByTestId("chat-side-panel-button").click();
-  await expect(page).toHaveURL(/\/tasks\?.*assistant=side/);
-  expect(new URL(page.url()).searchParams.get("chatThread")).toBe(id);
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/tasks" &&
+      url.searchParams.get("assistant") === "side" &&
+      url.searchParams.get("chatThread") === id,
+  );
   await expect(side.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/chat?project=all&assistant=1");
   await expect(page.getByText("ROUNDTRIP-ANSWER")).toBeVisible();
   await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
+});
+
+test("Assistant side panel lists only persistent agents and full chat opens regular sessions", async ({
+  page,
+  request,
+}) => {
+  const regular = randomUUID();
+  await seedThread(request, {
+    id: regular,
+    title: "REGULAR-SESSION",
+    config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
+    backend: "claude",
+    runtimeId: null,
+    host: null,
+    sourceId: null,
+    updatedAt: Date.now(),
+    messages: [message("user", "REGULAR-QUESTION"), message("assistant", "REGULAR-ANSWER")],
+  });
+  const row = (container: ReturnType<Page["locator"]>) =>
+    container.locator(`[data-history-id="chat:${regular}"] button`).first();
+
+  const pkg = await request.post("/api/agent-packages", {
+    headers,
+    data: {
+      name: "picker-fixture",
+      format: "apm",
+      content: "name: picker-fixture\nversion: 1.0.0\n",
+      files: [
+        {
+          path: ".apm/agents/reviewer.agent.md",
+          content: "---\nname: Reviewer\ndescription: Review changes\n---\nReview.",
+        },
+      ],
+    },
+  });
+  expect(pkg.ok()).toBe(true);
+  const created = await request.put("/api/agent-instances/reviewer", {
+    headers,
+    data: { definition: { id: "reviewer", profile: "picker-fixture/reviewer" } },
+  });
+  expect(created.ok()).toBe(true);
+  await page.goto("/activity?project=all");
+  await page.getByTestId("assistant-open-button").click();
+  const side = page.getByTestId("side-chat");
+  const picker = side.getByTestId("persistent-sessions");
+  await expect(picker).toHaveValue("assistant");
+  await expect(side.getByTestId("chat-sessions-button")).toHaveCount(0);
+  await expect(side.getByTestId("chat-clear-button")).toHaveCount(0);
+  await expect(picker.locator('option[value="assistant"]')).toHaveCount(1);
+  await expect(picker).not.toContainText("REGULAR-SESSION");
+  await expect(picker.locator('option[value="reviewer"]')).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("assistant-persistent-side.png") });
+  await picker.selectOption("reviewer");
+  await expect(picker).toHaveValue("reviewer");
+  await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
+  await picker.selectOption("assistant");
+  await expect(picker).toHaveValue("assistant");
+
+  await page.goto("/chat?project=all&assistant=1");
+  const sidebar = page.getByTestId("chat-session-sidebar");
+  await expect(sidebar).toBeVisible();
+  await sidebar.getByTestId("session-navigation-recents").click();
+  await expect(row(sidebar)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("assistant-sessions-sidebar-desktop.png") });
+  await row(sidebar).click();
+  await expect(page).toHaveURL(
+    (url) => !url.searchParams.has("assistant") && url.searchParams.get("chatThread") === regular,
+  );
+  await expect(page.getByTestId("session-home").getByText("REGULAR-ANSWER")).toBeVisible();
+
+  await page.goto("/chat?project=all&assistant=1");
+  await expect(sidebar).toBeVisible();
+  await sidebar.getByTestId("chat-history-new").click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
+  await expect(page.getByRole("textbox", { name: "Message Assistant" })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/chat?project=all&assistant=1");
+  await page.getByTestId("chat-sessions-button").click();
+  const sessions = page.getByTestId("chat-sessions-dialog");
+  await expect(sessions).toBeVisible();
+  await sessions.getByTestId("session-navigation-recents").click();
+  await row(sessions).click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
+  await expect(page.getByText("REGULAR-ANSWER")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("assistant-sessions-phone.png") });
 });
 
 test("A job session link opens its read-only view instead of a resume error", async ({ page }) => {

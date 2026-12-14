@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { holdChatStream } from "./_chat-stream";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 const ask = (marker: string) =>
@@ -13,11 +14,8 @@ test.describe("Chat panel - end-to-end SSE round-trip", () => {
       API_SECRET,
     );
     await page.goto("/");
-    const panel = page.getByTestId("chat-panel");
-    const openBtn = page.getByTestId("chat-open-button");
-    await expect(panel.or(openBtn).first()).toBeVisible();
-    if (!(await panel.isVisible())) await openBtn.click();
-    await expect(panel).toBeVisible();
+    await openChatSurface(page);
+    await expect(page.getByTestId("chat-panel")).toBeVisible();
   });
 
   test("sending a message streams an assistant reply while keeping input available", async ({

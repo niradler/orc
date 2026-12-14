@@ -3,7 +3,9 @@
 The ORC Assistant is one persistent conversation in the web side panel that operates
 every ORC project through ORC's own MCP tools: tasks, flows, worker sessions on any
 coding agent, KB, memory, pads, skills and jobs. Open it with **Assistant** in the
-workspace header. On a phone it opens full screen.
+workspace header. Use the side panel selector to switch between the Assistant and
+other persistent agents. Open full-screen chat for regular session history and new
+conversations. On a phone the Assistant opens full screen.
 
 ## How it runs
 
@@ -16,13 +18,18 @@ workspace header. On a phone it opens full screen.
   `<ORC_HOME>/assistant/.apm/agents/assistant.agent.md`, followed by the bundled
   `orc-assistant` skill. Edit either one; delete the profile file to restore the default
   on the next message. A changed profile, skill or provider applies on the next message.
-- **Providers.** Claude and Codex. Pi is not offered: it cannot enforce approval rules.
-  The permission mode in **Settings → Assistant** (default: Default) means:
+- **Provider.** In **Settings → Assistant**, choose an enabled provider. Its profile
+  determines the runtime (Claude, Codex, Gemini, OpenCode or Pi). Choose a model from
+  the live catalog or enter a custom ID, then set reasoning effort and permission mode.
+  Automatic prefers the first enabled Claude provider, then Codex. The operating profile
+  and `orc-assistant` skill are unchanged. The permission mode (default: Default) means:
   - Claude: ORC tools only, no shell, all pre-approved. The mode sets only how far the
     Assistant may raise jobs and workers.
   - Codex: the mode is Codex's own approval and shell sandbox. Bypass runs an unsandboxed
-    shell. Repository work goes to worker sessions started
-  with `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
+    shell.
+  - Gemini, OpenCode, Pi: the mode applies where the adapter supports it; ORC reports any
+    rule-enforcement gap. Repository work goes to worker sessions started with
+    `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
 - **Tools.** The Assistant uses ORC's meta tools (`tool_search`, `tool_describe`,
   `tool_invoke`, and `tool_execute` when `mcp.code_execution` is on), like any session.
 - **Approvals.** None are enabled by default. Say in the Assistant's profile when you want
@@ -79,7 +86,7 @@ turn. The Assistant receives the card as context at the start of your next messa
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` `PUT` | `/settings/assistant` | Provider, model, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
+| `GET` `PUT` | `/settings/assistant` | `providerId`, `model`, `effort`, `agentOptions`, `permissionMode`, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
 | `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
 | `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
 

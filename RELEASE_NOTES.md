@@ -1,13 +1,15 @@
 # Release v0.1.79
 
 ### Added
+- Choose an Assistant provider, select a discovered or custom model and set reasoning effort where supported [#759]
+- Switch between persistent agents in the Assistant side panel and browse regular sessions in full-screen chat [#754]
 - Serve MCP protocol 2026-07-28 over HTTP and stdio with TypeScript SDK 2.5.0, preserving authentication, tool selection and project scope [#739]
 - Run long MCP calls as durable background tasks with official Tasks schemas, executor PID tracking and cross-process cancellation [#739]
 - Let Pi negotiate the MCP protocol, use the final task poll directly and answer task forms when interactive [#739]
 - Route synchronous 2026 stdio forms through ORC human requests while keeping live 2025 stdio elicitation [#739]
 - Let external MCP agents wake the Assistant with session_send and wait for the new reply with session_wait [#735]
 - Deliver session questions to MCP clients as task input_required, live elicitation or pending_question, answerable with the new session_answer tool [#735]
-- Hide automated flow and job runs from session history by default and mark them with a robot icon [#734]
+- Hide automated flows, jobs, factory runs and knowledge digests from session history by default and mark them with a robot icon [#734]
 - Preview saved task flows and local custom definitions in Flows → Saved with recent runs, exact graphs and ledgers [#724]
 - Start the desktop API without waiting for the login shell by resolving PATH once in the background [#737]
 - Stamp local CLI installs with the build tag so a same-version dev update replaces stale binaries [#737]
@@ -16,7 +18,15 @@
 - Compact adjacent chat replay text for slow readers while keeping tool, approval and turn boundaries lossless [#740]
 - Scope local session watcher refreshes to the changed provider instead of rescanning every adapter [#741]
 
+### Changed
+- Send messages into a running session by default when steering is permitted and supported. Use explicit queue mode to wait for the next safe point [#747]
+- Remove Focus chat and the header chat shortcut. Open Chat from the navigation menu [#746]
+
 ### Fixed
+- Handle root-only API paths safely and reject ambiguous server addresses in connection settings [#742]
+- Initialize the bundled MCP tool registry before handling stdio calls [#755]
+- Correct the saved flow example so it validates and simulates with the current schema [#750]
+- Isolate model catalog tests from local provider settings and stabilize job and terminal tests under load [#760]
 - Wait for daemon readiness before rolling back a macOS desktop update, and report terminal startup errors to the helper [#723]
 - Release closed chats on close while preserving unsent work, approvals and active streams [#732]
 - Bound transcript parse caches, discard inactive transcript queries and expire idle warm Claude runtimes [#732]

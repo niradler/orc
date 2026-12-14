@@ -113,6 +113,9 @@ async function createShard(index: number): Promise<Shard> {
     throw error;
   }
   const dbPath = explicitDb ?? join(home, "state.db");
+  const inherited = { ...process.env };
+  for (const key of ["ORC_RELEASE_APP", "ORC_RELEASE_WORKDIR", "ORC_LOG_FILE"])
+    delete inherited[key];
   return {
     reservation,
     port,
@@ -120,7 +123,7 @@ async function createShard(index: number): Promise<Shard> {
     home,
     api: undefined,
     env: {
-      ...process.env,
+      ...inherited,
       [pathKey()]: agentPath(home),
       HOME: home,
       USERPROFILE: home,
@@ -136,6 +139,13 @@ async function createShard(index: number): Promise<Shard> {
       ORC_API_PORT: port,
       ORC_DB_PATH: dbPath,
       ORC_KNOWLEDGE_ROOT: join(home, "knowledge"),
+      // The runner can itself be an ORC agent; keep its identity out of the fixture API.
+      ORC_HOME: join(home, ".orc"),
+      ORC_SESSION_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
+      ORC_API_BASE: `http://127.0.0.1:${port}`,
+      ORC_SUPERVISED_SERVER: "",
+      ORC_DESKTOP_LAUNCH_ID: "",
       ORC_API_SECRET: "dev",
       ORC_E2E_CHAT_MOCK: "1",
       ORC_E2E_GOAL_FIXTURE: "1",

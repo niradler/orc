@@ -3,14 +3,13 @@ import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { getSqlite } from "@orc/db/client";
 import { ScratchpadStore } from "@orc/db/scratchpads";
+import { type McpMode, parseMcpMode } from "@orc/mcp/meta-tools";
 import {
   createMcpServer,
-  type McpMode,
   McpToolSelectionSchema,
-  parseMcpMode,
   parseMcpProjects,
   resolveMcpProjects,
-} from "@orc/mcp";
+} from "@orc/mcp/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { clientOrigin } from "../lib/client-origin.js";

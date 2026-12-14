@@ -1157,7 +1157,7 @@ export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
     assistant: { id: instanceId },
-    config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
+    config: ChatSettingsSchema.parse({ agent: "claude" }),
     backend: "claude",
     runtimeId: null,
     cwd: project.scope,
@@ -1202,9 +1202,17 @@ async function seedAssistantJobs(
     const routines: readonly string[] = definition?.routines ?? ["memory-digest", "morning-brief"];
     const jobName = (key: string) => (builtin ? key : `${instanceId}-${key}`);
     if (routines.every((key) => seeded.has(jobName(key)))) return;
-    const agent =
+    const assistantAgent =
       assistantProvider(assistantSettings(instanceId).settings, chatMockEnabled())?.agent ??
       "claude";
+    // Seeded routines are read_only; only allowlist-capable backends can run them.
+    const capableAgent = (agent: string) => backendSupportsToolAllowlist(chatBackendFor(agent));
+    const agent = capableAgent(assistantAgent)
+      ? assistantAgent
+      : (readProviderSettings()
+          .providers.filter((provider) => provider.enabled && capableAgent(provider.agent))
+          .sort((a, b) => Number(b.agent === "claude") - Number(a.agent === "claude"))[0]?.agent ??
+        assistantAgent);
     const owner = sqlite.query<{ project_id: string | null }, [string]>(
       "SELECT project_id FROM jobs WHERE name = ?",
     );

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import {
   API_SECRET,
@@ -517,7 +518,7 @@ test("multiplexer splits terminal, Git and file panes, resizes and restores them
   await expect(page.getByTestId("workspace-pane")).toHaveCount(2);
   const info = await apiGet<{ terminals: { id: string; status: string }[] }>(request, "/terminals");
   expect(info.terminals.find((terminal) => terminal.id === second.id)?.status).toBe("running");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   const chat = page.getByTestId("chat-panel");
   const width = (await chat.boundingBox())?.width ?? 0;
   await page.getByTestId("chat-panel-resize").focus();

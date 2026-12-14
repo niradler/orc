@@ -1,5 +1,6 @@
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -95,7 +96,7 @@ test.describe("independent side chat and Chat page", () => {
 
     await expect(pageSurface.getByTestId("chat-panel")).toContainText("Here is the checkout plan.");
 
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(sideSurface.getByTestId("chat-panel")).toBeVisible();
     await expect(pageSurface.getByTestId("chat-panel")).toContainText("Here is the checkout plan.");
 
@@ -212,7 +213,7 @@ test.describe("independent side chat and Chat page", () => {
     await expect(page.getByTestId("session-home")).toContainText("Here is the checkout plan.");
 
     await page.getByTestId("nav-activity").click();
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     const sideSurface = page.getByTestId("side-chat");
     await sideSurface.getByTestId("chat-input").fill("Draft carried across breakpoint");
 
@@ -471,7 +472,7 @@ test.describe("independent side chat and Chat page", () => {
     await expect(page).toHaveURL(/\/chat\?/);
     await expect(pageSurface.getByTestId("chat-input")).toHaveValue("Unsaved draft from side");
 
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(sideSurface.getByTestId("chat-panel")).toBeVisible();
     await expect(sideSurface.getByTestId("chat-input")).toHaveValue("");
 

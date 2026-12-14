@@ -207,7 +207,7 @@ const sessionSendToolSchema = z
       .max(SESSION_MESSAGE_MAX_BODY)
       .describe("The note to send to the session; for notify, the card body (markdown)."),
     mode: SessionMessageModeSchema.optional().describe(
-      "queue (default) waits for its next safe point; steer injects into its running turn; interrupt stops the turn and delivers next; notify shows a card in the conversation and never starts a turn.",
+      "Omitted (default) steers into the running turn when supported and permitted, else queues for the next safe point. queue waits for its next safe point; steer injects into its running turn; interrupt stops the turn and delivers next; notify shows a card in the conversation and never starts a turn.",
     ),
     title: SessionMessageCreateSchema.shape.title.describe(
       "notify only: card title. Defaults to the sender label.",
@@ -601,7 +601,7 @@ export const toolDefinitions = [
   {
     name: "session_send",
     description:
-      "Send a short note to another live or idle ORC session. Target with agent:<instance-id> for a persistent agent, an ORC session id (session_start, session_list, session_status) or a unique native session id. mode queue (default) waits for the recipient's next safe point (or starts a turn when idle; unbound connections fall back to human relay); steer explicitly injects it into a running turn when the agent supports it, else queues; interrupt stops the running turn and delivers it as the next turn; notify posts a card (title, summary, body, links) into the conversation at once without starting a turn, and the agent reads it at the start of the user's next turn — use it with session_id assistant to report a routine result to the ORC Assistant. Steer and interrupt require a bound calling session that started the target (or one of its ancestors). The receipt reports queued, steered, resumed, failed, or unsupported — do not poll; completion wakes you. It cannot approve tools or change configuration.",
+      "Send a short note to another live or idle ORC session. Target with agent:<instance-id> for a persistent agent, an ORC session id (session_start, session_list, session_status) or a unique native session id. By default it steers into the recipient's running turn when the agent supports it and the sender may steer, and otherwise falls back to queue: the recipient's next safe point (or a new turn when idle; unbound connections fall back to human relay). mode queue always waits for the next safe point; steer demands injection into a running turn; interrupt stops the running turn and delivers it as the next turn; notify posts a card (title, summary, body, links) into the conversation at once without starting a turn, and the agent reads it at the start of the user's next turn — use it with session_id assistant to report a routine result to the ORC Assistant. Explicit steer and interrupt require a bound calling session that started the target (or one of its ancestors); the default falls back to queue instead of failing. The receipt reports queued, steered, resumed, failed, or unsupported — do not poll; completion wakes you. It cannot approve tools or change configuration.",
     inputSchema: sessionSendToolSchema,
   },
   {
@@ -2475,8 +2475,8 @@ async function runTool(
   if (name === "session_send") {
     const { prompt, ...rest } = sessionSendToolSchema.parse(args);
     const input = { ...rest, body: prompt };
-    const mode_ = input.mode ?? "queue";
-    if (!options.agentSessionId && mode_ !== "queue" && mode_ !== "notify")
+    const mode_ = input.mode;
+    if (!options.agentSessionId && mode_ && mode_ !== "queue" && mode_ !== "notify")
       throw new ForbiddenError(
         `session_send with mode "${mode_}" requires a bound calling session identity; reconnect MCP with ?session=<session id> or X-ORC-Session, or use mode "queue" or "notify"`,
       );
@@ -2545,7 +2545,7 @@ async function runTool(
         model: chatDefaults.model || null,
         provider_id: chatDefaults.providerId ?? null,
         permission_mode: settings.chat?.permissionMode ?? "default",
-        send_while_running: settings.chat?.sendWhileRunning ?? "queue",
+        send_while_running: settings.chat?.sendWhileRunning ?? "steer",
         host: ssh.host,
       },
       agents: CODING_AGENTS.map((entry) => entry.id),

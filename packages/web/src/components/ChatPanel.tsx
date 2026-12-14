@@ -15,7 +15,6 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronsDownUp,
-  Focus,
   History,
   ListPlus,
   LoaderCircle,
@@ -110,7 +109,8 @@ import { StateBadge } from "@/components/StateBadge";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useChat } from "@/hooks/useChat";
+import { useLeaveAssistantView } from "@/hooks/useAssistantView";
+import { CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM, useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
@@ -169,6 +169,43 @@ import { cn } from "@/lib/utils";
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
 // Three rows of 16px text at leading-relaxed, plus the composer's own padding.
 const HERO_INPUT_HEIGHT = 96;
+
+function PersistentSessionPicker({ instance }: { instance: string }) {
+  const { pathname } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const inventory = useQuery({ queryKey: ["agent-instances"], queryFn: api.agentInstances.list });
+  const ids = new Set([
+    "assistant",
+    ...(inventory.data?.instances.map((item) => item.id) ?? []),
+    instance,
+  ]);
+  return (
+    <select
+      aria-label="Persistent agent sessions"
+      data-testid="persistent-sessions"
+      className="h-9 min-w-0 max-w-52 truncate rounded-md border border-border bg-surface px-2 text-sm"
+      value={instance}
+      onChange={(event) => {
+        const next = new URLSearchParams(params);
+        const id = event.target.value;
+        if (id === "assistant") next.delete("agentInstance");
+        else next.set("agentInstance", id);
+        next.delete(
+          pathname === "/chat" || params.get("chat") === "full"
+            ? SIDE_CHAT_THREAD_PARAM
+            : CHAT_THREAD_PARAM,
+        );
+        setParams(next);
+      }}
+    >
+      {Array.from(ids, (id) => (
+        <option key={id} value={id}>
+          {id === "assistant" ? "Assistant" : id}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 interface ChatPanelProps {
   open: boolean;
@@ -574,6 +611,7 @@ export function ChatPanel({
   const { pathname } = useLocation();
   const ownsSessionHome = fullscreen || pathname !== "/chat";
   const home = useSessionHome();
+  const leaveAssistant = useLeaveAssistantView();
   const lineage = useSessionLineage(thread?.sourceId ? thread.id : null);
   const parentSession = thread?.sourceId ? (lineage.data?.parent ?? null) : null;
   const openSession = useOpenLiveSession();
@@ -624,16 +662,6 @@ export function ChatPanel({
   const desktop = useBreakpoint("xl");
   const phone = !useBreakpoint("md");
   const compactViewport = useCompactViewport();
-  // Focus chat is in-memory view state for the open conversation, never a saved
-  // global mode: another chat, a closed chat or a reload starts unfocused.
-  const [focusChat, setFocusChat] = useState(false);
-  const focusScope = `${activeKey}:${open ? "open" : "closed"}`;
-  const [focusAt, setFocusAt] = useState(focusScope);
-  if (focusAt !== focusScope) {
-    // Adjust during render so a new or closed chat never paints one focused frame.
-    setFocusAt(focusScope);
-    setFocusChat(false);
-  }
   // A blank thread puts the heading and composer together around the middle.
   // The software keyboard compacts the viewport, and then the composer docks so
   // it stays reachable instead of pushing the hero off screen.
@@ -730,6 +758,7 @@ export function ChatPanel({
     );
   };
   const linkError = useSessionLiveLink(home, fullscreen);
+  const persistentSide = surface === "side" && !terminalCenter ? thread?.assistant : undefined;
   const title = terminalCenter
     ? (context.terminal?.name ?? "Terminal")
     : viewId
@@ -901,19 +930,6 @@ export function ChatPanel({
           Session settings
         </button>
       )}
-      <button
-        type="button"
-        data-testid="chat-focus-menu"
-        aria-pressed={focusChat}
-        className={actionButton}
-        onClick={() => {
-          setActionsOpen(false);
-          setFocusChat((value) => !value);
-        }}
-      >
-        <Focus size={17} />
-        {focusChat ? "Exit focus chat" : "Focus chat"}
-      </button>
       {!assistant && !terminalCenter && (
         <ChatContinueInTerminal
           control={terminalControl}
@@ -973,28 +989,6 @@ export function ChatPanel({
   const dictation = useDictation(input, setDraft);
   const voice = useVoiceMode(thread?.id, streaming);
   const activeCommandOption = promptMenu.matches[promptMenu.index];
-  const promptMenuOpen = useRef(false);
-  promptMenuOpen.current = promptMenu.open;
-  // Escape leaves focus chat, except while an overlay or an IME composition owns
-  // the key: a dialog, a menu, the prompt list, the selection toolbar or IME.
-  useEffect(() => {
-    if (!focusChat) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
-      // A popover, dialog or menu consumed the key first; it closes, focus stays.
-      if (event.defaultPrevented) return;
-      if (promptMenuOpen.current) return;
-      if (
-        document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-testid="chat-selection-toolbar"]',
-        )
-      )
-        return;
-      setFocusChat(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [focusChat]);
   const inputBackdrop = useRef<HTMLDivElement>(null);
   const plainPaste = useRef(false);
   const [taskFromSelection, setTaskFromSelection] = useState<{
@@ -1139,7 +1133,6 @@ export function ChatPanel({
       data-testid="chat-panel"
       data-chat-surface={surface}
       data-streaming={streaming ? "true" : "false"}
-      data-focus={focusChat ? "true" : "false"}
       style={embedded ? undefined : { width: panel.width, maxWidth: "50vw" }}
       className={cn(
         "relative h-full flex min-h-0 min-w-0 bg-background",
@@ -1162,7 +1155,7 @@ export function ChatPanel({
           {...panel.handleProps}
         />
       )}
-      {!assistant && !(fullscreen && phone) && (
+      {!persistentSide && !(fullscreen && phone) && (
         <ChatSessionPicker
           enabled={open}
           docked={docked}
@@ -1172,7 +1165,7 @@ export function ChatPanel({
           home={fullscreen ? home : undefined}
         />
       )}
-      <MobileChatShell enabled={fullscreen && phone && !assistant} home={home} context={context}>
+      <MobileChatShell enabled={fullscreen && phone} home={home} context={context}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
             ref={header}
@@ -1182,10 +1175,7 @@ export function ChatPanel({
               phone
                 ? "flex items-center px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
-              // Focus chat narrows the chrome: tighter padding, no strip detail
-              // and a one-line phone title.
-              focusChat && (phone ? "py-0.5" : "px-2"),
-              !assistant && !docked && !rail && !phone && "pl-40",
+              !persistentSide && !docked && !rail && !phone && "pl-40",
             )}
           >
             {!phone && terminalBack}
@@ -1206,41 +1196,38 @@ export function ChatPanel({
             {phone ? (
               <>
                 {terminalBack}
-                {!assistant && (
-                  <button
-                    type="button"
-                    data-testid="chat-sessions-button"
-                    aria-label="Sessions, session history"
-                    title="Session history"
-                    className={cn(iconButton, "min-h-11 min-w-11")}
-                    onClick={() => home.go({ listOpen: true })}
-                  >
-                    <History size={17} />
-                  </button>
-                )}
-                {!assistant && (
-                  <button
-                    type="button"
-                    data-testid="chat-clear-button"
-                    aria-label="New session"
-                    title="New session"
-                    disabled={tabs.some(
-                      (tab) =>
-                        tab.key !== activeKey &&
-                        (tab.permissions.length ||
-                          tab.questions.length ||
-                          tab.attention ||
-                          tab.error),
-                    )}
-                    className={cn(iconButton, "min-h-11 min-w-11")}
-                    onClick={() => {
-                      newTab();
-                      if (ownsSessionHome) home.go({ terminalId: null });
-                    }}
-                  >
-                    <SquarePen size={17} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  data-testid="chat-sessions-button"
+                  aria-label="Sessions, session history"
+                  title="Session history"
+                  className={cn(iconButton, "min-h-11 min-w-11")}
+                  onClick={() => home.go({ listOpen: true })}
+                >
+                  <History size={17} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="chat-clear-button"
+                  aria-label="New session"
+                  title="New session"
+                  disabled={tabs.some(
+                    (tab) =>
+                      tab.key !== activeKey &&
+                      (tab.permissions.length ||
+                        tab.questions.length ||
+                        tab.attention ||
+                        tab.error),
+                  )}
+                  className={cn(iconButton, "min-h-11 min-w-11")}
+                  onClick={() => {
+                    leaveAssistant();
+                    newTab();
+                    if (ownsSessionHome) home.go({ terminalId: null });
+                  }}
+                >
+                  <SquarePen size={17} />
+                </button>
                 <div className="min-w-0 flex-1">
                   <h2
                     className="truncate text-sm font-medium"
@@ -1248,23 +1235,21 @@ export function ChatPanel({
                   >
                     {title ?? "New session"}
                   </h2>
-                  {!focusChat && (
-                    <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                      {headerState && (
-                        <StateBadge
-                          state={headerState}
-                          compact
-                          testId="chat-header-state"
-                          className="shrink-0"
-                        />
-                      )}
-                      <span className="truncate">
-                        <span data-testid="session-project-breadcrumb">{projectName}</span>
-                        {" · "}
-                        {(viewId ? viewed?.host : thread?.host) ?? THIS_SERVER}
-                      </span>
-                    </p>
-                  )}
+                  <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                    {headerState && (
+                      <StateBadge
+                        state={headerState}
+                        compact
+                        testId="chat-header-state"
+                        className="shrink-0"
+                      />
+                    )}
+                    <span className="truncate">
+                      <span data-testid="session-project-breadcrumb">{projectName}</span>
+                      {" · "}
+                      {(viewId ? viewed?.host : thread?.host) ?? THIS_SERVER}
+                    </span>
+                  </p>
                 </div>
                 {streaming && !viewId && (
                   <LoaderCircle
@@ -1273,7 +1258,7 @@ export function ChatPanel({
                     className="chat-compact-activity shrink-0 text-progress motion-safe:animate-spin"
                   />
                 )}
-                {!assistant && <SessionHomeToggles home={home} gestures />}
+                <SessionHomeToggles home={home} gestures />
                 {!viewId && (
                   <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
                     <PopoverTrigger asChild>
@@ -1301,6 +1286,8 @@ export function ChatPanel({
                   </Popover>
                 )}
               </>
+            ) : persistentSide ? (
+              <PersistentSessionPicker instance={persistentSide.id} />
             ) : title || fullscreen ? (
               <h2
                 className="flex min-w-0 shrink items-center gap-1.5 text-sm font-medium"
@@ -1325,11 +1312,10 @@ export function ChatPanel({
                 <span className="min-w-0 truncate">{title ?? "New session"}</span>
               </h2>
             ) : null}
-            {!phone && !focusChat && Boolean(title || fullscreen) && (
+            {!phone && Boolean(title || fullscreen) && (
               <span aria-hidden="true" className="h-3 w-px shrink-0 bg-outline-variant" />
             )}
             {!phone &&
-              !focusChat &&
               headerState &&
               !(headerState === "working" && headerWide && !terminalCenter && !viewId) && (
                 <StateBadge
@@ -1403,7 +1389,7 @@ export function ChatPanel({
                   </PopoverContent>
                 </Popover>
               ))}
-            {fullscreen && !phone && !assistant && <SessionHomeToggles home={home} />}
+            {fullscreen && !phone && <SessionHomeToggles home={home} />}
             {onToggleFullscreen && (
               <ActionHelp label="Full screen chat">
                 <button
@@ -1539,7 +1525,7 @@ export function ChatPanel({
                     </div>
                   )}
                   <ChatForkNotice thread={thread ?? undefined} />
-                  {!focusChat && <SessionLineage sessionId={thread?.id ?? null} />}
+                  <SessionLineage sessionId={thread?.id ?? null} />
                   <ThreadPrimitive.Messages>
                     {({ message }) => {
                       const custom = message.metadata.custom;
@@ -1731,27 +1717,17 @@ export function ChatPanel({
                 </div>
               )}
             </div>
-            {(streaming || (!focusChat && background.length > 0)) && (
+            {(streaming || background.length > 0) && (
               <ChatWorkStatus
                 agent={streamingAgent}
                 streaming={streaming}
                 startedAt={turn?.startedAt}
                 activity={activity}
-                items={focusChat ? [] : background}
-                error={focusChat ? null : backgroundError}
+                items={background}
+                error={backgroundError}
                 onOpen={(sessionId, native) => void openBackground(sessionId, native)}
                 onStop={(sessionId) => void stopBackground(sessionId)}
               />
-            )}
-            {focusChat && backgroundError && (
-              // Focus hides the background rows, never a failure raised from them.
-              <p
-                role="alert"
-                data-testid="chat-background-error"
-                className="px-4 pb-1 text-xs text-error"
-              >
-                {backgroundError}
-              </p>
             )}
             <ChatLiveAnnouncer
               streaming={streaming}
@@ -1880,7 +1856,7 @@ export function ChatPanel({
                   onRevise={(feedback) => void send(feedback)}
                 />
               )}
-            {!focusChat && queued.length + answers.length + queuedSessionMessages.length > 0 && (
+            {queued.length + answers.length + queuedSessionMessages.length > 0 && (
               <details
                 key={activeKey}
                 open={queueDisclosure.key === activeKey && queueDisclosure.open}

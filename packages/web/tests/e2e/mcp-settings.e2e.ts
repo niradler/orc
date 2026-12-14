@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { openChatSurface, settingsSection } from "./_chat-ui";
 import { API_SECRET, AUTH_HEADERS, gotoView } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
         saved.prompts.find((prompt: { name: string }) => prompt.name === "browser-example").content,
       ).toBe("Answer with current ORC data.");
       await gotoView(page, "tasks");
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       const input = page
         .getByTestId("chat-panel")
         .filter({ visible: true })
