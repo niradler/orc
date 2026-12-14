@@ -655,7 +655,6 @@ export function notifyNativeParent(
   const waiting = transition.waiting;
   let outcome: ChildOutcome;
   if (transition.status === "stopped" && transition.previous !== "stopped") outcome = "stopped";
-  else if (transition.status === "error") outcome = "failed";
   else if (waiting && !transition.wasWaiting)
     outcome = transition.waitingReason === "permission" ? "approval" : "question";
   else if (transition.previous === "running" && transition.status !== "running" && !waiting)

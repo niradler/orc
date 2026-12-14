@@ -88,7 +88,7 @@ const childCards = (messages: InboxMessage[], childId: string) =>
  * child, the child's human-facing turns stay private, a parent-started turn
  * forwards once, and an idle parent is woken without a human message.
  */
-test("a child reports to its parent only for parent-started turns and wakes an idle parent", async ({
+test("@sanity a child reports to its parent only for parent-started turns and wakes an idle parent", async ({
   request,
 }) => {
   test.setTimeout(90_000);
