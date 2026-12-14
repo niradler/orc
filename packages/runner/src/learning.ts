@@ -103,14 +103,22 @@ function pending(project: string, flow: string, run: string | null = null) {
  FROM comments c JOIN tasks t ON c.resource_type='task' AND t.id=c.resource_id WHERE t.project_id=$p AND t.status='done'
  UNION ALL SELECT 'comment:'||c.id,cast(c.updated_at AS TEXT),substr(coalesce(c.document_id,c.kb_id)||': '||c.body,1,900),c.created_at/1000,NULL
  FROM kb_comments c JOIN knowledge_bases k ON c.kb_id=k.id WHERE k.project_id=$p AND c.status='open'
+ AND (c.document_id IS NULL OR EXISTS (SELECT 1 FROM kb_documents d WHERE d.id=c.document_id AND d.kb_id=c.kb_id AND d.deleted_at IS NULL AND d.stale=0))
  UNION ALL SELECT 'session:'||id,id,substr(summary,1,900),created_at,NULL FROM sessions WHERE project_id=$p AND job_run_id IS NULL AND agent NOT IN ('runner','kb-digest') AND trim(summary)!=''
  UNION ALL SELECT 'memory:'||m.name,c.id,substr(m.content,1,800),c.created_at,NULL FROM memories m JOIN memory_changes c ON c.rowid=(SELECT max(rowid) FROM memory_changes WHERE project_id=m.project_id AND memory_name=m.name) WHERE m.project_id=$p AND m.name NOT IN ('user-profile','agent-notes') AND m.author!='Reviewed lesson'
  UNION ALL SELECT 'skill:'||skill_name,id,substr(reason,1,600),created_at,NULL FROM skill_changes WHERE project_id=$p
  )
  SELECT * FROM sources s WHERE CASE WHEN $run IS NULL THEN
  NOT EXISTS(SELECT 1 FROM learning_inputs i LEFT JOIN factory_runs r ON r.id=i.run_id
+ LEFT JOIN learning_runs l ON l.run_id=i.run_id
  WHERE i.project_id=$p AND i.flow_id=$flow AND i.source=s.source AND i.version=s.version
- AND (i.attempts>=3 OR r.status IS NULL OR r.status!='halted' OR EXISTS(SELECT 1 FROM learning_runs l WHERE l.run_id=i.run_id AND l.decision IS NOT NULL)))
+ AND (i.attempts>=3 OR r.status IS NULL OR r.status!='halted' OR l.decision IS NOT NULL)
+ -- A single proposal settles its citation and associated task discussion, not unrelated evidence.
+ AND NOT (l.decision IS NOT NULL AND l.proposal IS NOT NULL
+   AND (s.source LIKE 'comment:%' OR s.source LIKE 'task:%' OR s.source LIKE 'feedback:%')
+   AND json_extract(l.proposal,'$.source') != s.source||'@'||s.version
+   AND NOT EXISTS(SELECT 1 FROM comments c WHERE c.resource_type='task'
+     AND s.source LIKE 'feedback:%' AND c.id=substr(s.source,10) AND 'task:'||c.resource_id||'@'||l.review_id=json_extract(l.proposal,'$.source'))))
  ELSE EXISTS(SELECT 1 FROM learning_inputs i WHERE i.project_id=$p AND i.source=s.source AND i.version=s.version AND i.run_id=$run) END
  ORDER BY at,source LIMIT 8`)
     .all({ $p: project, $flow: flow, $run: run });
@@ -133,7 +141,7 @@ function baseline(project: string, target: Policy["target"]): Baseline | null {
         Baseline,
         [string, string, string]
       >(`SELECT d.title,d.content,cast(d.revision as text) as revision FROM kb_documents d JOIN knowledge_bases k ON k.id=d.kb_id
-  WHERE d.id=? AND d.kb_id=? AND k.project_id=? AND d.origin='authored' AND d.stale=0 AND length(d.content) BETWEEN 1 AND 3000`)
+  WHERE d.id=? AND d.kb_id=? AND k.project_id=? AND d.deleted_at IS NULL AND d.origin='authored' AND d.stale=0 AND length(d.content) BETWEEN 1 AND 3000`)
       .get(target.document_id, target.kb_id, project);
     if (
       !doc ||
@@ -588,7 +596,7 @@ export function applyLearning(run: string) {
         { text: string },
         [string, string]
       >(`SELECT substr(description||' '||content,1,4000) AS text FROM memories WHERE project_id=?
-    UNION ALL SELECT substr(d.title||' '||coalesce(d.content,''),1,4000) FROM kb_documents d JOIN knowledge_bases k ON k.id=d.kb_id WHERE k.project_id=? LIMIT 201`)
+    UNION ALL SELECT substr(d.title||' '||coalesce(d.content,''),1,4000) FROM kb_documents d JOIN knowledge_bases k ON k.id=d.kb_id WHERE k.project_id=? AND d.deleted_at IS NULL LIMIT 201`)
       .all(project, project);
     const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
     const terms = words(`${title} ${lesson}`);
@@ -642,7 +650,9 @@ export function applyLearning(run: string) {
     );
     if (
       !db
-        .query("SELECT 1 FROM kb_documents WHERE id=? AND kb_id=? AND revision=? AND content=?")
+        .query(
+          "SELECT 1 FROM kb_documents WHERE id=? AND kb_id=? AND revision=? AND content=? AND deleted_at IS NULL",
+        )
         .get(doc.id, target.kb_id, doc.revision, content)
     )
       throw new ValidationError("Publication verification failed");

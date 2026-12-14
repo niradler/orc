@@ -99,6 +99,13 @@ can retry on later checks, up to three attempts total per version. Sensitive
 passages detected during intake are withheld. Disable the Job to stop new
 batches and block pending writes.
 
+When a proposal cites one source, unrelated KB comments, tasks and feedback
+remain available for later checks. A reviewed task includes its discussion.
+Moving a source document to Trash excludes its comments from collection and
+blocks pending changes based on them. Agents cannot use the resulting lesson
+while its evidence is unavailable. Published lessons stay in their original
+project. Review the evidence independently before publishing in another project.
+
 
 ## Saved flows in Assistant
 

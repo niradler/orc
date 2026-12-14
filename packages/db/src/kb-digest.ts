@@ -96,7 +96,7 @@ export class KbDigestStore {
       .query<KbDigestClaim["comments"][number] & { updated_at: number }, { $kb: string }>(`
       SELECT c.id,c.document_id,d.title AS document_title,c.body,c.author,c.created_at,c.updated_at
       FROM kb_comments c LEFT JOIN kb_documents d ON d.id=c.document_id AND d.kb_id=c.kb_id
-      WHERE c.kb_id=$kb AND c.status='open' ${pending("'comment:'||c.id", "c.updated_at")}
+      WHERE c.kb_id=$kb AND (c.document_id IS NULL OR (d.id IS NOT NULL AND d.deleted_at IS NULL)) AND c.status='open' ${pending("'comment:'||c.id", "c.updated_at")}
       ORDER BY c.created_at,c.rowid LIMIT 30`)
       .all({ $kb: kb.id });
     const params = { $kb: kb.id, $project: kb.project_id };

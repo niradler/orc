@@ -822,6 +822,15 @@ export class KnowledgeService {
       const doc = this.catalog.doc(id);
       if (!doc || doc.kb_id !== from)
         throw new ValidationError("Selection does not belong to the source KB");
+      // A publication is bound to its project's evidence and authorization, even after an edit.
+      if (
+        this.db
+          .query("SELECT 1 FROM learning_runs WHERE document_id=? AND decision='published'")
+          .get(id)
+      )
+        throw new ValidationError(
+          "Reviewed lessons cannot cross projects. Review the evidence in the destination project.",
+        );
       this.assertPathFree(to, doc.path);
       if (doc.origin === "external" || doc.source_id || doc.external_path)
         throw new ValidationError("Folder sources cannot move across projects");

@@ -47,7 +47,7 @@ function session(_opts: SessionOpts, native?: string) {
           ? "draft"
           : "proposed";
       const source =
-        prompt.match(/comment:[a-z0-9]+@[a-z0-9]+/i)?.[0] ??
+        prompt.match(/comment:[a-z0-9]+@[a-z0-9]+(?=: [a-z0-9]+: Print one label[.])/i)?.[0] ??
         prompt.match(/(?:comment|task):[a-z0-9]+@[a-z0-9]+/i)?.[0];
       const amendment = {
         title: "Packing",
@@ -210,11 +210,16 @@ async function fixture(
       description: "Packing",
       content: "Print twice.",
     });
+  const sourceDoc =
+    scenario === "source"
+      ? svc.createDocument(ctx, kb.id, { title: "Source", content: "Label rules." })
+      : doc;
   if (amend)
     svc.addComment(ctx, kb.id, {
       body: "Print one label.",
-      ...(doc ? { document_id: doc.id } : {}),
+      ...(sourceDoc ? { document_id: sourceDoc.id } : {}),
     });
+  if (scenario === "two") svc.addComment(ctx, kb.id, { body: "Use a blue carton." });
   await post(`/tasks/${task.id}`, { status: "review", comment: "Checked scan" }, "PATCH");
   await post(`/tasks/${task.id}`, { status: "done" }, "PATCH");
   if (mode === "automatic") {
@@ -283,7 +288,7 @@ async function fixture(
       outcome,
       summary: "Operator decision",
     });
-  return { kb, task, project_id, fire, receipt, answer, svc, job, doc, run, def };
+  return { sourceDoc, kb, task, project_id, fire, receipt, answer, svc, job, doc, run, def };
 }
 test("approved exact lesson, duplicate delivery and invalidated source", async () => {
   const f = await fixture("approve");
@@ -470,4 +475,55 @@ test("suggestion, rejection, one-off, disabled, stale and conflicting targets", 
     expect(current.receipt().decision).toBe(reject ? outcome : "review");
     expect(current.receipt().document_id).toBeNull();
   }
+});
+test("one approved citation leaves unrelated comments available for the next scheduled run", async () => {
+  const f = await fixture("approve", false, "thorough", true, "two");
+  await f.answer("approve");
+  expect(f.receipt().decision).toBe("published");
+  const db = getSqlite();
+  expect((await f.fire()).skipped).toBe("deferred");
+  db.query("UPDATE learning_runs SET created_at=0 WHERE run_id=?").run(f.run);
+  const next = (await f.fire()).flow_run_id;
+  expect(next).toBeTruthy();
+  expect(
+    db
+      .query(
+        "SELECT c.body FROM learning_inputs i JOIN kb_comments c ON i.source='comment:'||c.id WHERE i.run_id=?",
+      )
+      .all(next),
+  ).toEqual([{ body: "Use a blue carton." }]);
+  for (let n = 0; n < 80; n++) {
+    await drainFactory();
+    const state = viewRun(next);
+    if (state.status !== "running" || state.steps.some((step) => step.status === "waiting")) break;
+    await Bun.sleep(10);
+  }
+});
+test("a trashed source cannot support an approval or a published memory", async () => {
+  const ctx = { source: "ui" as const, actor: {} };
+  const f = await fixture("approve", true, "thorough", true, "source");
+  const source = required(f.sourceDoc);
+  f.svc.deleteDocument(ctx, source.id);
+  await f.answer("approve");
+  expect(f.receipt().decision).toBe("review");
+  const store = new MemoryStore(getSqlite());
+  expect(store.get(f.project_id, "packing").content).toBe("Print twice.");
+  const g = await fixture("approve", true, "thorough", true, "source");
+  await g.answer("approve");
+  expect(g.receipt().decision).toBe("published");
+  const doc = required(g.sourceDoc);
+  g.svc.deleteDocument(ctx, doc.id);
+  expect(() => store.get(g.project_id, "packing")).toThrow();
+  g.svc.undeleteDocument(ctx, doc.id);
+  expect(store.get(g.project_id, "packing").content).toBe("Print one label.");
+});
+test("published lessons keep their evidence boundary during a project move", async () => {
+  const f = await fixture("approve");
+  await f.answer("approve");
+  const ctx = { source: "ui" as const, actor: {} };
+  getSqlite().run("INSERT INTO projects(id,name) VALUES ('otherlesson','Other lesson')");
+  const dest = f.svc.createKb(ctx, { name: "Other", project_id: "otherlesson" });
+  const id = f.receipt().document_id;
+  expect(() => f.svc.previewMove(ctx, f.kb.id, dest.id, [id])).toThrow("Reviewed lessons");
+  expect(f.svc.getDocument(ctx, id).kb_id).toBe(f.kb.id);
 });

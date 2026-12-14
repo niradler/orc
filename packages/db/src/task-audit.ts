@@ -46,7 +46,7 @@ export function sourceFingerprint(db: Database, project: string, source: string)
   if (kind === "comment")
     value = db
       .query(
-        "SELECT c.document_id,c.body,c.kb_id,c.author,c.created_at FROM kb_comments c JOIN knowledge_bases k ON k.id=c.kb_id WHERE c.id=? AND k.project_id=? AND c.status!='dismissed'",
+        "SELECT c.document_id,c.body,c.kb_id,c.author,c.created_at FROM kb_comments c JOIN knowledge_bases k ON k.id=c.kb_id WHERE c.id=? AND k.project_id=? AND c.status!='dismissed' AND (c.document_id IS NULL OR EXISTS (SELECT 1 FROM kb_documents d WHERE d.id=c.document_id AND d.kb_id=c.kb_id AND d.deleted_at IS NULL AND d.stale=0))",
       )
       .get(id, project);
   else if (kind === "feedback")
@@ -114,7 +114,7 @@ export function currentLesson(
     if (
       !sqlite
         .query(
-          "SELECT 1 FROM kb_documents d JOIN knowledge_bases k ON d.kb_id=k.id WHERE d.id=? AND k.project_id=? AND d.stale=0",
+          "SELECT 1 FROM kb_documents d JOIN knowledge_bases k ON d.kb_id=k.id WHERE d.id=? AND k.project_id=? AND d.stale=0 AND d.deleted_at IS NULL",
         )
         .get(target.document, row.project_id)
     )
