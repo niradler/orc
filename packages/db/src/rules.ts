@@ -329,6 +329,8 @@ export class RuleStore {
         `SELECT r.*,1 AS current FROM rule_heads h JOIN rule_revisions r ON r.id=h.revision_id WHERE r.payload IS NOT NULL`,
       )
       .all();
+    // An SSH workspace may exist only on the remote host. Resolve it only for policy matching.
+    if (rows.length === 0) return [];
     const path = cwd === undefined ? null : workspace(cwd);
     const scoped = rows
       .map(revision)
