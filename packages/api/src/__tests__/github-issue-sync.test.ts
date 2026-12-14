@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orc/core/github-sync";
 import { getDb, getSqlite } from "@orc/db/client";
 import { bridge_chats, gateway_sessions, projects, tasks } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp";
+import { executeTool } from "@orc/mcp/tools";
 import { createOrcClient } from "@orc/sdk/client";
 import { updateTaskStatus } from "@orc/task-service";
 import { eq } from "drizzle-orm";
