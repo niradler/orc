@@ -222,15 +222,32 @@ describe("native model discovery", () => {
   }, 20_000);
 
   test("Claude returns initialization model metadata without a user message", async () => {
-    const script = `for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));if(m.type!=="control_request"||m.request.subtype!=="initialize")throw Error("Unexpected user prompt");console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"sonnet",displayName:"Sonnet"}]}}}));}`;
-    expect(
-      await readAgentModelCatalog(
-        "claude",
-        { kind: "local" },
-        [process.execPath, "-e", script],
-        process.cwd(),
-      ),
-    ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
+    // Ambient endpoint config would inject extra models into the exact catalog assertion.
+    const catalogEnvKeys = [
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ];
+    const originalCatalogEnv = catalogEnvKeys.map((key) => [key, process.env[key]] as const);
+    for (const key of catalogEnvKeys) delete process.env[key];
+    try {
+      const script = `for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));if(m.type!=="control_request"||m.request.subtype!=="initialize")throw Error("Unexpected user prompt");console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"sonnet",displayName:"Sonnet"}]}}}));}`;
+      expect(
+        await readAgentModelCatalog(
+          "claude",
+          { kind: "local" },
+          [process.execPath, "-e", script],
+          process.cwd(),
+        ),
+      ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
+    } finally {
+      for (const [key, value] of originalCatalogEnv) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   }, 20_000);
 
   test("early exit and excessive protocol output fail cleanly", async () => {
