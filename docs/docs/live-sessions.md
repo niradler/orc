@@ -218,7 +218,7 @@ the queue (next safe point, or a new turn when idle). A default send from a
 session that is not an ancestor of the target falls back to `queue` instead of
 failing; explicit `steer` and `interrupt` still require the ancestor
 relationship. The delivery receipt reports `queued`, `steered`, `resumed`,
-`failed`, or `unsupported` so callers do not need to poll.
+`failed`, or `unsupported` so callers do not need to poll. If the backend cannot confirm whether it consumed a steering message, delivery fails to avoid sending it twice. Pass `mode: "queue"` to skip steering.
 
 `mode: "notify"` posts a card into a chat conversation without waking it: it
 shows inline in the chat at once (`title`, one-line `summary`, the message as
