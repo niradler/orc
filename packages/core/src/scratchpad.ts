@@ -9,6 +9,16 @@ export const SCRATCHPAD_KINDS = ["doc", "diagram", "html"] as const;
 export const ScratchpadKindSchema = z.enum(SCRATCHPAD_KINDS);
 export type ScratchpadKind = z.infer<typeof ScratchpadKindSchema>;
 
+export const HTML_PAD_GUIDANCE =
+  "ORC injects the HTML kit and follows the app's light/dark theme. Prefer native tags without a stylesheet. " +
+  "For custom layouts use tokens like rgb(var(--foreground)) and rgb(var(--background)). " +
+  "Avoid fixed page, card and text colors or prefers-color-scheme unless explicitly requested. " +
+  "For templates, tables, tabs and charts use skill_read with name orc-platform and ref references/html-kit.md.";
+
+export const HTML_PAD_STARTER =
+  'New HTML example: <!doctype html><meta name="orc-kit" content="3"><orc-page><h1>Status</h1>' +
+  '<orc-grid><orc-card><orc-stat label="Open" value="12"></orc-stat></orc-card></orc-grid></orc-page>';
+
 export const SCRATCHPAD_TITLE_MAX = 200;
 export const SCRATCHPAD_TAGS_MAX = 20;
 /** `.excalidraw` files embed pasted images as data URLs, so the cap is generous. */
