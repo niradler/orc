@@ -2072,7 +2072,7 @@ async function runTool(
 ): Promise<string> {
   const inputArgs = args as Record<string, unknown> | undefined;
   const home = inputArgs && !inputArgs.project ? privateProjectDefault(name, options) : undefined;
-  if (home && name !== "kb_move") args = { ...inputArgs, project: home.name };
+  if (home && !isKbTool(name)) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("flow_")) {
@@ -2453,7 +2453,7 @@ async function runTool(
       name,
       input,
       projectId,
-      project
+      project || home
         ? undefined
         : options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
       access,

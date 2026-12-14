@@ -323,14 +323,14 @@ export async function kbSearchLines(
 function checkKnowledgeTargets(
   args: Args,
   access: AgentProjectAccess | undefined,
-  projects: readonly string[] | undefined,
+  selectedProject: string | null,
 ) {
   const db = getSqlite();
   const check = (kind: string, id: unknown, match = true) => {
     if (typeof id !== "string") return;
     const owner = kbOwner(db, kind, id);
     access?.require(owner);
-    if (match && owner && projects && !projects.includes(owner))
+    if (match && owner && selectedProject && selectedProject !== owner)
       throw new ForbiddenError("Target does not belong to the selected project");
   };
   check("bases", args.kb_id);
@@ -364,7 +364,7 @@ export async function executeKbTool(
       const current = new AgentProjectAccess(db, thread.id);
       for (const id of [input.source_kb_id, input.destination_kb_id]) {
         const owner = kbOwner(db, "bases", id);
-        if (!owner || !current.allows(owner) || (projectIds && !projectIds.includes(owner)))
+        if (!owner || !current.allows(owner))
           throw new ForbiddenError("Both project KBs must be accessible");
       }
     };
@@ -424,7 +424,8 @@ export async function executeKbTool(
     svc.moveDocuments(ctx, preview);
     return `The user approved the preview in chat. Moved ${count} into ${label(destination)}.`;
   }
-  checkKnowledgeTargets(args, access, projectIds ?? (projectId ? [projectId] : undefined));
+  // Multi-project list defaults do not restrict direct IDs. An explicit target must match.
+  checkKnowledgeTargets(args, access, args.project ? projectId : null);
   if (access?.excludedProjectIds.length) {
     // Narrow candidate KBs before ranking, evidence construction and usage recording.
     if (
