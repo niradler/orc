@@ -1,4 +1,6 @@
-# Release v0.1.79
+# Release v0.1.80
+
+Supersedes 0.1.79, whose Docker image could not be published because of a build-recipe defect fixed in this release. GitHub installers and the npm package of 0.1.79 remain available.
 
 ### Added
 - Choose an Assistant provider, select a discovered or custom model and set reasoning effort where supported [#759]
@@ -23,6 +25,7 @@
 - Remove Focus chat and the header chat shortcut. Open Chat from the navigation menu [#746]
 
 ### Fixed
+- Restore the Docker image build by copying the pi and rule-client workspace manifests into the pruned build context [#762]
 - Handle root-only API paths safely and reject ambiguous server addresses in connection settings [#742]
 - Initialize the bundled MCP tool registry before handling stdio calls [#755]
 - Correct the saved flow example so it validates and simulates with the current schema [#750]
