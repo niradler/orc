@@ -1,4 +1,4 @@
-import { Bot, Menu, MessageSquare } from "lucide-react";
+import { Bot, Menu } from "lucide-react";
 import { type Ref, useEffect, useRef } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { AgentNotificationBell } from "@/components/AgentNotifications";
@@ -11,29 +11,21 @@ import { workspaceDestination, workspacePage, workspaceSection } from "@/lib/wor
 export function WorkspaceHeader({
   projectId,
   onOpenNav,
-  onOpenChat,
   onOpenAssistant,
   assistantOpen = false,
   assistantPage = false,
   onProjectChange,
   onShowChat,
   navButtonRef,
-  chatButtonRef,
-  chatPage = false,
-  chatOpen = false,
 }: {
   projectId: string;
   onOpenNav: () => void;
-  onOpenChat: () => void;
   onOpenAssistant: () => void;
   assistantOpen?: boolean;
   assistantPage?: boolean;
   onProjectChange: (id: string) => void;
   onShowChat: () => void;
   navButtonRef?: Ref<HTMLButtonElement>;
-  chatButtonRef?: Ref<HTMLButtonElement>;
-  chatPage?: boolean;
-  chatOpen?: boolean;
 }) {
   const { pathname, search } = useLocation();
   const sectionNav = useRef<HTMLElement>(null);
@@ -91,19 +83,6 @@ export function WorkspaceHeader({
           onProjectChange={onProjectChange}
           onOpenChat={onShowChat}
         />
-        <Button
-          ref={chatButtonRef}
-          data-testid="chat-open-button"
-          variant="ghost"
-          size="sm"
-          aria-pressed={chatPage ? chatOpen : undefined}
-          className={chatPage ? "hidden xl:inline-flex" : undefined}
-          onClick={onOpenChat}
-        >
-          <MessageSquare />
-          <span className="hidden sm:inline">Chat</span>
-          <span className="sr-only sm:hidden">Open chat</span>
-        </Button>
         <Button
           data-testid="assistant-open-button"
           variant="ghost"

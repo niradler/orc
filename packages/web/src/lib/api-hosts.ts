@@ -81,9 +81,24 @@ export function normalizeApiUrl(url: string): string {
   }
 }
 
+/** The URL parser strips ASCII tab/LF/CR before parsing; validation must see the same string. */
+function cleanUrlText(url: string): string {
+  return url.replace(/[\t\n\r]/g, "").trim();
+}
+
 /** Stored form of an address: no trailing slash, so `${url}${path}` never doubles the separator. */
 function canonicalApiUrl(url: string): string {
-  return (url.trim() || DEFAULT_API_URL).replace(/\/+$/, "");
+  const trimmed = cleanUrlText(url) || DEFAULT_API_URL;
+  // The URL parser strips tab/LF/CR and treats "\" as "/", so every protocol-relative variant
+  // (//, /\, \/, \\) must be pinned to an absolute address before storage, not just "//".
+  if (/^[/\\]{2}/.test(trimmed)) {
+    try {
+      return new URL(trimmed, baseUrl()).href.replace(/\/+$/, "");
+    } catch {
+      return DEFAULT_API_URL;
+    }
+  }
+  return trimmed.replace(/\/+$/, "") || DEFAULT_API_URL;
 }
 
 export function isDesktopShell(): boolean {
@@ -190,8 +205,9 @@ function normalizeHost(value: unknown): ApiHost[] {
   if (!value || typeof value !== "object") return [];
   const record = value as Record<string, unknown>;
   const id = text(record.id).trim();
-  const url = text(record.url).trim();
-  if (!id || !url) return [];
+  const rawUrl = text(record.url).trim();
+  if (!id || !rawUrl) return [];
+  const url = canonicalApiUrl(rawUrl);
   const headers = Array.isArray(record.headers) ? record.headers.flatMap(normalizeHeader) : [];
   return [
     {
@@ -323,7 +339,7 @@ export function activeApiHeaders(url: string = readApiUrl()): Record<string, str
 
 /** A plain-http remote address sends the token and proxy headers over the network in clear text. */
 export function apiHostWarning(draft: Pick<ApiHost, "url">): string | null {
-  const url = draft.url.trim();
+  const url = cleanUrlText(draft.url);
   if (!/^http:\/\//i.test(url)) return null;
   try {
     const { hostname } = new URL(url);
@@ -335,9 +351,9 @@ export function apiHostWarning(draft: Pick<ApiHost, "url">): string | null {
 }
 
 export function apiHostError(draft: Pick<ApiHost, "url" | "headers">): string | null {
-  const url = draft.url.trim();
+  const url = cleanUrlText(draft.url);
   if (!url) return "Enter the server URL.";
-  if (!url.startsWith("/") && !/^https?:\/\//i.test(url))
+  if (!/^\/(?![/\\])/.test(url) && !/^https?:\/\//i.test(url))
     return "Use a relative API path or an http(s) server URL.";
   if (url === "/") return "Enter the API path, for example /api.";
   try {

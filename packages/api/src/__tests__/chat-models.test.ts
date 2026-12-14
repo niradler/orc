@@ -7,17 +7,18 @@ import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-s
 import { removeTempTree, setupTestApp, teardownTestApp } from "./helpers";
 
 test("catalogs share in-flight probes, retry busy scopes and keep successful results during failures", async () => {
-  // The host shell may export ANTHROPIC_* model overrides; the catalog merges them into every list.
-  const envKeys = [
+  const app = setupTestApp();
+  // Ambient ANTHROPIC_* endpoint config injects extra models into the claude
+  // catalog; the exact-catalog assertions below must not depend on the shell.
+  const catalogEnvKeys = [
     "ANTHROPIC_MODEL",
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
     "ANTHROPIC_DEFAULT_SONNET_MODEL",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
   ];
-  const savedEnv = envKeys.map((key) => [key, process.env[key]] as const);
-  for (const key of envKeys) delete process.env[key];
-  const app = setupTestApp();
+  const originalCatalogEnv = catalogEnvKeys.map((key) => [key, process.env[key]] as const);
+  for (const key of catalogEnvKeys) delete process.env[key];
   const root = mkdtempSync(join(tmpdir(), "orc-model-catalog-"));
   const source = join(root, "provider.ts");
   const executable = process.platform === "win32" ? join(root, "provider.exe") : source;
@@ -119,14 +120,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     expect(latest).toEqual({ models: [{ id: "new-model", label: "new-model" }], warning: null });
   } finally {
-    for (const [key, value] of savedEnv) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     for (const dir of [one, two]) rmSync(join(dir, "hold"), { force: true });
     await Promise.allSettled(requests);
     clock.mockRestore();
+    for (const [key, value] of originalCatalogEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     teardownTestApp();
+    // Bun ignores rmSync maxRetries; the compiled probe binary keeps Windows
+    // handles open past exit under load, so retry EBUSY explicitly.
     await removeTempTree(root);
   }
 }, 45_000);

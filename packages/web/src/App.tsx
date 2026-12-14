@@ -183,7 +183,6 @@ function AppShell({
   const { pathname, hash } = useLocation();
   const { page: pageTab, side: sideTab, handoff } = useChatSurfaces();
   const pageChat = useChat("page");
-  const sideChat = useChat("side");
   const sideTabRef = useRef(sideTab);
   sideTabRef.current = sideTab;
   const chatFullscreen = pathname === "/chat" || searchParams.get("chat") === "full";
@@ -247,23 +246,6 @@ function AppShell({
         ? { state: { chatSource: `${window.location.pathname}${source.size ? `?${source}` : ""}` } }
         : undefined,
     );
-  }
-  function openChat(): void {
-    if (!desktopViewport) {
-      openChatPage();
-      return;
-    }
-    if (assistantSide) {
-      sideChat.newTab({ fresh: true });
-      const next = new URLSearchParams(window.location.search);
-      next.delete("assistant");
-      next.delete("agentInstance");
-      next.delete(chatFullscreen ? SIDE_CHAT_THREAD_PARAM : CHAT_THREAD_PARAM);
-      navigate({ search: next.toString(), hash });
-      return;
-    }
-    if (sideTab.thread?.assistant) sideChat.newTab({ fresh: true });
-    setChatVisible(!chatRequested);
   }
   function openAssistant(): void {
     if ((assistantPage || assistantSide) && instance !== "assistant") {
@@ -355,7 +337,6 @@ function AppShell({
     setSidebarCollapsed((value) => !value);
   }, []);
   const navButtonRef = useRef<HTMLButtonElement>(null);
-  const chatButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const navDesktop = window.matchMedia(`(min-width: ${BREAKPOINTS.md}px)`);
@@ -441,15 +422,11 @@ function AppShell({
               onShowChat={openChatPage}
               onProjectChange={setProjectId}
               navButtonRef={navButtonRef}
-              chatButtonRef={chatButtonRef}
               projectId={projectId}
               onOpenNav={() => setMobileNavOpen(true)}
-              onOpenChat={openChat}
               onOpenAssistant={openAssistant}
               assistantOpen={instance === "assistant" && (assistantPage || assistantSide)}
               assistantPage={assistantPage}
-              chatPage={homeOpen}
-              chatOpen={chatOpen}
             />
           </div>
           {homeOpen ? (
@@ -582,8 +559,7 @@ function AppShell({
             data-testid="mobile-nav-drawer"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              if (window.innerWidth < BREAKPOINTS.md) navButtonRef.current?.focus();
-              else chatButtonRef.current?.focus();
+              navButtonRef.current?.focus();
             }}
             className="viewport-sheet md:hidden fixed left-0 z-50 w-72 max-w-[85vw] bg-background border-r border-surface-highest shadow-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left"
           >

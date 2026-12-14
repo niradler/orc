@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
 
@@ -18,14 +17,15 @@ let bundlePath: string;
 let childEnv: Record<string, string>;
 
 beforeAll(async () => {
-  tempDir = mkdtempSync(join(tmpdir(), "orc-mcp-stdio-"));
+  // Keep the release externals resolvable from the generated entry.
+  tempDir = mkdtempSync(join(import.meta.dir, "..", ".orc-mcp-stdio-"));
   const result = await Bun.build({
     entrypoints: [CLI_ENTRY],
     outdir: tempDir,
     target: "bun",
     minify: true,
     define: { ORC_NPM_BUNDLE: "true" },
-    external: ["sqlite-vec"],
+    external: ["@anthropic-ai/claude-agent-sdk", "sqlite-vec"],
   });
   if (!result.success) {
     throw new Error(`CLI bundle failed: ${result.logs.map(String).join("\n")}`);
@@ -130,11 +130,13 @@ async function withMcpServer(
     child.kill();
     const exited = await Promise.race([child.exited, Bun.sleep(3_000).then(() => null)]);
     if (exited === null && child.pid) {
-      Bun.spawn(["taskkill", "/F", "/T", "/PID", String(child.pid)], {
-        stdout: "ignore",
-        stderr: "ignore",
-        windowsHide: true,
-      });
+      if (process.platform === "win32")
+        await Bun.spawn(["taskkill", "/F", "/T", "/PID", String(child.pid)], {
+          stdout: "ignore",
+          stderr: "ignore",
+          windowsHide: true,
+        }).exited;
+      else child.kill("SIGKILL");
       await child.exited;
     }
   }
