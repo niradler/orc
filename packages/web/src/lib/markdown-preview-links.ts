@@ -1,4 +1,4 @@
-import { previewLink } from "@orc/core/desktop-preview";
+import { previewLink, previewWebUrl } from "@orc/core/desktop-preview";
 
 const PREFIX = "#orc-preview-file=";
 const appRoute =
@@ -37,6 +37,17 @@ function autoLinkText(node: MarkdownNode): MarkdownNode[] {
   if (!parts.length) return [node];
   if (end < node.value.length) parts.push({ type: "text", value: node.value.slice(end) });
   return parts;
+}
+
+/** The preview browser has no app auth, so links to the app's own origin belong in the router. */
+export function appRouteDestination(href: string, origin: string): string | null {
+  if (appRoute.test(href)) return href;
+  const web = previewWebUrl(href);
+  if (!web) return null;
+  const url = new URL(web);
+  if (url.origin !== origin) return null;
+  const route = `${url.pathname}${url.search}${url.hash}`;
+  return appRoute.test(route) ? route : null;
 }
 
 export function previewFileDestination(href: string): string | null {

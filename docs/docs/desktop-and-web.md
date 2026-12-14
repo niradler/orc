@@ -324,8 +324,9 @@ In the Electron desktop app, **File → Browser and files** (Ctrl/Cmd+Shift+B),
 or **Browser and files** in the tray menu, opens the inspector's **Browser** tab
 beside your conversation. There is no second panel: the header's panel button
 opens the same inspector on desktop and web, and the Browser tab appears only in
-the desktop app. Chat links and file attachments open in that tab. Enter an
-HTTP/HTTPS address and use Back, Forward and Reload. The external-link icon opens
+the desktop app. Links to ORC itself open in the app, keeping you signed in;
+other chat links and file attachments open in that tab. Enter an HTTP/HTTPS
+address and use Back, Forward and Reload. The external-link icon opens
 the page in your system browser; Ctrl/Cmd-clicking a web link does the same. The
 panel belongs to the chat page; the side chat stays a plain conversation with no
 browser, file or agent-control entry points.
