@@ -360,6 +360,7 @@ function residentFingerprint(thread: ChatThread, opts: SessionOpts): string {
     permissionMode: opts.permissionMode ?? null,
     autoApprove: opts.autoApprove ?? false,
     toolAllowlist: opts.toolAllowlist ?? null,
+    toolAllowlistPolicy: opts.toolAllowlistPolicy ?? null,
     orcMcp: opts.orcMcp ?? null,
     orcMcpMode: opts.orcMcpMode ?? null,
     orcMcpProject: opts.orcMcpProject ?? null,
@@ -1535,7 +1536,11 @@ app.openapi(
         description: "Adapter guarantees, or capabilities negotiated by this conversation",
         content: {
           "application/json": {
-            schema: z.object({ backend: z.string(), capabilities: AgentCapabilitiesSchema }),
+            schema: z.object({
+              backend: z.string(),
+              capabilities: AgentCapabilitiesSchema,
+              supportsToolAllowlist: z.boolean(),
+            }),
           },
         },
       },
@@ -1549,6 +1554,7 @@ app.openapi(
     const backend = thread?.backend ?? chatBackendFor(agent);
     return c.json({
       backend,
+      supportsToolAllowlist: backendSupportsToolAllowlist(backend),
       capabilities: thread?.capabilities ??
         createBackend(backend).capabilities ?? { ...UNKNOWN_CAPABILITIES },
     });
@@ -4257,6 +4263,7 @@ async function beginTurn(
           ...(Object.keys(launchEnv).length ? { env: launchEnv } : {}),
           providerId: thread.config.providerId,
           toolAllowlist: thread.toolAllowlist,
+          toolAllowlistPolicy: thread.assistant?.id === ASSISTANT_ID ? "restrict" : undefined,
           chatAgentOptions: thread.config.agentOptions[thread.config.agent],
           interactive: true,
           attentionContext: { chatThreadId: thread.id, sessionTitle: thread.title },

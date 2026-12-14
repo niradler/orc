@@ -10,6 +10,10 @@ function useCapabilitiesQuery(agent: string, thread?: ChatThread | null) {
   });
 }
 
+export function useToolAllowlistSupport(agent: string) {
+  return useCapabilitiesQuery(agent).data?.supportsToolAllowlist;
+}
+
 export function useAgentCapabilities(agent: string, thread?: ChatThread | null) {
   const query = useCapabilitiesQuery(agent, thread);
   return thread?.capabilities ?? query.data?.capabilities;

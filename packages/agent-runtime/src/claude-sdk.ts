@@ -675,8 +675,11 @@ class ClaudeSDKSession implements AgentSession {
       if (supplied && supplied.runtime !== "claude-sdk")
         throw new Error("Claude requires SDK launch options");
       const options: ClaudeChatOptions = supplied?.runtime === "claude-sdk" ? supplied.options : {};
-      const permissionMode =
-        this.opts.toolAllowlist !== undefined
+      const restrictOnly =
+        this.opts.toolAllowlistPolicy === "restrict" && this.opts.toolAllowlist !== undefined;
+      const permissionMode = restrictOnly
+        ? (this.liveMode ?? this.opts.permissionMode ?? "default")
+        : this.opts.toolAllowlist !== undefined
           ? "default"
           : (this.liveMode ??
             options.permissionMode ??
@@ -816,7 +819,10 @@ class ClaudeSDKSession implements AgentSession {
                         },
                         allowedTools: [ORC_TOOLS_RULE],
                       }
-                    : { mcpServers: {}, allowedTools: [...this.opts.toolAllowlist] }
+                    : {
+                        mcpServers: {},
+                        allowedTools: restrictOnly ? [] : [...this.opts.toolAllowlist],
+                      }
                   : {
                       mcpServers: buildOrcMcpServers(
                         this.host,
@@ -825,7 +831,9 @@ class ClaudeSDKSession implements AgentSession {
                         this.opts.orcMcpProject,
                         this.opts.orcPreviewSessionId ?? this.opts.attentionContext?.chatThreadId,
                       ),
-                      allowedTools: [...this.opts.toolAllowlist, ORC_TOOLS_RULE],
+                      allowedTools: restrictOnly
+                        ? [ORC_TOOLS_RULE]
+                        : [...this.opts.toolAllowlist, ORC_TOOLS_RULE],
                     }),
               }
             : this.opts.ruleGuard || this.opts.orcMcp
@@ -949,7 +957,7 @@ class ClaudeSDKSession implements AgentSession {
                 },
               };
             }
-            if (this.opts.toolAllowlist !== undefined && this.opts.autoApprove)
+            if (!restrictOnly && this.opts.toolAllowlist !== undefined && this.opts.autoApprove)
               return { behavior: "allow", updatedInput: input };
             if (permissionModeAllows(this.liveMode, toolName))
               return { behavior: "allow", updatedInput: input };

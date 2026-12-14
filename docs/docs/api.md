@@ -483,7 +483,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
-| `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model, effort, runtime options, permission mode and handoff thresholds |
+| `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model, effort, runtime options, native tool allowlist, permission mode and handoff thresholds |
 | `POST` | `/chat/assistant/thread` | The current ORC Assistant session, created on first use |
 | `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
 | `POST` | `/chat/stream` | Stream a chat turn |
@@ -715,7 +715,13 @@ reads enforce their configured retention periods; see [Notifications](./notifica
 
 `GET /backends` includes a versioned `capabilities` object for each integration.
 `GET /chat/capabilities?agent=<id>&threadId=<optional-thread-uuid>` returns
-`{ backend, capabilities }` without starting a provider. Capability flags describe
+`{ backend, capabilities, supportsToolAllowlist }` without starting a provider.
+When `supportsToolAllowlist` is true, the built-in Assistant chat can restrict
+native tools via `PUT /settings/assistant`. Set `nativeTools` to a unique list of
+`Bash`, `Read`, `Glob`, `Grep`, `Edit` or `Write`. The first four are the default.
+An empty list disables all native tools and keeps ORC tools available.
+
+Capability flags describe
 resume, model selection, image input, tool output, approvals, questions, live
 permissions, native interruption, steering, MCP, fork and rollback. `subagents` is
 `true` for agents whose chats stream a live subagent tree (Claude, Codex, OpenCode)

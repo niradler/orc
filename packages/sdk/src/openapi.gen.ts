@@ -766,8 +766,80 @@ export interface paths {
                             settings: {
                                 /** @default null */
                                 providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                 /** @default  */
                                 model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
                                 /** @default 300 */
                                 idleSeconds: number;
                                 /** @default 40 */
@@ -799,8 +871,80 @@ export interface paths {
                     "application/json": {
                         /** @default null */
                         providerId?: string | null;
+                        /**
+                         * @default [
+                         *       "Bash",
+                         *       "Read",
+                         *       "Glob",
+                         *       "Grep"
+                         *     ]
+                         */
+                        nativeTools?: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                         /** @default  */
                         model?: string;
+                        /** @default  */
+                        effort?: string;
+                        /** @default {} */
+                        agentOptions?: {
+                            [key: string]: {
+                                /** @enum {string} */
+                                runtime: "opencode";
+                                options: {
+                                    effort?: string;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "cursor";
+                                options: Record<string, never>;
+                            } | {
+                                /** @enum {string} */
+                                runtime: "pi";
+                                options: {
+                                    /** @enum {string} */
+                                    thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                    /** @enum {string} */
+                                    steeringMode?: "all" | "one-at-a-time";
+                                    /** @enum {string} */
+                                    followUpMode?: "all" | "one-at-a-time";
+                                    autoCompaction?: boolean;
+                                    autoRetry?: boolean;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "claude-sdk";
+                                options: {
+                                    /** @enum {string} */
+                                    permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                    maxTurns?: number;
+                                    maxBudgetUsd?: number;
+                                    /** @enum {string} */
+                                    effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                    thinking?: {
+                                        /** @enum {string} */
+                                        type: "adaptive";
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "disabled";
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "enabled";
+                                        budgetTokens: number;
+                                    };
+                                    fallbackModel?: string;
+                                    extraArgs?: {
+                                        [key: string]: string | null;
+                                    };
+                                };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "codex";
+                                args: string[];
+                            } | {
+                                /** @enum {string} */
+                                runtime: "acpx";
+                                args: string[];
+                            };
+                        };
                         /** @default 300 */
                         idleSeconds?: number;
                         /** @default 40 */
@@ -830,8 +974,80 @@ export interface paths {
                             settings: {
                                 /** @default null */
                                 providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                 /** @default  */
                                 model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
                                 /** @default 300 */
                                 idleSeconds: number;
                                 /** @default 40 */
@@ -1536,6 +1752,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            supportsToolAllowlist: boolean;
                         };
                     };
                 };
@@ -19951,8 +20168,80 @@ export interface paths {
                                 settings: {
                                     /** @default null */
                                     providerId: string | null;
+                                    /**
+                                     * @default [
+                                     *       "Bash",
+                                     *       "Read",
+                                     *       "Glob",
+                                     *       "Grep"
+                                     *     ]
+                                     */
+                                    nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                     /** @default  */
                                     model: string;
+                                    /** @default  */
+                                    effort: string;
+                                    /** @default {} */
+                                    agentOptions: {
+                                        [key: string]: {
+                                            /** @enum {string} */
+                                            runtime: "opencode";
+                                            options: {
+                                                effort?: string;
+                                            };
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "cursor";
+                                            options: Record<string, never>;
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "pi";
+                                            options: {
+                                                /** @enum {string} */
+                                                thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                                /** @enum {string} */
+                                                steeringMode?: "all" | "one-at-a-time";
+                                                /** @enum {string} */
+                                                followUpMode?: "all" | "one-at-a-time";
+                                                autoCompaction?: boolean;
+                                                autoRetry?: boolean;
+                                            };
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "claude-sdk";
+                                            options: {
+                                                /** @enum {string} */
+                                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                                maxTurns?: number;
+                                                maxBudgetUsd?: number;
+                                                /** @enum {string} */
+                                                effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                                thinking?: {
+                                                    /** @enum {string} */
+                                                    type: "adaptive";
+                                                } | {
+                                                    /** @enum {string} */
+                                                    type: "disabled";
+                                                } | {
+                                                    /** @enum {string} */
+                                                    type: "enabled";
+                                                    budgetTokens: number;
+                                                };
+                                                fallbackModel?: string;
+                                                extraArgs?: {
+                                                    [key: string]: string | null;
+                                                };
+                                            };
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "codex";
+                                            args: string[];
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "acpx";
+                                            args: string[];
+                                        };
+                                    };
                                     /** @default 300 */
                                     idleSeconds: number;
                                     /** @default 40 */
@@ -20028,8 +20317,80 @@ export interface paths {
                             settings?: {
                                 /** @default null */
                                 providerId?: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools?: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                 /** @default  */
                                 model?: string;
+                                /** @default  */
+                                effort?: string;
+                                /** @default {} */
+                                agentOptions?: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
                                 /** @default 300 */
                                 idleSeconds?: number;
                                 /** @default 40 */
@@ -20063,8 +20424,80 @@ export interface paths {
                             settings?: {
                                 /** @default null */
                                 providerId?: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools?: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                 /** @default  */
                                 model?: string;
+                                /** @default  */
+                                effort?: string;
+                                /** @default {} */
+                                agentOptions?: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
                                 /** @default 300 */
                                 idleSeconds?: number;
                                 /** @default 40 */
@@ -20108,8 +20541,80 @@ export interface paths {
                             settings: {
                                 /** @default null */
                                 providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                 /** @default  */
                                 model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
                                 /** @default 300 */
                                 idleSeconds: number;
                                 /** @default 40 */
@@ -20178,8 +20683,80 @@ export interface paths {
                             settings: {
                                 /** @default null */
                                 providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
                                 /** @default  */
                                 model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
                                 /** @default 300 */
                                 idleSeconds: number;
                                 /** @default 40 */
@@ -29133,7 +29710,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Queue a message for a live or idle session */
+        /** Send a message to a live or idle session (steers by default, queues as fallback) */
         post: {
             parameters: {
                 query?: never;
@@ -29304,7 +29881,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a message from an agent session; pass X-ORC-Session for sender identity */
+        /** Send a message from an agent session (steers by default, queues as fallback); pass X-ORC-Session for sender identity */
         post: {
             parameters: {
                 query?: never;

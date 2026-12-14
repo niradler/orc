@@ -247,6 +247,13 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
   await page.goto("/settings?settingsSection=assistant");
   const form = page.getByTestId("assistant-settings");
   await expect(form.getByTestId("assistant-provider")).toBeVisible();
+  await form.getByTestId("assistant-tools-help").click();
+  await expect(page.getByRole("tooltip")).toContainText("next turn");
+  await form.getByTestId("assistant-tools-toggle").click();
+  await form.getByTestId("assistant-tool-Bash").uncheck();
+  await expect(form.getByTestId("assistant-tool-Read")).toBeChecked();
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("native-tools-phone.png") });
   await form.getByTestId("assistant-idle-help").click();
   await expect(page.getByRole("tooltip")).toContainText("idle");
   await form.getByTestId("assistant-idle").fill("120");
@@ -266,12 +273,14 @@ test("Assistant settings save on a phone", async ({ page, request }) => {
   expect((await saved.json()).settings).toMatchObject({
     providerId: "claude",
     effort: "high",
+    nativeTools: ["Read", "Glob", "Grep"],
     idleSeconds: 120,
     handoffPercent: 35,
     burstPercent: 80,
     model: "assistant-e2e-model",
   });
   await page.reload();
+  await expect(form.getByTestId("assistant-tools-toggle")).toContainText("3 enabled");
   await expect(form.getByTestId("assistant-idle")).toHaveValue("120");
   await expect(form.getByTestId("assistant-model")).toHaveValue("assistant-e2e-model");
   await expect(form.getByTestId("assistant-effort")).toHaveValue("high");
@@ -311,6 +320,7 @@ test("Assistant settings derive the runtime from the provider with model listing
   await model.selectOption("claude-model");
   await form.getByTestId("assistant-effort").selectOption("high");
   await form.getByTestId("assistant-provider").selectOption("codex");
+  await expect(form.getByTestId("assistant-tools-unavailable")).toContainText("cannot enforce");
   await expect(model.locator("option[value='codex-model']")).toHaveText("codex model");
   await expect(model).toHaveValue("");
   await expect(form.getByTestId("assistant-effort")).toHaveValue("");
@@ -322,6 +332,19 @@ test("Assistant settings derive the runtime from the provider with model listing
   await model.selectOption("__custom__");
   await form.getByTestId("assistant-model-custom").fill("assistant-desktop-model");
   await expect(form.getByTestId("assistant-permission-mode")).toBeVisible();
+  await expect(form.getByTestId("assistant-tools-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await form.getByTestId("assistant-tools-help").focus();
+  await expect(page.getByRole("tooltip")).toContainText("next turn");
+  await page.keyboard.press("Escape");
+  await form.getByTestId("assistant-tools-toggle").click();
+  await expect(form.getByTestId("assistant-tool-Bash")).toBeChecked();
+  await expect(form.getByTestId("assistant-tool-Write")).not.toBeChecked();
+  await page.screenshot({ path: test.info().outputPath("native-tools-desktop.png") });
+  await form.getByTestId("assistant-tools-clear").click();
+  await expect(form.getByTestId("assistant-tools-toggle")).toContainText("All blocked");
   await expectNoHorizontalOverflow(page);
   await page.screenshot({
     path: test.info().outputPath("assistant-settings-desktop.png"),
@@ -334,6 +357,7 @@ test("Assistant settings derive the runtime from the provider with model listing
     providerId: "claude",
     effort: "high",
     model: "assistant-desktop-model",
+    nativeTools: [],
   });
   await request.put("/api/settings/assistant", {
     headers,

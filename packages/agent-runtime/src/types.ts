@@ -82,6 +82,8 @@ export type SessionOpts = {
   agentProfile?: string | undefined;
   startupProjectId?: string | undefined;
   toolAllowlist?: string[] | undefined;
+  /** Claude normally pre-approves profile tools. Restrict only availability for user-selected chat tools. */
+  toolAllowlistPolicy?: "restrict" | "preapprove" | undefined;
   /**
    * The caller accepts a session without its tool whitelist when the backend cannot enforce
    * one: the whitelist is dropped instead of refusing the session. A KB digest sets this —

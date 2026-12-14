@@ -166,7 +166,12 @@ const stopNotificationMaintenance = startNotificationMaintenance();
 const stopFlowSupervisor = startFlowSupervisor();
 const channels = startChannelRuntime(undefined, (instanceId) => {
   const parent = currentAssistant(instanceId);
-  const { config, launch, instructions, tools } = assistantLaunch(false, parent.cwd, instanceId);
+  const { config, launch, instructions, tools } = assistantLaunch(
+    false,
+    parent.cwd,
+    instanceId,
+    "channel",
+  );
   if (!parent.projectId) throw new Error("Persistent agent home is unavailable.");
   return {
     agent: config.agent,

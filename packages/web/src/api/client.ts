@@ -966,7 +966,11 @@ export const api = {
   chat: {
     assistantThread: () => req<ChatThread>("POST", "/chat/assistant/thread"),
     capabilities: (agent: string, threadId?: string) =>
-      req<{ backend: string; capabilities: import("@orc/core/types").AgentCapabilities }>(
+      req<{
+        backend: string;
+        supportsToolAllowlist: boolean;
+        capabilities: import("@orc/core/types").AgentCapabilities;
+      }>(
         "GET",
         `/chat/capabilities?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`,
       ),
