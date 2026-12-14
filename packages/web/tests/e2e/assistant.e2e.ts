@@ -304,7 +304,7 @@ test("Assistant goes from the side panel to full screen and back on the same thr
   await expect(page.getByTestId("chat-side-panel-button")).toHaveCount(0);
 });
 
-test("Assistant shows the sessions list and selecting a session leaves the Assistant", async ({
+test("Assistant side panel lists only persistent agents and full chat opens regular sessions", async ({
   page,
   request,
 }) => {
@@ -323,18 +323,42 @@ test("Assistant shows the sessions list and selecting a session leaves the Assis
   const row = (container: ReturnType<Page["locator"]>) =>
     container.locator(`[data-history-id="chat:${regular}"] button`).first();
 
+  const pkg = await request.post("/api/agent-packages", {
+    headers,
+    data: {
+      name: "picker-fixture",
+      format: "apm",
+      content: "name: picker-fixture\nversion: 1.0.0\n",
+      files: [
+        {
+          path: ".apm/agents/reviewer.agent.md",
+          content: "---\nname: Reviewer\ndescription: Review changes\n---\nReview.",
+        },
+      ],
+    },
+  });
+  expect(pkg.ok()).toBe(true);
+  const created = await request.put("/api/agent-instances/reviewer", {
+    headers,
+    data: { definition: { id: "reviewer", profile: "picker-fixture/reviewer" } },
+  });
+  expect(created.ok()).toBe(true);
   await page.goto("/activity?project=all");
   await page.getByTestId("assistant-open-button").click();
   const side = page.getByTestId("side-chat");
-  await side.getByTestId("chat-sessions-button").click();
-  const dialog = page.getByTestId("chat-sessions-dialog");
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId("session-navigation-recents").click();
-  await expect(row(dialog)).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath("assistant-sessions-dialog-desktop.png") });
-  await row(dialog).click();
-  await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
-  await expect(side.getByText("REGULAR-ANSWER")).toBeVisible();
+  const picker = side.getByTestId("persistent-sessions");
+  await expect(picker).toHaveValue("assistant");
+  await expect(side.getByTestId("chat-sessions-button")).toHaveCount(0);
+  await expect(side.getByTestId("chat-clear-button")).toHaveCount(0);
+  await expect(picker.locator('option[value="assistant"]')).toHaveCount(1);
+  await expect(picker).not.toContainText("REGULAR-SESSION");
+  await expect(picker.locator('option[value="reviewer"]')).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("assistant-persistent-side.png") });
+  await picker.selectOption("reviewer");
+  await expect(picker).toHaveValue("reviewer");
+  await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
+  await picker.selectOption("assistant");
+  await expect(picker).toHaveValue("assistant");
 
   await page.goto("/chat?project=all&assistant=1");
   const sidebar = page.getByTestId("chat-session-sidebar");

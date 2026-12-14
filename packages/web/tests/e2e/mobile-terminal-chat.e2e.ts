@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { devices, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { apiGet, apiPost, gotoView } from "./_helpers";
 import { test } from "./_terminal-fixture";
 
@@ -198,7 +199,7 @@ test("chat swipes independently and switching back preserves the terminal", asyn
   await gotoView(page, "terminals");
   await page.goto(`/terminals/${terminal.id}?project=all`);
   await expect(page.getByTestId("terminal-surface")).toBeVisible();
-  await page.getByTestId("chat-open-button").tap();
+  await openChatSurface(page);
   const sheet = page.getByTestId("session-home");
   await sheet.getByTestId("chat-input").fill("Give a long answer");
   await sheet.getByTestId("chat-send-button").tap();
@@ -278,7 +279,7 @@ test("Android chat keeps a long draft and send control above the software keyboa
     route.fulfill({ json: { models: [], warning: null } }),
   );
   await gotoView(page, "tasks");
-  await page.getByTestId("chat-open-button").tap();
+  await openChatSurface(page);
   const sheet = page.getByTestId("session-home");
   const input = sheet.getByTestId("chat-input");
   await input.fill("A long draft\n".repeat(30));

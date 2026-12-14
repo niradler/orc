@@ -6,6 +6,7 @@ import { AssistantHistory } from "@/components/AssistantHistory";
 import { ChatPanel } from "@/components/ChatPanel";
 import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
+import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
 
 export function AssistantPanel({
@@ -13,6 +14,7 @@ export function AssistantPanel({
   ...panel
 }: Parameters<typeof ChatPanel>[0] & { instance: string }) {
   const { thread, streaming, openThread, draft, setDraft, tabs } = useChat();
+  const leaveAssistant = useLeaveAssistantView();
   const selected = thread?.assistant?.id === instance ? thread : null;
   const location = useLocation();
   const navigate = useNavigate();
@@ -56,10 +58,13 @@ export function AssistantPanel({
     // A cleared selection is a conversation switch out of the Assistant, not an entry.
     if (!selected && lastSelected.current) {
       const previous = tabs.find((tab) => tab.thread?.id === lastSelected.current);
-      if (previous && !previous.hidden && previous.thread?.assistant?.id === instance) return;
+      if (previous && !previous.hidden && previous.thread?.assistant?.id === instance) {
+        leaveAssistant();
+        return;
+      }
     }
     openThread(latest.data);
-  }, [behind, instance, latest.data, openThread, panel.open, selected, tabs]);
+  }, [behind, instance, latest.data, leaveAssistant, openThread, panel.open, selected, tabs]);
 
   if (!panel.open) return null;
   if (!selected)

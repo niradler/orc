@@ -139,6 +139,8 @@ async function createShard(index: number): Promise<Shard> {
       // The runner can itself be an ORC agent; keep its identity out of the fixture API.
       ORC_HOME: join(home, ".orc"),
       ORC_SESSION_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
+      ORC_API_BASE: `http://127.0.0.1:${port}`,
       ORC_SUPERVISED_SERVER: "",
       ORC_DESKTOP_LAUNCH_ID: "",
       ORC_API_SECRET: "dev",

@@ -274,9 +274,10 @@ export function useSessionHistory({
   ) {
     setPending(true);
     setError("");
-    leaveAssistant();
     try {
-      chat.openThread(await load(), { projectId });
+      const thread = await load();
+      leaveAssistant();
+      chat.openThread(thread, { projectId });
       setOpen(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Session could not be opened.");
@@ -542,7 +543,7 @@ export function useSessionHistory({
       if (home) home.go({ terminalId });
       else navigate(terminalPath(terminalId));
     } else if (entry.kind === "local") {
-      if (!entry.tab.thread?.assistant) leaveAssistant();
+      leaveAssistant();
       chat.selectTab(entry.tab.key);
       home?.go({ terminalId: null }, { chatThread: entry.tab.thread?.id });
       setOpen(false);
@@ -558,6 +559,7 @@ export function useSessionHistory({
           navigate(`/chat${sessionHomeSearch(location.search, { viewId: entry.session.id })}`);
           return;
         }
+        leaveAssistant();
         navigation.go({
           viewId: entry.session.id,
           terminalId: null,
