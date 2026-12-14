@@ -449,8 +449,8 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   const side = page.getByTestId("side-chat");
   const picker = side.getByTestId("persistent-sessions");
   await expect(picker).toHaveValue("assistant");
-  await expect(side.getByTestId("chat-sessions-button")).toHaveCount(0);
-  await expect(side.getByTestId("chat-clear-button")).toHaveCount(0);
+  await expect(side.getByTestId("chat-sessions-button")).toBeVisible();
+  await expect(side.getByTestId("chat-clear-button")).toBeVisible();
   await expect(picker.locator('option[value="assistant"]')).toHaveCount(1);
   await expect(picker).not.toContainText("REGULAR-SESSION");
   await expect(picker.locator('option[value="reviewer"]')).toHaveCount(1);
@@ -462,23 +462,30 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
     );
     await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
   };
-  await side.getByTestId("assistant-new-session").click();
+  await side.getByTestId("chat-clear-button").click();
   await expect(side.getByTestId("chat-message")).toHaveCount(0);
   await send("Reply with exactly: Review the release notes");
-  await side.getByTestId("assistant-new-session").click();
+  await side.getByTestId("chat-clear-button").click();
   await expect(side.getByTestId("chat-message")).toHaveCount(0);
   await send("Reply with exactly: Plan the next milestone");
-  await side.getByTestId("assistant-sessions-button").click();
-  const rows = page.getByTestId("assistant-session-row");
+  await side.getByTestId("chat-sessions-button").click();
+  const drawer = page.getByTestId("chat-sessions-dialog");
+  await drawer.getByTestId("session-navigation-recents").click();
+  const rows = page.locator("[data-history-id]");
+  await expect(drawer.getByTestId("chat-session-search")).toBeVisible();
+  await expect(drawer).not.toContainText("REGULAR-SESSION");
   await expect(rows.first()).toContainText("Plan the next milestone");
   await page.screenshot({ path: test.info().outputPath("assistant-persistent-side.png") });
-  await rows.filter({ hasText: "Review the release notes" }).click();
+  await drawer.getByTestId("chat-session-search").fill("release notes");
+  await expect(rows).toHaveCount(1);
+  await rows.filter({ hasText: "Review the release notes" }).locator("button").first().click();
   await expect(side.getByTestId("chat-message").last()).toContainText("Review the release notes");
   await send("Reply with exactly: Ready to publish");
   await picker.selectOption("reviewer");
   await expect(picker).toHaveValue("reviewer");
   await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
-  await side.getByTestId("assistant-sessions-button").click();
+  await side.getByTestId("chat-sessions-button").click();
+  await drawer.getByTestId("chat-session-search").clear();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).not.toContainText("release notes");
   await page.keyboard.press("Escape");
@@ -487,7 +494,7 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
 
   await page.goto("/chat?project=all&assistant=1");
   await page.setViewportSize({ width: 1440, height: 900 });
-  const sidebar = page.getByTestId("assistant-session-list");
+  const sidebar = page.getByTestId("chat-session-sidebar");
   await expect(sidebar).toBeVisible();
   await expect(sidebar).not.toContainText("REGULAR-SESSION");
   await expect(page.getByTestId("chat-message").last()).toContainText("Ready to publish");
@@ -498,6 +505,10 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
     path: test.info().outputPath("assistant-sessions-light.png"),
     animations: "disabled",
   });
+  await sidebar.getByTestId("session-list-collapse").click();
+  await expect(page.getByTestId("session-rail")).toBeVisible();
+  await page.getByTestId("session-list-expand").click();
+  await expect(sidebar.getByTestId("chat-session-search")).toBeVisible();
   const assistantId = new URL(page.url()).searchParams.get("chatThread");
   expect(assistantId).toBeTruthy();
   await page.getByTestId("assistant-back-to-chat").click();
@@ -510,20 +521,21 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/chat?project=all&assistant=1");
   await page.getByTestId("chat-sessions-button").click();
-  await expect(sidebar).toBeVisible();
-  await expect(sidebar).not.toContainText("REGULAR-SESSION");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).not.toContainText("REGULAR-SESSION");
+  await drawer.getByTestId("session-navigation-recents").click();
   await expectNoHorizontalOverflow(page);
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("assistant-sessions-phone.png"),
   });
-  await rows.filter({ hasText: "Plan the next milestone" }).click();
+  await rows.filter({ hasText: "Plan the next milestone" }).locator("button").first().click();
   await expect(page.getByTestId("chat-message").last()).toContainText("Plan the next milestone");
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("assistant-back-phone.png"),
   });
-  await page.getByTestId("assistant-new-session").click();
+  await page.getByTestId("chat-clear-button").click();
   await expect(page.getByTestId("chat-message")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await page.getByTestId("assistant-back-to-chat").click();

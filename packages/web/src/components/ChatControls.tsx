@@ -36,7 +36,6 @@ import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import {
@@ -71,10 +70,10 @@ export function ChatSessionPicker({
   hideTrigger?: boolean;
   home?: SessionHomeNav;
 }) {
-  const leaveAssistant = useLeaveAssistantView();
   const history = useSessionHistory({ enabled, docked, rail, home });
   const {
-    chat,
+    newSession,
+    attention,
     open,
     setOpen,
     search,
@@ -160,11 +159,7 @@ export function ChatSessionPicker({
             data-testid="chat-clear-button"
             aria-label="New session"
             disabled={pending}
-            onClick={() => {
-              leaveAssistant();
-              chat.newTab();
-              home?.go({ terminalId: null });
-            }}
+            onClick={newSession}
           >
             <SquarePen size={16} />
           </Button>
@@ -210,7 +205,9 @@ export function ChatSessionPicker({
       open={open}
       onOpenChange={setOpen}
       onCollapse={home ? () => home.go({ listHidden: true }) : undefined}
-      onNew={() => home?.go({ terminalId: null })}
+      onNew={newSession}
+      pending={attention}
+      compactTrigger={history.compactTrigger}
       newDisabled={pending}
     >
       {selectedArchive ? (
@@ -567,9 +564,13 @@ function SessionHistoryFrame({
   onOpenChange,
   onCollapse,
   onNew,
+  pending,
+  compactTrigger,
   children,
   newDisabled,
 }: {
+  pending: number;
+  compactTrigger: boolean;
   newDisabled: boolean;
   docked: boolean;
   wide: boolean;
@@ -580,13 +581,6 @@ function SessionHistoryFrame({
   onNew: () => void;
   children: ReactNode;
 }) {
-  const chat = useChat();
-  const leaveAssistant = useLeaveAssistantView();
-  const pending = chat.tabs.filter(
-    (tab) =>
-      tab.key !== chat.activeKey &&
-      (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
-  ).length;
   const content = useRef<HTMLDivElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const [sidebarMax, setSidebarMax] = useState(640);
@@ -613,12 +607,7 @@ function SessionHistoryFrame({
       className="max-sm:size-11 pointer-coarse:size-11"
       aria-label="New session"
       disabled={newDisabled}
-      onClick={() => {
-        leaveAssistant();
-        chat.newTab();
-        onNew();
-        onOpenChange(false);
-      }}
+      onClick={onNew}
     >
       <span data-testid={docked ? "chat-clear-button" : undefined} className="inline-flex">
         <SquarePen size={16} />
@@ -634,7 +623,7 @@ function SessionHistoryFrame({
       className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface"
     >
       <History size={16} />
-      <span>Sessions</span>
+      <span className={compactTrigger ? "sr-only" : undefined}>Sessions</span>
       {pending > 0 && <span className="rounded bg-surface px-1 text-warning">{pending}</span>}
     </button>
   );
@@ -690,11 +679,7 @@ function SessionHistoryFrame({
             data-testid="chat-clear-button"
             aria-label="New session"
             disabled={newDisabled}
-            onClick={() => {
-              leaveAssistant();
-              chat.newTab();
-              onNew();
-            }}
+            onClick={onNew}
           >
             <SquarePen size={16} />
           </Button>

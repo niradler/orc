@@ -113,6 +113,7 @@ export function chatHistoryList(
   projectScope = "all",
   terminals: readonly Terminal[] = [],
   projectFolders: readonly { id: string; scope?: string | null }[] = [],
+  conversations?: readonly { id: string; title: string }[],
 ): ChatHistoryEntry[] {
   const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
   const entries: ChatHistoryEntry[] = [];
@@ -403,12 +404,23 @@ export function chatHistoryList(
     if (!entry.children.length) delete entry.children;
   };
   for (const entry of entries) if (!nested.has(entry)) keepSpawned(entry);
-  // Filter after merging native aliases so they cannot reappear as regular chats.
+  // Scope after merging native aliases so they cannot reappear as regular chats.
+  const heads = conversations && new Map(conversations.map((row) => [`chat:${row.id}`, row.title]));
+  if (heads) {
+    for (const entry of entries) {
+      const title = heads.get(entry.id);
+      if (!title) continue;
+      entry.title = title;
+      keywords.set(entry.id, `${title} ${keywords.get(entry.id) ?? ""}`);
+      entry.children = entry.children?.filter((child) => heads.has(child.id));
+    }
+  }
   return entries
-    .filter(
-      (entry) =>
-        !(entry.kind === "local" && entry.tab.thread?.assistant) &&
-        !(entry.kind === "saved" && entry.thread.assistantId),
+    .filter((entry) =>
+      heads
+        ? heads.has(entry.id)
+        : !(entry.kind === "local" && entry.tab.thread?.assistant) &&
+          !(entry.kind === "saved" && entry.thread.assistantId),
     )
     .filter((entry) => !nested.has(entry))
     .filter(

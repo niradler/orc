@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { AssistantHistory } from "@/components/AssistantHistory";
-import { useAssistantSessions } from "@/components/AssistantSessions";
+import { AssistantSessionContext, useAssistantSessions } from "@/components/AssistantSessions";
 import { ChatPanel } from "@/components/ChatPanel";
 import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
@@ -107,10 +107,13 @@ export function AssistantPanel({
       </div>
     );
   return (
-    <ChatPanel
-      {...panel}
-      assistantSessions={sessions}
-      historyStart={<AssistantHistory key={selected.id} previous={selected.assistant?.previous} />}
-    />
+    <AssistantSessionContext.Provider value={sessions}>
+      <ChatPanel
+        {...panel}
+        historyStart={
+          <AssistantHistory key={selected.id} previous={selected.assistant?.previous} />
+        }
+      />
+    </AssistantSessionContext.Provider>
   );
 }

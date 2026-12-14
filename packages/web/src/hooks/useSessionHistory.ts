@@ -2,9 +2,10 @@ import { nativeChatAgent } from "@orc/core/chat";
 import { projectForFolder } from "@orc/core/project-path";
 import type { ArchiveSession } from "@orc/core/session-archive";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
+import { AssistantSessionContext } from "@/components/AssistantSessions";
 import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
@@ -143,7 +144,8 @@ export function useSessionHistory({
   const navigate = useNavigate();
   const location = useLocation();
   const { terminals } = useTerminals();
-  const projectScope = chat.projectScope;
+  const assistant = useContext(AssistantSessionContext);
+  const projectScope = assistant ? (chat.thread?.projectId ?? "all") : chat.projectScope;
   const navigation = useSessionHome();
   const [localOpen, setLocalOpen] = useState(false);
   const setOpen = (next: boolean) => (home ? home.go({ listOpen: next }) : setLocalOpen(next));
@@ -195,6 +197,11 @@ export function useSessionHistory({
   const [branch, setBranch] = useState("");
   const [commit, setCommit] = useState("");
   const [subdirectory, setSubdirectory] = useState("");
+  const conversations = useQuery({
+    queryKey: ["sessions", "conversations", assistant?.instance],
+    queryFn: () => (assistant ? api.agentInstances.conversations(assistant.instance) : []),
+    enabled: open && !!assistant,
+  });
   const threads = useQuery({
     queryKey: ["chat-threads", open, includeHidden],
     queryFn: () => api.chat.list(includeHidden),
@@ -257,6 +264,7 @@ export function useSessionHistory({
         setRefreshError(cause instanceof Error ? cause.message : "Sessions could not be synced.");
       }
       await Promise.all([
+        assistant && conversations.refetch(),
         threads.refetch(),
         live.refetch(),
         archive.refetch(),
@@ -315,6 +323,7 @@ export function useSessionHistory({
     projectScope,
     terminals,
     activeProjects,
+    assistant ? (conversations.data ?? []) : undefined,
   );
   /** Display and filter by the coding agent, so Cursor CLI and Cursor IDE are one choice. */
   const agentOf = (entry: ChatHistoryEntry): string => {
@@ -410,6 +419,7 @@ export function useSessionHistory({
   );
   const counts = filterCounts(scopedEntries.map((entry) => states.get(entry.id) ?? "idle"));
   const loading =
+    conversations.isLoading ||
     threads.isLoading ||
     live.isLoading ||
     archive.isLoading ||
@@ -420,7 +430,7 @@ export function useSessionHistory({
     id: (entry) => entry.id,
     version: (entry) => String(entry.updatedAt),
     lookup: (id) => byId.get(id),
-    resetKey: `${filter}\n${search}\n${projectScope}\n${sort}\n${agentFilter}\n${deep}\n${includeHidden}`,
+    resetKey: `${assistant?.instance ?? ""}\n${filter}\n${search}\n${projectScope}\n${sort}\n${agentFilter}\n${deep}\n${includeHidden}`,
     loading,
   });
   const shown = stable.items.slice(0, visibleCount);
@@ -532,6 +542,16 @@ export function useSessionHistory({
     return () => markSeen(keys);
   }, [activeKeys, activeUpdated]);
   const selectEntry = (entry: ChatHistoryEntry) => {
+    if (assistant) {
+      const threadId =
+        entry.kind === "local"
+          ? entry.tab.thread?.id
+          : entry.kind === "saved"
+            ? entry.thread.id
+            : undefined;
+      if (threadId) assistant.choose({ action: "resume", threadId }, () => setOpen(false));
+      return;
+    }
     const terminalId = home || entry.kind === "terminal" ? entry.terminalId : undefined;
     if (
       terminalId ||
@@ -581,6 +601,7 @@ export function useSessionHistory({
     }
   };
   const newProjectSession = (project: { id: string; scope?: string | null }) => {
+    if (assistant) return newSession();
     leaveAssistant();
     chat.newTab({
       projectId: project.id,
@@ -611,6 +632,7 @@ export function useSessionHistory({
     });
   };
   const newSession = () => {
+    if (assistant) return assistant.choose({ action: "new" }, () => setOpen(false));
     leaveAssistant();
     chat.newTab();
     home?.go({ terminalId: null });
@@ -620,6 +642,8 @@ export function useSessionHistory({
   const listError =
     error ||
     refreshError ||
+    assistant?.error ||
+    conversations.error?.message ||
     threads.error?.message ||
     live.error?.message ||
     archive.error?.message ||
@@ -642,7 +666,14 @@ export function useSessionHistory({
       section === "projects"
         ? expandedGroups.some((rows) => rows.length > visibleCount)
         : stable.items.length > visibleCount,
-    pending,
+    attention: chat.tabs.filter(
+      (tab) =>
+        tab.key !== chat.activeKey &&
+        tab.thread?.assistant?.id === assistant?.instance &&
+        (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
+    ).length,
+    compactTrigger: !!assistant && chat.surface === "side",
+    pending: pending || !!assistant?.disabled,
     error,
     setError,
     listError,
