@@ -15,6 +15,14 @@ available for custom layouts.
 The kit is injected at render time into the iframe document. It never changes the saved
 pad, needs no network fetch, and costs the page zero bytes.
 
+For a compact dashboard, start with the component example below. Use the class
+skeleton when you need direct control over the markup. On edits preserve existing
+pins and intentional custom designs. When adapting a light-only page, check the
+body, cards, tables, labels and inline styles together. Remove fixed surface and
+text colors and let the kit style them. For custom CSS use `rgb(var(--foreground))`,
+`rgb(var(--background))` and `rgb(var(--border))`. ORC can differ from the device's
+`prefers-color-scheme`. Check both themes in ORC.
+
 ## Pin the version
 
 Every kit pad starts with a pin so old pads keep their look when the kit evolves:

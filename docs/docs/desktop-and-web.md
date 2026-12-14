@@ -569,7 +569,12 @@ Pads can also **expire**. Set an expiry in the pad's properties (or `ttl` / `exp
 
 HTML pads receive the **ORC HTML kit** in both the editor preview and chat artifacts:
 dashboard theme tokens, base styles, cards, tables, stats, badges, tabs and charts.
-Use `orc-*` classes to build a native-looking page without a custom `<style>` block.
+Ask the agent for an HTML pad, for example “Make a release dashboard with open
+tasks and recent builds.” The pad tools recommend native `orc-*` components by
+default. Ask for a custom design when you need one.
+For custom layouts, use `rgb(var(--background))` and `rgb(var(--foreground))`.
+Fixed page, card or text colors can override the selected theme, and
+`prefers-color-scheme` follows the device setting even when ORC uses another theme.
 The kit is inlined at render time, needs no network request, and does not change the
 saved HTML. Custom CSS and JavaScript still work.
 

@@ -61,6 +61,8 @@ import { PortForwardIdSchema, PortForwardInputSchema } from "@orc/core/port-prox
 import { providerChatDefaults } from "@orc/core/provider-service";
 import type { ProviderSettings } from "@orc/core/providers";
 import {
+  HTML_PAD_GUIDANCE,
+  HTML_PAD_STARTER,
   MAX_EXPIRES_AT,
   SCRATCHPAD_KINDS,
   SCRATCHPAD_TAGS_MAX,
@@ -897,12 +899,13 @@ export const toolDefinitions = [
   {
     name: "pad_create",
     description:
-      "Create a scratchpad. kind doc = markdown (```mermaid blocks render as diagrams), diagram = " +
+      "Create a scratchpad (use the ORC HTML kit for light/dark pages by default). " +
+      "kind doc = markdown (```mermaid blocks render as diagrams), diagram = " +
       'an .excalidraw file ({"type":"excalidraw","elements":[...]}; omit content for an empty ' +
       "canvas), html = a standalone page shown in a sandboxed frame; if the human chooses to " +
       "render it with ORC access, `window.orc.fetch(path, init)` calls the ORC API as them " +
       "(check `window.orc` and fall back to sample data; pin CDN scripts with integrity). " +
-      "Linked to this agent session " +
+      `${HTML_PAD_GUIDANCE} ${HTML_PAD_STARTER} Linked to this agent session ` +
       "by default. Returns the id, revision and a deep link to share with the human. Most pads " +
       "are temporary: pass a ttl (1h, 7d); omit it only for a durable pad. pinned:true " +
       "exempts a pad from its expiry. For large content create it empty, then pad_update with via:'url'.",
@@ -943,7 +946,9 @@ export const toolDefinitions = [
   {
     name: "pad_update",
     description:
-      "Edit an existing scratchpad. Read its current content, preserve human edits, then pass if_revision from pad_get to guard against concurrent changes. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision.",
+      "Edit a scratchpad (use the ORC HTML kit for light/dark pages by default). " +
+      "Read its current content, preserve human edits, then pass if_revision from pad_get to guard against concurrent changes. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision. " +
+      `For HTML, preserve existing kit pins and intentional custom designs. ${HTML_PAD_GUIDANCE}`,
     inputSchema: z.object({
       id: z.string().min(1).max(64),
       title: z.string().trim().min(1).max(SCRATCHPAD_TITLE_MAX).optional(),
