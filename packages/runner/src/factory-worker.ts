@@ -189,7 +189,24 @@ async function runTurn(
       const providerId = session.getRuntimeSessionId?.();
       if (event.type === "result") {
         const tokens = resultUsageTokens(event.data.usage);
-        if (tokens) ctx.usage(tokens);
+        if (tokens) {
+          const usage = event.data.usage as Record<string, unknown>;
+          const count = (n: unknown) =>
+            typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+          const read = count(usage.cache_read_input_tokens ?? usage.cacheRead);
+          const write = count(usage.cache_creation_input_tokens ?? usage.cacheWrite);
+          // Anthropic reports cache work separately from input and output.
+          const extra =
+            usage.input_tokens !== undefined &&
+            usage.total_tokens === undefined &&
+            usage.totalTokens === undefined
+              ? (read ?? 0) + (write ?? 0)
+              : 0;
+          ctx.usage(tokens + extra);
+          getSqlite()
+            .query("UPDATE factory_usage SET cache_read=?,cache_write=? WHERE session_id=?")
+            .run(read, write, id);
+        }
         check();
         heartbeat(ctx, id, phase, activity(), event.data.runtimeSessionId ?? providerId);
         if (problem) throw new Error(problem);

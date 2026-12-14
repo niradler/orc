@@ -62,7 +62,7 @@ Choose the effort and permission separately.
 | Thorough | Up to eight sources in independent turns | 900 seconds and 80,000 reported tokens |
 
 Economical runs can opt into native Claude continuation from intake to a compatible
-synthesis step. Verification starts fresh. Token checks use provider results
+synthesis step. Verification starts fresh. Lower limits on the saved flow still apply. Token checks use provider results
 between turns. A single response can cross the budget.
 
 | Permission | What happens |
@@ -75,6 +75,9 @@ For a human edit, select an authored project document up to 3,000 characters or
 a versioned project memory. The verifier supplies an exact replacement and a
 quote from task, review or KB feedback. Changed evidence or a changed destination
 blocks the write. Inspect the apply step for a revision receipt or review reason.
+For a blocked proposal, open Requests to record a rejection, mark a one-off
+or request revision. Revision records the decision. Ask Assistant for a new
+proposal with fresh evidence before reviewing again.
 When original evidence changes, the backed revision is withheld from ordinary
 retrieval. A skill, script or agent instruction remains a recommendation.
 
@@ -91,7 +94,10 @@ interval. It never claims the task. Inputs include completed tasks, review
 comments, project session summaries, memory changes, KB feedback and skill change
 reasons. These go to the configured provider and remain in flow history.
 Only import native project notes that you have explicitly chosen to share.
-Disable the Job to stop new batches and block pending writes.
+Each flow tracks evidence versions separately. A halted run without a decision
+can retry on later checks, up to three attempts total per version. Sensitive
+passages detected during intake are withheld. Disable the Job to stop new
+batches and block pending writes.
 
 
 ## Saved flows in Assistant

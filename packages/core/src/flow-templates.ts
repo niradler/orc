@@ -37,6 +37,7 @@ function template(
     nodes[id] = {
       kind: "agent",
       agent: "$assistant",
+      ...(id === "check" ? { role: "reviewer" as const } : {}),
       description: label,
       prompt,
       outcomes: Object.keys(routes),
@@ -89,7 +90,7 @@ function template(
   step(
     "check",
     "Verify the recommendation",
-    `${verify + reviewGuidance} If all stages skipped choose unchanged.`,
+    `${verify + reviewGuidance} If all stages skipped choose unchanged. When vars.verification_contract is present it replaces ALL summary formatting guidance above. Return only its JSON as the summary string for proposed, with no headings, fences or extra prose.`,
     {
       proposed: "proposal_ready",
       review: "needs_review",

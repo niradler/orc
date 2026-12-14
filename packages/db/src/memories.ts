@@ -304,7 +304,13 @@ export class MemoryStore {
   ): Memory {
     return this.sqlite
       .transaction((): Memory => {
-        const before = this.get(projectId, name);
+        const before = this.find(projectId, name);
+        if (!before) throw new NotFoundError("Memory", name);
+        if (
+          !currentLesson(this.sqlite, { project: projectId, memory: name }) &&
+          (!fields.content || fields.content === before.content || !writer.reason?.trim())
+        )
+          throw new ConflictError("Replace the stale fact with verified content and a reason");
         const next: MemorySnapshot = {
           description: fields.description ?? before.description,
           content: fields.content ?? before.content,
@@ -320,7 +326,8 @@ export class MemoryStore {
   remove(projectId: string, name: string, writer: MemoryWriter = {}): void {
     this.sqlite
       .transaction((): void => {
-        const before = this.get(projectId, name);
+        const before = this.find(projectId, name);
+        if (!before) throw new NotFoundError("Memory", name);
         this.write(projectId, name, before, null, "memory.deleted", writer);
       })
       .immediate();

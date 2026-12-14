@@ -11,12 +11,14 @@ import {
   sweepFlowTimeouts,
 } from "./flow-runner.js";
 
+import { reconcileLessonReviews } from "./learning.js";
+
 const logger = createLogger("runner:flows");
 
 // The API runtime owns dispatch, including manual runs and durable waits, even
 // when the daemon's automatic task pickup Job has been disabled.
 export function startFlowSupervisor(channel?: ChannelService) {
-  // Audit rows survive downtime. An unconsumed completion wakes its cron Job
+  // Completion versions survive downtime. An unconsumed completion wakes its cron Job
   // without claiming or transitioning the task as pickup would.
   let scanCompletions = true;
   const unsubscribe = changes.subscribe(({ resources }) => {
@@ -29,10 +31,9 @@ export function startFlowSupervisor(channel?: ChannelService) {
       .query<{ id: string; action: string }, []>(`
       SELECT j.id,j.action FROM jobs j WHERE j.enabled=1 AND j.trigger_type='cron'
       AND json_extract(j.action,'$.learning.on_completion')=1
-      AND EXISTS(SELECT 1 FROM audit_log a JOIN tasks t ON t.id=json_extract(a.subject_ids,'$[0]')
-        WHERE a.project_id=j.project_id AND t.project_id=j.project_id AND t.status='done'
-        AND a.action='task.status_changed' AND json_extract(a.snapshot,'$.status')='done'
-        AND NOT EXISTS(SELECT 1 FROM learning_inputs i WHERE i.project_id=j.project_id AND i.flow_id=json_extract(j.action,'$.flow_id') AND i.version=a.id))
+      AND EXISTS(SELECT 1 FROM learning_reviews a JOIN tasks t ON t.id=a.task_id
+        WHERE t.project_id=j.project_id AND t.status='done' AND a.completed_at IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM learning_inputs i WHERE i.project_id=j.project_id AND i.flow_id=json_extract(j.action,'$.flow_id') AND i.version=a.review_id))
       LIMIT 10`)
       .all();
     for (const job of jobs)
@@ -59,6 +60,7 @@ export function startFlowSupervisor(channel?: ChannelService) {
     maintenance = true;
     checkAfter = Date.now() + 5000;
     try {
+      reconcileLessonReviews();
       if (!recovered) {
         const count = await recoverOrphanedFlowSessions();
         if (count) logger.info(`Recovered ${count} orphaned flow sessions`);

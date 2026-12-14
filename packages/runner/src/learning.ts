@@ -6,7 +6,7 @@ import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { projectLearnings } from "@orc/db/kb";
 import { MemoryStore } from "@orc/db/memories";
-import { reviewedTask, sourceFingerprint } from "@orc/db/task-audit";
+import { currentLesson, reviewedTask, sourceFingerprint } from "@orc/db/task-audit";
 import { startFactoryRun } from "./factory.js";
 import { getFactoryFlow } from "./factory-catalog.js";
 
@@ -96,10 +96,9 @@ function pending(project: string, flow: string, run: string | null = null) {
       Source,
       { $p: string; $flow: string; $run: string | null }
     >(`WITH sources(source,version,passage,at,task) AS (
- SELECT 'task:'||t.id,a.id,substr(t.title||char(10)||coalesce(t.body,''),1,1400),a.created_at,t.id
- FROM audit_log a JOIN tasks t ON t.id=json_extract(a.subject_ids,'$[0]')
- WHERE a.project_id=$p AND t.project_id=$p AND t.status='done' AND a.action='task.status_changed'
- AND json_extract(a.snapshot,'$.status')='done' AND a.rowid=(SELECT max(b.rowid) FROM audit_log b WHERE b.action=a.action AND b.subject_ids=a.subject_ids)
+ SELECT 'task:'||t.id,a.review_id,substr(t.title||char(10)||coalesce(t.body,''),1,1400),a.completed_at,t.id
+ FROM learning_reviews a JOIN tasks t ON t.id=a.task_id
+ WHERE t.project_id=$p AND t.status='done' AND a.completed_at IS NOT NULL
  UNION ALL SELECT 'feedback:'||c.id,c.id,substr('Task '||t.id||': '||c.content,1,900),c.created_at,NULL
  FROM comments c JOIN tasks t ON c.resource_type='task' AND t.id=c.resource_id WHERE t.project_id=$p AND t.status='done'
  UNION ALL SELECT 'comment:'||c.id,cast(c.updated_at AS TEXT),substr(coalesce(c.document_id,c.kb_id)||': '||c.body,1,900),c.created_at/1000,NULL
@@ -136,7 +135,16 @@ function baseline(project: string, target: Policy["target"]): Baseline | null {
       >(`SELECT d.title,d.content,cast(d.revision as text) as revision FROM kb_documents d JOIN knowledge_bases k ON k.id=d.kb_id
   WHERE d.id=? AND d.kb_id=? AND k.project_id=? AND d.origin='authored' AND d.stale=0 AND length(d.content) BETWEEN 1 AND 3000`)
       .get(target.document_id, target.kb_id, project);
-    if (!doc || sensitive(doc.content + doc.title))
+    if (
+      !doc ||
+      !currentLesson(db, {
+        document: target.document_id,
+        revision: Number(doc.revision),
+        project,
+        agent: true,
+      }) ||
+      sensitive(doc.content + doc.title)
+    )
       throw new ValidationError("Choose a current short authored project document");
     return doc;
   }
@@ -198,7 +206,7 @@ function prepareChange(row: Entry) {
   if (!proof) return;
   const proposal: Proposal = {
     title: original?.title ?? title,
-    lesson,
+    lesson: target.kind === "kb" ? `${lesson}\n\nSource: ${source}` : lesson,
     target,
     name:
       target.kind === "memory" && target.name
@@ -239,6 +247,28 @@ function permission(project: string, job: string, action: Action) {
   );
 }
 
+export function reconcileLessonReviews() {
+  const db = getSqlite();
+  const requests = db
+    .query<
+      { id: string; version: number; run_id: string },
+      []
+    >(`SELECT h.id,h.version,l.run_id FROM learning_runs l JOIN human_requests h ON h.id=l.review_request
+ WHERE l.decision='review' AND h.status='answered' LIMIT 10`)
+    .all();
+  for (const req of requests)
+    db.transaction(() => {
+      const store = new HumanRequestStore(db);
+      const answer = store.get(req.id).response;
+      if (answer?.kind !== "question" || !["revise", "reject", "one_off"].includes(answer.answer))
+        return;
+      store.acknowledge(req.id, req.version);
+      db.query(
+        "UPDATE learning_runs SET decision=?,reason=reason||? WHERE run_id=? AND decision='review'",
+      ).run(answer.answer, ` · Human decision: ${answer.answer}`, req.run_id);
+    }).immediate();
+}
+
 export function startLearning(project: string, job: string, action: Action, jobRun: string) {
   const db = getSqlite();
   const policy = action.learning;
@@ -265,7 +295,17 @@ export function startLearning(project: string, job: string, action: Action, jobR
   )
     return skip("busy");
   const thorough = policy.effort === "thorough";
-  const available = pending(project, action.flow_id);
+  const available = pending(project, action.flow_id).filter((s) => {
+    if (!sensitive(s.passage)) return true;
+    db.query(`INSERT INTO learning_inputs(project_id,flow_id,source,version,run_id,attempts) VALUES(?,?,?,?,'withheld',3)
+      ON CONFLICT(project_id,flow_id,source,version) DO UPDATE SET attempts=3,run_id='withheld'`).run(
+      project,
+      action.flow_id,
+      s.source,
+      s.version,
+    );
+    return false;
+  });
   const first = available[0];
   if (!first) return skip("empty");
   const last =
@@ -313,15 +353,16 @@ export function startLearning(project: string, job: string, action: Action, jobR
           evidence: inputDigest(batch),
         }
       : null;
-  const evidence = batch
-    .filter((s) => !sensitive(s.passage))
-    .map((s) => `${s.source}@${s.version}: ${s.passage}`);
+  const evidence = batch.map((s) => `${s.source}@${s.version}: ${s.passage}`);
   if (!evidence.length) return skip("withheld");
   const original = baseline(project, policy.target);
   const contract =
     policy.mode === "approve"
       ? "For verification outcome proposed, summary must be a JSON-encoded object with exactly source (one task, feedback or comment label including @version), passage (exact quote), title, before (unique exact old passage, entire fact for memory, empty for new), replacement (exact new text only), reason. Ground every change in the cited passage."
-      : undefined;
+      : policy.mode === "automatic"
+        ? "For proposed, return summary as an encoded JSON object with source (the exact task label including @version), passage (verbatim Lesson text without prefix), replacement (the same exact text), title, reason and before (empty). Choose review for conflicts, missing support or consequential changes."
+        : undefined;
+  const limits = getFactoryFlow(action.flow_id, project).definition.limits;
   const run = startFactoryRun(
     {
       project_id: project,
@@ -335,7 +376,10 @@ export function startLearning(project: string, job: string, action: Action, jobR
         job_id: job,
         job_run_id: jobRun,
       },
-      budget: { seconds: thorough ? 900 : 600, tokens: thorough ? 80000 : 40000 },
+      budget: {
+        seconds: Math.min(limits.execution_timeout_secs ?? 900, thorough ? 900 : 600),
+        tokens: Math.min(limits.max_tokens ?? 80000, thorough ? 80000 : 40000),
+      },
     },
     !thorough && policy.reuse_session ? "intake" : undefined,
   );
@@ -421,6 +465,29 @@ export function setLessonWriter(writer: Writer) {
   writeDocument = writer;
 }
 
+function escalate(row: Entry, reason: string) {
+  disposition(row, "review", reason);
+  if (!shared(row.project_id)) return;
+  const request = new HumanRequestStore(getSqlite()).create({
+    kind: "question",
+    project_id: row.project_id,
+    origin: {
+      backend: "learning-review",
+      session_id: row.run_id,
+      request_id: row.digest || row.evidence_hash,
+    },
+    prompt: `Publication blocked. ${reason}. Inspect run ${row.run_id} before responding. Choose revise to request a new proposal, reject or mark this one-off. No choice here publishes.`,
+    choices: ["revise", "reject", "one_off"],
+  });
+  getSqlite()
+    .query("UPDATE learning_runs SET review_request=? WHERE run_id=?")
+    .run(request.id, row.run_id);
+}
+export function requestLessonReview(run: string) {
+  const row = lessonReceipt(run);
+  if (row && !row.decision && JSON.parse(row.policy).learning.mode !== "suggest")
+    escalate(row, "Verifier requested human review");
+}
 export function applyLearning(run: string) {
   const db = getSqlite();
   const row = lessonReceipt(run);
@@ -428,7 +495,7 @@ export function applyLearning(run: string) {
   const project = row.project_id;
   const action: Action = JSON.parse(row.policy);
   const policy = action.learning;
-  const stop = (reason: string) => disposition(row, "review", reason);
+  const stop = (reason: string) => escalate(row, reason);
   if (!policy || policy.mode === "suggest" || !row.proposal)
     return stop("No eligible reviewed proposal");
   const proposal: Proposal = JSON.parse(row.proposal);
@@ -463,11 +530,29 @@ export function applyLearning(run: string) {
   )
     return stop("Policy or flow changed");
   const verified = db
-    .query(
-      "SELECT rowid FROM factory_steps WHERE run_id=? AND node_id='check' AND kind='agent' AND status='succeeded' AND outcome='proposed'",
+    .query<{ summary: string }, [string]>(
+      "SELECT summary FROM factory_steps WHERE run_id=? AND node_id='check' AND kind='agent' AND status='succeeded' AND outcome='proposed'",
     )
     .get(run);
   if (!verified) return stop("Verification missing");
+  if (policy.mode === "automatic") {
+    let verifiedChange: unknown;
+    try {
+      verifiedChange = JSON.parse(verified.summary);
+    } catch {
+      return stop("Missing exact source verification");
+    }
+    const checked = LearningChangeSchema.safeParse(verifiedChange);
+    if (
+      !checked.success ||
+      checked.data.source !== proposal.source ||
+      checked.data.passage !== lesson ||
+      checked.data.before ||
+      checked.data.replacement !== lesson ||
+      checked.data.title !== title
+    )
+      return stop("Verifier did not confirm the exact reviewed lesson");
+  }
   if (policy.mode === "approve") {
     const approval = db
       .query<{ child_id: string }, [string]>(
@@ -495,6 +580,25 @@ export function applyLearning(run: string) {
     )
     .get(project, lesson);
   if (duplicate) return disposition(row, "duplicate", "Already published");
+  if (policy.mode === "automatic") {
+    // A different title is not evidence of a different subject. Be conservative
+    // about shared terms, and fail closed if the comparison set exceeds the budget.
+    const records = db
+      .query<
+        { text: string },
+        [string, string]
+      >(`SELECT substr(description||' '||content,1,4000) AS text FROM memories WHERE project_id=?
+    UNION ALL SELECT substr(d.title||' '||coalesce(d.content,''),1,4000) FROM kb_documents d JOIN knowledge_bases k ON k.id=d.kb_id WHERE k.project_id=? LIMIT 201`)
+      .all(project, project);
+    const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+    const terms = words(`${title} ${lesson}`);
+    if (
+      !terms.size ||
+      records.length > 200 ||
+      records.some((r) => [...words(r.text)].some((w) => terms.has(w)))
+    )
+      return stop("Possible overlap with existing project guidance");
+  }
   if (
     !original &&
     (db
@@ -525,7 +629,7 @@ export function applyLearning(run: string) {
         .get(target.kb_id, project)
     )
       return stop("Destination unavailable");
-    const content = `${lesson}\n\nSource: ${proposal.source}`;
+    const content = policy.mode === "approve" ? lesson : `${lesson}\n\nSource: ${proposal.source}`;
     const doc = writeDocument(
       project,
       target.kb_id,

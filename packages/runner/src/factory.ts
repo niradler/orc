@@ -37,13 +37,20 @@ export function startFactoryRun(raw: unknown, resumeAfter?: string) {
     const frozen = snapshotFactory(flow, errors);
     const selected = frozen[flow.id];
     if (errors.length || !selected) throw new ValidationError(errors.join("\n"));
+    for (const item of Object.values(frozen))
+      for (const node of Object.values(item.definition.nodes)) {
+        if (node.kind === "agent" && node.inputs?.resume_from !== undefined) {
+          const { resume_from, ...inputs } = node.inputs;
+          node.inputs = inputs;
+        }
+      }
     if (resumeAfter) {
       const next = selected.definition.edges.filter(
         (e) => e.from === resumeAfter && selected.definition.nodes[e.to]?.kind === "agent",
       );
       const edge = next.length === 1 ? next[0] : undefined;
       const target = edge && selected.definition.nodes[edge.to];
-      if (target && target.role !== "reviewer")
+      if (target && target.role !== "reviewer" && !target.outcomes?.includes("proposed"))
         target.inputs = { ...target.inputs, resume_from: resumeAfter };
     }
     if (input.budget?.seconds)

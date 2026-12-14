@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,10 +12,12 @@ import { flowTemplates } from "@orc/core/flow-templates";
 import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
 import { MemoryStore } from "@orc/db/memories";
+import { planMemoryExport } from "@orc/db/memory-transfer";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { executeJob } from "@orc/runner/executor";
 import { drainFactory } from "@orc/runner/factory-dispatch";
 import { setLessonWriter, viewRun } from "@orc/runner/factory-ledger";
+import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
 import { bootstrapAssistant } from "../sessions/agent-definitions.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -23,6 +25,7 @@ let app: ReturnType<typeof setupTestApp>;
 const original = createBackend("claude");
 const turns: string[] = [];
 let sequence = 0;
+let unrelated = false;
 function session(_opts: SessionOpts, native?: string) {
   const id = native ?? crypto.randomUUID();
   turns.push(id);
@@ -48,7 +51,7 @@ function session(_opts: SessionOpts, native?: string) {
         prompt.match(/(?:comment|task):[a-z0-9]+@[a-z0-9]+/i)?.[0];
       const amendment = {
         title: "Packing",
-        source,
+        source: unrelated ? "task:unrelated@other" : source,
         passage: "Print one label.",
         before: prompt.includes("Print twice.") ? "Print twice." : "",
         replacement: "Print one label.",
@@ -117,7 +120,13 @@ function required<T>(value: T | null | undefined): T {
   if (value == null) throw new Error("Missing fixture value");
   return value;
 }
-async function fixture(mode: string, memory = false, effort = "economical", amend = false) {
+async function fixture(
+  mode: string,
+  memory = false,
+  effort = "economical",
+  amend = false,
+  scenario = "",
+) {
   const project_id = `l${++sequence}`;
   const db = getSqlite();
   db.query("INSERT INTO projects(id,name,scope) VALUES(?,?,?)").run(
@@ -144,6 +153,7 @@ async function fixture(mode: string, memory = false, effort = "economical", amen
       );
     }
   }
+  if (def.nodes.check) def.nodes.check.inputs = { resume_from: "synthesize" };
   const draft = await post("/factory/drafts", { project_id, definition: def });
   expect(draft.errors).toEqual([]);
   const flow = await post(`/factory/drafts/${draft.id}/save`, {});
@@ -192,6 +202,7 @@ async function fixture(mode: string, memory = false, effort = "economical", amen
     status: "doing",
   });
   expect((await fire()).skipped).toBe("empty");
+  svc.addComment(ctx, kb.id, { body: "password=withheld-test-marker" });
   if (amend && memory)
     new MemoryStore(db).create({
       project_id,
@@ -220,9 +231,33 @@ async function fixture(mode: string, memory = false, effort = "economical", amen
       answer: "authorize",
     });
   }
+  if (scenario === "overlap")
+    svc.createDocument(ctx, kb.id, { title: "Warehouse policy", content: "Print two labels." });
   const start = turns.length;
-  const run = (await fire()).flow_run_id;
+  async function completion() {
+    const stop = startFlowSupervisor();
+    try {
+      for (let n = 0; n < 100; n++) {
+        const found = db
+          .query<{ stdout: string }, [string]>(
+            "SELECT stdout FROM job_runs WHERE job_id=? AND trigger_by='completion' AND status='success'",
+          )
+          .get(job.id);
+        if (found) return JSON.parse(found.stdout).flow_run_id;
+        await Bun.sleep(15);
+      }
+      throw new Error("Completion was not delivered");
+    } finally {
+      stop();
+    }
+  }
+  const run = scenario === "restart" ? await completion() : (await fire()).flow_run_id;
   expect(run).toBeTruthy();
+  expect(
+    db
+      .query("SELECT 1 FROM learning_inputs WHERE project_id=? AND run_id='withheld'")
+      .get(project_id),
+  ).toBeTruthy();
   for (let i = 0; i < 80; i++) {
     await drainFactory();
     const latest = viewRun(run);
@@ -248,7 +283,7 @@ async function fixture(mode: string, memory = false, effort = "economical", amen
       outcome,
       summary: "Operator decision",
     });
-  return { kb, task, project_id, fire, receipt, answer, svc, job, doc };
+  return { kb, task, project_id, fire, receipt, answer, svc, job, doc, run, def };
 }
 test("approved exact lesson, duplicate delivery and invalidated source", async () => {
   const f = await fixture("approve");
@@ -256,6 +291,17 @@ test("approved exact lesson, duplicate delivery and invalidated source", async (
   expect((await f.fire()).skipped).toBe("busy");
   await f.answer("approve");
   expect(f.receipt().decision).toBe("published");
+  let transient = "";
+  expect(() =>
+    getSqlite().transaction(() => {
+      transient = f.svc.createDocument({ source: "ui", actor: {} }, f.kb.id, {
+        title: "Transient",
+        content: "Uncommitted",
+      }).id;
+      throw new Error("Cancel publication");
+    })(),
+  ).toThrow("Cancel publication");
+  expect(existsSync(join(root, "documents", f.kb.id, `${transient}.md`))).toBeFalse();
   const doc = f.receipt().document_id;
   const ctx = { source: "mcp" as const, actor: {}, project_id: f.project_id };
   expect(f.svc.getDocument(ctx, doc).content).toContain("Print one label.");
@@ -275,6 +321,11 @@ test("human-approved amendments change the original document and memory only at 
   expect(updated.revision).toBe(2);
   expect(updated.content).toContain("Keep dry. Print one label.");
   expect(updated.content).toContain("Source: comment:");
+  f.svc.updateDocument({ source: "ui", actor: {} }, f.doc.id, {
+    expected_revision: 2,
+    content: "Owner edit",
+  });
+  expect(f.svc.getDocument({ source: "ui", actor: {} }, f.doc.id).content).toBe("Owner edit");
   const memory = await fixture("approve", true, "economical", true);
   await memory.answer("approve");
   const store = new MemoryStore(getSqlite());
@@ -286,6 +337,100 @@ test("human-approved amendments change the original document and memory only at 
   expect(stale.receipt().decision).toBe("review");
   expect(store.get(stale.project_id, "packing").content).toBe("Other change");
 });
+test("an unrelated verifier result cannot authorize a reviewed lesson", async () => {
+  unrelated = true;
+  try {
+    const f = await fixture("automatic", true);
+    expect(f.receipt().decision).toBe("review");
+    expect(new MemoryStore(getSqlite()).list(f.project_id)).toHaveLength(0);
+    const request = getSqlite()
+      .query<{ id: string }, [string]>(
+        "SELECT review_request AS id FROM learning_runs WHERE project_id=?",
+      )
+      .get(f.project_id);
+    expect(new HumanRequestStore(getSqlite()).get(required(request).id).input.choices).toContain(
+      "one_off",
+    );
+  } finally {
+    unrelated = false;
+  }
+});
+test("completion survives supervisor restart and failed batches retain per-flow attempts", async () => {
+  const f = await fixture("suggest", false, "economical", false, "restart");
+  const db = getSqlite();
+  expect((await f.fire()).skipped).toBe("empty");
+  const draft = await post("/factory/drafts", {
+    project_id: f.project_id,
+    definition: { ...f.def, name: "other-curator" },
+  });
+  const flow = await post(`/factory/drafts/${draft.id}/save`, {});
+  expect(
+    db
+      .query("SELECT 1 FROM learning_inputs WHERE flow_id=? AND source=?")
+      .get(flow.id, `task:${f.task.id}`),
+  ).toBeNull();
+  db.query("UPDATE factory_runs SET status='halted' WHERE id=?").run(f.run);
+  expect((await f.fire()).skipped).toBe("deferred");
+  db.query("UPDATE learning_runs SET created_at=0 WHERE run_id=?").run(f.run);
+  const retry = (await f.fire()).flow_run_id;
+  expect(retry).toBeTruthy();
+  expect(
+    db
+      .query("SELECT attempts FROM learning_inputs WHERE run_id=? AND source=?")
+      .get(retry, `task:${f.task.id}`),
+  ).toEqual({ attempts: 2 });
+  db.query("UPDATE factory_runs SET status='halted' WHERE id=?").run(retry);
+  db.query("UPDATE learning_inputs SET attempts=3 WHERE run_id=?").run(retry);
+  expect((await f.fire()).skipped).toBe("empty");
+  const other = await post("/jobs", {
+    project_id: f.project_id,
+    name: "Independent check",
+    trigger_type: "cron",
+    enabled: true,
+    cron_expr: "*/15 * * * *",
+    action: {
+      type: "flow",
+      flow_id: flow.id,
+      learning: { revision: flow.revision, on_completion: true },
+    },
+  });
+  await executeJob({ jobId: other.id, triggerBy: "cron" });
+  expect(
+    db
+      .query("SELECT attempts FROM learning_inputs WHERE flow_id=? AND source=?")
+      .get(flow.id, `task:${f.task.id}`),
+  ).toEqual({ attempts: 1 });
+  for (let i = 0; i < 60; i++) {
+    await drainFactory();
+    if (!db.query("SELECT 1 FROM factory_runs WHERE flow_id=? AND status='running'").get(flow.id))
+      break;
+    await Bun.sleep(10);
+  }
+});
+test("a different title with conflicting advice requires a recorded human decision", async () => {
+  const f = await fixture("automatic", true, "economical", false, "overlap");
+  expect(f.receipt().decision).toBe("review");
+  const store = new HumanRequestStore(getSqlite());
+  const request = store.get(
+    required(
+      getSqlite()
+        .query<{ id: string }, [string]>(
+          "SELECT review_request AS id FROM learning_runs WHERE project_id=?",
+        )
+        .get(f.project_id),
+    ).id,
+  );
+  expect(request.input.prompt).toContain("overlap");
+  store.respond(request.id, request.version, { kind: "question", answer: "one_off" });
+  const stop = startFlowSupervisor();
+  try {
+    for (let i = 0; i < 30 && f.receipt().decision === "review"; i++) await Bun.sleep(10);
+    expect(f.receipt().decision).toBe("one_off");
+  } finally {
+    stop();
+  }
+  expect(new MemoryStore(getSqlite()).list(f.project_id)).toHaveLength(0);
+});
 test("automatic consent, fresh verification and stale project memory", async () => {
   const f = await fixture("automatic", true, "thorough");
   const store = new MemoryStore(getSqlite());
@@ -294,6 +439,14 @@ test("automatic consent, fresh verification and stale project memory", async () 
   getSqlite().query("UPDATE tasks SET title='changed' WHERE id=?").run(f.task.id);
   expect(store.context(f.project_id, 5)).toHaveLength(0);
   expect(() => store.get(f.project_id, f.receipt().memory_name)).toThrow();
+  expect(planMemoryExport(getSqlite(), f.project_id, root).memories).toHaveLength(0);
+  store.update(
+    f.project_id,
+    f.receipt().memory_name,
+    { content: "New owner fact" },
+    { reason: "Verified by operator" },
+  );
+  expect(store.get(f.project_id, f.receipt().memory_name).content).toBe("New owner fact");
 });
 test("suggestion, rejection, one-off, disabled, stale and conflicting targets", async () => {
   const f = await fixture("suggest");

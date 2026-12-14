@@ -799,6 +799,12 @@ export class KnowledgeService {
   }
 
   private afterWrite(doc: DocRow) {
+    if (this.db.inTransaction) {
+      // The index outbox survives a crash between outer commit and worker wakeup.
+      resolveKbLinks(this.db, doc.kb_id);
+      queueMicrotask(() => this.engine.kick());
+      return;
+    }
     if (doc.content !== null) this.engine.storage.putProjection(doc.kb_id, doc.id, doc.content);
     resolveKbLinks(this.db, doc.kb_id);
     this.engine.kick();

@@ -11,7 +11,13 @@ import { publishNotification } from "@orc/db/notification-producers";
 import { NotificationStore } from "@orc/db/notifications";
 import { writeFlowTaskStatus } from "@orc/task-service";
 
-import { applyLearning, lessonReceipt, recordDecision, reviewPrompt } from "./learning.js";
+import {
+  applyLearning,
+  lessonReceipt,
+  recordDecision,
+  requestLessonReview,
+  reviewPrompt,
+} from "./learning.js";
 
 export { setLessonWriter } from "./learning.js";
 export type RunRow = Omit<FactoryRun, "definition" | "steps" | "task_ids" | "elapsed_secs"> & {
@@ -383,6 +389,8 @@ export function finishStep(s: StepRow, result: FactoryResult, now: number, effec
       ).changes
   )
     return;
+  if (s.kind === "agent" && s.node_id === "check" && result.outcome === "review")
+    requestLessonReview(row.id);
   if (s.kind === "human" && s.node_id === "approval")
     recordDecision(row.id, result.outcome, result.summary);
   const current = runState(row, now);

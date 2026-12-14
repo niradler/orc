@@ -49,7 +49,9 @@ test("upgrade replaces only untouched built-ins", () => {
   }
   store.replace(prompts);
   installMcpPrompts(db);
-  expect(store.get("memory")).toEqual(DEFAULT_MCP_PROMPTS.find((p) => p.name === "memory"));
+  const expected = DEFAULT_MCP_PROMPTS.find((p) => p.name === "memory");
+  if (!expected) throw new Error("Missing memory prompt");
+  expect(store.get("memory")).toEqual(expected);
   expect(store.get("kb")?.title).toBe("Custom title");
   expect(store.get("skill")).toBeNull();
   db.close();

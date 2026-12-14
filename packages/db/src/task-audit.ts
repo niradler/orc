@@ -30,11 +30,12 @@ export function reviewedTask(sqlite: Database, project: string, id: string, revi
     )
     .get(id, project);
   if (!task) return null;
-  const event = new AuditLog(sqlite).findLatest(id, ["task.status_changed"]);
-  if (event?.id !== review || event.project_id !== project) return null;
   const hash = reviewedSourceHash(task);
-  const snapshot = event.snapshot as { lesson_hash?: string } | null;
-  return snapshot?.lesson_hash === hash ? { ...task, hash } : null;
+  return sqlite
+    .query("SELECT 1 FROM learning_reviews WHERE task_id=? AND review_id=? AND source_hash=?")
+    .get(id, review, hash)
+    ? { ...task, hash }
+    : null;
 }
 
 export function sourceFingerprint(db: Database, project: string, source: string) {
@@ -55,7 +56,14 @@ export function sourceFingerprint(db: Database, project: string, source: string)
       )
       .get(id, project);
   else if (kind === "task") {
-    if (new AuditLog(db).findLatest(id, ["task.status_changed"])?.id !== version) return null;
+    if (
+      !db
+        .query(
+          "SELECT 1 FROM learning_reviews WHERE task_id=? AND review_id=? AND completed_at IS NOT NULL",
+        )
+        .get(id, version)
+    )
+      return null;
     value = db
       .query("SELECT title,body FROM tasks WHERE id=? AND project_id=? AND status='done'")
       .get(id, project);
@@ -101,7 +109,8 @@ export function currentLesson(
       !(target.projects?.includes(row.project_id) ?? row.project_id === target.project)
     )
       return false;
-    if (String(target.revision) !== row.target_revision) return false;
+    // A subsequent owner revision is independent of the reviewed publication.
+    if (String(target.revision) !== row.target_revision) return !target.agent;
     if (
       !sqlite
         .query(
@@ -145,7 +154,9 @@ export function withTaskAudit<T>(
         const previous = before[index];
         const current = read.get(id);
         if (!current || previous?.status === current.status) continue;
-        audit.record({
+        const completed = previous?.status === "review" && current.status === "done";
+        const lesson = completed ? reviewedLesson(sqlite, id) : {};
+        const version = audit.record({
           action: previous ? "task.status_changed" : "task.created",
           subject_ids: [id],
           project_id: current.project_id,
@@ -154,12 +165,20 @@ export function withTaskAudit<T>(
             ? {
                 from: previous.status,
                 status: current.status,
-                ...(previous.status === "review" && current.status === "done"
-                  ? reviewedLesson(sqlite, id)
-                  : {}),
+                ...lesson,
               }
             : { status: current.status },
         });
+        if (previous)
+          sqlite
+            .query(`INSERT INTO learning_reviews(task_id,review_id,source_hash,completed_at) VALUES(?,?,?,?)
+          ON CONFLICT(task_id) DO UPDATE SET review_id=excluded.review_id,source_hash=excluded.source_hash,completed_at=excluded.completed_at`)
+            .run(
+              id,
+              version,
+              "lesson_hash" in lesson ? String(lesson.lesson_hash) : null,
+              current.status === "done" ? Math.floor(Date.now() / 1000) : null,
+            );
       }
       return result;
     })

@@ -214,6 +214,8 @@ export class JobRunner {
   }
 
   private index(doc: DocRow) {
+    if (doc.origin === "authored" && doc.content !== null)
+      this.e.storage.putProjection(doc.kb_id, doc.id, doc.content);
     const text = documentText(this.e, doc);
     if (!text && doc.origin !== "authored" && doc.parser_id) {
       // Parse artifacts are a cache keyed by source hash (lost with a backup that kept only

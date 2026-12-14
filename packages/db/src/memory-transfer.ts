@@ -23,6 +23,7 @@ import {
 } from "@orc/core/similarity";
 import { claudeConfigDirectory, isMemoryFile, memoryName, nameOf } from "./agent-memory.js";
 import { MemoryStore, type MemoryWriter } from "./memories.js";
+import { currentLesson } from "./task-audit.js";
 
 const MAX_FILES = 256;
 const MAX_FILE_BYTES = 65536;
@@ -462,6 +463,8 @@ function buildExportPlan(
 ): { dir: string; index: boolean; items: PlannedExport[] } {
   const folder = absoluteDir(dir);
   const orc = orcMemories(db, projectId);
+  for (const name of orc.keys())
+    if (!currentLesson(db, { project: projectId, memory: name })) orc.delete(name);
   const selected = names?.length ? [...new Set(names)] : [...orc.keys()];
   for (const name of selected) if (!orc.has(name)) throw new NotFoundError("Memory", name);
   const files = readNativeFiles(folder);
