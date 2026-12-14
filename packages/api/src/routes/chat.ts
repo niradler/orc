@@ -2224,7 +2224,7 @@ app.openapi(
                   title: z.string(),
                   updatedAt: z.number(),
                   running: z.boolean(),
-                  assistantId: z.string().nullable(),
+                  assistantId: z.string().optional(),
                   workingChildren: z.number().int(),
                   waitingChildren: z.number().int(),
                   agent: z.string().nullable().optional(),
@@ -2289,10 +2289,11 @@ app.openapi(
       }),
     );
     return c.json({
-      threads: visible.map(({ resumed, backend, ...thread }) => {
+      threads: visible.map(({ resumed, backend, assistantId, ...thread }) => {
         const count = counts.get(thread.id);
         return {
           ...thread,
+          ...(assistantId ? { assistantId } : {}),
           title: sourceTitle({ ...thread, resumed }) || thread.title,
           running: !!threadRun(thread.id),
           workingChildren: count?.working ?? 0,

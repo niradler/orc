@@ -2259,7 +2259,7 @@ export interface paths {
                                 title: string;
                                 updatedAt: number;
                                 running: boolean;
-                                assistantId: string | null;
+                                assistantId?: string;
                                 workingChildren: number;
                                 waitingChildren: number;
                                 agent?: string | null;

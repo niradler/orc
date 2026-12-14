@@ -533,6 +533,10 @@ test("new conversations isolate replies, resume the chain head and reject other 
   expect(next.messages).toEqual([]);
   expect(next.assistant?.previous).toBeUndefined();
   expect(next.runtimeId).toBeNull();
+  const summaries = await (await req(app, "GET", "/chat/threads")).json<{
+    threads: { id: string; assistantId?: string }[];
+  }>();
+  expect(summaries.threads.find((t) => t.id === next.id)?.assistantId).toBe("assistant");
   const history = await req(app, "GET", path);
   const ids = (await history.json<{ id: string }[]>()).map((row) => row.id);
   expect(ids).toContain(previous.id);
