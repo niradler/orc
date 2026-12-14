@@ -71,6 +71,23 @@ export function sourceFingerprint(db: Database, project: string, source: string)
   return value ? createHash("sha256").update(JSON.stringify(value)).digest("hex") : null;
 }
 
+type Publication = {
+  project_id: string;
+  task_id: string;
+  review_id: string;
+  source_hash: string;
+  proposal: string;
+  policy: string;
+  target_revision: string;
+};
+function hasCurrentSource(sqlite: Database, row: Publication) {
+  if (JSON.parse(row.policy).learning.mode === "approve")
+    return (
+      sourceFingerprint(sqlite, row.project_id, JSON.parse(row.proposal).source) === row.source_hash
+    );
+  return reviewedTask(sqlite, row.project_id, row.task_id, row.review_id)?.hash === row.source_hash;
+}
+
 export function currentLesson(
   sqlite: Database,
   target:
@@ -83,55 +100,47 @@ export function currentLesson(
       }
     | { memory: string; project: string },
 ) {
-  const row = sqlite
-    .query<
-      {
-        project_id: string;
-        task_id: string;
-        review_id: string;
-        source_hash: string;
-        proposal: string;
-        policy: string;
-        target_revision: string;
-      },
-      string[]
-    >(
-      "SELECT project_id,task_id,review_id,source_hash,target_revision,proposal,policy FROM learning_runs WHERE decision='published' AND " +
-        ("document" in target
-          ? "document_id=? ORDER BY rowid DESC LIMIT 1"
-          : "project_id=? AND memory_name=? ORDER BY rowid DESC LIMIT 1"),
-    )
-    .get(...("document" in target ? [target.document] : [target.project, target.memory]));
-  if (!row) return true;
+  const select =
+    "SELECT project_id,task_id,review_id,source_hash,target_revision,proposal,policy FROM learning_runs WHERE decision='published' AND ";
   if ("document" in target) {
-    if (
-      target.agent &&
-      !(target.projects?.includes(row.project_id) ?? row.project_id === target.project)
-    )
-      return false;
-    // A subsequent owner revision is independent of the reviewed publication.
-    if (String(target.revision) !== row.target_revision) return !target.agent;
-    if (
-      !sqlite
-        .query(
-          "SELECT 1 FROM kb_documents d JOIN knowledge_bases k ON d.kb_id=k.id WHERE d.id=? AND k.project_id=? AND d.stale=0 AND d.deleted_at IS NULL",
-        )
-        .get(target.document, row.project_id)
-    )
-      return false;
-  } else {
-    const change = sqlite
-      .query<{ id: string }, [string, string]>(
-        "SELECT id FROM memory_changes WHERE project_id=? AND memory_name=? ORDER BY rowid DESC LIMIT 1",
+    const rows = sqlite
+      .query<Publication, [string]>(`${select}document_id=? ORDER BY rowid DESC`)
+      .iterate(target.document);
+    let revision = target.revision;
+    for (const row of rows) {
+      if (
+        target.agent &&
+        !(target.projects?.includes(row.project_id) ?? row.project_id === target.project)
       )
-      .get(target.project, target.memory);
-    if (change?.id !== row.target_revision) return true;
+        return false;
+      if (revision === target.revision) {
+        const document = sqlite
+          .query<{ revision: number }, [string, string]>(
+            "SELECT d.revision FROM kb_documents d JOIN knowledge_bases k ON d.kb_id=k.id WHERE d.id=? AND k.project_id=? AND d.stale=0 AND d.deleted_at IS NULL",
+          )
+          .get(target.document, row.project_id);
+        if (!document || (target.agent && document.revision !== revision)) return false;
+      }
+      // Consecutive amendments retain earlier claims. An owner revision starts a new chain.
+      if (Number(row.target_revision) > revision) continue;
+      if (Number(row.target_revision) !== revision) break;
+      if (!hasCurrentSource(sqlite, row)) return false;
+      revision--;
+    }
+    return true;
   }
-  if (JSON.parse(row.policy).learning.mode === "approve")
-    return (
-      sourceFingerprint(sqlite, row.project_id, JSON.parse(row.proposal).source) === row.source_hash
-    );
-  return reviewedTask(sqlite, row.project_id, row.task_id, row.review_id)?.hash === row.source_hash;
+  const row = sqlite
+    .query<Publication, [string, string]>(
+      `${select}project_id=? AND memory_name=? ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(target.project, target.memory);
+  if (!row) return true;
+  const change = sqlite
+    .query<{ id: string }, [string, string]>(
+      "SELECT id FROM memory_changes WHERE project_id=? AND memory_name=? ORDER BY rowid DESC LIMIT 1",
+    )
+    .get(target.project, target.memory);
+  return change?.id !== row.target_revision || hasCurrentSource(sqlite, row);
 }
 
 /** Audit only durable lifecycle changes, atomically with the explicit writer. */

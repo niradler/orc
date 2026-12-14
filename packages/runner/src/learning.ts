@@ -90,11 +90,11 @@ export function checkLearning(action: Action, project: string, trigger: string) 
 }
 
 // Materialize only the bounded passages passed to a classifier. Never import private home files.
-function pending(project: string, flow: string, run: string | null = null) {
+function pending(project: string, flow: string, run: string | null = null, allowRevision = false) {
   return getSqlite()
     .query<
       Source,
-      { $p: string; $flow: string; $run: string | null }
+      { $p: string; $flow: string; $run: string | null; $revise: number }
     >(`WITH sources(source,version,passage,at,task) AS (
  SELECT 'task:'||t.id,a.review_id,substr(t.title||char(10)||coalesce(t.body,''),1,1400),a.completed_at,t.id
  FROM learning_reviews a JOIN tasks t ON t.id=a.task_id
@@ -113,6 +113,7 @@ function pending(project: string, flow: string, run: string | null = null) {
  LEFT JOIN learning_runs l ON l.run_id=i.run_id
  WHERE i.project_id=$p AND i.flow_id=$flow AND i.source=s.source AND i.version=s.version
  AND (i.attempts>=3 OR r.status IS NULL OR r.status!='halted' OR l.decision IS NOT NULL)
+ AND NOT ($revise=1 AND i.attempts<3 AND l.decision IS 'revise' AND json_extract(l.policy,'$.learning.mode')='approve')
  -- A single proposal settles its citation and associated task discussion, not unrelated evidence.
  AND NOT (l.decision IS NOT NULL AND l.proposal IS NOT NULL
    AND (s.source LIKE 'comment:%' OR s.source LIKE 'task:%' OR s.source LIKE 'feedback:%')
@@ -121,7 +122,7 @@ function pending(project: string, flow: string, run: string | null = null) {
      AND s.source LIKE 'feedback:%' AND c.id=substr(s.source,10) AND 'task:'||c.resource_id||'@'||l.review_id=json_extract(l.proposal,'$.source'))))
  ELSE EXISTS(SELECT 1 FROM learning_inputs i WHERE i.project_id=$p AND i.source=s.source AND i.version=s.version AND i.run_id=$run) END
  ORDER BY at,source LIMIT 8`)
-    .all({ $p: project, $flow: flow, $run: run });
+    .all({ $p: project, $flow: flow, $run: run, $revise: Number(allowRevision) });
 }
 
 function inputDigest(sources: Source[]) {
@@ -303,17 +304,19 @@ export function startLearning(project: string, job: string, action: Action, jobR
   )
     return skip("busy");
   const thorough = policy.effort === "thorough";
-  const available = pending(project, action.flow_id).filter((s) => {
-    if (!sensitive(s.passage)) return true;
-    db.query(`INSERT INTO learning_inputs(project_id,flow_id,source,version,run_id,attempts) VALUES(?,?,?,?,'withheld',3)
+  const available = pending(project, action.flow_id, null, policy.mode === "approve").filter(
+    (s) => {
+      if (!sensitive(s.passage)) return true;
+      db.query(`INSERT INTO learning_inputs(project_id,flow_id,source,version,run_id,attempts) VALUES(?,?,?,?,'withheld',3)
       ON CONFLICT(project_id,flow_id,source,version) DO UPDATE SET attempts=3,run_id='withheld'`).run(
-      project,
-      action.flow_id,
-      s.source,
-      s.version,
-    );
-    return false;
-  });
+        project,
+        action.flow_id,
+        s.source,
+        s.version,
+      );
+      return false;
+    },
+  );
   const first = available[0];
   if (!first) return skip("empty");
   const last =
@@ -366,7 +369,10 @@ export function startLearning(project: string, job: string, action: Action, jobR
   const original = baseline(project, policy.target);
   const contract =
     policy.mode === "approve"
-      ? "For verification outcome proposed, summary must be a JSON-encoded object with exactly source (one task, feedback or comment label including @version), passage (exact quote), title, before (unique exact old passage, entire fact for memory, empty for new), replacement (exact new text only), reason. Ground every change in the cited passage."
+      ? "For verification outcome proposed, summary must be a JSON-encoded object with exactly source (one task, feedback or comment label including @version), passage (exact quote), title, before (unique exact old passage, entire fact for memory, empty for new), replacement (exact new text only), reason. Ground every change in the cited passage." +
+        (policy.target?.kind === "memory"
+          ? " Keep a single fact. Preserve its title and scope. Exclude procedures and unrelated details."
+          : " Change only the supported passage. ORC appends the citation.")
       : policy.mode === "automatic"
         ? "For proposed, return summary as an encoded JSON object with source (the exact task label including @version), passage (verbatim Lesson text without prefix), replacement (the same exact text), title, reason and before (empty). Choose review for conflicts, missing support or consequential changes."
         : undefined;
@@ -476,6 +482,14 @@ export function setLessonWriter(writer: Writer) {
 function escalate(row: Entry, reason: string) {
   disposition(row, "review", reason);
   if (!shared(row.project_id)) return;
+  const canRevise =
+    JSON.parse(row.policy).learning.mode === "approve" &&
+    !!getSqlite()
+      .query("SELECT 1 FROM learning_inputs WHERE run_id=? AND attempts<3")
+      .get(row.run_id);
+  const next = canRevise
+    ? "Choose revise to reconsider current evidence on a later scheduled check with fresh approval."
+    : "For another proposal, provide updated evidence to an approval flow.";
   const request = new HumanRequestStore(getSqlite()).create({
     kind: "question",
     project_id: row.project_id,
@@ -484,8 +498,8 @@ function escalate(row: Entry, reason: string) {
       session_id: row.run_id,
       request_id: row.digest || row.evidence_hash,
     },
-    prompt: `Publication blocked. ${reason}. Inspect run ${row.run_id} before responding. Choose revise to request a new proposal, reject or mark this one-off. No choice here publishes.`,
-    choices: ["revise", "reject", "one_off"],
+    prompt: `Publication blocked. ${reason}. Inspect run ${row.run_id} before responding. ${next} No choice here publishes.`,
+    choices: canRevise ? ["revise", "reject", "one_off"] : ["reject", "one_off"],
   });
   getSqlite()
     .query("UPDATE learning_runs SET review_request=? WHERE run_id=?")

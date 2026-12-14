@@ -101,6 +101,11 @@ batches and block pending writes.
 
 When a proposal cites one source, unrelated KB comments, tasks and feedback
 remain available for later checks. A reviewed task includes its discussion.
+If a proposal is blocked, an approval flow can offer **Revise** while attempts
+remain. The next eligible check must request approval again. For an automatic
+flow, supply updated evidence to an approval flow instead.
+Consecutive published amendments retain earlier citations. A later independent
+owner revision starts a new chain.
 Moving a source document to Trash excludes its comments from collection and
 blocks pending changes based on them. Agents cannot use the resulting lesson
 while its evidence is unavailable. Published lessons stay in their original

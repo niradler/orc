@@ -726,7 +726,7 @@ export async function executeKbTool(
           return `Restored ${id} from Trash at revision ${d.revision}.`;
         }
         case "history": {
-          const revs = svc.revisions(id);
+          const revs = svc.revisions(id, ctx);
           return revs
             .map(
               (r) =>

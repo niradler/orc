@@ -530,18 +530,22 @@ export class KnowledgeService {
     });
   }
 
+  private readableRows(kbId: string, ctx?: KbCallContext) {
+    return this.db
+      .query<DocRow, [string]>(
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? ORDER BY path COLLATE NOCASE`,
+      )
+      .all(kbId)
+      .filter((d) => this.visible(ctx, d.id, d.revision));
+  }
+
   listDocuments(
     kbId: string,
     filter: { folder?: string; label?: string } = {},
     ctx?: KbCallContext,
   ): KbDocumentListing {
     this.kbOrThrow(kbId);
-    const rows = this.db
-      .query<DocRow, [string]>(
-        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? ORDER BY path COLLATE NOCASE`,
-      )
-      .all(kbId)
-      .filter((d) => this.visible(ctx, d.id, d.revision));
+    const rows = this.readableRows(kbId, ctx);
     const folders = new Set<string>();
     const reads = this.usage.documentReads(kbId);
     const labels = new Map<string, KbLabelIndex>();
@@ -636,17 +640,26 @@ export class KnowledgeService {
     return this.getDocument(ctx, documentId, { ordinal });
   }
 
-  revisions(documentId: string): KbRevision[] {
-    this.docOrThrow(documentId);
+  revisions(documentId: string, ctx?: KbCallContext): KbRevision[] {
+    const doc = this.docOrThrow(documentId);
+    if (!this.visible(ctx, documentId, doc.revision))
+      throw new NotFoundError("Document", documentId);
     return (
       this.db
         .query("SELECT * FROM kb_document_revisions WHERE document_id = ? ORDER BY revision DESC")
         .all(documentId) as RevisionRow[]
-    ).map(toRevision);
+    )
+      .filter((r) => this.visible(ctx, documentId, r.revision))
+      .map(toRevision);
   }
 
-  revisionContent(documentId: string, revision: number): KbRevision & { content: string | null } {
+  revisionContent(
+    documentId: string,
+    revision: number,
+    ctx?: KbCallContext,
+  ): KbRevision & { content: string | null } {
     this.docOrThrow(documentId);
+    if (!this.visible(ctx, documentId, revision)) throw new NotFoundError("Revision", documentId);
     const row = this.catalog.revision(documentId, revision);
     if (!row) throw new NotFoundError("Revision", `${documentId}@${revision}`);
     return { ...toRevision(row), content: row.content };
@@ -1319,13 +1332,10 @@ export class KnowledgeService {
   }
 
   /** A conformant OKF v0.3 bundle: concepts, folder indexes, root index and log. */
-  exportOkf(kbId: string) {
+  exportOkf(kbId: string, ctx?: KbCallContext) {
     const kb = this.kbOrThrow(kbId);
-    const rows = this.db
-      .query(
-        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? ORDER BY path COLLATE NOCASE`,
-      )
-      .all(kbId) as DocRow[];
+    const rows = this.readableRows(kbId, ctx);
+    const visibleIds = new Set(rows.map((d) => d.id));
     const docs: OkfDocument[] = rows.map((row) => ({
       path: row.path,
       title: row.title,
@@ -1336,15 +1346,23 @@ export class KnowledgeService {
     const log = (
       this.db
         .query(
-          `SELECT d.title, r.revision, r.created_at, r.actor FROM kb_document_revisions r
+          `SELECT d.id,d.title, r.revision, r.created_at, r.actor FROM kb_document_revisions r
            JOIN kb_documents d ON d.id = r.document_id WHERE d.kb_id = ? AND d.deleted_at IS NULL
            ORDER BY r.created_at DESC LIMIT 200`,
         )
-        .all(kbId) as { title: string; revision: number; created_at: number; actor: string }[]
-    ).map(
-      (r) =>
-        `${new Date(r.created_at).toISOString().slice(0, 10)} · ${r.title} · revision ${r.revision} · ${r.actor}`,
-    );
+        .all(kbId) as {
+        id: string;
+        title: string;
+        revision: number;
+        created_at: number;
+        actor: string;
+      }[]
+    )
+      .filter((r) => visibleIds.has(r.id))
+      .map(
+        (r) =>
+          `${new Date(r.created_at).toISOString().slice(0, 10)} · ${r.title} · revision ${r.revision} · ${r.actor}`,
+      );
     const files = buildOkfBundle(docs, log, kb.name);
     const zip = zipSync(
       Object.fromEntries(files.map((file) => [file.path, strToU8(file.content)])),

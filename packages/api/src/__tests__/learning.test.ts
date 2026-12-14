@@ -11,8 +11,9 @@ import {
 import { flowTemplates } from "@orc/core/flow-templates";
 import { getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
-import { MemoryStore } from "@orc/db/memories";
+import { GLOBAL_MEMORY, MemoryStore } from "@orc/db/memories";
 import { planMemoryExport } from "@orc/db/memory-transfer";
+import { sourceFingerprint } from "@orc/db/task-audit";
 import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
 import { executeJob } from "@orc/runner/executor";
 import { drainFactory } from "@orc/runner/factory-dispatch";
@@ -331,6 +332,9 @@ test("human-approved amendments change the original document and memory only at 
     content: "Owner edit",
   });
   expect(f.svc.getDocument({ source: "ui", actor: {} }, f.doc.id).content).toBe("Owner edit");
+  expect(
+    f.svc.getDocument({ source: "mcp", project_id: f.project_id, actor: {} }, f.doc.id).content,
+  ).toBe("Owner edit");
   const memory = await fixture("approve", true, "economical", true);
   await memory.answer("approve");
   const store = new MemoryStore(getSqlite());
@@ -426,6 +430,7 @@ test("a different title with conflicting advice requires a recorded human decisi
     ).id,
   );
   expect(request.input.prompt).toContain("overlap");
+  expect(request.input.choices).not.toContain("revise");
   store.respond(request.id, request.version, { kind: "question", answer: "one_off" });
   const stop = startFlowSupervisor();
   try {
@@ -445,6 +450,16 @@ test("automatic consent, fresh verification and stale project memory", async () 
   expect(store.context(f.project_id, 5)).toHaveLength(0);
   expect(() => store.get(f.project_id, f.receipt().memory_name)).toThrow();
   expect(planMemoryExport(getSqlite(), f.project_id, root).memories).toHaveLength(0);
+  const writer = new MemoryStore(getSqlite(), { principal: { kind: "operator" } });
+  writer.create({
+    project_id: GLOBAL_MEMORY,
+    name: f.receipt().memory_name,
+    description: "Shared",
+    content: "Default fact",
+  });
+  expect(store.readEffective([f.project_id], f.receipt().memory_name, "mcp").content).toBe(
+    "Default fact",
+  );
   store.update(
     f.project_id,
     f.receipt().memory_name,
@@ -526,4 +541,149 @@ test("published lessons keep their evidence boundary during a project move", asy
   const id = f.receipt().document_id;
   expect(() => f.svc.previewMove(ctx, f.kb.id, dest.id, [id])).toThrow("Reviewed lessons");
   expect(f.svc.getDocument(ctx, id).kb_id).toBe(f.kb.id);
+});
+
+test("a second publication retains the first citation until an independent owner edit", async () => {
+  const f = await fixture("approve", false, "thorough", true, "source");
+  await f.answer("approve");
+  const id = required(f.doc).id;
+  const ctx = { source: "ui" as const, actor: {} };
+  const agent = { source: "mcp" as const, actor: {}, project_id: f.project_id };
+  const prior = f.svc.getDocument(ctx, id);
+  const db = getSqlite();
+  f.svc.updateDocument(ctx, id, {
+    expected_revision: 2,
+    content: `${prior.content}\nSecond lesson.`,
+  });
+
+  const ref = required(
+    db
+      .query<{ id: string }, [string]>(
+        "select review_id as id from learning_reviews where task_id=?",
+      )
+      .get(f.task.id),
+  );
+  const source = `task:${f.task.id}@${ref.id}`;
+  db.query(
+    "INSERT INTO learning_runs(run_id,project_id,job_id,policy,source_hash,proposal,decision,document_id,target_revision,created_at) SELECT ?,project_id,job_id,policy,?,?,'published',document_id,'3',created_at FROM learning_runs WHERE run_id=?",
+  ).run(
+    `second-${f.run}`,
+    sourceFingerprint(db, f.project_id, source),
+    JSON.stringify({ source }),
+    f.run,
+  );
+  expect(f.svc.getDocument(agent, id).revision).toBe(3);
+  f.svc.deleteDocument(ctx, required(f.sourceDoc).id);
+  expect(() => f.svc.getDocument(agent, id)).toThrow();
+  expect(() => f.svc.readCitation(agent, id, 2, 0)).toThrow();
+});
+test("revise reconsiders evidence with a fresh approval and respects the interval", async () => {
+  const f = await fixture("approve");
+  const db = getSqlite();
+  f.svc.createDocument({ source: "ui", actor: {} }, f.kb.id, {
+    title: "Packing",
+    content: "Existing guidance",
+  });
+  await f.answer("approve");
+  expect(f.receipt().decision).toBe("review");
+  const store = new HumanRequestStore(db);
+  const req = store.get(
+    required(
+      db
+        .query<{ id: string }, [string]>(
+          "SELECT review_request AS id FROM learning_runs WHERE run_id=?",
+        )
+        .get(f.run),
+    ).id,
+  );
+  expect(req.input.choices).toContain("revise");
+  store.respond(req.id, req.version, { kind: "question", answer: "revise" });
+  const stop = startFlowSupervisor();
+  try {
+    for (let n = 0; n < 60 && f.receipt().decision === "review"; n++) await Bun.sleep(10);
+  } finally {
+    stop();
+  }
+  expect(f.receipt().decision).toBe("revise");
+  expect((await f.fire()).skipped).toBe("deferred");
+  db.query("UPDATE learning_runs SET created_at=0 WHERE run_id=?").run(f.run);
+  const next = (await f.fire()).flow_run_id;
+  expect(next).toBeTruthy();
+  for (let i = 0; i < 80; i++) {
+    await drainFactory();
+    if (viewRun(next).steps.some((s) => s.status === "waiting")) break;
+    await Bun.sleep(10);
+  }
+  expect(
+    viewRun(next).steps.some((s) => s.status === "waiting" && s.node_id === "approval"),
+  ).toBeTrue();
+  expect(f.svc.listDocuments(f.kb.id).documents).toHaveLength(1);
+});
+
+test("session-bound Knowledge protects private projects and rechecks history and export", async () => {
+  const owner = await post("/chat/assistant/thread", {});
+  const ctx = { source: "ui" as const, actor: {} };
+  const svc = await getKnowledgeService();
+  const kb = svc.createKb(ctx, { name: "Private guide", project_id: owner.projectId });
+  const page = svc.createDocument(ctx, kb.id, { title: "Owner fact", content: "Private draft." });
+  const f = await fixture("approve");
+  await f.answer("approve");
+  const id = f.receipt().document_id;
+  const visibleExport = svc.exportOkf(f.kb.id, {
+    source: "mcp",
+    project_id: f.project_id,
+    actor: {},
+  }).files;
+  for (const name of ["X-ORC-Session", "X-ORC-Session-Id"]) {
+    const header = { [name]: "peer" };
+    for (const path of [
+      `/kb/documents/${page.id}`,
+      `/kb/documents/${page.id}/revisions/1`,
+      `/kb/bases/${kb.id}/export/okf`,
+      `/kb/bases/${kb.id}/documents`,
+    ])
+      expect((await req(app, "GET", path, undefined, header)).status, path).toBe(403);
+    for (const type of ["search", "evidence"])
+      expect(
+        (
+          await req(
+            app,
+            "POST",
+            `/kb/${type}?project_id=${owner.projectId}`,
+            { query: "Private" },
+            header,
+          )
+        ).status,
+      ).toBe(403);
+    const scoped = { ...header, "X-ORC-Project-Id": f.project_id };
+    expect(
+      (await req(app, "GET", `/kb/documents/${id}/revisions/1`, undefined, scoped)).status,
+    ).toBe(200);
+  }
+  expect(
+    (
+      await req(app, "GET", `/kb/documents/${id}`, undefined, {
+        "X-Orc-Session": "one",
+        "X-Orc-Session-Id": "two",
+      })
+    ).status,
+  ).toBe(403);
+  getSqlite().query("UPDATE tasks SET body='changed' WHERE id=?").run(f.task.id);
+  for (const name of ["X-ORC-Session", "X-ORC-Session-Id"]) {
+    const scoped = { [name]: "peer", "X-ORC-Project-Id": f.project_id };
+    for (const path of [
+      `/kb/documents/${id}`,
+      `/kb/documents/${id}/revisions`,
+      `/kb/documents/${id}/revisions/1`,
+    ])
+      expect((await req(app, "GET", path, undefined, scoped)).status, path).toBe(404);
+    const listing = await req(app, "GET", `/kb/bases/${f.kb.id}/documents`, undefined, scoped);
+    expect((await listing.json()).documents).toHaveLength(0);
+    const bundle = await req(app, "GET", `/kb/bases/${f.kb.id}/export/okf`, undefined, scoped);
+    expect(bundle.status).toBe(200);
+    expect(
+      svc.exportOkf(f.kb.id, { source: "mcp", project_id: f.project_id, actor: {} }).files,
+    ).toBeLessThan(visibleExport);
+    expect(bundle.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  }
 });

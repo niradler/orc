@@ -281,8 +281,9 @@ export class MemoryStore {
     const first = projects[0];
     if (!first) throw new ForbiddenError("No accessible project");
     const owner =
-      projects.find((id) => this.find(id, name)) ??
-      (this.find(GLOBAL_MEMORY, name) ? GLOBAL_MEMORY : first);
+      projects.find(
+        (id) => this.find(id, name) && currentLesson(this.sqlite, { project: id, memory: name }),
+      ) ?? (this.find(GLOBAL_MEMORY, name) ? GLOBAL_MEMORY : first);
     return this.read(owner, name, source);
   }
 
