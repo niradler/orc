@@ -5,6 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
+import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useProjects } from "@/hooks/useProjects";
@@ -138,6 +139,7 @@ export function useSessionHistory({
   home?: SessionHomeNav;
 }) {
   const chat = useChat();
+  const leaveAssistant = useLeaveAssistantView();
   const navigate = useNavigate();
   const location = useLocation();
   const { terminals } = useTerminals();
@@ -272,6 +274,7 @@ export function useSessionHistory({
   ) {
     setPending(true);
     setError("");
+    leaveAssistant();
     try {
       chat.openThread(await load(), { projectId });
       setOpen(false);
@@ -539,11 +542,13 @@ export function useSessionHistory({
       if (home) home.go({ terminalId });
       else navigate(terminalPath(terminalId));
     } else if (entry.kind === "local") {
+      if (!entry.tab.thread?.assistant) leaveAssistant();
       chat.selectTab(entry.tab.key);
       home?.go({ terminalId: null }, { chatThread: entry.tab.thread?.id });
       setOpen(false);
     } else if (entry.kind === "saved") {
       if (home) {
+        leaveAssistant();
         home.go({ terminalId: null }, { chatThread: entry.thread.id });
         setOpen(false);
       } else void select(() => api.chat.get(entry.thread.id), entry.projectId, entry);
@@ -574,6 +579,7 @@ export function useSessionHistory({
     }
   };
   const newProjectSession = (project: { id: string; scope?: string | null }) => {
+    leaveAssistant();
     chat.newTab({
       projectId: project.id,
       fresh: true,
@@ -603,6 +609,7 @@ export function useSessionHistory({
     });
   };
   const newSession = () => {
+    leaveAssistant();
     chat.newTab();
     home?.go({ terminalId: null });
     setOpen(false);

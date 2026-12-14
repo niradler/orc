@@ -12,7 +12,7 @@ export function AssistantPanel({
   instance,
   ...panel
 }: Parameters<typeof ChatPanel>[0] & { instance: string }) {
-  const { thread, streaming, openThread, draft, setDraft } = useChat();
+  const { thread, streaming, openThread, draft, setDraft, tabs } = useChat();
   const selected = thread?.assistant?.id === instance ? thread : null;
   const location = useLocation();
   const navigate = useNavigate();
@@ -49,10 +49,17 @@ export function AssistantPanel({
   });
   const behind =
     !!selected?.assistant?.handoff && !!latest.data && latest.data.id !== selected.id && !streaming;
+  const lastSelected = useRef<string | null>(null);
   useEffect(() => {
+    if (selected) lastSelected.current = selected.id;
     if (!panel.open || latest.data?.assistant?.id !== instance || (selected && !behind)) return;
+    // A cleared selection is a conversation switch out of the Assistant, not an entry.
+    if (!selected && lastSelected.current) {
+      const previous = tabs.find((tab) => tab.thread?.id === lastSelected.current);
+      if (previous && !previous.hidden && previous.thread?.assistant?.id === instance) return;
+    }
     openThread(latest.data);
-  }, [behind, instance, latest.data, openThread, panel.open, selected]);
+  }, [behind, instance, latest.data, openThread, panel.open, selected, tabs]);
 
   if (!panel.open) return null;
   if (!selected)

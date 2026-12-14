@@ -110,6 +110,7 @@ import { StateBadge } from "@/components/StateBadge";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
@@ -574,6 +575,7 @@ export function ChatPanel({
   const { pathname } = useLocation();
   const ownsSessionHome = fullscreen || pathname !== "/chat";
   const home = useSessionHome();
+  const leaveAssistant = useLeaveAssistantView();
   const lineage = useSessionLineage(thread?.sourceId ? thread.id : null);
   const parentSession = thread?.sourceId ? (lineage.data?.parent ?? null) : null;
   const openSession = useOpenLiveSession();
@@ -1162,7 +1164,7 @@ export function ChatPanel({
           {...panel.handleProps}
         />
       )}
-      {!assistant && !(fullscreen && phone) && (
+      {!(fullscreen && phone) && (
         <ChatSessionPicker
           enabled={open}
           docked={docked}
@@ -1172,7 +1174,7 @@ export function ChatPanel({
           home={fullscreen ? home : undefined}
         />
       )}
-      <MobileChatShell enabled={fullscreen && phone && !assistant} home={home} context={context}>
+      <MobileChatShell enabled={fullscreen && phone} home={home} context={context}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
             ref={header}
@@ -1185,7 +1187,7 @@ export function ChatPanel({
               // Focus chat narrows the chrome: tighter padding, no strip detail
               // and a one-line phone title.
               focusChat && (phone ? "py-0.5" : "px-2"),
-              !assistant && !docked && !rail && !phone && "pl-40",
+              !docked && !rail && !phone && "pl-40",
             )}
           >
             {!phone && terminalBack}
@@ -1206,41 +1208,38 @@ export function ChatPanel({
             {phone ? (
               <>
                 {terminalBack}
-                {!assistant && (
-                  <button
-                    type="button"
-                    data-testid="chat-sessions-button"
-                    aria-label="Sessions, session history"
-                    title="Session history"
-                    className={cn(iconButton, "min-h-11 min-w-11")}
-                    onClick={() => home.go({ listOpen: true })}
-                  >
-                    <History size={17} />
-                  </button>
-                )}
-                {!assistant && (
-                  <button
-                    type="button"
-                    data-testid="chat-clear-button"
-                    aria-label="New session"
-                    title="New session"
-                    disabled={tabs.some(
-                      (tab) =>
-                        tab.key !== activeKey &&
-                        (tab.permissions.length ||
-                          tab.questions.length ||
-                          tab.attention ||
-                          tab.error),
-                    )}
-                    className={cn(iconButton, "min-h-11 min-w-11")}
-                    onClick={() => {
-                      newTab();
-                      if (ownsSessionHome) home.go({ terminalId: null });
-                    }}
-                  >
-                    <SquarePen size={17} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  data-testid="chat-sessions-button"
+                  aria-label="Sessions, session history"
+                  title="Session history"
+                  className={cn(iconButton, "min-h-11 min-w-11")}
+                  onClick={() => home.go({ listOpen: true })}
+                >
+                  <History size={17} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="chat-clear-button"
+                  aria-label="New session"
+                  title="New session"
+                  disabled={tabs.some(
+                    (tab) =>
+                      tab.key !== activeKey &&
+                      (tab.permissions.length ||
+                        tab.questions.length ||
+                        tab.attention ||
+                        tab.error),
+                  )}
+                  className={cn(iconButton, "min-h-11 min-w-11")}
+                  onClick={() => {
+                    leaveAssistant();
+                    newTab();
+                    if (ownsSessionHome) home.go({ terminalId: null });
+                  }}
+                >
+                  <SquarePen size={17} />
+                </button>
                 <div className="min-w-0 flex-1">
                   <h2
                     className="truncate text-sm font-medium"
@@ -1273,7 +1272,7 @@ export function ChatPanel({
                     className="chat-compact-activity shrink-0 text-progress motion-safe:animate-spin"
                   />
                 )}
-                {!assistant && <SessionHomeToggles home={home} gestures />}
+                <SessionHomeToggles home={home} gestures />
                 {!viewId && (
                   <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
                     <PopoverTrigger asChild>
@@ -1403,7 +1402,7 @@ export function ChatPanel({
                   </PopoverContent>
                 </Popover>
               ))}
-            {fullscreen && !phone && !assistant && <SessionHomeToggles home={home} />}
+            {fullscreen && !phone && <SessionHomeToggles home={home} />}
             {onToggleFullscreen && (
               <ActionHelp label="Full screen chat">
                 <button

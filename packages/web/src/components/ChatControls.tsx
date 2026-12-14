@@ -36,6 +36,7 @@ import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import {
@@ -70,6 +71,7 @@ export function ChatSessionPicker({
   hideTrigger?: boolean;
   home?: SessionHomeNav;
 }) {
+  const leaveAssistant = useLeaveAssistantView();
   const history = useSessionHistory({ enabled, docked, rail, home });
   const {
     chat,
@@ -159,6 +161,7 @@ export function ChatSessionPicker({
             aria-label="New session"
             disabled={pending}
             onClick={() => {
+              leaveAssistant();
               chat.newTab();
               home?.go({ terminalId: null });
             }}
@@ -578,6 +581,7 @@ function SessionHistoryFrame({
   children: ReactNode;
 }) {
   const chat = useChat();
+  const leaveAssistant = useLeaveAssistantView();
   const pending = chat.tabs.filter(
     (tab) =>
       tab.key !== chat.activeKey &&
@@ -610,6 +614,7 @@ function SessionHistoryFrame({
       aria-label="New session"
       disabled={newDisabled}
       onClick={() => {
+        leaveAssistant();
         chat.newTab();
         onNew();
         onOpenChange(false);
@@ -686,6 +691,7 @@ function SessionHistoryFrame({
             aria-label="New session"
             disabled={newDisabled}
             onClick={() => {
+              leaveAssistant();
               chat.newTab();
               onNew();
             }}
