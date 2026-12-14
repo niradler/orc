@@ -2224,6 +2224,7 @@ app.openapi(
                   title: z.string(),
                   updatedAt: z.number(),
                   running: z.boolean(),
+                  assistantId: z.string().nullable(),
                   workingChildren: z.number().int(),
                   waitingChildren: z.number().int(),
                   agent: z.string().nullable().optional(),
@@ -3547,10 +3548,7 @@ async function openChat(
       throw new ValidationError("The Assistant supports only the /compact command.");
     const latest = store().latestAssistant(instanceId);
     // A stale tab may follow its own automatic handoff, never a different conversation.
-    let ancestor = latest;
-    while (ancestor && ancestor.id !== body.threadId && ancestor.assistant?.previous)
-      ancestor = store().get(ancestor.assistant.previous);
-    if (ancestor?.id !== body.threadId)
+    if (!latest || !store().assistantChainIncludes(instanceId, latest.id, body.threadId))
       throw new ConflictError(
         "Another conversation is active. Resume this session before sending.",
       );
@@ -5815,6 +5813,11 @@ registerChatControl({
         : store()
             .byRuntime(target.backend, target.host, target.runtimeId)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (addressed?.assistant) {
+      const instance = addressed.assistant.id;
+      const head = store().latestAssistant(instance);
+      if (!head || !store().assistantChainIncludes(instance, head.id, addressed.id)) return null;
+    }
     const thread = addressed?.assistant ? currentAssistant(addressed.assistant.id) : addressed;
     if (!thread || thread.spawnedBy?.prompt || threadRun(thread.id) || runs.size >= 4) return null;
     if (thread.assistant) {

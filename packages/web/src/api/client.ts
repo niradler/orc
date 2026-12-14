@@ -1051,6 +1051,7 @@ export const api = {
           title: string;
           updatedAt: number;
           running: boolean;
+          assistantId?: string | null;
           workingChildren: number;
           waitingChildren: number;
           agent?: string | null;

@@ -10,6 +10,7 @@ import { liveSubagentTree, subagentState } from "./subagent-links";
 
 type SavedChat = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   running: boolean;
+  assistantId?: string | null;
   workingChildren?: number;
   waitingChildren?: number;
   agent?: string | null;
@@ -402,22 +403,30 @@ export function chatHistoryList(
     if (!entry.children.length) delete entry.children;
   };
   for (const entry of entries) if (!nested.has(entry)) keepSpawned(entry);
-  return entries
-    .filter((entry) => !nested.has(entry))
-    .filter(
-      (entry) =>
-        projectScope === "all" ||
-        (projectScope === "unassigned"
-          ? entry.projectId === null
-          : entry.projectId === projectScope),
-    )
-    .filter(
-      (entry) =>
-        [entry, ...(entry.children ?? [])].some(
-          (item) => archiveMatches.has(item.id) || contentMatches.has(item.id),
-        ) || matches(keywords.get(entry.id) ?? entry.title),
-    )
-    .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  return (
+    entries
+      .filter((entry) => !nested.has(entry))
+      // Merge runtime and archive aliases first so they cannot reappear as regular chats.
+      .filter(
+        (entry) =>
+          !(entry.kind === "local" && entry.tab.thread?.assistant) &&
+          !(entry.kind === "saved" && entry.thread.assistantId),
+      )
+      .filter(
+        (entry) =>
+          projectScope === "all" ||
+          (projectScope === "unassigned"
+            ? entry.projectId === null
+            : entry.projectId === projectScope),
+      )
+      .filter(
+        (entry) =>
+          [entry, ...(entry.children ?? [])].some(
+            (item) => archiveMatches.has(item.id) || contentMatches.has(item.id),
+          ) || matches(keywords.get(entry.id) ?? entry.title),
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+  );
 }
 
 /** The row's provider: the live agent for discovered sessions, the tab or thread agent otherwise. */

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { API_SECRET, repoRoot } from "./_helpers";
+import { API_SECRET, repoRoot, toggleThemeInPlace } from "./_helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -493,17 +493,18 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   await expect(page.getByTestId("chat-message").last()).toContainText("Ready to publish");
   await expect(rows.filter({ hasText: "Plan the next milestone" })).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath("assistant-sessions-sidebar-desktop.png") });
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = "light";
-  });
+  await toggleThemeInPlace(page);
   await page.screenshot({
     path: test.info().outputPath("assistant-sessions-light.png"),
     animations: "disabled",
   });
+  const assistantId = new URL(page.url()).searchParams.get("chatThread");
+  expect(assistantId).toBeTruthy();
   await page.getByTestId("assistant-back-to-chat").click();
   await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
   const regularSidebar = page.getByTestId("chat-session-sidebar");
   await regularSidebar.getByTestId("session-navigation-recents").click();
+  await expect(regularSidebar.locator(`[data-history-id="chat:${assistantId}"]`)).toHaveCount(0);
   await regularSidebar.locator(`[data-history-id="chat:${regular}"] button`).first().click();
   await expect(page.getByText("REGULAR-ANSWER")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

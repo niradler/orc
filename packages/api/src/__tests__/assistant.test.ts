@@ -647,6 +647,12 @@ test("two instances of one package isolate state and wake authority across a dat
   };
   const a = await open("north");
   const b = await open("south");
+  const foreign = await req(app, "POST", "/agent-instances/north/conversations", {
+    action: "resume",
+    threadId: b.thread.id,
+  });
+  expect(foreign.status).toBe(404);
+  expect(currentAssistant("north").id).toBe(a.thread.id);
   const rulesOnly = saveDefinition({
     ...a.definition,
     id: "reviewer",
