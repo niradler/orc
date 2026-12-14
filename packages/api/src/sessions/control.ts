@@ -684,7 +684,7 @@ export function notifyNativeParent(
   if (policy === "auto" && outcome === "finished" && !parentStarted) return;
   // `final` sends one report per child, at its first terminal outcome; the
   // stable request id below dedupes later turns exactly like the chat path.
-  const terminal = outcome === "finished" || outcome === "failed" || outcome === "stopped";
+  const terminal = outcome === "finished" || outcome === "stopped";
   if (policy === "final" && !terminal) return;
   const triggers = fromParent.map((request) => request.id);
   if (
