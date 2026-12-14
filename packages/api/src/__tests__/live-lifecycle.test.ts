@@ -109,6 +109,59 @@ describe("native ownership", () => {
 });
 
 describe("lifecycle parity", () => {
+  test("a scoped refresh preserves native state for a provider skipped during its cooldown", async () => {
+    const registry = join(root, "scoped");
+    const record = {
+      backend: "codex",
+      externalId: "scoped-native",
+      pid: process.pid,
+      status: "idle" as const,
+      title: "Registry",
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    writeRegistration(record, registry);
+    const adapter = withLifecycle(
+      {
+        backend: "codex",
+        minIntervalMs: 60_000,
+        async list() {
+          return [
+            {
+              backend: "codex",
+              externalId: record.externalId,
+              title: "Native",
+              status: "running" as const,
+              createdAt: new Date(1000),
+              lastActivityAt: new Date(10000),
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      const stored = () =>
+        getSqlite()
+          .query(
+            "SELECT title,status,last_activity_at FROM gateway_sessions WHERE runtime_session_id = ?",
+          )
+          .get(record.externalId);
+      await runSync([adapter], { force: true });
+      const native = { title: "Native", status: "running", last_activity_at: 10 };
+      expect(stored()).toEqual(native);
+      expect(await runSync([adapter], { changedBackends: new Set(["claude"]) })).toEqual([]);
+      expect(stored()).toEqual(native);
+    } finally {
+      stop();
+    }
+  });
+
   test.each(["claude", "codex", "cursor", "cursor-agent", "gemini", "pi"])(
     "should keep %s waiting without activity and stop on exit",
     async (backend) => {
