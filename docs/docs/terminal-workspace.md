@@ -61,8 +61,10 @@ first agent starts there; a failure is reported but does not block the agent.
 | ----------- | --------- | ----------------------------- | ------------------------------------------------------------ |
 | Claude Code | `--model` | `--effort`                    | `--permission-mode` with plan, acceptEdits, auto or bypassPermissions |
 | Codex       | `--model` | `-c model_reasoning_effort=…` | `--sandbox` and `--ask-for-approval`: Read only, Auto, Auto-review (adds `-c approvals_reviewer="auto_review"`), Full access |
-| OpenCode    | `--model` | none                          | Plan: `--agent plan`                                         |
+| OpenCode    | Model selection | none                    | Plan                                                         |
 | Cursor      | `--model` | none                          | Plan: `--mode plan`; Full access: `--force`                  |
+
+With OpenCode 2.x, choosing a model or Plan mode starts a standalone terminal. ORC passes those settings through `OPENCODE_CONFIG_CONTENT` for that process so other sessions keep their settings. Older versions use `--model` and `--agent plan`.
 
 Other agents launch without these options. Saved chat profiles belong to the chat composer and are not terminal launch shortcuts; use the sliders button to pick the same model, effort and mode for a terminal launch. Chat JSON options apply to the chat adapter; package setups retain their own launch configuration. A plain shell does not receive a coding provider's environment. Selecting a host scopes launcher availability, folder browsing and worktrees to that host. The global SSH setting is unchanged. Searching a supported SSH host in the terminal palette offers **New terminal on that host**, which opens the launcher without executing anything automatically.
 
