@@ -227,8 +227,7 @@ test("populated workspaces fit desktop and phone", async ({ page, request }) => 
             page.getByTestId("chat-session-list").getByTestId("chat-history-row"),
           ).toBeVisible();
         if (route === "knowledge/scratchpads") {
-          // Extra pads can appear (auto Learnings digest, concurrent fixtures);
-          // assert the seeded pads instead of an exact row count.
+          // Concurrent fixtures can add pads, so check the seeded titles.
           for (const title of ["Release checklist", "UI cleanup proposal", "Access provider flow"])
             await expect(
               page.getByTestId("scratchpad-row").filter({ hasText: title }),
