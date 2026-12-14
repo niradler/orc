@@ -75,10 +75,12 @@ describe("/api/kb collaboration", () => {
       ).toBe(enabled);
       expect(await digest()).toMatchObject({ enabled, job_id: first.job_id });
       expect(await list()).toMatchObject([{ id: kb.id, document_count: 1 }]);
-      expect(doc.id).toBeTruthy();
+      expect(
+        await (await call("GET", `/documents/${doc.id}/lines?start=1&end=1`)).text(),
+      ).toContain("Keep me");
     }
     const failed = await req(app, "PATCH", `/projects/${project.id}`, {
-      status: "archived",
+      status: "paused",
       learnings_enabled: true,
     });
     expect(failed.status).toBe(404);
