@@ -23,8 +23,9 @@ conversations. On a phone the Assistant opens full screen.
   the live catalog or enter a custom ID, then set reasoning effort and permission mode.
   Automatic prefers the first enabled Claude provider, then Codex. The operating profile
   and `orc-assistant` skill are unchanged. The permission mode (default: Default) means:
-  - Claude uses pre-approved ORC tools and the native tools you allow. Permission mode
-    limits how far the Assistant may raise job and worker permissions.
+  - Claude pre-approves ORC tools. Native tools follow the selected permission mode.
+    Enabling Bash makes it available without granting blanket approval for commands.
+    Permission mode also limits job and worker permissions.
   - Codex: the mode is Codex's own approval and shell sandbox. Bypass runs an unsandboxed
     shell.
   - Gemini, OpenCode, Pi: the mode applies where the adapter supports it; ORC reports any

@@ -1,6 +1,55 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 
+test("Assistant native tools restrict availability without granting Claude approval", () => {
+  const script = `
+    import { mock } from "bun:test";
+    mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+      HOOK_EVENTS: [],
+      query: ({options}) => {
+        const stream = (async function* () {
+          const blocked = await options.canUseTool("Write", {}, {signal:options.abortController.signal});
+          console.log("OPTIONS", JSON.stringify([options.permissionMode, options.tools, options.allowedTools, blocked.behavior]));
+          yield {type:"result", subtype:"success", session_id:"assistant-fixture", is_error:false, usage:{}, duration_ms:1};
+        })();
+        return {[Symbol.asyncIterator]:()=>stream, close:()=>{}, return:async()=>stream.return()};
+      }
+    }));
+    await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+    const {createBackend}=await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
+    for (const permissionMode of ["plan","default","acceptEdits","bypassPermissions"]) {
+      const session=await createBackend("claude").resumeSession("assistant-fixture",{
+        cwd:process.cwd(), executionHost:null, interactive:true, autoApprove:false, orcMcp:true,
+        toolAllowlist:permissionMode==="bypassPermissions" ? [] : ["Bash","Read"],
+        toolAllowlistPolicy:"restrict", permissionMode,
+      });
+      try {
+        await session.send("Fixture");
+        for await (const event of session.events()) if (event.type==="result") break;
+      } finally { await session.close(); }
+    }
+  `;
+  const result = Bun.spawnSync([process.execPath, "-e", script], {
+    cwd: resolve(import.meta.dir, "../.."),
+    timeout: 15000,
+    stdout: "pipe",
+    stderr: "pipe",
+    windowsHide: true,
+  });
+  expect(result.exitCode).toBe(0);
+  const calls = result.stdout
+    .toString()
+    .split("\n")
+    .filter((line) => line.startsWith("OPTIONS "))
+    .map((line) => JSON.parse(line.slice(8)));
+  expect(calls).toEqual([
+    ["plan", ["Bash", "Read"], ["mcp__orc"], "deny"],
+    ["default", ["Bash", "Read"], ["mcp__orc"], "deny"],
+    ["acceptEdits", ["Bash", "Read"], ["mcp__orc"], "deny"],
+    ["bypassPermissions", [], ["mcp__orc"], "deny"],
+  ]);
+});
+
 test("a Team Assistant excludes native settings, tools, private relay hooks and MCP", () => {
   const script = `
  import {mock} from "bun:test";

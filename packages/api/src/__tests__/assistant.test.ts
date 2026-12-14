@@ -344,6 +344,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(launch?.toolAllowlist).toEqual(["Bash", "Read", "Glob", "Grep"]);
   expect(launch?.systemPromptAppend).toContain("one-line commands");
   expect(launch?.systemPromptAppend).not.toContain("You have no shell");
+  expect(launch?.toolAllowlistPolicy).toBe("restrict");
   expect(launch?.orcMcpMode).toBe("meta");
   expect(launch?.model).toBe("assistant-model");
   expect(launch?.systemPromptAppend).toContain("## Agent profile: assistant");
