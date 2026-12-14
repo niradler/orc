@@ -54,7 +54,8 @@
     "bundle": "bun build extensions/orc.ts --target=node --format=esm --outfile dist/porc.js --external \"@earendil-works/*\" --external typebox"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@orc/rule-client": "workspace:*",
     "zod": "^4.6.7"
   },
@@ -65,6 +66,7 @@
     "typebox": "*"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",

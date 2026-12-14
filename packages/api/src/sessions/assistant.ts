@@ -68,9 +68,7 @@ export function assistantProvider(settings: AssistantSettings, mock: boolean) {
   const profile = selectedAssistantProvider(settings);
   if (!profile && !mock)
     throw new ValidationError(
-      settings.agent
-        ? `Choose an enabled ${settings.agent} provider in Settings → Assistant, or set the agent to Automatic.`
-        : "Choose an enabled Claude or Codex provider in Settings → Assistant, or pick an agent with an enabled provider.",
+      "Choose an enabled Claude, Codex, Gemini, OpenCode or Pi provider in Settings → Assistant.",
     );
   return profile;
 }
@@ -284,7 +282,7 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
 export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSISTANT_ID) {
   const { settings } = assistantSettings(instanceId);
   const provider = assistantProvider(settings, mock);
-  const agent = settings.agent ?? provider?.agent ?? "claude";
+  const agent = provider?.agent ?? "claude";
   const base =
     settings.agentOptions[agent] ?? (provider?.agent === agent ? provider.options : undefined);
   const options =
@@ -302,7 +300,7 @@ export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSIS
     )
       ? settings.permissionMode
       : "default",
-    sendWhileRunning: "queue",
+    sendWhileRunning: "steer",
     agentOptions: options ? { [agent]: options } : {},
   } as const;
   const instructions = assistantInstructions(scope, instanceId);

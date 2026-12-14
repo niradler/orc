@@ -113,48 +113,53 @@ async function createShard(index: number): Promise<Shard> {
     throw error;
   }
   const dbPath = explicitDb ?? join(home, "state.db");
-  const env: Record<string, string> = {
-    ...process.env,
-    [pathKey()]: agentPath(home),
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join(home, "AppData", "Roaming"),
-    LOCALAPPDATA: join(home, "AppData", "Local"),
-    XDG_CONFIG_HOME: join(home, ".config"),
-    CLAUDE_CONFIG_DIR: join(home, ".claude"),
-    CODEX_HOME: join(home, ".codex"),
-    PLAYWRIGHT_BROWSERS_PATH: browserCache,
-    ORC_API_HOST: "127.0.0.1",
-    PW_API_PORT: port,
-    PW_DB_PATH: dbPath,
-    ORC_API_PORT: port,
-    ORC_HOME: join(home, ".orc"),
-    ORC_DB_PATH: dbPath,
-    ORC_KNOWLEDGE_ROOT: join(home, "knowledge"),
-    ORC_API_SECRET: "dev",
-    ORC_E2E_CHAT_MOCK: "1",
-    ORC_E2E_GOAL_FIXTURE: "1",
-    // The owned Windows config must win over a personal shell override.
-    ORC_TERMINALS_SHELL:
-      process.platform === "win32" ? "" : (process.env.ORC_TERMINALS_SHELL ?? ""),
-    ORC_TERMINALS_ENABLED: "1",
-    ORC_TERMINALS_ALLOW_WITHOUT_SECRET: "1",
-    PW_NO_SERVER: "1",
-    PW_OUTPUT_DIR: join(outputRoot, `shard-${index + 1}`),
-    ORC_WEB_DIST: webDist,
-    PWTEST_CACHE_DIR: join(home, "playwright-transform-cache"),
+  const inherited = { ...process.env };
+  for (const key of ["ORC_RELEASE_APP", "ORC_RELEASE_WORKDIR", "ORC_LOG_FILE"])
+    delete inherited[key];
+  return {
+    reservation,
+    port,
+    dbPath,
+    home,
+    api: undefined,
+    env: {
+      ...inherited,
+      [pathKey()]: agentPath(home),
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, "AppData", "Roaming"),
+      LOCALAPPDATA: join(home, "AppData", "Local"),
+      XDG_CONFIG_HOME: join(home, ".config"),
+      CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      CODEX_HOME: join(home, ".codex"),
+      PLAYWRIGHT_BROWSERS_PATH: browserCache,
+      ORC_API_HOST: "127.0.0.1",
+      PW_API_PORT: port,
+      PW_DB_PATH: dbPath,
+      ORC_API_PORT: port,
+      ORC_DB_PATH: dbPath,
+      ORC_KNOWLEDGE_ROOT: join(home, "knowledge"),
+      // The runner can itself be an ORC agent; keep its identity out of the fixture API.
+      ORC_HOME: join(home, ".orc"),
+      ORC_SESSION_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
+      ORC_API_BASE: `http://127.0.0.1:${port}`,
+      ORC_SUPERVISED_SERVER: "",
+      ORC_DESKTOP_LAUNCH_ID: "",
+      ORC_API_SECRET: "dev",
+      ORC_E2E_CHAT_MOCK: "1",
+      ORC_E2E_GOAL_FIXTURE: "1",
+      // The owned Windows config must win over a personal shell override.
+      ORC_TERMINALS_SHELL:
+        process.platform === "win32" ? "" : (process.env.ORC_TERMINALS_SHELL ?? ""),
+      ORC_TERMINALS_ENABLED: "1",
+      ORC_TERMINALS_ALLOW_WITHOUT_SECRET: "1",
+      PW_NO_SERVER: "1",
+      PW_OUTPUT_DIR: join(outputRoot, `shard-${index + 1}`),
+      ORC_WEB_DIST: webDist,
+      PWTEST_CACHE_DIR: join(home, "playwright-transform-cache"),
+    },
   };
-  // A desktop-launched shell exports its own session markers; the shard must not inherit them.
-  for (const key of [
-    "ORC_SESSION_ID",
-    "ORC_DESKTOP_LAUNCH_ID",
-    "ORC_SUPERVISED_SERVER",
-    "ORC_RELEASE_APP",
-    "ORC_RELEASE_WORKDIR",
-    "ORC_LOG_FILE",
-  ])
-    delete env[key];
-  return { reservation, port, dbPath, home, api: undefined, env };
 }
 
 async function runExit(

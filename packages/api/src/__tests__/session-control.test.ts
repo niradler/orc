@@ -513,6 +513,7 @@ describe("agent session control", () => {
     ).json<SessionMessageResult>();
     expect(queued.message.state).toBe("queued");
     expect(queued.target.delivery).toBe("chat");
+    expect(queued.receipt?.status).toBe("queued");
 
     childTurn.release();
     await until(() => !chatControl().running(child.session_id), "child turn ended");
@@ -525,6 +526,75 @@ describe("agent session control", () => {
       state: "delivered",
       delivered_via: "chat",
     });
+  });
+
+  test("should steer by default when an ancestor messages a running child", async () => {
+    const parent = await startParent("default-steer parent", repo);
+    (await turnFor("default-steer parent")).release();
+    await until(async () => (await status(parent.id)).status === "idle", "parent idle");
+    const child = await (
+      await req(
+        app,
+        "POST",
+        "/sessions/live/spawn",
+        { prompt: "default-steer child", notify: false },
+        as(parent.id),
+      )
+    ).json<SessionStatus>();
+    const childTurn = await turnFor("default-steer child");
+    const sent = await (
+      await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: child.session_id, body: "steer by default note" },
+        as(parent.id),
+      )
+    ).json<SessionMessageResult>();
+    expect(sent.target.delivery).toBe("steer");
+    expect(sent.receipt).toMatchObject({ status: "steered" });
+    expect(sent.message).toMatchObject({ state: "delivered", delivered_via: "steer" });
+    expect(childTurn.steers.join("\n")).toContain("steer by default note");
+    childTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle");
+  });
+
+  test("should fall back to queue by default when the running turn refuses steering", async () => {
+    registerBackend("claude", () => ({
+      ...fakeBackend(),
+      startSession: async (opts) => {
+        const base = fakeSession(opts.cwd, `native-default-fallback-${crypto.randomUUID()}`);
+        return {
+          ...base,
+          steer: async () => {
+            throw new SteerNotConsumedError();
+          },
+        };
+      },
+    }));
+    try {
+      const parent = await startParent("default-fallback parent", repo);
+      const parentTurn = await turnFor("default-fallback parent");
+      await until(() => chatControl().canSteer({ threadId: parent.id }), "parent steerable");
+      const sent = await (
+        await req(app, "POST", `/sessions/live/${parent.id}/messages`, {
+          body: "default fallback note",
+        })
+      ).json<SessionMessageResult>();
+      expect(sent.message.state).toBe("queued");
+      expect(sent.receipt?.status).toBe("queued");
+      expect(parentTurn.steers).toEqual([]);
+      parentTurn.release();
+      await until(() => !chatControl().running(parent.id), "parent turn ended");
+      const delivering = deliverIdleSessionMessages();
+      (await turnFor("default fallback note")).release();
+      await delivering;
+      expect(
+        (await inbox(parent.id)).find((m) => m.body.includes("default fallback note")),
+      ).toMatchObject({ state: "delivered", delivered_via: "chat" });
+    } finally {
+      registerBackend("claude", fakeBackend);
+    }
   });
 
   test("should interrupt a running child and deliver the message as its next turn", async () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { showSessionSection } from "./_chat-ui";
+import { openChatSurface, showSessionSection } from "./_chat-ui";
 import { gotoView } from "./_helpers";
 
 test("history sidebar resizes by dragging and keyboard, persists and resets", async ({
@@ -20,7 +20,7 @@ test("history sidebar resizes by dragging and keyboard, persists and resets", as
     }),
   );
   await gotoView(page, "tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-fullscreen-button").click();
   await showSessionSection(page, "recents");
   const handle = page.getByTestId("chat-history-resize");
@@ -41,11 +41,7 @@ test("history sidebar resizes by dragging and keyboard, persists and resets", as
   await expect(sidebar).toHaveCSS("width", "432px");
   await page.screenshot({ path: testInfo.outputPath("history-expanded-desktop.png") });
   await page.reload();
-  await expect(
-    page.getByTestId("chat-panel").or(page.getByTestId("chat-open-button")).first(),
-  ).toBeVisible();
-  if (!(await page.getByTestId("chat-panel").isVisible()))
-    await page.getByTestId("chat-open-button").click();
+  await expect(page.getByTestId("chat-panel")).toBeVisible();
   if (!(await handle.isVisible())) await page.getByTestId("chat-fullscreen-button").click();
   await expect(sidebar).toHaveCSS("width", "432px");
   await handle.dblclick();

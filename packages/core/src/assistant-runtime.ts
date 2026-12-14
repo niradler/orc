@@ -1,6 +1,6 @@
 import { agentDefinition } from "./agent-instance-files.js";
 import { readAgent } from "./agent-service.js";
-import { type AssistantSettings, AssistantSettingsSchema } from "./chat.js";
+import { type AssistantSettings, AssistantSettingsSchema, NATIVE_CHAT_AGENTS } from "./chat.js";
 import { loadConfig } from "./config.js";
 import { ValidationError } from "./errors.js";
 import { readProviderSettings } from "./provider-service.js";
@@ -25,14 +25,10 @@ export function resolveAssistantSettings(id: string): AssistantSettings {
 }
 
 export function selectedAssistantProvider(settings: AssistantSettings) {
-  const enabled = readProviderSettings().providers.filter((provider) => provider.enabled);
-  if (settings.providerId) {
-    const provider = enabled.find((item) => item.id === settings.providerId);
-    return provider && (!settings.agent || provider.agent === settings.agent)
-      ? provider
-      : undefined;
-  }
-  if (settings.agent) return enabled.find((item) => item.agent === settings.agent);
+  const enabled = readProviderSettings().providers.filter(
+    (provider) => provider.enabled && NATIVE_CHAT_AGENTS.includes(provider.agent),
+  );
+  if (settings.providerId) return enabled.find((item) => item.id === settings.providerId);
   const legacy = enabled.filter(
     (provider) => provider.agent === "claude" || provider.agent === "codex",
   );

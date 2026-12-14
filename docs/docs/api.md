@@ -483,7 +483,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
-| `GET` `PUT` | `/settings/assistant` | ORC Assistant agent, provider, model, effort, runtime options, permission mode and handoff thresholds |
+| `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model, effort, runtime options, permission mode and handoff thresholds |
 | `POST` | `/chat/assistant/thread` | The current ORC Assistant session, created on first use |
 | `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
 | `POST` | `/chat/stream` | Stream a chat turn |
@@ -530,6 +530,10 @@ the user message id, rejecting a repeat with `409`. If a first send's response i
 lost, poll `GET /chat/threads/by-message/{clientMessageId}` — `404` until the
 server stores the message, then the full thread — and attach to
 `/chat/threads/{id}/live` instead of sending the message again.
+
+Append each `text` event in order. During replay or when a reader falls behind,
+ORC can combine adjacent text into fewer events. Chunk boundaries can differ
+between connections. Tool calls, questions and approvals remain separate events.
 
 A first send may include `workspace` with `host`, `cwd`, `worktree` and `base`.
 When `worktree` is true, the server creates an isolated `orc/<id>` worktree from

@@ -115,6 +115,22 @@ beforeAll(() => {
     ...settings,
     providers: [
       ...settings.providers,
+      {
+        ...template,
+        id: "work-profile",
+        name: "Work",
+        agent: "opencode",
+        options: undefined,
+        enabled: true,
+      },
+      {
+        ...template,
+        id: "gemini-profile",
+        name: "Gemini fixture",
+        agent: "gemini",
+        options: undefined,
+        enabled: true,
+      },
       { ...template, id: provider, name: "Assistant fixture", enabled: true },
     ],
   });
@@ -266,6 +282,8 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(a.cwd).toBe(scope);
   expect(existsSync(join(scope, ".apm", "agents", "assistant.agent.md"))).toBe(true);
   expect(assistantLaunch(true, scope).config.permissionMode).toBe("bypassPermissions");
+  expect(assistantLaunch(true, scope).config.sendWhileRunning).toBe("steer");
+  expect(a.config.sendWhileRunning).toBe("steer");
   await Bun.sleep(200);
   const seeded = getSqlite()
     .query<{ name: string; enabled: number; working_dir: string }, [string]>(
@@ -798,17 +816,18 @@ test("Assistant and Reviewer can use ordinary MCP in both directions with a queu
   }
 }, 20000);
 
-test("Assistant settings carry agent, model, effort and runtime options for every native agent", async () => {
+test("Assistant settings derive the runtime from a named provider and carry model, effort and runtime options", async () => {
   const scope = join(orcHome(), "assistant");
   const saved = await req(app, "PUT", "/settings/assistant", {
-    agent: "opencode",
+    providerId: "work-profile",
     model: "opencode-model",
     effort: "high",
     agentOptions: { opencode: { runtime: "opencode", options: {} } },
   });
   expect(saved.status).toBe(200);
   const { settings } = await saved.json<{ settings: AssistantSettings }>();
-  expect(settings.agent).toBe("opencode");
+  expect(settings.providerId).toBe("work-profile");
+  expect(settings).not.toHaveProperty("agent");
   expect(settings.effort).toBe("high");
   const read = await req(app, "GET", "/settings/assistant");
   expect(read.status).toBe(200);
@@ -822,10 +841,13 @@ test("Assistant settings carry agent, model, effort and runtime options for ever
   });
   const mismatch = await req(app, "PUT", "/settings/assistant", {
     ...settings,
-    providerId: provider,
+    providerId: "missing-profile",
   });
   expect(mismatch.status).toBe(400);
-  const gemini = await req(app, "PUT", "/settings/assistant", { agent: "gemini", effort: "high" });
+  const gemini = await req(app, "PUT", "/settings/assistant", {
+    providerId: "gemini-profile",
+    effort: "high",
+  });
   expect(gemini.status).toBe(200);
   const geminiLaunch = assistantLaunch(true, scope);
   expect(geminiLaunch.config.agent).toBe("gemini");
@@ -844,7 +866,7 @@ test("seeded read-only routines fall back to an allowlist-capable agent", async 
     AgentDefinitionSchema.parse({
       id,
       profile: "routines-fallback/worker",
-      settings: { agent: "opencode" },
+      settings: { providerId: "work-profile" },
       routines: ["memory-digest", "morning-brief"],
     }),
   );

@@ -461,7 +461,7 @@ test("the Assistant router falls back to a capable provider when the chat agent 
     agent: "$assistant",
     outcomes: ["ok", "blocked"],
   });
-  saveAssistantSettings({ ...previous, agent: "codex", model: "chat-only-model" });
+  saveAssistantSettings({ ...previous, providerId: "codex", model: "chat-only-model" });
   try {
     const frozen = freezeFactoryAgent(routerNode, "prj");
     expect(frozen.backend).toBe("claude");

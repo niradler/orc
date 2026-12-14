@@ -16,9 +16,9 @@ workspace header. On a phone it opens full screen.
   `<ORC_HOME>/assistant/.apm/agents/assistant.agent.md`, followed by the bundled
   `orc-assistant` skill. Edit either one; delete the profile file to restore the default
   on the next message. A changed profile, skill or provider applies on the next message.
-- **Agent and provider.** **Settings → Assistant** chooses the agent (Automatic, Claude,
-  Codex, Gemini, OpenCode or Pi), an enabled provider, a model from the live catalog (or a
-  custom id), reasoning effort and the permission mode, like the composer profiles.
+- **Provider.** In **Settings → Assistant**, choose an enabled provider. Its profile
+  determines the runtime (Claude, Codex, Gemini, OpenCode or Pi). Choose a model from
+  the live catalog or enter a custom ID, then set reasoning effort and permission mode.
   Automatic prefers the first enabled Claude provider, then Codex. The operating profile
   and `orc-assistant` skill are unchanged. The permission mode (default: Default) means:
   - Claude: ORC tools only, no shell, all pre-approved. The mode sets only how far the
@@ -84,7 +84,7 @@ turn. The Assistant receives the card as context at the start of your next messa
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` `PUT` | `/settings/assistant` | `agent`, `providerId`, `model`, `effort`, `agentOptions`, `permissionMode`, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
+| `GET` `PUT` | `/settings/assistant` | `providerId`, `model`, `effort`, `agentOptions`, `permissionMode`, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
 | `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
 | `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
 

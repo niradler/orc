@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { notificationInbox, repoRoot, reviewAttentionRequest } from "./_helpers";
 
 let server: ChildProcess;
@@ -29,7 +30,7 @@ for (const width of [1440, 390]) {
       await route.continue();
     });
     try {
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       await page.getByTestId("chat-input").fill("Menu identity approval fixture");
       await page.getByTestId("chat-input").press("Enter");
       await blocked;
@@ -133,7 +134,7 @@ test.beforeEach(async ({ page, request }) => {
 test("a managed approval survives reload, opens its chat and clears after a chat answer", async ({
   page,
 }) => {
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("Managed approval fixture");
   await page.getByTestId("chat-input").press("Enter");
   await expect(page.getByTestId("notification-menu")).toHaveCount(0);
@@ -161,7 +162,7 @@ test("an inbox answer clears the original prompt and suppresses its observed dup
   page,
   request,
 }) => {
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("Inbox approval fixture");
   await page.getByTestId("chat-input").press("Enter");
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
@@ -196,7 +197,7 @@ test("an inbox answer clears the original prompt and suppresses its observed dup
 });
 
 test("private questions expose only a chat notice and clear after answering", async ({ page }) => {
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("private fixture");
   await page.getByTestId("chat-input").press("Enter");
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
@@ -222,7 +223,7 @@ test("private questions expose only a chat notice and clear after answering", as
 test("a later turn can reuse a backend question ID without losing its new notification", async ({
   page,
 }) => {
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   for (const turn of [1, 2]) {
     await page.getByTestId("chat-input").fill(`private fixture turn ${turn}`);
     await page.getByTestId("chat-input").press("Enter");
@@ -272,7 +273,7 @@ test("a managed notice cannot hide a question with the same native ID on another
   page,
   request,
 }) => {
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("Host-specific approval fixture");
   await page.getByTestId("chat-input").press("Enter");
   await page.locator('[data-testid="notification-bell"]:visible').last().click();

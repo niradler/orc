@@ -133,7 +133,8 @@ export async function sendToSession(
   const mails = new SessionMessageStore(getSqlite());
   const chats = new ChatStore(getSqlite());
   const { title, summary, links, ...messageInput } = request;
-  const mode = messageInput.mode ?? "queue";
+  const explicitMode = messageInput.mode !== undefined;
+  let mode = messageInput.mode ?? "steer";
   const notify = mode === "notify";
   if (!notify && (title || summary || links))
     throw new ValidationError("title, summary and links are only for mode notify");
@@ -153,7 +154,14 @@ export async function sendToSession(
   const input = { ...messageInput, session_id: sessionId };
   let target = mails.target(input.session_id);
   let chat = target.status === "chat";
-  if (mode !== "queue" && !notify) requireAncestor(sender, target.id);
+  if (mode !== "queue" && !notify) {
+    try {
+      requireAncestor(sender, target.id);
+    } catch (error) {
+      if (explicitMode || !(error instanceof ForbiddenError)) throw error;
+      mode = "queue";
+    }
+  }
   const owner = chats.assistantOwner(target.id);
   if (!notify && owner && !alias) requireAgentWake(owner, sender);
   let effectiveInput = input;

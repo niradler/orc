@@ -1,5 +1,10 @@
 # MCP
 
+HTTP (`/mcp`) and stdio support protocol revision `2026-07-28`. Start with
+`server/discover` to learn which extensions ORC offers. Clients that start with
+`initialize` can still use the 2025 protocol. Discovery uses the same HTTP
+authentication and project scope as tool calls.
+
 ## Saved flow tools
 
 Use `flow_catalog` with `templates: true` to discover starters and example inputs.
@@ -381,6 +386,15 @@ Entries respect the connection's [project scope](#query-parameters), discovery v
 
 ## Tasks (long-running tool calls)
 
+[Claude Code](https://code.claude.com/docs/en/mcp#what-a-call-needs-to-become-an-mcp-task)
+decides whether each call can become a task. Discovery alone does not enable
+background execution. Check the Tasks extension in the capabilities of the
+individual call. Without opt-in, ORC returns the ordinary tool result.
+This applies to direct calls and ORC tools reached through `tool_invoke`.
+Pi’s `task_start` also sends `_meta["orc.dev/task"]` with an optional `ttlMs`
+to request a handle even for a normally synchronous tool. This preference
+requires the standard Tasks capability.
+
 The server can return a durable **task handle** instead of blocking, so a client can disconnect and poll for the result later. Task state lives in the database and survives restarts; results stay available for a TTL after the task finishes. Two wire flavors share one store:
 
 - **SDK task-augmented requests (2025-11-25):** the client opts in per call by sending `params.task` on `tools/call`. The server replies `{ task: { taskId, status, ttl, createdAt, ... } }`, the client polls `tasks/get`, and fetches the final payload with `tasks/result`. `tasks/list` and `tasks/cancel` are also supported. Any tool can be augmented this way.
@@ -396,8 +410,9 @@ The server can ask the user for input mid-call using standard MCP [elicitation](
 
 ORC picks the transport that can actually reach the user:
 
-- **Live connections** (local stdio, or a client that keeps the request open and declared the `elicitation` capability) receive a standard `elicitation/create` request. ORC's own `porc` client ([`OrcMcpClient`](./pi.md)) answers it when given an `onElicitation` handler.
-- **Stateless HTTP calls and background tasks** cannot round-trip a server-initiated request. ORC creates a durable [human request](./human-requests.md) instead and delivers it to ORC Notifications, the web UI and configured Telegram/Slack channels. The `tool_execute` sandbox pauses its wall-clock budget while waiting (up to 5 minutes) and the answer resumes the same script. A single-choice schema becomes chat buttons; several fields ask for one JSON reply. Unanswered requests expire; the script receives `cancel`.
+- **Tasks with form support** return the question in `tasks/get`. Send the answer through `tasks/update`. You can reconnect through another client with the same project scope while the executor is running.
+- **2025 stdio** clients with form support receive a standard `elicitation/create` request.
+- **Synchronous HTTP and 2026 stdio calls, and tasks without form support,** cannot round-trip a server-initiated request. ORC creates a durable [human request](./human-requests.md) instead and delivers it to ORC Notifications, the web UI and configured Telegram/Slack channels. The `tool_execute` sandbox pauses its wall-clock budget while waiting (up to 5 minutes) and the answer resumes the same script. A single-choice schema becomes chat buttons; several fields ask for one JSON reply. Unanswered requests expire; the script receives `cancel`.
 
 The durable request is bound to the calling agent session and project scope, so it appears with that session's notifications and expires with it. Set `ORC_MCP_ELICIT_WAIT_MS` to change the wait budget (1s–300s) and `ORC_MCP_ELICIT_NOTIFY` to choose channels (`telegram`, `slack`, `slack-user`; at most two).
 
@@ -623,7 +638,7 @@ The `enabled` flag reflects configuration, not CLI installation or login health.
 | Tool              | Description                                                                                                                                                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_handoff` | Move a Claude Code or Codex session to ORC                                                                                                                                                                                                    |
-| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): `queue` (next safe point), `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). Target `assistant` reaches the current ORC Assistant conversation |
+| `session_send`    | Send a note to another session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat). Omitted mode steers into the running turn when supported and permitted, else falls back to `queue` (next safe point). Explicit modes: `queue`, `steer` (into its running turn), `interrupt` (stop the turn, deliver next) or `notify` (a card shown in the chat at once that never starts a turn; the agent reads it at the start of the next user turn). Target `assistant` reaches the current ORC Assistant conversation |
 | `speak`           | Say a short line to the user: posted to the chat and spoken when voice mode is on. Needs a conversation-bound connection; auto-approved                                                                                                       |
 | `session_start`   | Start a headless child session with a prompt; `project` (inherits its folder and configured `host`), `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running` configure where and how it runs; returns its id at once |
 | `session_status`  | Status of an ORC chat or discovered native session: last reply, queue, parent and children                                                                                                                                                    |

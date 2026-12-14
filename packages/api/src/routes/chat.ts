@@ -256,6 +256,7 @@ const response = {
 };
 const store = () => new ChatStore(getSqlite());
 const sessionGrants = new Map<string, Set<string>>();
+type ChatFrame = string | Extract<ChatEvent, { type: "text" }>;
 interface ChatRun {
   session: AgentSession | null;
   permissions: Map<string, string>;
@@ -280,10 +281,10 @@ interface ChatRun {
   finalized: Promise<void>;
   markFinalized: () => void;
   /** Events that reconstruct the live turn; earlier prose is already stored. */
-  events: string[];
+  events: ChatFrame[];
   /** Still-pending prompts, re-emitted on attach so a replay cutoff never hides one. */
   pending: Map<string, ChatEvent>;
-  listeners: Set<(data: string | null) => void>;
+  listeners: Set<(data: ChatFrame | null) => void>;
   stop: () => void;
   /** Stop was requested; the turn stays in `runs` until it drains. */
   stopping?: boolean;
@@ -868,36 +869,67 @@ app.openapi(
     ),
 );
 
+// Only combine adjacent prose. Replace the tail so readers that already took
+// a snapshot never see later text twice. Freeze other events at publication.
+function appendFrame(frames: ChatFrame[], frame: ChatFrame) {
+  const last = frames.at(-1);
+  if (
+    typeof frame !== "string" &&
+    last &&
+    typeof last !== "string" &&
+    last.text.length + frame.text.length <= 16 * 1024
+  ) {
+    frames[frames.length - 1] = { type: "text", text: last.text + frame.text };
+  } else frames.push(frame);
+}
+
 function publish(run: ChatRun, event: ChatEvent): void {
-  const data = JSON.stringify(event);
-  run.events.push(data);
-  for (const listener of run.listeners) listener(data);
+  const frame = event.type === "text" ? event : JSON.stringify(event);
+  appendFrame(run.events, frame);
+  for (const listener of run.listeners) listener(frame);
 }
 
 // The turn runs independently of its clients: closing a stream only detaches that client.
 function follow(c: Context, run: ChatRun) {
   return unbufferedSSE(c, async (s) => {
-    let write = Promise.resolve();
-    let end = () => {};
-    const ended = new Promise<void>((resolve) => {
-      end = resolve;
-    });
-    const send = (data: string) => {
-      write = write.then(() => s.writeSSE({ data })).catch(end);
-    };
-    const listener = (data: string | null) => (data === null ? end() : send(data));
-    for (const data of run.events) send(data);
+    let queue = run.events.slice();
     // A replay cutoff can hide a prompt raised before the last interjection. Re-emit
-    // anything still pending (unbuffered) so a reattached client never misses a card
-    // the turn is still waiting on.
-    if (!run.ended) for (const event of run.pending.values()) send(JSON.stringify(event));
+    // anything still pending so a reattached client never misses a card.
+    if (!run.ended) for (const event of run.pending.values()) queue.push(JSON.stringify(event));
+    let ended = false;
+    let wake: (() => void) | undefined;
+    const listener = (frame: ChatFrame | null) => {
+      if (ended) return;
+      if (frame === null) ended = true;
+      else appendFrame(queue, frame);
+      wake?.();
+    };
     run.listeners.add(listener);
-    s.onAbort(end);
-    const ping = setInterval(() => send(JSON.stringify({ type: "ping" })), 25000);
-    await ended;
-    clearInterval(ping);
-    run.listeners.delete(listener);
-    await write;
+    s.onAbort(() => listener(null));
+    const ping = setInterval(() => listener(JSON.stringify({ type: "ping" })), 25000);
+    try {
+      // One writer per client. A stalled write batches incoming text instead
+      // of retaining a chain of promises for every provider delta.
+      while (!s.aborted) {
+        if (!queue.length) {
+          if (ended) break;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          wake = undefined;
+          continue;
+        }
+        const batch = queue;
+        queue = [];
+        for (const frame of batch) {
+          if (s.aborted) return;
+          await s.writeSSE({ data: typeof frame === "string" ? frame : JSON.stringify(frame) });
+        }
+      }
+    } finally {
+      clearInterval(ping);
+      run.listeners.delete(listener);
+    }
   });
 }
 
@@ -1125,7 +1157,7 @@ export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
     assistant: { id: instanceId },
-    config: ChatSettingsSchema.parse({ agent: "claude", sendWhileRunning: "queue" }),
+    config: ChatSettingsSchema.parse({ agent: "claude" }),
     backend: "claude",
     runtimeId: null,
     cwd: project.scope,

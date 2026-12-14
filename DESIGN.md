@@ -404,8 +404,8 @@ contextual navigation row. Keep Activity first and the default at `/activity`.
 Knowledge has exactly Knowledge base, Memories and Scratchpads as sibling
 destinations; Scratchpads keep their own list and reader grammar (#589).
 KB settings, digest, comments and document history are contextual actions. Chat
-is a sidebar destination under Activity, at `/chat`, and also opens from the
-header's chat action. The chat page is a normal page: session list, conversation
+is a sidebar destination under Activity, at `/chat`, and also opens beside the
+current page from the command palette or a `chat=open` link. The chat page is a normal page: session list, conversation
 and an inspector opened on demand, with the workspace header in place, the
 sidebar at the width the user chose and Chat marked active. It replaces the side
 panel below the wide breakpoint, so phones and narrow windows never get two chat
@@ -756,7 +756,7 @@ Activity uses #000000 throughout its shell, #141414 hover, #242424 selection, #E
 These flows define ORC's daily loop. A change that touches one must keep its step
 budget, and each has an end-to-end browser test.
 
-1. **Start**: from anywhere, Ctrl+K or the header opens a new session; the composer
+1. **Start**: from anywhere, Ctrl+K or the sidebar opens a new session; the composer
    shows project, branch, agent and model before the first message (one screen).
 2. **Watch**: the user can tell which sessions need them from any page (tab title
    count, toast) without opening chat.

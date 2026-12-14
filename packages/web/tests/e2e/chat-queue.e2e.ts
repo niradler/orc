@@ -1,7 +1,7 @@
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { holdChatStream } from "./_chat-stream";
-import { closeChatHistory, openChatActions, openChatHistory } from "./_chat-ui";
+import { closeChatHistory, openChatActions, openChatHistory, openChatSurface } from "./_chat-ui";
 import { pauseBrowserClock } from "./_clock";
 import { API_SECRET, leavePhoneChatViaNav } from "./_helpers";
 
@@ -279,7 +279,7 @@ test("should retain mobile drafts and pending edits when hiding and reopening ch
   await panel.getByTestId("chat-input").fill("Unsent mobile draft");
   // The phone chat page has no close button: navigation moves to another page.
   await leavePhoneChatViaNav(page, "tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(panel.getByTestId("chat-input")).toHaveValue("Unsent mobile draft");
   const release = await holdChatStream(page);
   try {
@@ -289,7 +289,7 @@ test("should retain mobile drafts and pending edits when hiding and reopening ch
     await panel.getByTestId("chat-queued-edit").click();
     await panel.getByTestId("chat-queued-input").fill("Saved after reopening");
     await leavePhoneChatViaNav(page, "tasks");
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(panel.getByTestId("chat-queued-input")).toHaveValue("Saved after reopening");
     await panel.getByTestId("chat-queued-save").click();
   } finally {

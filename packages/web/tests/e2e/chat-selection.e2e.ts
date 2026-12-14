@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 async function openChatWithReply(page: Page): Promise<{
@@ -8,7 +9,7 @@ async function openChatWithReply(page: Page): Promise<{
 }> {
   const prompt = "Respond after 100ms. Reply with exactly: SELECTION-SOURCE.";
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill(prompt);
   await page.getByTestId("chat-send-button").click();
   const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();

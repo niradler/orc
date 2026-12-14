@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ChatSettingsSchema } from "@orc/core/chat";
 import { devices, expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET, gotoView, repoRoot } from "./_helpers";
 
 const defaults = ChatSettingsSchema.parse({});
@@ -75,7 +76,7 @@ test.describe("phone keyboard composer", () => {
       );
     });
     await gotoView(page, "tasks");
-    await page.getByTestId("chat-open-button").tap();
+    await openChatSurface(page);
     const sheet = page.getByTestId("session-home");
     const pageHeight = async () => {
       const header = await page.locator(".workspace-header").boundingBox();
@@ -167,7 +168,7 @@ test.describe("phone keyboard composer", () => {
     await expect(input).toHaveValue(draft);
     // The phone chat page has no close button: Back returns to the page that opened it.
     await page.goBack();
-    await page.getByTestId("chat-open-button").tap();
+    await openChatSurface(page);
     await expect(page.getByTestId("session-home").getByTestId("chat-input")).toHaveValue(draft);
   });
 });

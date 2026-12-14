@@ -530,23 +530,29 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
 
 export function runSync(
   adapters: SessionAdapter[] = currentAdapters,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; changedBackends?: ReadonlySet<string> } = {},
 ): Promise<SyncResult[]> {
   return serialized(async () => {
     const results: SyncResult[] = [];
+    const covered = new Set<string>();
     for (const adapter of adapters) {
       const due = Date.now() - (lastRun.get(adapter.backend) ?? 0) >= adapter.minIntervalMs;
-      if (opts.force || due) results.push(await syncAdapter(adapter));
+      if (opts.force || due || opts.changedBackends?.has(adapter.backend)) {
+        const result = await syncAdapter(adapter);
+        results.push(result);
+        if (!result.error) covered.add(adapter.backend);
+      } else if (opts.changedBackends) {
+        // An unrelated file change must not replace native state with a raw
+        // lifecycle registration while its adapter is intentionally skipped.
+        covered.add(adapter.backend);
+      }
     }
     if (liveRegistryDir) {
-      const synced = new Set(
-        results.filter((result) => !result.error).map((result) => result.backend),
-      );
       for (const record of await lifecycleRecords(
         liveRegistryDir,
         hostRuntime(resolveExecHost()),
       )) {
-        if (synced.has(record.backend)) continue;
+        if (covered.has(record.backend)) continue;
         await upsertRecord(record, selectedHostAlias());
       }
     }
@@ -571,20 +577,31 @@ export function reconcileSessionProjects(): Promise<number> {
   return serialized(async () => {
     invalidateProjectFolderCache();
     const db = getDb();
-    const localSessions = await db.query.gateway_sessions.findMany({
-      where: eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
+    const rows = await db.query.gateway_sessions.findMany({
+      columns: { id: true, cwd: true, execution_host: true },
+      where: and(
+        eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
+        isNull(gateway_sessions.project_id),
+        ne(gateway_sessions.cwd, ""),
+      ),
     });
-    const rows = localSessions.filter((row) => row.cwd && !row.project_id);
     const mapped: (string | null)[] = [];
     // Each miss shells out to git; a handful at a time keeps a cold reconcile short
     // without spawning one process per session at once.
     for (let index = 0; index < rows.length; index += MAPPING_CONCURRENCY) {
       const batch = rows.slice(index, index + MAPPING_CONCURRENCY);
+      // projectIdFor caches completed lookups. Share concurrent misses too.
+      const pending = new Map<string, Promise<string | null>>();
       mapped.push(
         ...(await Promise.all(
-          batch.map((row) =>
-            projectIdFor(row.cwd as string, hostRuntime(execHostFor(row.execution_host ?? null))),
-          ),
+          batch.map(({ cwd, execution_host }) => {
+            const key = JSON.stringify([execution_host, cwd]);
+            const existing = pending.get(key);
+            if (existing) return existing;
+            const lookup = projectIdFor(cwd, hostRuntime(execHostFor(execution_host)));
+            pending.set(key, lookup);
+            return lookup;
+          }),
         )),
       );
     }
@@ -658,7 +675,8 @@ export function startSessionWatcher(
         : CLAUDE_REGISTRY_DIR
       : opts.registryDir;
   let stopped = false;
-  let requested = false;
+  let forceAll = false;
+  let dirty = new Set<string>();
   const changedPaths = new Set<string>();
   let syncing = false;
   let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -667,18 +685,27 @@ export function startSessionWatcher(
   const fileWatchers: (() => void)[] = [];
   let watcherGeneration = 0;
   const processes = new Map<string, () => void>();
-  const schedule = (changed: string[] = []): void => {
+  const schedule = (changed: string[] = [], backend?: string): void => {
     if (stopped) return;
     for (const path of changed) changedPaths.add(path);
-    requested = true;
-    if (debounce || syncing) return;
+    if (backend) dirty.add(backend);
+    else forceAll = true;
+    arm();
+  };
+  // Events arriving during a scan belong to the next batch. Re-arming must
+  // not broaden a provider-specific change into an unconditional refresh.
+  function arm() {
+    if (stopped || debounce || syncing) return;
     debounce = setTimeout(() => {
       debounce = undefined;
-      requested = false;
+      const force = forceAll;
+      forceAll = false;
+      const changedBackends = dirty;
+      dirty = new Set();
       const paths = [...changedPaths];
       changedPaths.clear();
       syncing = true;
-      void runSync(currentAdapters, { force: true })
+      void runSync(currentAdapters, { force, changedBackends })
         .then(() => {
           const active = [...touched];
           touched.clear();
@@ -690,11 +717,11 @@ export function startSessionWatcher(
         .catch((error) => logger.error("Session change sync failed", error))
         .finally(() => {
           syncing = false;
-          if (requested) schedule();
+          if (forceAll || dirty.size) arm();
         });
     }, 100);
     debounce.unref();
-  };
+  }
   synchronized = async () => {
     if (stopped || opts.adapters) return;
     const rows = await getDb().query.gateway_sessions.findMany({
@@ -753,9 +780,25 @@ export function startSessionWatcher(
     const generation = ++watcherGeneration;
     watchedHost = selectedHostAlias();
     for (const stop of fileWatchers.splice(0)) stop();
-    const local = new Set<string>();
-    if (liveRegistryDir) local.add(liveRegistryDir);
-    if (registryDir) local.add(registryDir);
+    const local = new Map<string, string | undefined>();
+    const register = (path: string, backend: string) => {
+      // Provider homes may overlap. A shared root cannot identify the writer.
+      local.set(path, local.has(path) && local.get(path) !== backend ? undefined : backend);
+    };
+    const watchLocal = (path: string, backend?: string) => {
+      fileWatchers.push(
+        watchResourcePath(path, (changed) =>
+          schedule(
+            changed.map((name) => join(path, name)),
+            backend,
+          ),
+        ),
+      );
+    };
+    if (registryDir) {
+      const claude = currentAdapters.find((adapter) => adapter.backend === "claude");
+      local.set(registryDir, claude?.backend);
+    }
     if (!opts.adapters) {
       const host = resolveExecHost();
       const runtime = hostRuntime(host);
@@ -765,61 +808,48 @@ export function startSessionWatcher(
           if (stopped || generation !== watcherGeneration) return;
           if (host.kind === "ssh")
             fileWatchers.push(watchRemotePaths(host, paths, () => schedule()));
-          else
-            for (const path of paths)
-              fileWatchers.push(
-                watchResourcePath(path, (changed) =>
-                  schedule(changed.map((name) => join(path, name))),
-                ),
-              );
+          else for (const path of paths) watchLocal(path, roots.includes(path) ? "pi" : "opencode");
         })
         .catch((error) => logger.warn("Cannot watch Pi and OpenCode session files", { error }));
-      const sources = [
-        ".claude/sessions",
-        ".claude/projects",
-        "Library/Application Support/Claude/claude-code-sessions",
-        ".codex/sessions",
-        ".codex/state_5.sqlite",
-        ".codex/state_5.sqlite-wal",
-        ".codex/thread_history_1.sqlite",
-        ".codex/thread_history_1.sqlite-wal",
-        ".codex/thread-writer-locks",
-        ".cursor/projects",
-        ".cursor/chats",
-        ".gemini/tmp",
+      const codexFiles = [
+        "sessions",
+        "state_5.sqlite",
+        "state_5.sqlite-wal",
+        "thread_history_1.sqlite",
+        "thread_history_1.sqlite-wal",
+        "thread-writer-locks",
       ];
+      const sources: [string, string][] = [
+        [".claude/sessions", "claude"],
+        [".claude/projects", "claude"],
+        ["Library/Application Support/Claude/claude-code-sessions", "claude"],
+        [".cursor/projects", "cursor"],
+        [".cursor/chats", "cursor-agent"],
+        [".gemini/tmp", "gemini"],
+      ];
+      for (const entry of codexFiles) sources.push([`.codex/${entry}`, "codex"]);
       if (host.kind === "ssh")
         fileWatchers.push(
           watchRemotePaths(
             host,
-            sources.map((path) => `~/${path}`),
+            sources.map(([path]) => `~/${path}`),
             () => schedule(),
           ),
         );
       else {
-        for (const source of sources) local.add(join(userHome(), source));
+        for (const [source, backend] of sources) register(join(userHome(), source), backend);
         for (const home of agentHomes("claude")) {
-          local.add(join(home, "sessions"));
-          local.add(join(home, "projects"));
+          register(join(home, "sessions"), "claude");
+          register(join(home, "projects"), "claude");
         }
         for (const home of agentHomes("codex"))
-          for (const entry of [
-            "sessions",
-            "state_5.sqlite",
-            "state_5.sqlite-wal",
-            "thread_history_1.sqlite",
-            "thread_history_1.sqlite-wal",
-            "thread-writer-locks",
-          ])
-            local.add(join(home, entry));
-        local.add(cursorStateDbPath());
-        local.add(`${cursorStateDbPath()}-wal`);
+          for (const entry of codexFiles) register(join(home, entry), "codex");
+        register(cursorStateDbPath(), "cursor");
+        register(`${cursorStateDbPath()}-wal`, "cursor");
       }
     }
-    for (const path of local)
-      fileWatchers.push(
-        watchResourcePath(path, (changed) => schedule(changed.map((name) => join(path, name)))),
-      );
+    if (liveRegistryDir) local.set(liveRegistryDir, undefined);
+    for (const [path, backend] of local) watchLocal(path, backend);
     schedule();
   };
   refreshWatchers = attach;

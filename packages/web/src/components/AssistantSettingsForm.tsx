@@ -21,7 +21,6 @@ import {
 import { modelCatalogQuery } from "@/lib/model-catalog-query";
 
 const assistantSettingsKey = ["assistant-settings"];
-const LEGACY_ASSISTANT_AGENTS = ["claude", "codex"];
 const CUSTOM_MODEL = "__custom__";
 const selectControl =
   "block min-h-11 w-full rounded-md border border-border bg-surface px-2 text-base md:min-h-9 md:text-sm";
@@ -114,28 +113,21 @@ export function AgentSettingsFields({
 }) {
   const providers = useProviders();
   const [customModel, setCustomModel] = useState(false);
-  const enabled = providers.data?.providers.filter((profile) => profile.enabled) ?? [];
+  const choices =
+    providers.data?.providers.filter(
+      (profile) => profile.enabled && NATIVE_CHAT_AGENTS.includes(profile.agent),
+    ) ?? [];
   const selectedProvider = settings.providerId
-    ? enabled.find((profile) => profile.id === settings.providerId)
-    : undefined;
-  const agent =
-    settings.agent ??
-    selectedProvider?.agent ??
-    enabled.find((profile) => profile.agent === "claude")?.agent ??
-    enabled.find((profile) => profile.agent === "codex")?.agent ??
-    "claude";
-  const choices = enabled.filter((profile) =>
-    settings.agent
-      ? profile.agent === settings.agent
-      : LEGACY_ASSISTANT_AGENTS.includes(profile.agent),
-  );
-  const providerMissing =
-    settings.providerId && !enabled.some((profile) => profile.id === settings.providerId);
+    ? choices.find((profile) => profile.id === settings.providerId)
+    : (choices.find((profile) => profile.agent === "claude") ??
+      choices.find((profile) => profile.agent === "codex"));
+  const agent = selectedProvider?.agent ?? "claude";
+  const providerMissing = settings.providerId && !selectedProvider;
   const catalog = useQuery({
-    queryKey: ["chat-models", agent, settings.providerId, providers.data?.revision],
-    queryFn: () =>
-      api.chat.models(agent, undefined, undefined, undefined, settings.providerId ?? undefined),
+    queryKey: ["chat-models", agent, selectedProvider?.id, providers.data?.revision],
+    queryFn: () => api.chat.models(agent, undefined, undefined, undefined, selectedProvider?.id),
     ...modelCatalogQuery,
+    enabled: !!selectedProvider,
   });
   const capabilities = useAgentCapabilities(agent);
   const models = catalog.data?.models ?? [];
@@ -163,39 +155,9 @@ export function AgentSettingsFields({
   return (
     <>
       <Field
-        id={`${prefix}-agent`}
-        label="Agent"
-        help="Automatic prefers the first enabled Claude provider, then Codex. Pick a harness to use any enabled provider of that agent."
-      >
-        <select
-          id={`${prefix}-agent`}
-          data-testid={`${prefix}-agent`}
-          className={selectControl}
-          value={settings.agent ?? ""}
-          onChange={(event) => {
-            setCustomModel(false);
-            setDraft({
-              ...settings,
-              agent: event.target.value || null,
-              providerId: null,
-              model: "",
-              effort: "",
-              permissionMode: "default",
-            });
-          }}
-        >
-          <option value="">Automatic</option>
-          {NATIVE_CHAT_AGENTS.map((id) => (
-            <option key={id} value={id}>
-              {agentLabel(id)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field
         id={`${prefix}-provider`}
         label="Provider"
-        help="Automatic uses the first enabled provider for the chosen agent. Picking a provider selects its harness."
+        help="Each provider specifies its runtime. Automatic uses the first enabled Claude provider, then Codex."
       >
         <select
           id={`${prefix}-provider`}
@@ -203,12 +165,10 @@ export function AgentSettingsFields({
           data-testid={`${prefix}-provider`}
           className={selectControl}
           onChange={(event) => {
-            const profile = choices.find((item) => item.id === event.target.value);
             setCustomModel(false);
             setDraft({
               ...settings,
               providerId: event.target.value || null,
-              agent: profile ? profile.agent : settings.agent,
               model: "",
               effort: "",
               permissionMode: "default",
@@ -218,7 +178,9 @@ export function AgentSettingsFields({
           <option value="">Automatic</option>
           {choices.map((profile) => (
             <option key={profile.id} value={profile.id}>
-              {profile.name}
+              {profile.name === agentLabel(profile.agent)
+                ? profile.name
+                : `${profile.name} · ${agentLabel(profile.agent)}`}
             </option>
           ))}
           {providerMissing && (
@@ -281,7 +243,7 @@ export function AgentSettingsFields({
       <Field
         id={`${prefix}-effort`}
         label="Effort"
-        help="Reasoning effort for the chosen agent and model. Agent default leaves it to the adapter."
+        help="Reasoning effort for this provider and model. Leave it at the default to use the runtime setting."
       >
         <select
           id={`${prefix}-effort`}
@@ -291,7 +253,7 @@ export function AgentSettingsFields({
           disabled={!efforts.length}
           onChange={(event) => setDraft({ ...settings, effort: event.target.value })}
         >
-          <option value="">{efforts.length ? "Agent default" : "Not adjustable"}</option>
+          <option value="">{efforts.length ? "Default" : "Not adjustable"}</option>
           {efforts.map((choice) => (
             <option key={choice.value} value={choice.value}>
               {choice.label}
@@ -302,7 +264,7 @@ export function AgentSettingsFields({
       <Field
         id={`${prefix}-permission`}
         label="Permission mode"
-        help="Limits what the agent may do without approval. The available modes depend on the chosen agent."
+        help="Limits what the agent may do without approval. The available modes depend on the provider's runtime."
       >
         <select
           id={`${prefix}-permission`}
