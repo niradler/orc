@@ -146,6 +146,11 @@ export const AssistantSettingsSchema = z
   .object({
     providerId: ChatSettingsSchema.shape.providerId.unwrap().nullable().default(null),
     model: ChatModelSchema.default(""),
+    effort: z
+      .string()
+      .regex(/^$|^[a-z][a-z0-9_-]{0,31}$/i)
+      .default(""),
+    agentOptions: ChatAgentOptionsMapSchema.default({}),
     idleSeconds: z.number().int().min(5).max(86400).default(300),
     handoffPercent: z.number().int().min(1).max(100).default(40),
     burstPercent: z.number().int().min(1).max(100).default(70),

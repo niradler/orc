@@ -113,6 +113,9 @@ async function createShard(index: number): Promise<Shard> {
     throw error;
   }
   const dbPath = explicitDb ?? join(home, "state.db");
+  const inherited = { ...process.env };
+  for (const key of ["ORC_RELEASE_APP", "ORC_RELEASE_WORKDIR", "ORC_LOG_FILE"])
+    delete inherited[key];
   return {
     reservation,
     port,
@@ -120,7 +123,7 @@ async function createShard(index: number): Promise<Shard> {
     home,
     api: undefined,
     env: {
-      ...process.env,
+      ...inherited,
       [pathKey()]: agentPath(home),
       HOME: home,
       USERPROFILE: home,

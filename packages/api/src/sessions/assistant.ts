@@ -13,6 +13,7 @@ import {
   type ChatMessage,
   type ChatThread,
 } from "@orc/core/chat";
+import { withChatEffort } from "@orc/core/chat-options";
 import { loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { orcHome } from "@orc/core/home";
@@ -67,7 +68,7 @@ export function assistantProvider(settings: AssistantSettings, mock: boolean) {
   const profile = selectedAssistantProvider(settings);
   if (!profile && !mock)
     throw new ValidationError(
-      "Choose an enabled Claude or Codex provider in Settings → Assistant. Pi cannot enforce approval rules.",
+      "Choose an enabled Claude, Codex, Gemini, OpenCode or Pi provider in Settings → Assistant.",
     );
   return profile;
 }
@@ -282,9 +283,13 @@ export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSIS
   const { settings } = assistantSettings(instanceId);
   const provider = assistantProvider(settings, mock);
   const agent = provider?.agent ?? "claude";
+  const base =
+    settings.agentOptions[agent] ?? (provider?.agent === agent ? provider.options : undefined);
+  const options =
+    settings.effort || base ? (withChatEffort(agent, base, settings.effort) ?? base) : undefined;
   const config = {
     agent,
-    providerId: provider?.id ?? "claude",
+    providerId: provider?.id ?? agent,
     model: settings.model || provider?.model || "",
     models: [],
     system: "",
@@ -296,7 +301,7 @@ export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSIS
       ? settings.permissionMode
       : "default",
     sendWhileRunning: "steer",
-    agentOptions: {},
+    agentOptions: options ? { [agent]: options } : {},
   } as const;
   const instructions = assistantInstructions(scope, instanceId);
   const tools = instanceId === ASSISTANT_ID ? undefined : agentProfileTools(instanceId);
