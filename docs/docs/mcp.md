@@ -456,11 +456,28 @@ Deletion always archives first, so a mistake stays recoverable. `project_delete(
 
 ### Memory
 
+Use `global: true` without `project` on any memory tool to target only explicitly shared
+facts. Ordinary project reads, lists and context include global facts unless the project
+has the same name locally. The local value wins even when the shared priority is higher.
+List results identify the scope. Changes, history and revert always target one scope.
+
+```js
+memory_list({ global: true })
+memory_read({ project: "my-app", name: "eta-zone" })
+memory_create({ global: true, name: "eta-zone", description: "Estimate timezone", content: "UTC" })
+```
+
+Only a verified built-in Assistant turn or an explicitly granted persistent agent can
+write globally through MCP. Use authenticated ORC chat. An external session ID alone
+does not establish identity. Other agents can propose a change without publishing it
+through `session_send({ session_id: "agent:assistant", mode: "notify", prompt: "Propose a shared convention to report ETAs in UTC." })`
+where existing messaging permissions allow. Leave private notes out of proposals.
+
 | Tool             | Description                                                      |
 | ---------------- | ---------------------------------------------------------------- |
 | `memory_list`    | List memories; without `project`, lists every accessible project grouped by project |
 | `memory_read`    | Read a memory by name                                            |
-| `memory_create`  | Save a short project fact worth knowing next session             |
+| `memory_create`  | Save a short project or explicitly shared fact             |
 | `memory_update`  | Update a memory's description, content or priority               |
 | `memory_delete`  | Delete a memory that is wrong or no longer useful                |
 | `memory_history` | Changes to a memory, newest first, with before/after state       |

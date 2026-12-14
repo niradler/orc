@@ -47,7 +47,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
-const { buildOrcMcpServers } = await import("../orc-mcp.js");
+const { buildOrcMcpServers, beginManagerTurn, verifiedManager } = await import("../orc-mcp.js");
 const { createBackend } = await import("../index.js");
 
 const ENV_KEYS = ["ORC_API_HOST", "ORC_API_PORT", "ORC_API_SECRET"] as const;
@@ -450,4 +450,23 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
     expect(options.mcpServers?.orc).toHaveProperty("alwaysLoad", true);
     await session.close();
   });
+});
+
+test("should verify only live manager turns and restore the same resident transport", () => {
+  const resident = {};
+  const end = beginManagerTurn("chat", "assistant");
+  const proof = buildOrcMcpServers(undefined, false, "meta", undefined, "chat").orc?.headers?.[
+    "X-ORC-Turn"
+  ];
+  expect(verifiedManager("chat", proof)?.instance).toBe("assistant");
+  expect(verifiedManager("child", proof)).toBeUndefined();
+  expect(verifiedManager("chat", "untrusted")).toBeUndefined();
+  end(resident);
+  expect(verifiedManager("chat", proof)).toBeUndefined();
+  const resumed = beginManagerTurn("chat", "assistant", resident);
+  expect(verifiedManager("chat", proof)?.instance).toBe("assistant");
+  resumed();
+  const fresh = beginManagerTurn("chat", "assistant");
+  expect(verifiedManager("chat", proof)).toBeUndefined();
+  fresh();
 });

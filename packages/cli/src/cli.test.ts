@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -255,6 +256,29 @@ describe("CLI - mem commands", () => {
       body: JSON.stringify({ name: "cli-mem-test" }),
     });
     expect(res.status).toBe(201);
+  });
+
+  test("should require operator proof, allow explicit shared writes and reject ambiguous scope", async () => {
+    const key = randomBytes(32).toString("hex");
+    const saved = process.env.ORC_MEMORY_OPERATOR;
+    const digest = process.env.ORC_MEMORY_OPERATOR_SHA256;
+    try {
+      process.env.ORC_MEMORY_OPERATOR_SHA256 = createHash("sha256").update(key).digest("hex");
+      const add = ["mem", "add", "estimate-zone", "--global", "-d", "Estimates", "-c", "UTC"];
+      process.env.ORC_MEMORY_OPERATOR = "";
+      expect((await cli(...add)).exitCode).toBe(1);
+      process.env.ORC_MEMORY_OPERATOR = key;
+      expect((await cli(...add)).exitCode).toBe(0);
+      expect((await cli("mem", "list", "--global")).stdout).toContain("[global] estimate-zone");
+      expect((await cli("mem", "show", "estimate-zone", "--global")).stdout).toContain("UTC");
+      expect((await mem("list", "--global")).exitCode).toBe(1);
+      expect((await mem("list")).stdout).not.toContain("estimate-zone");
+    } finally {
+      if (saved === undefined) delete process.env.ORC_MEMORY_OPERATOR;
+      else process.env.ORC_MEMORY_OPERATOR = saved;
+      if (digest === undefined) delete process.env.ORC_MEMORY_OPERATOR_SHA256;
+      else process.env.ORC_MEMORY_OPERATOR_SHA256 = digest;
+    }
   });
 
   test("orc mem add stores a memory by name", async () => {

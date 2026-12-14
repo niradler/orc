@@ -108,10 +108,12 @@ import { getDb, getSqlite } from "@orc/db/client";
 import { projectKbCount } from "@orc/db/kb";
 import { KbDigestStore } from "@orc/db/kb-digest";
 import {
+  GLOBAL_MEMORY,
   MEMORY_DESCRIPTION_MAX,
   MEMORY_PRIORITY_MAX,
   type MemoryListItem,
   type MemoryListSort,
+  type MemoryPrincipal,
   MemoryStore,
 } from "@orc/db/memories";
 import {
@@ -316,6 +318,18 @@ const sessionOptionsToolSchema = z
       ),
   })
   .strict();
+const globalMemoryParam = z
+  .boolean()
+  .optional()
+  .describe(
+    "Select only explicitly shared global facts. Omit project. Writes require Assistant or a granted agent. Otherwise propose via session_send to assistant.",
+  );
+const memoryScope = z
+  .object({ project: projectParam, global: globalMemoryParam })
+  .refine(
+    (input) => !input.global || input.project === undefined,
+    "Pass global or project, not both",
+  );
 const memoryNameParam = z.string().min(1).max(64).describe("Memory name, e.g. 'api-port'");
 const memoryPriorityParam = z
   .number()
@@ -774,9 +788,10 @@ export const toolDefinitions = [
     description:
       "List memories (name, description, priority, reads). Pass project to scope to one project; without " +
       "it, persistent agents use their private home and unscoped clients list accessible projects. Defaults to the 30 most read; " +
-      "q searches name and description. Read one with memory_read. Memories are short project facts; " +
+      "q searches name and description. Read one with memory_read. Memories are short project or shared facts; " +
       "procedures and long guidance are skills.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       q: z.string().optional().describe("Search name and description"),
       sort: z
         .enum(["reads", "recent", "priority"])
@@ -791,22 +806,25 @@ export const toolDefinitions = [
         .max(500)
         .optional()
         .describe(`Max memories to return (default ${MEMORY_LIST_LIMIT})`),
-      project: projectParam,
     }),
   },
   {
     name: "memory_read",
     description: "Read a memory by name. Counts a read, which ranks the memory higher in lists.",
-    inputSchema: z.object({ name: memoryNameParam, project: projectParam }),
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
+      name: memoryNameParam,
+    }),
   },
   {
     name: "memory_create",
     description:
-      "Save a short project fact. Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
+      "Save a short fact. Persistent agents default to private memory. Pass project for one project or global:true for all projects. Supply a name (lowercase-hyphenated, unique in " +
       "the project), a description (≤300 chars) saying when it matters, and content (≤800 chars by default). " +
       "Longer guidance or a procedure belongs in a skill (skill_create). Check memory_list first and " +
       "memory_update an existing memory instead of creating a near-duplicate.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       description: z
         .string()
@@ -815,7 +833,6 @@ export const toolDefinitions = [
         .describe("When this memory matters"),
       content: z.string().min(1).describe("The fact itself"),
       priority: memoryPriorityParam,
-      project: projectParam,
     }),
   },
   {
@@ -823,40 +840,43 @@ export const toolDefinitions = [
     description:
       "Update a memory's description, content or priority. Only the fields you pass change; " +
       "priority null clears the score. The previous state stays in memory_history.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       description: z.string().min(1).max(MEMORY_DESCRIPTION_MAX).optional(),
       content: z.string().min(1).optional(),
       priority: memoryPriorityParam,
       reason: z.string().max(2000).optional().describe("Why it changed"),
-      project: projectParam,
     }),
   },
   {
     name: "memory_delete",
     description: "Delete a memory that is wrong or no longer useful. memory_revert can restore it.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       reason: z.string().max(2000).optional(),
-      project: projectParam,
     }),
   },
   {
     name: "memory_history",
     description: "Changes to a memory, newest first, with the state before and after each change.",
-    inputSchema: z.object({ name: memoryNameParam, project: projectParam }),
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
+      name: memoryNameParam,
+    }),
   },
   {
     name: "memory_revert",
     description:
       "Restore the state from before a change (reverting a creation deletes the memory). " +
       "expected_change_id must be the latest change from memory_history.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       change_id: z.string().min(1),
       expected_change_id: z.string().min(1),
       reason: z.string().trim().min(1).max(2000),
-      project: projectParam,
     }),
   },
   {
@@ -1683,6 +1703,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  memoryPrincipal?: () => MemoryPrincipal | undefined;
   teamAsk?: ((input: TeamRequest, signal: AbortSignal) => Promise<string>) | undefined;
   signal?: AbortSignal;
   denied?: (name: string, args: Record<string, unknown>) => boolean;
@@ -1823,7 +1844,7 @@ export function privateProjectDefault(name: string, options: ToolOptions) {
   return AgentProjectAccess.homeProject(getSqlite(), caller);
 }
 
-/** Memories belong to a project; there is no global memory. */
+/** Resolve a project-local memory without broadening access. */
 function memoryProject(project: string | undefined, options: ToolOptions): string {
   const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
   if (!resolved) {
@@ -2071,7 +2092,13 @@ async function runTool(
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
   const inputArgs = args as Record<string, unknown> | undefined;
-  const home = inputArgs && !inputArgs.project ? privateProjectDefault(name, options) : undefined;
+  const globalMemory = name.startsWith("memory_") && inputArgs?.global === true;
+  if (globalMemory && inputArgs?.project !== undefined)
+    throw new ValidationError("Pass global or project, not both");
+  const home =
+    inputArgs && !globalMemory && !inputArgs.project
+      ? privateProjectDefault(name, options)
+      : undefined;
   if (home) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
@@ -2888,7 +2915,9 @@ async function runTool(
     return JSON.stringify(handoff);
   }
   const db = getDb();
-  const memoryTarget = (project?: string) => home?.id ?? memoryProject(project, options);
+  const memoryTarget = (project?: string) =>
+    globalMemory ? GLOBAL_MEMORY : (home?.id ?? memoryProject(project, options));
+  const memories = () => new MemoryStore(getSqlite(db), { principal: options.memoryPrincipal?.() });
   let policy: AgentProjectAccess | undefined;
   const projectAccess = () => (policy ??= new AgentProjectAccess(getSqlite(db), bound));
   const allowedProjects = (
@@ -2999,11 +3028,25 @@ async function runTool(
             ? options.projectScopes.map((item) => item.id)
             : undefined;
       const access = projectAccess();
-      const matched = new MemoryStore(getSqlite(db))
-        .list(projectIds ?? null, { q, sort })
-        .filter((memory) => access.allows(memory.project_id));
+      const store = memories();
+      const matched = (
+        globalMemory
+          ? store.list(GLOBAL_MEMORY, { q, sort })
+          : projectIds
+            ? store.effective(
+                projectIds.filter((id) => access.allows(id)),
+                { q, sort },
+              )
+            : store.effective(null, { q, sort })
+      ).filter((memory) => access.allows(memory.project_id));
       const shown = matched.slice(0, limit ?? MEMORY_LIST_LIMIT);
-      setData?.({ memories: shown, total: matched.length });
+      setData?.({
+        memories: shown.map((row) => ({
+          ...row,
+          scope: row.project_id === GLOBAL_MEMORY ? "global" : "project",
+        })),
+        total: matched.length,
+      });
       const projectNames = new Map(
         getSqlite(db)
           .query<{ id: string; name: string }, []>("SELECT id, name FROM projects")
@@ -3018,9 +3061,12 @@ async function runTool(
       return [
         shown
           .map((memory) => {
-            const label = groupByProject
-              ? ` [project: ${projectNames.get(memory.project_id) ?? memory.project_id}]`
-              : "";
+            const label =
+              memory.project_id === GLOBAL_MEMORY
+                ? " [global]"
+                : groupByProject
+                  ? ` [project: ${projectNames.get(memory.project_id) ?? memory.project_id}]`
+                  : " [project]";
             return `${formatMemoryLine(memory)}${label}`;
           })
           .join("\n") || "No memories found.",
@@ -3031,20 +3077,14 @@ async function runTool(
     case "memory_read": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       const access = projectAccess();
-      const ids = (
-        home ? [home.id] : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
-      ).filter((id) => access.allows(id));
+      const ids = globalMemory
+        ? [GLOBAL_MEMORY]
+        : (home
+            ? [home.id]
+            : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
+          ).filter((id) => access.allows(id));
       if (!ids.length) throw new ForbiddenError("Private agent project.");
-      const owner = ids.find((id) =>
-        getSqlite(db)
-          .query("SELECT 1 FROM memories WHERE project_id=? AND name=?")
-          .get(id, memoryName),
-      );
-      const memory = new MemoryStore(getSqlite(db)).read(
-        owner ?? (ids[0] as string),
-        memoryName,
-        "mcp",
-      );
+      const memory = memories().readEffective(ids, memoryName, "mcp");
       const priority = memory.priority === null ? "" : ` (priority ${memory.priority})`;
       setData?.({
         name: memory.name,
@@ -3052,8 +3092,9 @@ async function runTool(
         content: memory.content,
         priority: memory.priority,
         project_id: memory.project_id,
+        scope: memory.project_id === GLOBAL_MEMORY ? "global" : "project",
       });
-      return `# ${memory.name}${priority}\n${memory.description}\n\n${memory.content}`;
+      return `# ${memory.name}${priority}${memory.project_id === GLOBAL_MEMORY ? " [global]" : ""}\n${memory.description}\n\n${memory.content}`;
     }
 
     case "memory_create": {
@@ -3064,7 +3105,7 @@ async function runTool(
         priority?: number | null;
         project?: string;
       };
-      const memory = new MemoryStore(getSqlite(db)).create({
+      const memory = memories().create({
         ...input,
         project_id: memoryTarget(input.project),
         ...memoryWriter(options),
@@ -3086,7 +3127,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).update(memoryTarget(project), memoryName, fields, {
+      memories().update(memoryTarget(project), memoryName, fields, {
         ...memoryWriter(options),
         reason,
       });
@@ -3103,7 +3144,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).remove(memoryTarget(project), memoryName, {
+      memories().remove(memoryTarget(project), memoryName, {
         ...memoryWriter(options),
         reason,
       });
@@ -3113,7 +3154,7 @@ async function runTool(
     case "memory_history": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       return JSON.stringify({
-        changes: new MemoryStore(getSqlite(db)).history(memoryTarget(project), memoryName),
+        changes: memories().history(memoryTarget(project), memoryName),
       });
     }
 
@@ -3125,7 +3166,7 @@ async function runTool(
         reason: string;
         project?: string;
       };
-      const memory = new MemoryStore(getSqlite(db)).revert(
+      const memory = memories().revert(
         memoryTarget(input.project),
         input.name,
         input.change_id,
@@ -3798,7 +3839,12 @@ async function runTool(
       const filtered = activeTasks.filter((t) => !["done", "cancelled"].includes(t.status));
 
       const projectMemories = scopeIds
-        ? new MemoryStore(getSqlite(db)).list(scopeIds, { sort: "priority" }).slice(0, memLimit)
+        ? memories()
+            .effective(
+              scopeIds.filter((id) => projectAccess().allows(id)),
+              { sort: "priority" },
+            )
+            .slice(0, memLimit)
         : scopeId
           ? new MemoryStore(getSqlite(db)).context(scopeId, memLimit)
           : [];
@@ -3835,9 +3881,11 @@ async function runTool(
       for (const m of projectMemories) {
         const priority = m.priority === null ? "" : ` [p${m.priority}]`;
         const owner =
-          scopeIds && scopeIds.length > 1
-            ? ` [project: ${options.projectScopes?.find((p) => p.id === m.project_id)?.name}]`
-            : "";
+          m.project_id === GLOBAL_MEMORY
+            ? " [global]"
+            : scopeIds && scopeIds.length > 1
+              ? ` [project: ${options.projectScopes?.find((p) => p.id === m.project_id)?.name}]`
+              : "";
         lines.push(`  ${m.name}${priority}${owner} - ${m.description}`);
       }
 
@@ -4160,8 +4208,15 @@ async function runTool(
       }
       if (!resources || resources.includes("memories")) {
         const access = projectAccess();
-        const memResults = new MemoryStore(getSqlite(db))
-          .list(scopeIds ?? resolved?.id ?? null, { q: query })
+        const ids = scopeIds ?? (resolved?.id ? [resolved.id] : undefined);
+        const memResults = (
+          ids
+            ? memories().effective(
+                ids.filter((id) => access.allows(id)),
+                { q: query },
+              )
+            : memories().effective(null, { q: query })
+        )
           .filter((memory) => access.allows(memory.project_id))
           .slice(0, Math.ceil(lim / 2));
         if (memResults.length > 0) {
@@ -4175,7 +4230,7 @@ async function runTool(
           parts.push("## Memories");
           for (const m of memResults)
             parts.push(
-              `  [memory] ${m.name} (project: ${projectNames.get(m.project_id) ?? m.project_id}) ${m.description}`,
+              `  [memory] ${m.name} (${m.project_id === GLOBAL_MEMORY ? "global" : `project: ${projectNames.get(m.project_id) ?? m.project_id}`}) ${m.description}`,
             );
         }
       }

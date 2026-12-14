@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
+import { AgentInstanceIdSchema } from "@orc/core/chat";
+import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { getSqlite } from "@orc/db/client";
 import { MEMORY_DESCRIPTION_MAX, MEMORY_PRIORITY_MAX, MemoryStore } from "@orc/db/memories";
 import {
@@ -10,6 +12,8 @@ import {
   previewMemoryImport,
 } from "@orc/db/memory-transfer";
 import { readSourceFromHeader } from "@orc/db/read-usage";
+import type { Context } from "hono";
+import { secretMatches } from "../lib/access-tokens.js";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();
@@ -105,7 +109,53 @@ const UpdateMemorySchema = z
   .strict()
   .openapi("UpdateMemory");
 
-const store = (): MemoryStore => new MemoryStore(getSqlite());
+// Agent transports share the API bearer. Only a separately verified operator
+// may administer grants or make direct global writes through REST.
+function store(c: Context): MemoryStore {
+  const expected = process.env.ORC_MEMORY_OPERATOR_SHA256;
+  const proof = c.req.header("X-ORC-Memory-Operator");
+  const secret = configuredApiSecret(loadConfig().api.secret);
+  const operator =
+    secret &&
+    expected &&
+    proof &&
+    proof.length >= 32 &&
+    proof.length <= 256 &&
+    !secretMatches(proof, secret) &&
+    secretMatches(createHash("sha256").update(proof).digest("hex"), expected);
+  return new MemoryStore(getSqlite(), { principal: operator ? { kind: "operator" } : undefined });
+}
+
+app.openapi(
+  createRoute({
+    method: "put",
+    path: "/memory-writers/{instance}",
+    tags: ["Memory"],
+    summary: "Grant or revoke global memory writes for a named agent",
+    request: {
+      params: z.object({ instance: AgentInstanceIdSchema }),
+      body: {
+        required: true,
+        content: { "application/json": { schema: z.object({ enabled: z.boolean() }).strict() } },
+      },
+    },
+    responses: {
+      200: {
+        description: "Current grant",
+        content: {
+          "application/json": { schema: z.object({ instance: z.string(), enabled: z.boolean() }) },
+        },
+      },
+      403: { description: "Operator required" },
+    },
+  }),
+  (c) => {
+    const { instance } = c.req.valid("param");
+    const { enabled } = c.req.valid("json");
+    store(c).setGlobalWriter(instance, enabled);
+    return c.json({ instance, enabled });
+  },
+);
 
 // Not under /memories/: a memory may be named "limits".
 app.openapi(
@@ -169,7 +219,7 @@ app.openapi(
   }),
   (c) => {
     const { project_id, q, sort, limit } = c.req.valid("query");
-    const memories = store().list(project_id ?? null, { q, sort });
+    const memories = store(c).list(project_id ?? null, { q, sort });
     return c.json({ memories: memories.slice(0, limit), total: memories.length });
   },
 );
@@ -188,7 +238,9 @@ app.openapi(
   }),
   (c) => {
     const source = readSourceFromHeader(c.req.header(ORC_SOURCE_HEADER));
-    return c.json(store().read(c.req.valid("query").project_id, c.req.valid("param").name, source));
+    return c.json(
+      store(c).read(c.req.valid("query").project_id, c.req.valid("param").name, source),
+    );
   },
 );
 
@@ -207,7 +259,7 @@ app.openapi(
   }),
   (c) => {
     const input = c.req.valid("json");
-    return c.json(store().create({ ...input, author: input.author ?? API_AUTHOR }), 201);
+    return c.json(store(c).create({ ...input, author: input.author ?? API_AUTHOR }), 201);
   },
 );
 
@@ -229,7 +281,7 @@ app.openapi(
   (c) => {
     const { project_id, author, session_id, reason, ...fields } = c.req.valid("json");
     return c.json(
-      store().update(project_id, c.req.valid("param").name, fields, {
+      store(c).update(project_id, c.req.valid("param").name, fields, {
         author: author ?? API_AUTHOR,
         session_id,
         reason,
@@ -255,7 +307,7 @@ app.openapi(
   }),
   (c) => {
     const { project_id, author, session_id } = c.req.valid("query");
-    store().remove(project_id, c.req.valid("param").name, {
+    store(c).remove(project_id, c.req.valid("param").name, {
       author: author ?? API_AUTHOR,
       session_id,
     });
@@ -281,7 +333,7 @@ app.openapi(
   }),
   (c) =>
     c.json({
-      changes: store().history(c.req.valid("query").project_id, c.req.valid("param").name),
+      changes: store(c).history(c.req.valid("query").project_id, c.req.valid("param").name),
     }),
 );
 
@@ -319,7 +371,7 @@ app.openapi(
   }),
   (c) => {
     const input = c.req.valid("json");
-    const memory = store().revert(
+    const memory = store(c).revert(
       input.project_id,
       c.req.valid("param").name,
       input.change_id,
@@ -491,10 +543,17 @@ app.openapi(
   (c) => {
     const input = c.req.valid("json");
     return c.json(
-      importNativeMemories(getSqlite(), input.project_id, input.dir, input.memories, {
-        author: input.author,
-        session_id: input.session_id,
-      }),
+      importNativeMemories(
+        getSqlite(),
+        input.project_id,
+        input.dir,
+        input.memories,
+        {
+          author: input.author,
+          session_id: input.session_id,
+        },
+        store(c),
+      ),
     );
   },
 );

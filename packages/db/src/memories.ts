@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
+import { AgentInstanceIdSchema, ASSISTANT_ID } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
 import { validateSkillName } from "@orc/core/skill-service";
 import { AuditLog } from "./audit.js";
@@ -18,6 +19,16 @@ import {
 
 // A memory is a skill-shaped DB row: a name (unique per project), a short description that
 // lists and search use, and short content that memory_read returns. Long guidance is a skill.
+
+// Outside the project ID alphabet. Never materialize a project for shared facts.
+export const GLOBAL_MEMORY = "@global";
+export type MemoryPrincipal =
+  | { kind: "operator" }
+  | { kind: "agent"; instance: string; thread: string };
+
+export function memoryTable(projectId: string) {
+  return projectId === GLOBAL_MEMORY ? "global_memories" : "memories";
+}
 
 export const MEMORY_DESCRIPTION_MAX = 300;
 export const MEMORY_PRIORITY_MAX = 100;
@@ -101,9 +112,14 @@ export function installMemories(sqlite: Database): void {
   `);
   if (columns.length > 0 && !columns.some((column) => column.name === "name"))
     sqlite.exec("DROP TABLE memories");
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS memories (
-      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  for (const table of ["memories", "global_memories"]) {
+    const owner =
+      table === "memories"
+        ? "REFERENCES projects(id) ON DELETE CASCADE"
+        : "CHECK(project_id='@global')";
+    sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS ${table} (
+      project_id TEXT NOT NULL ${owner},
       name TEXT NOT NULL,
       description TEXT NOT NULL,
       content TEXT NOT NULL,
@@ -114,6 +130,10 @@ export function installMemories(sqlite: Database): void {
       updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
       PRIMARY KEY (project_id, name)
     );
+  `);
+  }
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS global_memory_writers (instance TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS memory_changes (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, memory_name TEXT NOT NULL, action TEXT NOT NULL,
       previous TEXT, current TEXT, reason TEXT, author TEXT NOT NULL, session_id TEXT,
@@ -202,9 +222,75 @@ export class MemoryStore {
 
   constructor(
     private readonly sqlite: Database,
-    opts: { maxContentChars?: number } = {},
+    opts: { maxContentChars?: number; principal?: MemoryPrincipal | undefined } = {},
   ) {
+    this.principal = opts.principal;
     this.maxContentChars = opts.maxContentChars ?? loadConfig().memory.max_content_chars;
+  }
+
+  private readonly principal: MemoryPrincipal | undefined;
+
+  setGlobalWriter(instance: string, enabled: boolean): void {
+    if (this.principal?.kind !== "operator") throw new ForbiddenError("Operator required");
+    if (instance === ASSISTANT_ID || !AgentInstanceIdSchema.safeParse(instance).success)
+      throw new ValidationError("Expected a named agent instance");
+    this.sqlite
+      .transaction(() => {
+        if (
+          enabled &&
+          !this.sqlite.query("SELECT 1 FROM assistant_bindings WHERE instance_id=?").get(instance)
+        )
+          throw new NotFoundError("Agent instance", instance);
+        this.sqlite
+          .query(
+            enabled
+              ? "INSERT OR REPLACE INTO global_memory_writers SELECT instance_id,project_id FROM assistant_bindings WHERE instance_id=?"
+              : "DELETE FROM global_memory_writers WHERE instance=?",
+          )
+          .run(instance);
+        new AuditLog(this.sqlite).record({
+          action: enabled ? "memory.granted" : "memory.revoked",
+          actor: "operator",
+          subject_ids: [instance],
+        });
+      })
+      .immediate();
+  }
+
+  requireWriter(projectId: string): MemoryWriter | undefined {
+    if (projectId !== GLOBAL_MEMORY) return;
+    const who = this.principal;
+    if (who?.kind === "operator") return { author: "operator" };
+    if (
+      who?.kind === "agent" &&
+      (who.instance === ASSISTANT_ID ||
+        this.sqlite
+          .query(
+            "SELECT 1 FROM global_memory_writers w JOIN assistant_bindings b ON b.instance_id=w.instance AND b.project_id=w.project_id WHERE w.instance=?",
+          )
+          .get(who.instance))
+    )
+      return { author: `agent:${who.instance}`, session_id: who.thread };
+    throw new ForbiddenError(
+      "Global memory requires a verified writer. Propose the fact to the Assistant with session_send.",
+    );
+  }
+
+  readEffective(projects: readonly string[], name: string, source: ReadSource): Memory {
+    const first = projects[0];
+    if (!first) throw new ForbiddenError("No accessible project");
+    const owner =
+      projects.find((id) => this.find(id, name)) ??
+      (this.find(GLOBAL_MEMORY, name) ? GLOBAL_MEMORY : first);
+    return this.read(owner, name, source);
+  }
+
+  effective(projects: readonly string[] | null, opts: MemoryListOptions = {}): MemoryListItem[] {
+    if (projects?.length === 0) return [];
+    const locals = this.list(projects);
+    const names = new Set(projects ? locals.map((row) => row.name) : []);
+    const shared = this.list(GLOBAL_MEMORY).filter((row) => !names.has(row.name));
+    return rankItems([...locals, ...shared], COMPARE[opts.sort ?? "reads"], opts.q);
   }
 
   /** Memories of one project, or of every project when projectId is null. */
@@ -219,7 +305,7 @@ export class MemoryStore {
       projectId === null ? "" : `WHERE project_id IN (${params.map(() => "?").join(",")})`;
     const rows = this.sqlite
       .query<Omit<Memory, "content">, string[]>(
-        `SELECT project_id,name,description,priority,author,session_id,created_at,updated_at FROM memories ${scoped}`,
+        `SELECT project_id,name,description,priority,author,session_id,created_at,updated_at FROM ${projectId === GLOBAL_MEMORY ? "global_memories" : "memories"} ${scoped}`,
       )
       .all(...params);
     const usage = new Map<string, ReadUsage>();
@@ -250,7 +336,7 @@ export class MemoryStore {
 
   /** What a session starts with: the top memories by priority, then reads. Not counted as reads. */
   context(projectId: string, limit: number): MemoryListItem[] {
-    return this.list(projectId, { sort: "priority" }).slice(0, limit);
+    return this.effective([projectId], { sort: "priority" }).slice(0, limit);
   }
 
   get(projectId: string, name: string): Memory {
@@ -280,7 +366,10 @@ export class MemoryStore {
     this.validate(snapshot);
     return this.sqlite
       .transaction((): Memory => {
-        if (!this.sqlite.query("SELECT 1 FROM projects WHERE id=?").get(input.project_id))
+        if (
+          input.project_id !== GLOBAL_MEMORY &&
+          !this.sqlite.query("SELECT 1 FROM projects WHERE id=?").get(input.project_id)
+        )
           throw new NotFoundError("Project", input.project_id);
         if (this.find(input.project_id, input.name))
           throw new ConflictError(
@@ -375,6 +464,7 @@ export class MemoryStore {
 
   /** Drops a project's memories with their history and reads (the project is being deleted). */
   removeProject(projectId: string): void {
+    if (projectId === GLOBAL_MEMORY) throw new ForbiddenError("Not a project");
     for (const table of ["memories", "memory_changes", "memory_usage"])
       this.sqlite.query(`DELETE FROM ${table} WHERE project_id=?`).run(projectId);
   }
@@ -404,7 +494,9 @@ export class MemoryStore {
 
   private find(projectId: string, name: string): Memory | null {
     return this.sqlite
-      .query<Memory, [string, string]>("SELECT * FROM memories WHERE project_id=? AND name=?")
+      .query<Memory, [string, string]>(
+        `SELECT * FROM ${memoryTable(projectId)} WHERE project_id=? AND name=?`,
+      )
       .get(projectId, name);
   }
 
@@ -416,23 +508,27 @@ export class MemoryStore {
     action: MemoryChangeAction,
     writer: MemoryWriter,
   ): void {
+    const verified = this.requireWriter(projectId);
+    if (verified) writer = { ...verified, reason: writer.reason };
     const author = writer.author || "agent";
     const sessionId = writer.session_id ?? null;
     if (next && before) {
       this.sqlite
         .query(
-          "UPDATE memories SET description=?,content=?,priority=?,author=?,session_id=?,updated_at=unixepoch() WHERE project_id=? AND name=?",
+          `UPDATE ${memoryTable(projectId)} SET description=?,content=?,priority=?,author=?,session_id=?,updated_at=unixepoch() WHERE project_id=? AND name=?`,
         )
         .run(next.description, next.content, next.priority, author, sessionId, projectId, name);
     } else if (next) {
       this.sqlite
         .query(
-          "INSERT INTO memories(project_id,name,description,content,priority,author,session_id) VALUES(?,?,?,?,?,?,?)",
+          `INSERT INTO ${memoryTable(projectId)}(project_id,name,description,content,priority,author,session_id) VALUES(?,?,?,?,?,?,?)`,
         )
         .run(projectId, name, next.description, next.content, next.priority, author, sessionId);
     } else {
       // Reads belong to this memory; a later memory with the same name (a rename) starts at zero.
-      this.sqlite.query("DELETE FROM memories WHERE project_id=? AND name=?").run(projectId, name);
+      this.sqlite
+        .query(`DELETE FROM ${memoryTable(projectId)} WHERE project_id=? AND name=?`)
+        .run(projectId, name);
       this.sqlite
         .query("DELETE FROM memory_usage WHERE project_id=? AND memory_name=?")
         .run(projectId, name);

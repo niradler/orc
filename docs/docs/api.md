@@ -826,3 +826,15 @@ by boot and the Agents view. Sessions use the scoped delivery tools.
 | GET `/agent-instances/{id}/export` | Read a portable definition without runtime state or grants |
 
 The SDK exposes `agentInstances`. See [Persistent agents](./assistant.md#persistent-agents).
+
+## Shared global memories
+
+Use the reserved `project_id` value `@global` on memory endpoints to explicitly select
+global records, including history, revert and import. Ordinary REST project lists
+remain project-only. For global mutations supply the [operator credential](./configuration.md#global-memory-operator)
+in `X-ORC-Memory-Operator` alongside standard API authentication. SDK clients use
+`createOrcClient({ memoryOperator })` with a securely supplied value.
+
+Use `PUT /api/memory-writers/{instance}` with `{"enabled":true}` to authorize a
+provisioned named agent, or `{"enabled":false}` to revoke it. The SDK method is
+`client.memories.setWriter(instance, enabled)`. The built-in Assistant needs no grant.
