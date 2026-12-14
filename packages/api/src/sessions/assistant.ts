@@ -295,7 +295,7 @@ export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSIS
     )
       ? settings.permissionMode
       : "default",
-    sendWhileRunning: "queue",
+    sendWhileRunning: "steer",
     agentOptions: {},
   } as const;
   const instructions = assistantInstructions(scope, instanceId);
