@@ -116,16 +116,33 @@ test("passes Codex limits and merges OpenCode compaction without changing existi
 });
 
 test("model discovery forwards the configured environment into the actual child", async () => {
-  const script = `if(process.env.AWS_PROFILE!=="fixture-profile"||process.env.ANTHROPIC_BASE_URL!=="http://127.0.0.1:4000")throw Error("Missing provider environment");for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"fixture-model",displayName:"Fixture"}]}}}));}`;
-  expect(
-    await readAgentModelCatalog(
-      "claude",
-      { kind: "local" },
-      [process.execPath, "-e", script],
-      process.cwd(),
-      { AWS_PROFILE: "fixture-profile", ANTHROPIC_BASE_URL: "http://127.0.0.1:4000" },
-    ),
-  ).toEqual([{ id: "fixture-model", label: "Fixture" }]);
+  // Ambient endpoint config would inject extra models into the exact catalog assertion.
+  const catalogEnvKeys = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  ];
+  const originalCatalogEnv = catalogEnvKeys.map((key) => [key, process.env[key]] as const);
+  for (const key of catalogEnvKeys) delete process.env[key];
+  try {
+    const script = `if(process.env.AWS_PROFILE!=="fixture-profile"||process.env.ANTHROPIC_BASE_URL!=="http://127.0.0.1:4000")throw Error("Missing provider environment");for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"fixture-model",displayName:"Fixture"}]}}}));}`;
+    expect(
+      await readAgentModelCatalog(
+        "claude",
+        { kind: "local" },
+        [process.execPath, "-e", script],
+        process.cwd(),
+        { AWS_PROFILE: "fixture-profile", ANTHROPIC_BASE_URL: "http://127.0.0.1:4000" },
+      ),
+    ).toEqual([{ id: "fixture-model", label: "Fixture" }]);
+  } finally {
+    for (const [key, value] of originalCatalogEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test("redacts credentials from persisted display payloads and thrown errors without changing routing IDs", async () => {

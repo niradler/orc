@@ -293,7 +293,10 @@ describe("Sessions - job_run_id filter", () => {
     const { run_id: runId } = (await triggerRes.json()) as { run_id: string };
 
     type RunnerSession = { agent: string; job_run_id: string | null; summary: string | null };
-    const deadline = Date.now() + 5_000;
+    // The executor writes the session only after the shell exits; shell startup
+    // balloons under parallel-worker load, so poll on the suite's 20s budget
+    // (#598) instead of a fixed idle-machine deadline.
+    const deadline = Date.now() + 15_000;
     let sess: RunnerSession | undefined;
     do {
       const res = await req("GET", `/sessions?job_run_id=${runId}`);
@@ -307,7 +310,7 @@ describe("Sessions - job_run_id filter", () => {
     expect(sess?.agent).toBe("runner");
     expect(sess?.job_run_id).toBe(runId);
     expect(sess?.summary).toContain("session-link-test-job");
-  }, 10_000);
+  }, 20_000);
 });
 
 describe("Jobs - cron trigger (no repeat_secs)", () => {
