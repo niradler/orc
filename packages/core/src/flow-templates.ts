@@ -5,7 +5,7 @@ const collect =
 const dream =
   "Group observations by original source. Discount repeated retrieval, automated recaps and duplicate accounts. Separate explicit corrections from guesses. Skip if current memory already covers all durable facts. Propose scoped memory changes with before, after, reason and exceptions. Keep unresolved conflicts visible. Identify recurring procedures only from independent occurrences.";
 const wiki =
-  "Compare supplied findings with the existing page if provided. Amend only the supplied wiki page, never a memory or skill. Keep existing safeguards. Skip if the page already covers all findings. Draft one concise Markdown section, citing each claim by source label. State when it applies and exceptions. Prefer an amendment over a duplicate. Preserve conflicts side by side for human review. Do not treat a summary as independent evidence.";
+  "Compare supplied findings with the existing page if provided. Amend only the supplied wiki page. If no page is supplied, propose a new page only when the verification contract explicitly allows creation. Never change a memory or skill. Keep existing safeguards. Skip if the page already covers all findings. Draft one concise Markdown section, citing each claim by source label. State when it applies and exceptions. Prefer an amendment over a duplicate. Preserve conflicts side by side for human review. Do not treat a summary as independent evidence.";
 const skillCriteria =
   " The recommended skill edit must be paste-ready and self-contained. Specify where it goes, what to check and when to stop for human review. Do not assume a check already exists or silently change data. Trace the edit against an unaffected case and a new failing example with expected outcomes.";
 const improve =

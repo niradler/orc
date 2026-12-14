@@ -220,6 +220,17 @@ async function fixture(
       body: "Print one label.",
       ...(sourceDoc ? { document_id: sourceDoc.id } : {}),
     });
+  if (scenario === "pattern") {
+    const next = await post("/tasks", {
+      title: "Packing again",
+      project_id,
+      body: "Print one label.",
+      required_review: true,
+      status: "doing",
+    });
+    await post(`/tasks/${next.id}`, { status: "review", comment: "Checked again" }, "PATCH");
+    await post(`/tasks/${next.id}`, { status: "done" }, "PATCH");
+  }
   if (scenario === "two") svc.addComment(ctx, kb.id, { body: "Use a blue carton." });
   await post(`/tasks/${task.id}`, { status: "review", comment: "Checked scan" }, "PATCH");
   await post(`/tasks/${task.id}`, { status: "done" }, "PATCH");
@@ -291,6 +302,15 @@ async function fixture(
     });
   return { sourceDoc, kb, task, project_id, fire, receipt, answer, svc, job, doc, run, def };
 }
+test("suggestions compare independent reviewed tasks in one bounded batch", async () => {
+  const f = await fixture("suggest", false, "thorough", false, "pattern");
+  expect(
+    getSqlite()
+      .query("SELECT count(*) AS n FROM learning_inputs WHERE run_id=? AND source LIKE 'task:%'")
+      .get(f.run),
+  ).toEqual({ n: 2 });
+  expect((await f.fire()).skipped).toBe("empty");
+});
 test("approved exact lesson, duplicate delivery and invalidated source", async () => {
   const f = await fixture("approve");
   expect(f.receipt().decision).toBeNull();
@@ -629,6 +649,32 @@ test("session-bound Knowledge protects private projects and rechecks history and
   const f = await fixture("approve");
   await f.answer("approve");
   const id = f.receipt().document_id;
+  const sharedPage = svc.createDocument(ctx, f.kb.id, {
+    title: "Team fact",
+    content: "Private draft approval applies only to demo material.",
+  });
+  await svc.jobs.idle();
+  for (const name of ["X-ORC-Session", "X-ORC-Session-Id"]) {
+    const header = { [name]: "peer" };
+    const list = await req(app, "GET", "/kb/bases?scope=all", undefined, header);
+    expect(list.status).toBe(200);
+    const owners = (await list.json()).knowledge_bases.map((b: { id: string }) => b.id);
+    expect(owners).toContain(f.kb.id);
+    expect(owners).not.toContain(kb.id);
+    for (const type of ["search", "evidence"]) {
+      const response = await req(
+        app,
+        "POST",
+        `/kb/${type}`,
+        { query: "Private draft", scope: "all", kb_ids: [kb.id, f.kb.id] },
+        header,
+      );
+      expect(response.status).toBe(200);
+      const result = await response.text();
+      expect(result).toContain(sharedPage.id);
+      expect(result).not.toContain(page.id);
+    }
+  }
   const visibleExport = svc.exportOkf(f.kb.id, {
     source: "mcp",
     project_id: f.project_id,
@@ -678,7 +724,9 @@ test("session-bound Knowledge protects private projects and rechecks history and
     ])
       expect((await req(app, "GET", path, undefined, scoped)).status, path).toBe(404);
     const listing = await req(app, "GET", `/kb/bases/${f.kb.id}/documents`, undefined, scoped);
-    expect((await listing.json()).documents).toHaveLength(0);
+    expect((await listing.json()).documents.map((d: { id: string }) => d.id)).toEqual([
+      sharedPage.id,
+    ]);
     const bundle = await req(app, "GET", `/kb/bases/${f.kb.id}/export/okf`, undefined, scoped);
     expect(bundle.status).toBe(200);
     expect(

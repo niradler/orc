@@ -89,6 +89,22 @@ export function kbContext(c: Context): KbCallContext {
   };
 }
 
+// Filter before search ranks matches or builds evidence, including explicit KB IDs.
+function collectionContext(c: Context, scope?: string): KbCallContext {
+  const ctx = kbContext(c);
+  if (scope !== "all" || (!ctx.actor.session_id && ctx.source !== "mcp")) return ctx;
+  const db = getSqlite();
+  const access = new AgentProjectAccess(db, ctx.actor.session_id ?? "unbound-mcp");
+  const project_ids = db
+    .query<{ project_id: string }, []>(
+      "SELECT DISTINCT project_id FROM knowledge_bases WHERE project_id IS NOT NULL",
+    )
+    .all()
+    .map((row) => row.project_id)
+    .filter((id) => access.allows(id));
+  return { ...ctx, project_ids };
+}
+
 // The CLI carries its selected owner through direct IDs, which bypass list filtering.
 app.use("/kb/:kind/:target/*", async (c, next) => {
   const { kind, target } = c.req.param();
@@ -153,7 +169,10 @@ app.openapi(
   }),
   async (c) =>
     c.json({
-      knowledge_bases: (await svc()).listKbs(kbContext(c), c.req.valid("query").scope),
+      knowledge_bases: (await svc()).listKbs(
+        collectionContext(c, c.req.valid("query").scope),
+        c.req.valid("query").scope,
+      ),
     }),
 );
 
@@ -992,7 +1011,13 @@ app.openapi(
     request: json(KbSearchSchema),
     responses: ok("Results"),
   }),
-  async (c) => c.json(await (await svc()).search(kbContext(c), c.req.valid("json"))),
+  async (c) =>
+    c.json(
+      await (await svc()).search(
+        collectionContext(c, c.req.valid("json").scope),
+        c.req.valid("json"),
+      ),
+    ),
 );
 
 app.openapi(
@@ -1004,7 +1029,13 @@ app.openapi(
     request: json(KbEvidenceSchema),
     responses: ok("Evidence"),
   }),
-  async (c) => c.json(await (await svc()).evidence(kbContext(c), c.req.valid("json"))),
+  async (c) =>
+    c.json(
+      await (await svc()).evidence(
+        collectionContext(c, c.req.valid("json").scope),
+        c.req.valid("json"),
+      ),
+    ),
 );
 
 // --- Status and settings ---------------------------------------------------------------------

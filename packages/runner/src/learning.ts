@@ -335,10 +335,10 @@ export function startLearning(project: string, job: string, action: Action, jobR
     return skip("deferred");
   if (!permission(project, job, action)) return skip("awaiting authorization");
   const source = available.find((s) => s.task);
-  const batch = [...(source ? [source] : []), ...available.filter((s) => !s.task)].slice(
-    0,
-    thorough ? 8 : 4,
-  );
+  const batch = [
+    ...(source ? [source] : []),
+    ...available.filter((s) => (policy.mode === "suggest" ? s !== source : !s.task)),
+  ].slice(0, thorough ? 8 : 4);
   const reviewed = source?.task ? reviewedTask(db, project, source.task, source.version) : null;
   const lines = reviewed?.body?.split(/\r?\n/).filter((l) => /^Lesson:/i.test(l)) ?? [];
   const lesson = lines[0]?.slice(7).trim();
@@ -374,7 +374,9 @@ export function startLearning(project: string, job: string, action: Action, jobR
           ? " Keep a single fact. Preserve its title and scope. Exclude procedures and unrelated details."
           : " Change only the supported passage. ORC appends the citation.")
       : policy.mode === "automatic"
-        ? "For proposed, return summary as an encoded JSON object with source (the exact task label including @version), passage (verbatim Lesson text without prefix), replacement (the same exact text), title, reason and before (empty). Choose review for conflicts, missing support or consequential changes."
+        ? proposal
+          ? `Creation of one new project record is permitted for this candidate only. Verify the reviewed Lesson against the evidence. Choose review for conflicts, missing support or consequential changes. Only if supported, return proposed with summary encoded as JSON containing a reason and these exact fields: ${JSON.stringify({ source: proposal.source, title: proposal.title, passage: proposal.lesson, replacement: proposal.lesson, before: "" })}`
+          : "No eligible reviewed Lesson. Choose review for a possible change or skip if none."
         : undefined;
   const limits = getFactoryFlow(action.flow_id, project).definition.limits;
   const run = startFactoryRun(
