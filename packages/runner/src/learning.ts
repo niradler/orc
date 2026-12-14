@@ -372,11 +372,13 @@ export function startLearning(project: string, job: string, action: Action, jobR
       ? "For verification outcome proposed, summary must be a JSON-encoded object with exactly source (one task, feedback or comment label including @version), passage (exact quote), title, before (unique exact old passage, entire fact for memory, empty for new), replacement (exact new text only), reason. Ground every change in the cited passage." +
         (policy.target?.kind === "memory"
           ? " Keep a single fact. Preserve its title and scope. Exclude procedures and unrelated details."
-          : " Change only the supported passage. ORC appends the citation.")
+          : original
+            ? " Change only the supported passage. ORC appends the citation."
+            : " You may propose creation of a new KB page pending human approval. ORC appends the citation.")
       : policy.mode === "automatic"
         ? proposal
           ? `Creation of one new project record is permitted for this candidate only. Verify the reviewed Lesson against the evidence. Choose review for conflicts, missing support or consequential changes. Only if supported, return proposed with summary encoded as JSON containing a reason and these exact fields: ${JSON.stringify({ source: proposal.source, title: proposal.title, passage: proposal.lesson, replacement: proposal.lesson, before: "" })}`
-          : "No eligible reviewed Lesson. Choose review for a possible change or skip if none."
+          : "No eligible reviewed Lesson. At verification choose review for a possible change or unchanged if none."
         : undefined;
   const limits = getFactoryFlow(action.flow_id, project).definition.limits;
   const run = startFactoryRun(
