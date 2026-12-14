@@ -44,6 +44,38 @@ release, or resubmit an accepted/uncertain npm publication. Poll public metadata
 tarball checksums, then resume verification. Preserve authored release notes and the
 managed verification block.
 
+## Fast release (release-first, parallel verification)
+
+When Nir asks for a fast release, or directs publication with tests and sanity in
+parallel, that is the explicit release-first waiver. Run this workflow instead of
+the blocking gate, and record the waiver separately from any passing results:
+
+1. Reuse the dedicated release worktree at the latest `origin/master`
+   (`git checkout --detach <sha>`; `git reset` has no `--detach`). Adapt the
+   existing `.orc/hand-bump.mjs` and `.orc/seed-state.mjs` helpers to the new
+   version, updating their version guards; never run them unchanged. Commit the
+   pure bump, then seed the checkpoint with `completed: ["checks", "bump"]` and a
+   `checks_waiver` field quoting the user's instruction.
+2. Push the annotated tag once with `git push --no-verify origin refs/tags/vX`.
+   The release tool's `run()` strips `GIT_*` through `gateEnv`, so an environment
+   hooks waiver never reaches its internal tag push, and the pre-push `ci:pr` on
+   a bump commit runs the whole suite and contends with the parallel tests. The
+   tool's own tag step then verifies the tag target and its push is a no-op.
+3. Launch `bun run release --resume --yes` hidden with a dedicated log. In
+   parallel, at the same commit in separate clean checkouts (`bun install`
+   first): `bun run ci:full` in one, and `@sanity`
+   (`bun packages/web/scripts/run-e2e.ts --grep @sanity`) in another. Strip
+   `ORC_API_SECRET` and `GIT_*` from the launcher environment.
+4. The github stage publishes with `--generate-notes`; apply the authored
+   `RELEASE_NOTES.md` with `gh release edit vX --notes-file RELEASE_NOTES.md`
+   before the final verify stage appends the managed verification block.
+5. npm registry lag is normal: poll public metadata and the checkpointed
+   checksum; if the tool's wait times out, `--resume --yes`. Never resubmit an
+   accepted archive.
+6. Record the parallel suite results and the waiver in the handoff. A waived
+   gate is not a green gate; a product defect found by the parallel suites is a
+   follow-up PR, never a silent republication of the immutable version.
+
 ## Authorized installation upgrades
 
 Use the private profile for actual targets and credentials. Before stopping a service,
