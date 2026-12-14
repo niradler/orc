@@ -142,9 +142,15 @@ export const ChatSettingsSchema = z
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettingsSchema>;
 
+export const ASSISTANT_NATIVE_TOOLS = ["Bash", "Read", "Glob", "Grep", "Edit", "Write"] as const;
 export const AssistantSettingsSchema = z
   .object({
     providerId: ChatSettingsSchema.shape.providerId.unwrap().nullable().default(null),
+    nativeTools: z
+      .array(z.enum(ASSISTANT_NATIVE_TOOLS))
+      .max(ASSISTANT_NATIVE_TOOLS.length)
+      .refine((tools) => new Set(tools).size === tools.length, "Choose each tool only once.")
+      .default(["Bash", "Read", "Glob", "Grep"]),
     model: ChatModelSchema.default(""),
     effort: z
       .string()

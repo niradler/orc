@@ -23,19 +23,35 @@ conversations. On a phone the Assistant opens full screen.
   the live catalog or enter a custom ID, then set reasoning effort and permission mode.
   Automatic prefers the first enabled Claude provider, then Codex. The operating profile
   and `orc-assistant` skill are unchanged. The permission mode (default: Default) means:
-  - Claude: ORC tools only, no shell, all pre-approved. The mode sets only how far the
-    Assistant may raise jobs and workers.
+  - Claude uses pre-approved ORC tools and the native tools you allow. Permission mode
+    limits how far the Assistant may raise job and worker permissions.
   - Codex: the mode is Codex's own approval and shell sandbox. Bypass runs an unsandboxed
     shell.
   - Gemini, OpenCode, Pi: the mode applies where the adapter supports it; ORC reports any
-    rule-enforcement gap. Repository work goes to worker sessions started with
-    `session_start`, on any agent; workers do not inherit the Assistant's tool limits.
+    rule-enforcement gap. Workers do not inherit the Assistant's native tool limits.
 - **Tools.** The Assistant uses ORC's meta tools (`tool_search`, `tool_describe`,
   `tool_invoke`, and `tool_execute` when `mcp.code_execution` is on), like any session.
 - **Approvals.** None are enabled by default. Say in the Assistant's profile when you want
   to be asked, or enable the `ORC Assistant ·` presets in the rules catalog
   ([Agent rules](./agent-rules.md)). An agent cannot raise a session's permission mode
   above its own.
+
+## Native tools
+
+In **Settings → Assistant → Native tools**, choose the tools the Assistant can use
+directly in chat and select **Save changes**. Changes apply on the next turn.
+Claude and Pi support this list. Other backends control their own tools, and the
+form indicates when ORC cannot enforce individual choices.
+
+**Bash**, **Read**, **Glob** and **Grep** start enabled. **Edit** and **Write** start
+off. Bash can still read and change files through shell commands. Turn it off if
+you want to limit file access, or select **Block all native tools** to keep only
+ORC tools. The list applies to the built-in Assistant chat, leaving channels,
+named agents and team access unchanged.
+
+The Assistant handles small requests such as checking a file or running a short
+command directly when possible. It delegates longer investigations and multi-step
+changes to workers with `session_start`.
 
 ## Startup memory
 
@@ -86,7 +102,7 @@ turn. The Assistant receives the card as context at the start of your next messa
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` `PUT` | `/settings/assistant` | `providerId`, `model`, `effort`, `agentOptions`, `permissionMode`, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
+| `GET` `PUT` | `/settings/assistant` | `providerId`, `model`, `effort`, `agentOptions`, `nativeTools`, `permissionMode`, `idleSeconds`, `handoffPercent`, `burstPercent`, `handoffTokens` |
 | `POST` | `/chat/assistant/thread` | The current Assistant session (created on first use) |
 | `POST` | `/chat/stream` | Send to the Assistant with its thread id; a session with a handoff moves the send to a new session |
 

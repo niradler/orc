@@ -1,4 +1,4 @@
-import { type AssistantSettings, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
+import { ASSISTANT_NATIVE_TOOLS, type AssistantSettings, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
 import { agentLabel } from "@orc/core/coding-agents";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -9,7 +9,7 @@ import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
+import { useAgentCapabilities, useToolAllowlistSupport } from "@/hooks/useAgentCapabilities";
 import { useProviders } from "@/hooks/useAgents";
 import {
   agentEffortChoices,
@@ -78,7 +78,7 @@ export function AssistantSettingsForm() {
         save.mutate(settings);
       }}
     >
-      <AgentSettingsFields settings={settings} setDraft={setDraft} />
+      <AgentSettingsFields showNativeTools settings={settings} setDraft={setDraft} />
       <div className="flex items-center gap-3">
         <Button
           type="submit"
@@ -102,11 +102,100 @@ export function AssistantSettingsForm() {
   );
 }
 
+function AssistantTools({
+  agent,
+  settings,
+  setDraft,
+}: {
+  agent: string;
+  settings: AssistantSettings;
+  setDraft: (settings: AssistantSettings) => void;
+}) {
+  const supported = useToolAllowlistSupport(agent);
+  const [open, setOpen] = useState(false);
+  const tools = settings.nativeTools;
+  if (!supported)
+    return (
+      <p data-testid="assistant-tools-unavailable" className="text-sm text-muted-foreground">
+        {supported === false
+          ? "This provider controls native tools. ORC cannot enforce individual tool choices."
+          : "Checking native tool support…"}
+      </p>
+    );
+  return (
+    <div>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          className="flex min-h-11 items-center gap-2 text-sm font-medium md:min-h-9"
+          data-testid="assistant-tools-toggle"
+          aria-expanded={open}
+          aria-controls="assistant-tools"
+          onClick={() => setOpen(!open)}
+        >
+          Native tools{" "}
+          <span className="font-normal text-muted-foreground">
+            {tools.length ? `${tools.length} enabled` : "All blocked"}
+          </span>
+          <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+        </button>
+        <HelpPopover label="Native tools" testId="assistant-tools-help">
+          Choose which tools the Assistant can use directly in chat. Changes apply on the next turn.
+          Clear all to keep only ORC tools. Worker sessions have separate permissions.
+        </HelpPopover>
+      </div>
+      {tools.includes("Bash") && (
+        <p className="text-xs text-muted-foreground">
+          Bash can read and change files even when file tools are off.
+        </p>
+      )}
+      <fieldset id="assistant-tools" hidden={!open} aria-label="Native tools">
+        <div className="grid grid-cols-2 sm:grid-cols-3">
+          {ASSISTANT_NATIVE_TOOLS.map((tool) => (
+            <label
+              key={tool}
+              className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-9"
+            >
+              <input
+                type="checkbox"
+                className="size-4"
+                data-testid={`assistant-tool-${tool}`}
+                checked={tools.includes(tool)}
+                onChange={(event) =>
+                  setDraft({
+                    ...settings,
+                    nativeTools: event.target.checked
+                      ? [...tools, tool]
+                      : tools.filter((item) => item !== tool),
+                  })
+                }
+              />
+              {tool}
+            </label>
+          ))}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          data-testid="assistant-tools-clear"
+          disabled={!tools.length}
+          onClick={() => setDraft({ ...settings, nativeTools: [] })}
+        >
+          Block all native tools
+        </Button>
+      </fieldset>
+    </div>
+  );
+}
+
 export function AgentSettingsFields({
+  showNativeTools = false,
   prefix = "assistant",
   settings,
   setDraft,
 }: {
+  showNativeTools?: boolean;
   prefix?: string;
   settings: AssistantSettings;
   setDraft: (value: AssistantSettings) => void;
@@ -285,6 +374,7 @@ export function AgentSettingsFields({
           ))}
         </select>
       </Field>
+      {showNativeTools && <AssistantTools agent={agent} settings={settings} setDraft={setDraft} />}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field
           id={`${prefix}-idle`}

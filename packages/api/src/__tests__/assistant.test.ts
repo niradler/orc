@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AgentBackend,
@@ -46,6 +46,7 @@ import {
   handoffMissing,
   handoffTrigger,
 } from "../sessions/assistant";
+import { ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE } from "../sessions/builtin-assistant";
 import { sendToSession } from "../sessions/control";
 import { ensureCoordinatorSession } from "../sessions/coordinator";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -340,7 +341,9 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     memories.list(projectId).find((memory) => memory.name === "user-profile")?.read_count,
   ).toBeGreaterThan(0);
   const launch = launches.at(-1);
-  expect(launch?.toolAllowlist).toEqual([]);
+  expect(launch?.toolAllowlist).toEqual(["Bash", "Read", "Glob", "Grep"]);
+  expect(launch?.systemPromptAppend).toContain("one-line commands");
+  expect(launch?.systemPromptAppend).not.toContain("You have no shell");
   expect(launch?.orcMcpMode).toBe("meta");
   expect(launch?.model).toBe("assistant-model");
   expect(launch?.systemPromptAppend).toContain("## Agent profile: assistant");
@@ -506,7 +509,12 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   });
   expect(forked.status).toBe(403);
 
-  expect(new ChatStore(getSqlite()).get(next.id)?.toolAllowlist).toEqual([]);
+  expect(new ChatStore(getSqlite()).get(next.id)?.toolAllowlist).toEqual([
+    "Bash",
+    "Read",
+    "Glob",
+    "Grep",
+  ]);
   const worker = await spawnChat(
     next.id,
     SessionSpawnSchema.parse({ prompt: "Fix the add function", agent: "codex", notify: false }),
@@ -815,6 +823,46 @@ test("Assistant and Reviewer can use ordinary MCP in both directions with a queu
     else process.env.ORC_API_BASE = prior;
   }
 }, 20000);
+
+test("Assistant native tools persist, change on the next turn and can all be blocked", async () => {
+  const path = "/settings/assistant";
+  const original = (await (await req(app, "GET", path)).json()).settings;
+  const thread = await current();
+  const save = (nativeTools: string[]) =>
+    req(app, "PUT", path, { ...original, providerId: provider, nativeTools });
+  try {
+    for (const invalid of [["Bash", "Bash"], ["*"], ["mcp__orc__tool_invoke"], ["Bash(*)"]])
+      expect((await save(invalid)).status).toBe(400);
+    expect((await save(["Read"])).status).toBe(200);
+    const profile = join(thread.cwd, ".apm", "agents", "assistant.agent.md");
+    const savedProfile = readFileSync(profile, "utf8");
+    const legacy = savedProfile
+      .replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE)
+      .replaceAll("\n", "\r\n");
+    try {
+      writeFileSync(profile, legacy);
+      expect(assistantLaunch(true, thread.cwd).instructions).not.toContain(LEGACY_TOOL_GUIDANCE);
+      expect(readFileSync(profile, "utf8")).toBe(legacy);
+      writeFileSync(profile, `${legacy}Only coordinate work.`);
+      expect(assistantLaunch(true, thread.cwd).instructions).toContain(LEGACY_TOOL_GUIDANCE);
+    } finally {
+      writeFileSync(profile, savedProfile);
+    }
+    const readOnly = assistantLaunch(true, thread.cwd);
+    expect(readOnly.tools).toEqual(["Read"]);
+    expect(assistantLaunch(true, thread.cwd, "assistant", "channel").tools).toBeUndefined();
+    await turn(thread.id, "Read a file");
+    expect(launches.at(-1)?.toolAllowlist).toEqual(["Read"]);
+    expect((await save([])).status).toBe(200);
+    expect((await (await req(app, "GET", path)).json()).settings.nativeTools).toEqual([]);
+    expect(assistantLaunch(true, thread.cwd).launch).not.toBe(readOnly.launch);
+    await turn(thread.id, "Check my tasks");
+    expect(launches.at(-1)?.toolAllowlist).toEqual([]);
+    expect(launches.at(-1)?.orcMcpMode).toBe("meta");
+  } finally {
+    expect((await req(app, "PUT", path, original)).status).toBe(200);
+  }
+});
 
 test("Assistant settings derive the runtime from a named provider and carry model, effort and runtime options", async () => {
   const scope = join(orcHome(), "assistant");

@@ -4,6 +4,7 @@ import { AssistantSettingsSchema } from "../chat";
 test("assistant settings default to the legacy automatic agent and empty tuning", () => {
   expect(AssistantSettingsSchema.parse({})).toEqual({
     providerId: null,
+    nativeTools: ["Bash", "Read", "Glob", "Grep"],
     model: "",
     effort: "",
     agentOptions: {},

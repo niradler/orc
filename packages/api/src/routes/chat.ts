@@ -1535,7 +1535,11 @@ app.openapi(
         description: "Adapter guarantees, or capabilities negotiated by this conversation",
         content: {
           "application/json": {
-            schema: z.object({ backend: z.string(), capabilities: AgentCapabilitiesSchema }),
+            schema: z.object({
+              backend: z.string(),
+              capabilities: AgentCapabilitiesSchema,
+              supportsToolAllowlist: z.boolean(),
+            }),
           },
         },
       },
@@ -1549,6 +1553,7 @@ app.openapi(
     const backend = thread?.backend ?? chatBackendFor(agent);
     return c.json({
       backend,
+      supportsToolAllowlist: backendSupportsToolAllowlist(backend),
       capabilities: thread?.capabilities ??
         createBackend(backend).capabilities ?? { ...UNKNOWN_CAPABILITIES },
     });

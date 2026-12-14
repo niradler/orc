@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chatBackendFor, createBackend } from "@orc/agent-runtime";
+import { backendSupportsToolAllowlist, chatBackendFor, createBackend } from "@orc/agent-runtime";
 import { agentDefinition, safePath } from "@orc/core/agent-instance-files";
 import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
 import { resolveAssistantSettings, selectedAssistantProvider } from "@orc/core/assistant-runtime";
@@ -33,7 +33,11 @@ import {
   BUILTIN_PROFILE,
   saveAgentSettings,
 } from "./agent-definitions.js";
-import { ASSISTANT_PROFILE_TEMPLATE } from "./builtin-assistant.js";
+import {
+  ASSISTANT_PROFILE_TEMPLATE,
+  ASSISTANT_TOOL_GUIDANCE,
+  LEGACY_TOOL_GUIDANCE,
+} from "./builtin-assistant.js";
 
 export const ASSISTANT_PROJECT = "assistant";
 export const ASSISTANT_PROFILE = "assistant";
@@ -265,7 +269,16 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
       )
       .get(saved, scope, saved)?.name;
   return [
-    renderAgentInstructions(profile),
+    // Older installations keep their original profile on disk. Preserve user edits.
+    renderAgentInstructions(
+      profile.raw.replaceAll("\r\n", "\n").trim() ===
+        ASSISTANT_PROFILE_TEMPLATE.replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE).trim()
+        ? {
+            ...profile,
+            content: profile.content.replace(LEGACY_TOOL_GUIDANCE, ASSISTANT_TOOL_GUIDANCE),
+          }
+        : profile,
+    ),
     memoryGuidance,
     own && own !== ASSISTANT_PROJECT
       ? `Your own project is \`${own}\`. Where the orc-assistant skill says the \`${ASSISTANT_PROJECT}\` project, use \`${own}\`.`
@@ -279,7 +292,12 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
     .join("\n\n");
 }
 
-export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSISTANT_ID) {
+export function assistantLaunch(
+  mock: boolean,
+  scope: string,
+  instanceId = ASSISTANT_ID,
+  surface: "chat" | "channel" = "chat",
+) {
   const { settings } = assistantSettings(instanceId);
   const provider = assistantProvider(settings, mock);
   const agent = provider?.agent ?? "claude";
@@ -304,7 +322,12 @@ export function assistantLaunch(mock: boolean, scope: string, instanceId = ASSIS
     agentOptions: options ? { [agent]: options } : {},
   } as const;
   const instructions = assistantInstructions(scope, instanceId);
-  const tools = instanceId === ASSISTANT_ID ? undefined : agentProfileTools(instanceId);
+  const tools =
+    instanceId !== ASSISTANT_ID
+      ? agentProfileTools(instanceId)
+      : surface === "chat" && backendSupportsToolAllowlist(chatBackendFor(agent))
+        ? settings.nativeTools
+        : undefined;
   const launch = createHash("sha256")
     .update(
       JSON.stringify([
