@@ -76,6 +76,72 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+describe("document trash", () => {
+  test("preserves links, storage, chunks and history, excludes retrieval, then purges after retention", async () => {
+    await svc.stop();
+    svc.close();
+    const embedder = fakeEmbedder();
+    svc = await open(embedder);
+    const kb = svc.createKb(human(), { name: "Trash test", project_id: null });
+    const doc = svc.createDocument(human(), kb.id, { title: "Kingfisher", content: "First" });
+    const other = svc.createDocument(human(), kb.id, { title: "Index", content: "[[Kingfisher]]" });
+    svc.updateDocument(human(), doc.id, { expected_revision: 1, content: "plumageunique" });
+    await svc.jobs.idle();
+    const history = svc.revisions(doc.id);
+    const path = join(root, "documents", kb.id, `${doc.id}.md`);
+    const hits = async () =>
+      (await svc.search(human(), { query: "plumageunique" })).hits.map((h) => h.document_id);
+    expect(await hits()).toContain(doc.id);
+    svc.deleteDocument(agent(), doc.id);
+    expect(existsSync(path)).toBe(true);
+    expect(svc.listDocuments(kb.id).documents.map((d) => d.id)).toEqual([other.id]);
+    expect(() => svc.getDocument(human(), doc.id)).toThrow();
+    expect(() => svc.revisions(doc.id)).toThrow();
+    expect(svc.getDocument(human(), other.id).links[0]?.document_id).toBeNull();
+    expect(await hits()).not.toContain(doc.id);
+    expect(svc.engine.idx.documentChunks(doc.id).length).toBeGreaterThan(0);
+    expect(svc.engine.idx.pendingEmbeddingCount(embedder.profile)).toBe(0);
+    expect(() =>
+      svc.createDocument(human(), kb.id, { title: "X", path: doc.path, content: "other" }),
+    ).toThrow();
+    expect(svc.undeleteDocument(agent(), doc.id).revision).toBe(2);
+    await svc.jobs.idle();
+    expect(svc.revisions(doc.id)).toEqual(history);
+    expect(svc.getDocument(human(), doc.id).backlinks[0]?.document_id).toBe(other.id);
+    expect(await hits()).toContain(doc.id);
+    svc.deleteDocument(human(), doc.id);
+    const item = svc.listTrash(human(), kb.id)[0];
+    if (!item) throw new Error("Missing deleted document");
+    expect(() =>
+      svc.purgeDocument(human(), doc.id, { confirm: doc.path, deleted_at: item.deleted_at }),
+    ).toThrow("30 days");
+    const deleted_at = Date.now() - 31 * 86400000;
+    db.run("UPDATE kb_documents SET deleted_at=? WHERE id=?", [deleted_at, doc.id]);
+    const input = { confirm: doc.path, deleted_at };
+    expect(() => svc.purgeDocument(agent(), doc.id, input)).toThrow(ForbiddenError);
+    expect(() => svc.purgeDocument(human(), doc.id, { ...input, confirm: "wrong" })).toThrow(
+      ConflictError,
+    );
+    const remove = svc.engine.storage.removeDocument;
+    svc.engine.storage.removeDocument = () => {
+      throw new Error("disk unavailable");
+    };
+    try {
+      expect(() => svc.purgeDocument(human(), doc.id, input)).toThrow("disk unavailable");
+    } finally {
+      svc.engine.storage.removeDocument = remove;
+    }
+    expect(() => svc.undeleteDocument(human(), doc.id)).toThrow("Purge");
+    svc.purgeDocument(human(), doc.id, input);
+    expect(existsSync(path)).toBe(false);
+    expect(svc.listTrash(human(), kb.id)).toEqual([]);
+    expect(svc.engine.idx.documentChunks(doc.id)).toEqual([]);
+    expect(
+      db.query("SELECT 1 FROM kb_document_revisions WHERE document_id=?").get(doc.id),
+    ).toBeNull();
+  });
+});
+
 describe("knowledge bases", () => {
   test("project KBs require an existing project; names are unique per scope", () => {
     expect(() => svc.createKb(human(), { name: "P", project_id: "nope" })).toThrow("Project");

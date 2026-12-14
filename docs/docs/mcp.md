@@ -515,12 +515,25 @@ A default project applies when `project` is omitted; pass any project to work el
 | `kb_read`         | Read a document (whole, one section, a line range) or a passage by citation handle |
 | `kb_documents`    | List documents in a knowledge base                                                 |
 | `kb_write`        | Create a Markdown document or fully replace one                                    |
-| `kb_document`     | Change one document                                                                |
+| `kb_document`     | Edit a document, move it to Trash with `delete`, or recover it with `undelete`                                                                |
 | `kb_manage`       | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest.                                          |
 | `kb_comment`      | Comments on a KB or document: requests, corrections, sources to digest             |
 | `kb_digest`       | Manage the digest agent. New schedules default to paused unless you pass `enabled: true`                                    |
 | `kb_maintenance`  | Upkeep queue: stale derived documents, failed files, broken links                  |
 | `digest_complete` | Finish an assigned digest run                                                      |
+
+Deleting a document hides it from reads, search, lists and digests. Keep its ID and call
+`kb_document` with `action: "undelete"` and `document_id` to recover the original ID, revisions,
+comments and links. Its path stays reserved. Search resumes after reindexing.
+The `restore` action still copies an earlier revision into a new revision.
+
+Editors can also open **Trash** on the knowledge base overview. Deleted documents stay there
+until restored or purged. After 30 days a signed-in dashboard editor can choose **Purge** and
+type the exact path to permanently erase the document, revisions, comments and stored files.
+Purge requires browser sign-in with API authentication configured. An interrupted purge can
+be retried from Trash and cannot be undone. MCP cannot purge documents.
+Deleting the entire knowledge base permanently removes its Trash too. Registered folder
+copies continue to follow their folder's lifecycle.
 
 ### Skills
 

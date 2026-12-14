@@ -168,10 +168,10 @@ export const kbToolDefinitions = [
       "text or {start_line, end_line, new} for whole lines (end_line = start_line - 1 inserts); all edits refer to " +
       "expected_revision as read (kb_read with start_line/end_line shows numbered lines), so later edits never " +
       "shift. update: title, path (move), description or labels. history: revisions. restore: bring back a past " +
-      "revision. delete: remove the document. Pass document_id (or its legacy alias id).",
+      "revision. delete: move to Trash. undelete: restore from Trash with all revisions. Pass document_id (or its legacy alias id).",
     inputSchema: z.object({
       project: projectParam,
-      action: z.enum(["edit", "update", "history", "restore", "delete"]),
+      action: z.enum(["edit", "update", "history", "restore", "delete", "undelete"]),
       document_id: z
         .string()
         .min(1)
@@ -566,7 +566,7 @@ export async function executeKbTool(
       if (args.document_id !== undefined && args.id !== undefined && args.document_id !== args.id)
         throw new ValidationError("document_id and id must match when both are supplied");
       const id = need({ document_id: args.document_id ?? args.id }, "document_id", "kb_document");
-      switch (args.action as "edit" | "update" | "history" | "restore" | "delete") {
+      switch (args.action as "edit" | "update" | "history" | "restore" | "delete" | "undelete") {
         case "edit": {
           const { document: d, changed } = svc.editDocument(ctx, id, {
             expected_revision: needRevision(args),
@@ -590,6 +590,10 @@ export async function executeKbTool(
             ...(args.note ? { note: args.note as string } : {}),
           });
           return `Updated ${d.id} "${d.title}" at ${d.path} (revision ${d.revision}).`;
+        }
+        case "undelete": {
+          const d = svc.undeleteDocument(ctx, id);
+          return `Restored ${id} from Trash at revision ${d.revision}.`;
         }
         case "history": {
           const revs = svc.revisions(id);
@@ -615,7 +619,7 @@ export async function executeKbTool(
         case "delete": {
           const d = svc.getDocument(ctx, id, { record: false });
           svc.deleteDocument(ctx, id);
-          return `Deleted ${id} "${d.title}".`;
+          return `Deleted ${id} "${d.title}" to Trash. Use kb_document action undelete to restore.`;
         }
       }
       break;

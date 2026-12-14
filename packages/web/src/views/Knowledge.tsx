@@ -262,7 +262,10 @@ function KnowledgeBases({
         detailsOpen={extraWide ? contextOpen : contextSheetOpen}
         onDetailsOpenChange={(open) => (extraWide ? setContext(open) : setContextSheetOpen(open))}
         onOpen={openDocument}
-        onDeleted={() => update({ document: null })}
+        onDeleted={() => {
+          setContextSheetOpen(false);
+          update({ document: null });
+        }}
         onReplaceFile={(file) =>
           doc.data &&
           uploads.add(doc.data.kb_id, [file], {

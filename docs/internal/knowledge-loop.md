@@ -16,6 +16,20 @@ At work-unit completion, `orc-sdlc` directs the agent to the delivery section of
 
 MCP uses readable `project` names, defaulting to configured activeProject. `scope: "global"` explicitly selects shared instructions. REST uses `project_id`; absent scope is global. A project skill instruction edit overrides a global edit. Unknown projects fail closed.
 
+## Document Trash migration
+
+The catalog installer adds nullable deletion time, actor and purge start columns and a partial
+Trash index. Existing documents stay active. The index keeps chunks but withdraws full-text
+rows and vectors. A restore schedules indexing for the unchanged revision.
+
+For offline downgrade, first restore all Trash entries or finish already-authorized purges.
+Stop ORC and back up both the database and knowledge root together. Run
+`downgradeKbTrash(sqlite)` from `@orc/db/kb` against the offline database before starting
+the earlier release. It refuses outstanding deletions, removes the column-specific update
+trigger, index and columns in one transaction. The previous release reinstalls change
+tracking on startup. Rebuild the derived search index from the active catalog and verify
+document counts and citations. Downgrade cannot recover purged content.
+
 ## Knowledge base writes and comments
 
 Agents change documents with `kb_write` (create or full rewrite) and `kb_document` (partial edits by exact text or line range, metadata, history, restore, delete), and manage KBs with `kb_manage`, only in KBs whose `editable_by` includes `mcp`. KB access settings cannot be changed over MCP. Every write is a revision with its author, source and session; a stale `expected_revision` is a conflict to reread and reconcile. The central audit log records KB actions; `audit_list` / `GET /api/audit` expose them.

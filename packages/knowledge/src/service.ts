@@ -8,6 +8,7 @@ import { ulid } from "@orc/core/ids";
 import {
   KB_DIGEST_DEFAULT_CRON,
   KB_DIGEST_TEMPLATE,
+  KB_TRASH_RETENTION_MS,
   type KbBulkAction,
   KbBulkActionSchema,
   type KbBulkResult,
@@ -44,6 +45,7 @@ import {
   type KbLabelManage,
   KbLabelManageSchema,
   type KbMaintenanceQueue,
+  KbPurgeSchema,
   type KbRevision,
   type KbScope,
   type KbSearchRequest,
@@ -51,6 +53,7 @@ import {
   type KbSource,
   type KbSourceScan,
   type KbStatus,
+  type KbTrashItem,
   type KbUpdate,
   KbUpdateSchema,
   type KbUsageStats,
@@ -389,7 +392,11 @@ export class KnowledgeService {
     const rows = scopeKbs(this.engine, { scope }, ctx.project_ids ?? ctx.project_id);
     const counts = new Map(
       (
-        this.db.query("SELECT kb_id, count(*) AS n FROM kb_documents GROUP BY kb_id").all() as {
+        this.db
+          .query(
+            "SELECT kb_id, count(*) AS n FROM kb_documents WHERE deleted_at IS NULL GROUP BY kb_id",
+          )
+          .all() as {
           kb_id: string;
           n: number;
         }[]
@@ -512,7 +519,9 @@ export class KnowledgeService {
   listDocuments(kbId: string, filter: { folder?: string; label?: string } = {}): KbDocumentListing {
     this.kbOrThrow(kbId);
     const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
+      .query(
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? ORDER BY path COLLATE NOCASE`,
+      )
       .all(kbId) as DocRow[];
     const folders = new Set<string>();
     const reads = this.usage.documentReads(kbId);
@@ -566,13 +575,13 @@ export class KnowledgeService {
     }
     const links = this.db
       .query(
-        `SELECT l.target, l.to_id AS document_id, d.title FROM kb_links l LEFT JOIN kb_documents d ON d.id = l.to_id
+        `SELECT l.target, d.id AS document_id, d.title FROM kb_links l LEFT JOIN kb_documents d ON d.id = l.to_id AND d.deleted_at IS NULL
          WHERE l.from_id = ? ORDER BY coalesce(d.title, l.target)`,
       )
       .all(id) as KbDocumentWithContent["links"];
     const backlinks = this.db
       .query(
-        `SELECT DISTINCT d.id AS document_id, d.title, d.kb_id FROM kb_links l JOIN kb_documents d ON d.id = l.from_id
+        `SELECT DISTINCT d.id AS document_id, d.title, d.kb_id FROM kb_links l JOIN kb_documents d ON d.id = l.from_id AND d.deleted_at IS NULL
          WHERE l.to_id = ? AND l.from_id != ? ORDER BY d.title`,
       )
       .all(id, id) as KbDocumentWithContent["backlinks"];
@@ -617,6 +626,7 @@ export class KnowledgeService {
   }
 
   revisionContent(documentId: string, revision: number): KbRevision & { content: string | null } {
+    this.docOrThrow(documentId);
     const row = this.catalog.revision(documentId, revision);
     if (!row) throw new NotFoundError("Revision", `${documentId}@${revision}`);
     return { ...toRevision(row), content: row.content };
@@ -769,7 +779,9 @@ export class KnowledgeService {
     const found = new Set(
       (
         this.db
-          .query(`SELECT id FROM kb_documents WHERE id IN (${ids.map(() => "?").join(",")})`)
+          .query(
+            `SELECT id FROM kb_documents WHERE deleted_at IS NULL AND id IN (${ids.map(() => "?").join(",")})`,
+          )
           .all(...ids) as { id: string }[]
       ).map((r) => r.id),
     );
@@ -882,14 +894,110 @@ export class KnowledgeService {
       throw new ValidationError(
         "This document is a copy from a registered folder; remove the folder from the knowledge base instead",
       );
-    this.removeDocumentRecord(doc);
-    this.audit(
-      ctx,
-      "kb.document.deleted",
-      [doc.id, doc.kb_id],
-      this.catalog.kb(doc.kb_id)?.project_id ?? null,
-      doc.path,
-    );
+    this.db
+      .transaction(() => {
+        const now = Date.now();
+        if (
+          !this.db
+            .query(
+              "UPDATE kb_documents SET deleted_at=?, deleted_by=? WHERE id=? AND revision=? AND deleted_at IS NULL",
+            )
+            .run(now, actorName(ctx), id, doc.revision).changes
+        )
+          throw new ConflictError("Document changed. Refresh before deleting.");
+        this.db.run("DELETE FROM kb_jobs WHERE document_id=?", [id]);
+        this.audit(
+          ctx,
+          "kb.document.deleted",
+          [doc.id, doc.kb_id],
+          this.catalog.kb(doc.kb_id)?.project_id ?? null,
+          doc.path,
+        );
+      })
+      .immediate();
+    this.engine.idx.hideDocument(id);
+  }
+
+  listTrash(ctx: KbCallContext, kbId: string): KbTrashItem[] {
+    this.requireEditable(ctx, this.kbOrThrow(kbId));
+    return this.db
+      .query<
+        KbTrashItem,
+        [number, string]
+      >(`SELECT id,path,title,revision,deleted_at,deleted_by,purge_started_at,
+      deleted_at + ? AS purge_after FROM kb_documents WHERE kb_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC,id`)
+      .all(KB_TRASH_RETENTION_MS, kbId);
+  }
+
+  private trashed(ctx: KbCallContext, id: string) {
+    const row = this.db
+      .query<
+        { kb_id: string; path: string; deleted_at: number; purge_started_at: number | null },
+        [string]
+      >(
+        "SELECT kb_id,path,deleted_at,purge_started_at FROM kb_documents WHERE id=? AND deleted_at IS NOT NULL",
+      )
+      .get(id);
+    if (!row) throw new NotFoundError("Trashed document", id);
+    const kb = this.kbOrThrow(row.kb_id);
+    this.requireEditable(ctx, kb);
+    return { ...row, project_id: kb.project_id };
+  }
+
+  undeleteDocument(ctx: KbCallContext, id: string) {
+    this.db
+      .transaction(() => {
+        const row = this.trashed(ctx, id);
+        if (row.purge_started_at !== null) throw new ConflictError("Purge has already started");
+        this.db.run(
+          "UPDATE kb_documents SET deleted_at=NULL, deleted_by=NULL,index_state='pending' WHERE id=?",
+          [id],
+        );
+        const doc = this.docOrThrow(id);
+        const parse =
+          doc.origin !== "authored" &&
+          (doc.parse_state === "pending" || doc.parse_state === "failed");
+        this.catalog.enqueue(doc.kb_id, id, doc.revision, parse ? "parse" : "index", ulid());
+        this.audit(ctx, "kb.document.undeleted", [id, row.kb_id], row.project_id, row.path);
+      })
+      .immediate();
+    this.engine.kick();
+    return toDoc(this.docOrThrow(id));
+  }
+
+  purgeDocument(ctx: KbCallContext, id: string, raw: unknown) {
+    if (ctx.source !== "ui" || ctx.actor.session_id || ctx.actor.backend)
+      throw new ForbiddenError("Purge requires the signed-in dashboard");
+    const input = KbPurgeSchema.parse(raw);
+    // Commit intent before touching either external store. A retry can safely
+    // finish a partial purge, while restore must never expose a partial file set.
+    const row = this.db
+      .transaction(() => {
+        const doc = this.trashed(ctx, id);
+        if (input.confirm !== doc.path || input.deleted_at !== doc.deleted_at)
+          throw new ConflictError("Confirm the current deleted path and deletion time");
+        if (Date.now() < doc.deleted_at + KB_TRASH_RETENTION_MS)
+          throw new ConflictError("Documents must remain in Trash for 30 days");
+        if (doc.purge_started_at === null) {
+          this.db.run("UPDATE kb_documents SET purge_started_at=? WHERE id=?", [Date.now(), id]);
+          this.audit(ctx, "kb.document.purge_started", [id, doc.kb_id], doc.project_id);
+        }
+        return doc;
+      })
+      .immediate();
+    this.engine.storage.removeDocument(row.kb_id, id);
+    this.engine.idx.hideDocument(id);
+    this.engine.idx.deleteDocument(id);
+    this.db
+      .transaction(() => {
+        this.db.run("DELETE FROM kb_comments WHERE document_id=?", [id]);
+        this.db.run("DELETE FROM kb_jobs WHERE document_id=?", [id]);
+        this.usage.forgetDocument(id);
+        this.db.run("DELETE FROM kb_documents WHERE id=? AND purge_started_at IS NOT NULL", [id]);
+        resolveKbLinks(this.db, row.kb_id);
+        this.audit(ctx, "kb.document.purged", [id, row.kb_id], row.project_id);
+      })
+      .immediate();
   }
 
   /** Applies one action to the displayed selection, keeping per-document revisions and errors. */
@@ -968,7 +1076,9 @@ export class KnowledgeService {
       throw new ValidationError("Rename and merge need a target label");
     const target = input.to ? normalizeLabels([input.to])[0] : undefined;
     const rows = (
-      this.db.query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ?`).all(kbId) as DocRow[]
+      this.db
+        .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ?`)
+        .all(kbId) as DocRow[]
     ).filter((row) => (JSON.parse(row.labels) as string[]).includes(input.label));
     const result = { updated: 0, failures: [] as { id: string; error: string }[] };
     for (const row of rows) {
@@ -1035,7 +1145,9 @@ export class KnowledgeService {
   exportOkf(kbId: string) {
     const kb = this.kbOrThrow(kbId);
     const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
+      .query(
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? ORDER BY path COLLATE NOCASE`,
+      )
       .all(kbId) as DocRow[];
     const docs: OkfDocument[] = rows.map((row) => ({
       path: row.path,
@@ -1048,7 +1160,7 @@ export class KnowledgeService {
       this.db
         .query(
           `SELECT d.title, r.revision, r.created_at, r.actor FROM kb_document_revisions r
-           JOIN kb_documents d ON d.id = r.document_id WHERE d.kb_id = ?
+           JOIN kb_documents d ON d.id = r.document_id WHERE d.kb_id = ? AND d.deleted_at IS NULL
            ORDER BY r.created_at DESC LIMIT 200`,
         )
         .all(kbId) as { title: string; revision: number; created_at: number; actor: string }[]
@@ -1146,7 +1258,7 @@ export class KnowledgeService {
     const row = this.db
       .query(
         `SELECT c.*, d.title AS document_title FROM kb_comments c
-         LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.id = ?`,
+         LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.id = ? AND d.deleted_at IS NULL`,
       )
       .get(id) as CommentRow | null;
     if (!row) throw new NotFoundError("Comment", id);
@@ -1194,7 +1306,7 @@ export class KnowledgeService {
     } = {},
   ): KbComment[] {
     this.kbOrThrow(kbId);
-    const where = ["c.kb_id = ?"];
+    const where = ["c.kb_id = ?", "d.deleted_at IS NULL"];
     const params: (string | number)[] = [kbId];
     if (filter.document_id) {
       where.push("c.document_id = ?");
@@ -1221,7 +1333,7 @@ export class KnowledgeService {
     const rows = this.db
       .query(
         `SELECT status, COUNT(*) AS n FROM kb_comments
-         WHERE kb_id = ?${documentId ? " AND document_id = ?" : ""} GROUP BY status`,
+         WHERE kb_id = ? AND NOT EXISTS (SELECT 1 FROM kb_documents d WHERE d.id = kb_comments.document_id AND d.deleted_at IS NOT NULL)${documentId ? " AND document_id = ?" : ""} GROUP BY status`,
       )
       .all(...(documentId ? [kbId, documentId] : [kbId])) as {
       status: KbCommentStatus;
@@ -1732,7 +1844,7 @@ export class KnowledgeService {
     return {
       root: this.engine.storage.root,
       knowledge_bases: count("SELECT count(*) AS n FROM knowledge_bases"),
-      documents: count("SELECT count(*) AS n FROM kb_documents"),
+      documents: count("SELECT count(*) AS n FROM kb_documents WHERE deleted_at IS NULL"),
       chunks: this.engine.idx.chunkCount(),
       jobs: { queued: job("queued"), running: job("running"), failed: job("failed") },
       embedding,
@@ -1812,7 +1924,7 @@ export class KnowledgeService {
     const embedder = this.engine.embedder();
     const docs = this.db
       .query(
-        "SELECT id, kb_id, revision, origin, content, index_state, parse_state FROM kb_documents",
+        "SELECT id, kb_id, revision, origin, content, index_state, parse_state FROM kb_documents WHERE deleted_at IS NULL",
       )
       .all() as Pick<
       DocRow,
@@ -1830,6 +1942,12 @@ export class KnowledgeService {
       ).map((r) => r.k),
     );
     const retained = new Set(docs.map((doc) => doc.id));
+    for (const { id } of this.db
+      .query<{ id: string }, []>("SELECT id FROM kb_documents WHERE deleted_at IS NOT NULL")
+      .all()) {
+      retained.add(id);
+      if (counts.has(id)) this.engine.idx.hideDocument(id);
+    }
     // Catalog deletion commits before the separate derived index is cleaned. Recover
     // a crash in that window so removed passages cannot occupy retrieval candidates.
     for (const id of counts.keys()) if (!retained.has(id)) this.engine.idx.deleteDocument(id);
@@ -2208,13 +2326,13 @@ export class KnowledgeService {
       (
         this.db
           .query(
-            `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? AND ${where} ORDER BY updated_at DESC LIMIT 200`,
+            `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? AND ${where} ORDER BY updated_at DESC LIMIT 200`,
           )
           .all(kbId) as DocRow[]
       ).map(toDoc);
     const unresolved = this.db
       .query(
-        `SELECT l.target, l.from_id AS document_id, d.title FROM kb_links l JOIN kb_documents d ON d.id = l.from_id
+        `SELECT l.target, l.from_id AS document_id, d.title FROM kb_links l JOIN kb_documents d ON d.id = l.from_id AND d.deleted_at IS NULL
          WHERE l.kb_id = ? AND l.to_id IS NULL ORDER BY l.target LIMIT 500`,
       )
       .all(kbId) as { target: string; document_id: string; title: string }[];

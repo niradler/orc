@@ -241,6 +241,17 @@ describe("MCP kb management, edits, comments and digests", () => {
         expected_revision: 3,
       }),
     ).toContain("as revision 4");
+    const history = await executeTool("kb_document", { action: "history", document_id: doc });
+    expect(await executeTool("kb_document", { action: "delete", document_id: doc })).toContain(
+      "Trash",
+    );
+    await expect(executeTool("kb_read", { id: doc })).rejects.toThrow();
+    expect(await executeTool("kb_document", { action: "undelete", document_id: doc })).toContain(
+      "revision 4",
+    );
+    expect(await executeTool("kb_document", { action: "history", document_id: doc })).toEqual(
+      history,
+    );
   });
 
   test("kb_comment adds, lists open first, resolves with a reply", async () => {

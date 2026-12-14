@@ -284,7 +284,10 @@ setup.
 | `POST` | `/kb/bases/{id}/labels/manage` | Rename, merge or delete a label |
 | `POST` | `/kb/bases/{id}/assets` | Store a pasted image; returns its same-origin URL (`GET /kb/assets/{id}/{file}`) |
 | `GET` | `/kb/bases/{id}/export/okf` | Download a conformant OKF v0.3 bundle |
-| `GET` `PATCH` `DELETE` | `/kb/documents/{id}` | Read / update / delete a document |
+| `GET` `PATCH` `DELETE` | `/kb/documents/{id}` | Read, update or move a document to Trash |
+| `GET` | `/kb/bases/{id}/trash` | List deleted document metadata as an editor |
+| `POST` | `/kb/documents/{id}/undelete` | Restore the same document and revisions |
+| `POST` | `/kb/documents/{id}/purge` | Signed-in dashboard only, after 30 days. Send the exact path as `confirm` and the listed `deleted_at` timestamp |
 | `POST` | `/kb/documents/{id}/edit` | Partial edit against `expected_revision` |
 | `GET` | `/kb/documents/{id}/revisions` | Revision history |
 | `POST` | `/kb/search` | Search (exact, full-text, vector, fused) |

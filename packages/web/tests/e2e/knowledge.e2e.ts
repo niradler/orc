@@ -358,6 +358,37 @@ test.describe("Knowledge bases", () => {
     }
   });
 
+  test("Trash restores a document with the same identity and revision", async ({
+    page,
+    request,
+  }) => {
+    const kb = await createKb(request, tid("pw-trash"));
+    try {
+      const doc = await apiPost<Doc>(request, `/kb/bases/${kb.id}/documents`, {
+        title: "Field notes",
+        content: "Synthetic observation.",
+      });
+      await openKb(page, kb.name);
+      await docRow(page, doc.title).click();
+      await page.getByTestId("kb-details-toggle").click();
+      await page.getByTestId("kb-doc-menu").click();
+      await page.getByTestId("kb-doc-delete").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await page.getByTestId("kb-trash").click();
+      await expect(page.getByTestId("kb-trash-list")).toContainText(doc.title);
+      await expect(docRow(page, doc.title)).toHaveCount(0);
+      await expect(page.getByTestId("kb-trash-purge")).toHaveCount(0);
+      await page.getByTestId("kb-trash-restore").click();
+      await expect(docRow(page, doc.title)).toBeVisible();
+      expect(await apiGet<Doc>(request, `/kb/documents/${doc.id}`)).toMatchObject({
+        id: doc.id,
+        revision: doc.revision,
+      });
+    } finally {
+      await apiDelete(request, `/kb/bases/${kb.id}`);
+    }
+  });
+
   test("a concurrent edit is a conflict that keeps the draft until discarded", async ({
     page,
     request,

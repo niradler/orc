@@ -76,7 +76,7 @@ export class KbDigestStore {
     return (
       this.sqlite
         .query<{ n: number }, [string]>(
-          "SELECT count(*) AS n FROM kb_comments WHERE kb_id = ? AND status = 'open'",
+          "SELECT count(*) AS n FROM kb_comments c LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.kb_id = ? AND d.deleted_at IS NULL AND c.status = 'open'",
         )
         .get(kbId)?.n ?? 0
     );
@@ -135,7 +135,7 @@ export class KbDigestStore {
         .query<KbDigestClaim["comments"][number], [string]>(
           `SELECT c.id, c.document_id, d.title AS document_title, c.body, c.author, c.created_at
            FROM kb_comments c LEFT JOIN kb_documents d ON d.id = c.document_id
-           WHERE c.kb_id = ? AND c.status = 'open' ORDER BY c.created_at, c.rowid LIMIT 100`,
+           WHERE c.kb_id = ? AND d.deleted_at IS NULL AND c.status = 'open' ORDER BY c.created_at, c.rowid LIMIT 100`,
         )
         .all(kbId);
       const sessions = this.sqlite
