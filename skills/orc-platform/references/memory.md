@@ -44,5 +44,5 @@ Use supplied session identity on supported session/KB writes. Native attribution
 depends on the transport: stdio/CLI can see native session env; HTTP cannot infer
 the calling client's native session. Keep touched memory names and meaningful
 session events so a review can find writes without assuming automatic attribution.
-For a substantial verified lesson, search the Learnings KB and update a matching
-document or leave a cited comment for its digest; see `knowledge.md`.
+If the project has a Learnings KB, search it for related verified lessons. Update a
+matching document or leave a cited comment for its digest. See `knowledge.md`.
