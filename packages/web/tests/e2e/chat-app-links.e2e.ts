@@ -55,6 +55,12 @@ for (const width of [1440, 390]) {
       await expect(absolute).toBeVisible();
       await page.screenshot({ path: info.outputPath(`app-links-chat-${width}.png`) });
 
+      await absolute.click({ modifiers: ["ControlOrMeta"] });
+      expect(
+        await page.evaluate(
+          () => (window as Window & { __previewCommands?: unknown[][] }).__previewCommands,
+        ),
+      ).toContainEqual(["externalUrl", origin + path]);
       await absolute.click();
       await expect(page).toHaveURL(new RegExp(`/knowledge/scratchpads/${pad.id}`));
       await expect(page.getByTestId("scratchpad-page")).toBeVisible();

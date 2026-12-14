@@ -69,6 +69,19 @@ describe("desktop Markdown destinations", () => {
   });
   test("should route same-origin absolute app links to the router, not the browser", () => {
     const origin = "http://127.0.0.1:7700";
+    for (const route of [
+      "/chat?chatThread=abc",
+      "/notifications",
+      "/flows/runs/abc",
+      "/audit/abc",
+      "/packages/agents",
+      "/webhooks",
+    ]) {
+      expect(appRouteDestination(origin + route, origin)).toBe(route);
+      expect(appRouteDestination(route, origin)).toBe(route);
+    }
+    expect(appRouteDestination("/packages/web/src/App.tsx", origin)).toBeNull();
+    expect(appRouteDestination("/tasks/../api/status", origin)).toBeNull();
     expect(appRouteDestination("/knowledge/scratchpads/6puvew", origin)).toBe(
       "/knowledge/scratchpads/6puvew",
     );

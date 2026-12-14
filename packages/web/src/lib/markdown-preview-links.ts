@@ -1,8 +1,22 @@
 import { previewLink, previewWebUrl } from "@orc/core/desktop-preview";
+import { workspacePage } from "./workspace-navigation";
 
 const PREFIX = "#orc-preview-file=";
-const appRoute =
-  /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/;
+const appSection =
+  /^\/(?:tasks|sessions|terminals|knowledge|projects|jobs|scratchpad|skills)(?:\/|$)/;
+
+function isAppRoute(href: string): boolean {
+  if (!href.startsWith("/")) return false;
+  const path = href.split(/[?#]/, 1)[0].replace(/\/$/, "");
+  if (!path) return false;
+  if (appSection.test(path) || workspacePage(path)?.path === path) return true;
+  return (
+    /^\/audit\/[^/]+$/.test(path) ||
+    /^\/flows\/(?:tasks\/[^/]+\/)?runs\/[^/]+$/.test(path) ||
+    /^\/packages\/(?:agents|item)(?:\/[^/]+)?$/.test(path)
+  );
+}
+
 const pathPattern =
   /(?<![\w.:/\\@])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/)?[\w.%~+-][\w.@%~+\\/-]*\.(?=[A-Za-z0-9]{0,11}[A-Za-z])[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)?(?![\w/\\@])/g;
 type MarkdownNode = {
@@ -14,7 +28,7 @@ type MarkdownNode = {
 };
 
 function fileAnchor(path: string): string | null {
-  if (appRoute.test(path) || previewLink(path)?.kind !== "file") return null;
+  if (isAppRoute(path) || previewLink(path)?.kind !== "file") return null;
   try {
     return PREFIX + encodeURIComponent(path);
   } catch {
@@ -41,13 +55,12 @@ function autoLinkText(node: MarkdownNode): MarkdownNode[] {
 
 /** The preview browser has no app auth, so links to the app's own origin belong in the router. */
 export function appRouteDestination(href: string, origin: string): string | null {
-  if (appRoute.test(href)) return href;
-  const web = previewWebUrl(href);
+  const web = previewWebUrl(href.startsWith("/") && !href.startsWith("//") ? origin + href : href);
   if (!web) return null;
   const url = new URL(web);
   if (url.origin !== origin) return null;
   const route = `${url.pathname}${url.search}${url.hash}`;
-  return appRoute.test(route) ? route : null;
+  return isAppRoute(route) ? route : null;
 }
 
 export function previewFileDestination(href: string): string | null {
