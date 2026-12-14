@@ -1,7 +1,13 @@
 import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
 import { expect, test } from "@playwright/test";
 import { captureState } from "./_capture-state";
-import { openChatActions, openChatHistory, openChatSettings, waitHistoryClosed } from "./_chat-ui";
+import {
+  openChatActions,
+  openChatHistory,
+  openChatSettings,
+  openChatSurface,
+  waitHistoryClosed,
+} from "./_chat-ui";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -224,7 +230,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("nav-tasks").click();
       await toggleThemeInPlace(page);
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       await page.getByTestId("chat-fullscreen-button").filter({ visible: true }).click();
       await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
       await expect(page.getByTestId("chat-header-actions")).toBeVisible();

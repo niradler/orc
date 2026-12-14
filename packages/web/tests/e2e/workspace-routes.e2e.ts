@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { apiDelete, apiPost, gotoView, leavePhoneChatViaNav, selectProject, tid } from "./_helpers";
 
 test("shared project URLs align the shell and page without replacing the saved preference", async ({
@@ -71,8 +72,9 @@ test("Chat is generic and its open view restores from the URL across breakpoints
   page,
 }) => {
   await gotoView(page, "tasks");
-  await expect(page.getByTestId("chat-open-button")).toContainText("Chat");
-  await page.getByTestId("chat-open-button").click();
+  await expect(page.getByTestId("chat-open-button")).toHaveCount(0);
+  await expect(page.getByTestId("assistant-open-button")).toBeVisible();
+  await openChatSurface(page);
   expect(new URL(page.url()).searchParams.get("chat")).toBe("open");
   await expect(page.getByTestId("chat-panel")).toBeVisible();
   await page.getByTestId("nav-activity").click();

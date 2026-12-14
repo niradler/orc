@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { showSessionSection } from "./_chat-ui";
+import { openChatSurface, showSessionSection } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
@@ -372,7 +372,7 @@ test("leaving the phone chat page with Back keeps history as it was before openi
   await mockSessionHome(page);
   await page.goto("/activity?project=all");
   await page.goto("/tasks?project=all");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("session-home")).toBeVisible();
   // Chat is a regular page on the phone: no close button, Back leaves it.
   await expect(page.getByTestId("chat-close-button")).toHaveCount(0);

@@ -1,5 +1,6 @@
 import type { PreviewBrowserState } from "@orc/core/desktop-preview";
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
@@ -307,7 +308,7 @@ test.describe("side chat scope", () => {
     // which has no inspector and no Browser entry point.
     for (let i = 0; i < 6 && new URL(page.url()).pathname === "/chat"; i++) await page.goBack();
     await expect(page).toHaveURL(/\/activity\?project=all$/);
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(page.getByTestId("chat-panel")).toBeVisible();
     await expect(page.getByTestId("session-inspector")).toHaveCount(0);
     await expect(page.getByTestId("chat-preview-toggle")).toHaveCount(0);

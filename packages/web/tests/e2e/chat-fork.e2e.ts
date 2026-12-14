@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 test.beforeEach(async ({ page }) => {
@@ -17,7 +18,7 @@ for (const width of [1440, 390]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/tasks");
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await page
       .getByTestId("chat-input")
       .fill("Respond after 1500ms. Reply with exactly: FORK-SOURCE.");
