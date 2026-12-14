@@ -56,6 +56,8 @@ import {
   type KbTrashItem,
   type KbUpdate,
   KbUpdateSchema,
+  type KbUrlAdd,
+  KbUrlAddSchema,
   type KbUsageStats,
   type KnowledgeBase,
   LEARNINGS_DESCRIPTION,
@@ -106,6 +108,7 @@ import {
 import { listParsers, PARSER_IDS } from "./parsers/registry.js";
 import { Searcher, scopeKbs } from "./search.js";
 import { KnowledgeStorage } from "./storage.js";
+import { fetchUrlBytes, normalizeUrl, urlExtension, urlFileName } from "./url.js";
 import { Usage, type UsageTarget } from "./usage.js";
 
 const MAINTENANCE_INTERVAL_MS = 60_000;
@@ -770,6 +773,8 @@ export class KnowledgeService {
       source_id: null,
       external_path: null,
       folder_detached: 0,
+      source_url: null,
+      fetched_at: null,
       parse_state: "ok",
       index_state: "pending",
       parser_id: null,
@@ -1815,6 +1820,10 @@ export class KnowledgeService {
       const cur = this.docOrThrow(input.document_id);
       if (cur.kb_id !== kbId || cur.origin !== "upload")
         throw new ValidationError("Only uploaded files can be replaced");
+      if (cur.source_url)
+        throw new ValidationError(
+          "This document follows a URL; refetch it instead of replacing the file",
+        );
       if (input.expected_revision !== cur.revision)
         throw new ConflictError(
           `Document is at revision ${cur.revision}; reload before replacing the file`,
@@ -1888,6 +1897,8 @@ export class KnowledgeService {
       source_id: null,
       external_path: null,
       folder_detached: 0,
+      source_url: null,
+      fetched_at: null,
       parse_state: "pending",
       index_state: "pending",
       parser_id: null,
@@ -1927,6 +1938,181 @@ export class KnowledgeService {
     }
     this.engine.kick();
     return toDoc(this.docOrThrow(id));
+  }
+
+  // --- URL sources -------------------------------------------------------------------------------
+
+  /** Fetches a web page into the KB as an immutable cited source; a known URL is refetched instead. */
+  async addUrl(ctx: KbCallContext, kbId: string, raw: KbUrlAdd): Promise<KbDocument> {
+    const kb = this.kbOrThrow(kbId);
+    this.requireEditable(ctx, kb);
+    const input = KbUrlAddSchema.parse(raw);
+    const url = normalizeUrl(input.url);
+    const findSource = () =>
+      this.db
+        .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? AND source_url = ?`)
+        .get(kbId, url) as DocRow | null;
+    const existing = findSource();
+    if (existing) return this.refetchUrl(ctx, existing.id);
+    const meta = UploadMetaSchema.parse({
+      title: input.title,
+      path: input.path,
+      description: input.description,
+      labels: input.labels,
+      note: input.note,
+    });
+    const { bytes, ext, name, finalUrl } = await this.fetchUrlSource(ctx, kbId, url, null);
+    this.requireEditable(ctx, this.kbOrThrow(kbId));
+    const hash = sha256(bytes);
+    const concurrent = findSource();
+    if (concurrent) {
+      if (concurrent.content_hash === hash) return toDoc(this.docOrThrow(concurrent.id));
+      throw new ConflictError(
+        "URL added concurrently with different content. Refetch to update it.",
+      );
+    }
+    const labels = normalizeLabels(meta.labels ?? []);
+    const title = meta.title ?? uploadTitle(name, ext, bytes);
+    const path = meta.path ?? this.freePath(kbId, name);
+    if (meta.path) this.assertPathFree(kbId, path);
+    const now = Date.now();
+    const id = ulid();
+    const rel = this.engine.storage.putOriginal(kbId, id, 1, ext, bytes);
+    const doc: DocRow = {
+      id,
+      kb_id: kbId,
+      title,
+      description: meta.description ?? "",
+      path,
+      labels: JSON.stringify(labels),
+      origin: "upload",
+      media_type: mediaTypeOf(name),
+      original_name: name,
+      size_bytes: bytes.byteLength,
+      content_hash: hash,
+      revision: 1,
+      content: null,
+      source_id: null,
+      external_path: null,
+      folder_detached: 0,
+      source_url: url,
+      fetched_at: now,
+      parse_state: "pending",
+      index_state: "pending",
+      parser_id: null,
+      parser_version: null,
+      parser_options_hash: null,
+      warnings: "[]",
+      derived_from: "[]",
+      stale: 0,
+      created_at: now,
+      updated_at: now,
+      updated_by: actorName(ctx),
+    };
+    const note = finalUrl !== url ? `Fetched ${url} (redirected to ${finalUrl})` : `Fetched ${url}`;
+    this.db.transaction(() => {
+      this.insertDocument(doc);
+      this.insertRevision(doc, ctx, meta.note ?? note, rel);
+      this.catalog.enqueue(kbId, id, 1, "parse", ulid());
+    })();
+    this.afterWrite(doc);
+    return toDoc(doc);
+  }
+
+  /** Fetches a URL source again: a changed page becomes a new revision; failures leave a comment. */
+  async refetchUrl(ctx: KbCallContext, id: string): Promise<KbDocument> {
+    const initial = this.docOrThrow(id);
+    this.requireEditable(ctx, this.kbOrThrow(initial.kb_id));
+    if (!initial.source_url)
+      throw new ValidationError(
+        "This document was not added from a URL; there is nothing to refetch",
+      );
+    const url = initial.source_url;
+    const { bytes, ext, name, finalUrl } = await this.fetchUrlSource(ctx, initial.kb_id, url, id);
+    const cur = this.docOrThrow(id);
+    this.requireEditable(ctx, this.kbOrThrow(cur.kb_id));
+    if (cur.kb_id !== initial.kb_id) throw new ConflictError("URL source moved. Reload and retry.");
+    const hash = sha256(bytes);
+    const now = Date.now();
+    if (hash === cur.content_hash) {
+      this.db.run("UPDATE kb_documents SET fetched_at = ? WHERE id = ?", [now, id]);
+      return toDoc({ ...cur, fetched_at: now });
+    }
+    if (cur.revision !== initial.revision)
+      throw new ConflictError("Document changed concurrently. Reload and retry.");
+    const revision = cur.revision + 1;
+    const rel = this.engine.storage.putOriginal(cur.kb_id, id, revision, ext, bytes);
+    const next: DocRow = {
+      ...cur,
+      revision,
+      content_hash: hash,
+      size_bytes: bytes.byteLength,
+      original_name: name,
+      media_type: mediaTypeOf(name),
+      fetched_at: now,
+      parse_state: "pending",
+      index_state: "pending",
+      warnings: "[]",
+      updated_at: now,
+      updated_by: actorName(ctx),
+    };
+    const note =
+      finalUrl !== url ? `Refetched ${url} (redirected to ${finalUrl})` : `Refetched ${url}`;
+    this.db.transaction(() => {
+      const res = this.db.run(
+        `UPDATE kb_documents SET revision = ?, content_hash = ?, size_bytes = ?, original_name = ?, media_type = ?,
+           fetched_at = ?, parse_state = 'pending', index_state = 'pending', warnings = '[]', updated_at = ?, updated_by = ?
+         WHERE id = ? AND revision = ?`,
+        [
+          revision,
+          hash,
+          next.size_bytes,
+          name,
+          next.media_type,
+          now,
+          now,
+          next.updated_by,
+          id,
+          cur.revision,
+        ],
+      );
+      if (!res.changes) throw new ConflictError("Document changed concurrently. Reload and retry.");
+      this.insertRevision(next, ctx, note, rel);
+      this.catalog.enqueue(cur.kb_id, id, revision, "parse", ulid());
+      this.markDependentsStale(id);
+    })();
+    this.afterWrite(next);
+    return toDoc(next);
+  }
+
+  /** Fetch plus format/size validation shared by add and refetch; failures leave a KB comment. */
+  private async fetchUrlSource(
+    ctx: KbCallContext,
+    kbId: string,
+    url: string,
+    documentId: string | null,
+  ): Promise<{ bytes: Uint8Array; ext: string; name: string; finalUrl: string }> {
+    try {
+      const fetched = await fetchUrlBytes(url, { maxBytes: this.cfg().max_upload_bytes });
+      const ext = urlExtension(url, fetched.contentType);
+      if (!ext || !KB_UPLOAD_FORMATS.includes(ext))
+        throw new ValidationError(
+          `Unsupported content type "${fetched.contentType || "unknown"}" at ${url}; supported formats: ${KB_UPLOAD_FORMATS.join(", ")}`,
+        );
+      if (!fetched.bytes.byteLength) throw new ValidationError(`The page is empty: ${url}`);
+      return {
+        bytes: fetched.bytes,
+        ext,
+        name: urlFileName(url, ext),
+        finalUrl: fetched.finalUrl,
+      };
+    } catch (e) {
+      this.addComment(ctx, kbId, {
+        ...(documentId ? { document_id: documentId } : {}),
+        body: `Could not fetch the URL source ${url}: ${(e as Error).message}`,
+      });
+      throw e;
+    }
   }
 
   // --- Search --------------------------------------------------------------------------------
@@ -2458,6 +2644,8 @@ export class KnowledgeService {
       source_id: source.id,
       external_path: rel,
       folder_detached: 0,
+      source_url: null,
+      fetched_at: null,
       parse_state: parseState,
       index_state: "pending",
       parser_id: null,

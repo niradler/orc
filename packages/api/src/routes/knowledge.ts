@@ -21,6 +21,7 @@ import {
   KbSearchSchema,
   KbTrashItemSchema,
   KbUpdateSchema,
+  KbUrlAddSchema,
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
 import { getSqlite } from "@orc/db/client";
@@ -283,6 +284,23 @@ app.openapi(
     });
     return c.json(doc, 201);
   },
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/bases/{id}/url",
+    tags,
+    summary:
+      "Add a web page by URL as a cited source document (fetch, parse, keep URL, fetch date and content hash); a known URL is refetched",
+    request: { params: idParam, ...json(KbUrlAddSchema) },
+    responses: { 201: ok("Added")[200] },
+  }),
+  async (c) =>
+    c.json(
+      await (await svc()).addUrl(kbContext(c), c.req.valid("param").id, c.req.valid("json")),
+      201,
+    ),
 );
 
 app.openapi(
@@ -895,6 +913,19 @@ app.openapi(
     responses: ok("Queued"),
   }),
   async (c) => c.json((await svc()).reparse(kbContext(c), c.req.valid("param").id)),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/documents/{id}/refetch",
+    tags,
+    summary:
+      "Fetch a URL source again; a changed page becomes a new revision, failures leave a comment",
+    request: { params: idParam },
+    responses: ok("Refetched"),
+  }),
+  async (c) => c.json(await (await svc()).refetchUrl(kbContext(c), c.req.valid("param").id)),
 );
 
 app.openapi(

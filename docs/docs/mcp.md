@@ -537,7 +537,8 @@ Ask Assistant to move selected documents, for example “Move Tide schedule from
 | `kb_documents`    | List documents in a knowledge base                                                 |
 | `kb_move` | Request approval with `source_kb_id`, `destination_kb_id` and `document_ids` |
 | `kb_write`        | Create a Markdown document or fully replace one                                    |
-| `kb_document`     | Edit a document, move it to Trash with `delete`, or recover it with `undelete`                                                                |
+| `kb_add_url`      | Fetch a web page into a KB as a cited source (URL, fetch date, content hash); a known URL is refetched. Failed fetches leave a KB comment |
+| `kb_document`     | Edit a document, refresh a URL source with `refetch`, move it to Trash with `delete`, or recover it with `undelete`                                                                |
 | `kb_manage`       | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest.                                          |
 | `kb_comment`      | Comments on a KB or document: requests, corrections, sources to digest             |
 | `kb_digest`       | Manage the digest agent. New schedules default to paused unless you pass `enabled: true`                                    |

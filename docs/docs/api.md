@@ -280,6 +280,7 @@ setup.
 | `GET` `PATCH` `DELETE` | `/kb/bases/{id}` | Read / update / delete |
 | `GET` `POST` | `/kb/bases/{id}/documents` | List / create Markdown documents |
 | `POST` | `/kb/bases/{id}/upload` | Upload a file |
+| `POST` | `/kb/bases/{id}/url` | Fetch a web page as a cited source document (URL, fetch date, content hash); a known URL is refetched |
 | `POST` | `/kb/bases/{id}/bulk` | Label, move or delete the selected documents |
 | `POST` | `/kb/bases/{id}/labels/manage` | Rename, merge or delete a label |
 | `POST` | `/kb/bases/{id}/assets` | Store a pasted image; returns its same-origin URL (`GET /kb/assets/{id}/{file}`) |
@@ -289,6 +290,7 @@ setup.
 | `POST` | `/kb/documents/{id}/undelete` | Restore the same document and revisions |
 | `POST` | `/kb/documents/{id}/purge` | Signed-in dashboard only, after 30 days. Send the exact path as `confirm` and the listed `deleted_at` timestamp |
 | `POST` | `/kb/documents/{id}/edit` | Partial edit against `expected_revision` |
+| `POST` | `/kb/documents/{id}/refetch` | Fetch a URL source again; a changed page becomes a new revision |
 | `GET` | `/kb/documents/{id}/revisions` | Revision history |
 | `POST` | `/kb/search` | Search (exact, full-text, vector, fused) |
 | `POST` | `/kb/evidence` | Budgeted evidence pack with citations |

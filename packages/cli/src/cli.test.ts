@@ -604,6 +604,63 @@ describe("CLI - kb round-trip", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("orc kb add --url fetches a page as a source; refetch picks up changes", async () => {
+    const dir = scratch("orc-cli-kb-url-");
+    process.env.ORC_KNOWLEDGE_ROOT = join(dir, "knowledge");
+    resetConfig();
+    let page =
+      "<html><head><title>CLI Page</title></head><body><h1>CLI Page</h1><p>cli zebrapage body.</p></body></html>";
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/gone") return new Response("gone", { status: 404 });
+        return new Response(page, { headers: { "Content-Type": "text/html" } });
+      },
+    });
+    try {
+      await api("/projects", { method: "POST", body: JSON.stringify({ name: "cli-kb-url" }) });
+      await cli("--json", "kb", "create", "cli-web", "-p", "cli-kb-url");
+      const url = `http://127.0.0.1:${fixture.port}/page.html`;
+      const added = await cli("--json", "kb", "add", "cli-web", "--url", url);
+      expect(added.exitCode).toBe(0);
+      const { documents, failed } = JSON.parse(added.stdout);
+      expect(failed).toBe(0);
+      const doc = documents[0];
+      expect(doc.source_url).toBe(url);
+
+      const got = await cli("kb", "get", doc.id);
+      expect(got.stdout).toContain(`source: ${url}`);
+
+      page = page.replace("zebrapage", "quailpage");
+      const refetched = await cli("--json", "kb", "refetch", doc.id);
+      expect(refetched.exitCode).toBe(0);
+      expect(JSON.parse(refetched.stdout).revision).toBe(2);
+
+      const bad = await cli(
+        "kb",
+        "add",
+        "cli-web",
+        "--url",
+        `http://127.0.0.1:${fixture.port}/gone`,
+      );
+      expect(bad.exitCode).toBe(1);
+      expect(bad.stderr).toContain("HTTP 404");
+      const comments = await cli("--json", "kb", "comment", "list", "cli-web");
+      expect(comments.stdout).toContain("/gone");
+
+      const both = await cli("kb", "add", "cli-web", "--url", url, "somefile.md");
+      expect(both.exitCode).toBe(1);
+    } finally {
+      fixture.stop(true);
+      await closeKnowledgeService();
+      delete process.env.ORC_KNOWLEDGE_ROOT;
+      resetConfig();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("CLI - pad round-trip", () => {
