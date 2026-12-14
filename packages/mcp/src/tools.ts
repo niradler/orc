@@ -41,6 +41,7 @@ import {
 } from "@orc/core/human-requests";
 import { shortId, ulid } from "@orc/core/ids";
 import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
+import { JobSettingsSchema } from "@orc/core/job-settings";
 import { createLogger } from "@orc/core/logger";
 import {
   commandOptions,
@@ -136,7 +137,7 @@ import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import type { ElicitFn } from "./code-mode.js";
-import { callFactoryTool, factoryTools } from "./factory-tools.js";
+import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
 import { executePreviewTool, type PreviewScope, previewToolDefinitions } from "./preview-tools.js";
 import type { McpProject } from "./project-scope.js";
@@ -1186,13 +1187,13 @@ export const toolDefinitions = [
   {
     name: "job_create",
     description:
-      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. Returns the job with next_run_at.",
+      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. For learning, pass the project, cron_expr, enabled and pinned action.learning for inline Assistant approval. Returns the job with next_run_at.",
     inputSchema: JobCreateFieldsSchema.omit({ project_id: true }).extend({ project: projectParam }),
   },
   {
     name: "job_update",
     description:
-      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. Only the fields given change. Returns the job with next_run_at.",
+      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. For learning approval include the complete action, enabled and cron_expr. Only the fields given change. Returns the job with next_run_at.",
     inputSchema: JobUpdateFieldsSchema.omit({ project_id: true }).extend({
       project: projectParam,
       job: z.string().min(1).describe("Job id or name"),
@@ -1919,6 +1920,99 @@ async function findJob(job: string, project: string | undefined, access: AgentPr
   return row;
 }
 
+async function reviewLearningJob(
+  name: "job_create" | "job_update",
+  args: unknown,
+  options: ToolOptions,
+  level: number,
+) {
+  const schedule = {
+    settings: JobSettingsSchema.pick({ timezone: true }).strict().optional(),
+    project: z.string().min(1),
+    trigger_type: z.literal("cron"),
+    cron_expr: z.string().min(1),
+    enabled: z.boolean(),
+  };
+  const parsed =
+    name === "job_update"
+      ? JobUpdateFieldsSchema.pick({ action: true, name: true, description: true })
+          .extend({
+            ...schedule,
+            trigger_type: schedule.trigger_type.optional(),
+            job: z.string().min(1),
+          })
+          .strict()
+          .parse(args)
+      : JobCreateFieldsSchema.pick({
+          action: true,
+          name: true,
+          description: true,
+          timeout_secs: true,
+          max_retries: true,
+          overlap: true,
+          notify_on: true,
+        })
+          .extend({
+            ...schedule,
+            enabled: schedule.enabled.default(false),
+            max_retries: z.literal(0).optional(),
+            overlap: z.literal("skip").optional(),
+          })
+          .strict()
+          .parse(args);
+  const { project, action } = parsed;
+  if (action?.type !== "flow" || !action.learning || action.event || action.correlation)
+    throw new ValidationError("Review a scheduled learning flow only");
+  const target = resolveProjectId(project);
+  const session = boundSession(options);
+  if (
+    !target ||
+    !session ||
+    (options.projectScopes && !options.projectScopes.some((p) => p.id === target.id))
+  )
+    throw new ForbiddenError("Choose an accessible project in Assistant");
+  const access = new AgentProjectAccess(getSqlite(), session);
+  access.require(target.id);
+  const existing = "job" in parsed ? await findJob(parsed.job, project, access) : undefined;
+  if (
+    existing &&
+    (existing.trigger_type !== "cron" ||
+      existing.action?.type !== "flow" ||
+      !existing.action.learning ||
+      existing.project_id !== target.id)
+  )
+    throw new ForbiddenError("Update an existing learning schedule only");
+  if (existing?.settings && Object.keys(existing.settings).some((k) => k !== "timezone"))
+    throw new ValidationError("Review custom execution settings on the Jobs page");
+  const { project: _project, ...fields } = parsed;
+  fields.settings = {
+    timezone:
+      parsed.settings?.timezone ??
+      existing?.settings?.timezone ??
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  await approveAssistantFlow(
+    name,
+    session,
+    level,
+    `/factory/flows/${encodeURIComponent(action.flow_id)}`,
+    { ...fields, project_id: target.id, revision: action.learning.revision, job_id: existing?.id },
+    options.signal,
+  );
+  if (
+    existing &&
+    JSON.stringify(await findJob(existing.id, project, access)) !== JSON.stringify(existing)
+  )
+    throw new ConflictError("Job changed during approval");
+
+  if ("job" in fields) {
+    const { job: _job, ...body } = fields;
+    if (!existing) throw new ConflictError("Job not found");
+    return orcApi("PATCH", `/jobs/${encodeURIComponent(existing.id)}`, { body });
+  }
+  return orcApi("POST", "/jobs", { body: { ...fields, project_id: target.id } });
+}
+
 function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => void): string {
   const j = job as {
     id: string;
@@ -2168,6 +2262,9 @@ async function runTool(
       throw new ValidationError(`Unknown agent "${agent}". Use one of: ${agents.join(", ")}.`);
     const caller = await callerPermission(options);
     const reason = privilegedJob(args as Record<string, unknown>, caller.level);
+    const candidate = inputArgs?.action as { type?: string; learning?: unknown } | undefined;
+    if (reason && candidate?.type === "flow" && candidate.learning)
+      return jobResult(await reviewLearningJob(name, args, options, caller.level), setData);
     if (reason)
       throw new ValidationError(
         `This session runs in ${caller.mode}, so it cannot create or change a job that ${reason}. Raise the session's permission mode, or set it on the Jobs page.`,
@@ -3682,6 +3779,13 @@ async function runTool(
         job: string;
       };
       const stored = await findJob(job, project, projectAccess());
+      if (
+        stored.action?.type === "flow" &&
+        stored.action.learning &&
+        options.projectScopes &&
+        !options.projectScopes.some((p) => p.id === stored.project_id)
+      )
+        throw new ForbiddenError("Learning schedule is outside selected projects");
       const { id } = stored;
       const caller = await callerPermission(options);
       const reason = privilegedJob(stored, caller.level);
@@ -3689,11 +3793,18 @@ async function runTool(
         reason &&
         Object.entries(body).some(
           ([key, value]) =>
-            !(key === "name" || key === "cron_expr" || (key === "enabled" && value === false)),
+            !(
+              key === "name" ||
+              (key === "cron_expr" &&
+                !(stored.action?.type === "flow" && stored.action.learning)) ||
+              (key === "enabled" && value === false)
+            ),
         )
       )
         throw new ValidationError(
-          `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
+          stored.action?.type === "flow" && stored.action.learning
+            ? "Submit a complete learning schedule for Assistant approval or pause it."
+            : `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
         );
       return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
     }

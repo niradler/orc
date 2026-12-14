@@ -54,6 +54,13 @@ flow and schedule before enabling anything.” Give the project and document.
 For a fact, choose Dreaming and name the memory. A project copy stays unchanged
 until you save a revision. A saved copy has no schedule by default.
 
+Assistant can create or change a learning schedule with normal chat permissions.
+Review the project, flow revision, time zone, schedule, completion trigger and
+publication mode in the approval request. For example, “Schedule my saved
+Dreaming copy every Friday at 09:00 Jerusalem time. Keep it paused.” Then
+“Move it to 10:00 and enable it.” Each change needs its own approval. You can
+pause the job without approving another run. Scheduling never approves a lesson.
+
 Choose the effort and permission separately.
 
 | Effort | Batch | Execution budget |

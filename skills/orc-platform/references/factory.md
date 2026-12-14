@@ -13,6 +13,7 @@ replace project copies. Use Dreaming for memory and Wiki Curator for KB.
 Skill Improvement and Project Report stay suggestion-only.
 
 - Use a cron Job with action {type:"flow",flow_id,learning:{revision,effort,mode}}.
+  For Assistant approval use job_create or job_update with project, cron_expr, enabled and the complete pinned action. Review the schedule in chat. Pausing needs only enabled:false.
   Confirm the trigger separately. Check existing Jobs and pause a conflicting
   Learnings or destination digest only with permission. No second schedule.
 - effort economical (four references) can opt into reuse_session:true for

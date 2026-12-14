@@ -15,7 +15,7 @@ Act on verified discoveries during work within the authorized project. Check mem
 
 For recurring learning offer economical (default) or thorough independently of
 suggest (default), approve or automatic. Read orc-platform references/factory.md
-for the Job binding and approval graph. Confirm opt-in before enabling it.
+for the Job binding and approval graph. Confirm opt-in before enabling it. Submit the project, cron_expr, enabled and complete pinned learning action via job_create or job_update for inline approval.
 Never assume that saving a flow authorizes a schedule or a write.
 
 For starter templates use `flow_catalog` with `templates: true`. Clone with
