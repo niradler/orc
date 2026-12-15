@@ -125,8 +125,10 @@ try {
   expect(texts).toEqual(["PR gate passed."]);
 });
 
-test("resident ClaudeSDKSession reuses one live query across turns, vetoes canStopRuntime during background work, and reports unexpected exit", () => {
-  const script = `
+test.each(["throw", "eof"])(
+  "resident Claude reuses the query and reports work lost on %s",
+  (exit) => {
+    const script = `
 import { mock } from "bun:test";
 let queryCount = 0;
 let activeHandle = null;
@@ -165,7 +167,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     const stream = (async function* () {
       while (true) {
         while (out.length > 0) yield out.shift();
-        if (ended) return;
+        if (ended) { if (${JSON.stringify(exit)} === "throw") throw Error("process exited"); return; }
         await new Promise((r) => { wake = r; });
       }
     })();
@@ -212,30 +214,34 @@ try {
   }));
 } finally { await session.close(); }
 `;
-  const res = runScript(script);
-  expect({ exitCode: res.exitCode, stderr: res.stderr }).toMatchObject({ exitCode: 0 });
-  const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
-  const out = JSON.parse((line ?? "OUT:{}").slice(4)) as {
-    queryCount: number;
-    aliveAfterTurn1: boolean;
-    canStopIdle: boolean;
-    canStopDuringBg: boolean;
-    t1: string[];
-    t2: string[];
-    exits: { stderr: string; lostBackgroundWork: { kind: string; id: string; label: string }[] }[];
-  };
-  expect(out.queryCount).toBe(1);
-  expect(out.aliveAfterTurn1).toBe(true);
-  expect(out.canStopIdle).toBe(true);
-  expect(out.canStopDuringBg).toBe(false);
-  expect(out.t1).toEqual(["turn1:first"]);
-  expect(out.t2).toEqual(["turn2:second"]);
-  expect(out.exits).toHaveLength(1);
-  expect(out.exits[0]?.stderr).toContain("fatal: OOM killed");
-  expect(out.exits[0]?.lostBackgroundWork).toEqual([
-    { kind: "shell", id: "bg-live", label: "long gate" },
-  ]);
-});
+    const res = runScript(script);
+    expect({ exitCode: res.exitCode, stderr: res.stderr }).toMatchObject({ exitCode: 0 });
+    const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
+    const out = JSON.parse((line ?? "OUT:{}").slice(4)) as {
+      queryCount: number;
+      aliveAfterTurn1: boolean;
+      canStopIdle: boolean;
+      canStopDuringBg: boolean;
+      t1: string[];
+      t2: string[];
+      exits: {
+        stderr: string;
+        lostBackgroundWork: { kind: string; id: string; label: string }[];
+      }[];
+    };
+    expect(out.queryCount).toBe(1);
+    expect(out.aliveAfterTurn1).toBe(true);
+    expect(out.canStopIdle).toBe(true);
+    expect(out.canStopDuringBg).toBe(false);
+    expect(out.t1).toEqual(["turn1:first"]);
+    expect(out.t2).toEqual(["turn2:second"]);
+    expect(out.exits).toHaveLength(1);
+    expect(out.exits[0]?.stderr).toContain("fatal: OOM killed");
+    expect(out.exits[0]?.lostBackgroundWork).toEqual([
+      { kind: "shell", id: "bg-live", label: "long gate" },
+    ]);
+  },
+);
 
 test("resident shell releases the reply before notification and wakes a separate response", () => {
   const script = `

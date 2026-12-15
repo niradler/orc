@@ -482,7 +482,13 @@ a stuck one:
 - The session list rolls the same truth up: a parent reads **Working** while a
   child holds a turn and **Needs you** when a child waits for a human, while
   its own status stays idle so a new message starts a turn immediately.
-- Detached tool rows come from the agent's latest turn and clear when the agent
+- ORC saves the first piece of streamed reply text and checkpoints additional
+  text every three seconds while it arrives. After an abrupt restart, the last
+  saved text appears as interrupted. Recent text may be missing. Check the
+  transcript and any tool changes before continuing. ORC does not resend the
+  prompt on restart.
+- Claude reports running background commands across turns. For agents without
+  a live inventory, detached tool rows come from the agent's latest turn and clear when the agent
   replies again: a backend that never reports a background command's exit
   cannot be checked, so ORC does not keep claiming it is running.
 - In a chat ORC runs, the agent reports its subagents live and the turn's tree

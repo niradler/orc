@@ -4699,6 +4699,12 @@ export interface paths {
                             idleCompactionRunId?: string;
                             /** Format: uuid */
                             backgroundRunId?: string;
+                            backgroundTasks?: {
+                                /** @enum {string} */
+                                kind: "shell" | "monitor" | "subagent" | "task";
+                                id: string;
+                                label: string;
+                            }[];
                             workingChildren: number;
                             waitingChildren: number;
                             stopping: boolean;

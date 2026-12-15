@@ -363,6 +363,41 @@ function useChatStore(desktopViewport: boolean) {
   const streams = useRef(
     new Map<string, { controller: AbortController; cancel: boolean; closed: boolean }>(),
   );
+  // The link loader and saved tabs can request the same conversation at startup.
+  // Share in-flight reads only, never a stale snapshot after a completed request.
+  const restoring = useRef(
+    new Map<string, { controller: AbortController; read: Promise<ChatThread> }>(),
+  );
+  const restoreThread = useCallback((id: string) => {
+    const pending = restoring.current.get(id);
+    if (pending) return pending.read;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const apiUrl = getApiUrl();
+    const read = (async () => {
+      let failures = 0;
+      for (;;) {
+        signal.throwIfAborted();
+        if (apiUrl !== getApiUrl()) throw new DOMException("API changed", "AbortError");
+        try {
+          const thread = await api.chat.get(
+            id,
+            AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          );
+          signal.throwIfAborted();
+          if (apiUrl !== getApiUrl()) throw new DOMException("API changed", "AbortError");
+          return thread;
+        } catch (cause) {
+          if (signal.aborted || (cause instanceof ApiError && cause.status < 500)) throw cause;
+          await waitToReconnect(reconnectDelay(++failures), signal, wakeOnConnectivity);
+        }
+      }
+    })().finally(() => {
+      if (restoring.current.get(id)?.controller === controller) restoring.current.delete(id);
+    });
+    restoring.current.set(id, { controller, read });
+    return read;
+  }, []);
   const queueHolds = useRef(new Map<string, AbortController>());
   const defaults = useRef(initials.page.config);
   const awaitingSettings = useRef(new Set<string>());
@@ -475,6 +510,8 @@ function useChatStore(desktopViewport: boolean) {
   }, [loadSettings]);
   useEffect(
     () => () => {
+      for (const entry of restoring.current.values()) entry.controller.abort();
+      restoring.current.clear();
       for (const stream of streams.current.values()) stream.controller.abort();
       streams.current.clear();
       for (const hold of queueHolds.current.values()) hold.abort();
@@ -665,6 +702,7 @@ function useChatStore(desktopViewport: boolean) {
       let retried = false;
       let failures = 0;
       let busy = false;
+      let historySynced = false;
       try {
         while (current() && !stream.controller.signal.aborted) {
           const connection = new AbortController();
@@ -711,6 +749,7 @@ function useChatStore(desktopViewport: boolean) {
                     activity: [],
                     error: null,
                   }));
+                historySynced = true;
               }
               return false;
             }
@@ -859,7 +898,7 @@ function useChatStore(desktopViewport: boolean) {
           streams.current.delete(key);
           if (!busy) {
             finish(key);
-            void syncThread(key);
+            if (!historySynced) void syncThread(key);
           }
         }
       }
@@ -892,14 +931,16 @@ function useChatStore(desktopViewport: boolean) {
   );
 
   const refresh = useCallback(
-    async (surface: ChatSurface, rebuild = false) => {
+    async (surface: ChatSurface, rebuild = false, recover = false) => {
       const key = activeKeysRef.current[surface];
       const tab = find(key);
       if (!tab?.thread || tab.refreshing) return;
       update(key, () => ({ refreshing: true, error: null }));
       try {
-        const fresh = await (rebuild ? api.chat.refresh : api.chat.get)(tab.thread.id);
-        if (!find(key)) return;
+        const fresh = await (rebuild ? api.chat.refresh : recover ? restoreThread : api.chat.get)(
+          tab.thread.id,
+        );
+        if (find(key)?.thread?.id !== tab.thread.id) return;
         const previous = streams.current.get(key);
         streams.current.delete(key);
         previous?.controller.abort();
@@ -922,7 +963,7 @@ function useChatStore(desktopViewport: boolean) {
         update(key, () => ({ refreshing: false }));
       }
     },
-    [attach, find, update],
+    [attach, find, update, restoreThread],
   );
 
   const openThread = useCallback(
@@ -988,11 +1029,11 @@ function useChatStore(desktopViewport: boolean) {
         if (!isCurrent || isCurrent()) activate(surface, open.key);
         return;
       }
-      const thread = await api.chat.get(id);
+      const thread = await (isCurrent ? restoreThread : api.chat.get)(id);
       if (isCurrent && !isCurrent()) return;
       openThread(surface, thread);
     },
-    [activate, openThread],
+    [activate, openThread, restoreThread],
   );
   const newTab = useCallback(
     (
@@ -1090,6 +1131,8 @@ function useChatStore(desktopViewport: boolean) {
     [update],
   );
 
+  const [stored] = useState(() => parseChatTabs(readStorage(CHAT_TABS_KEY)));
+  const pendingTabs = useRef(new Set(stored.threads));
   const initialLinks = useRef(initialChatSurfaceLinks(pathname, search, desktopViewport));
   const initialAssistant = useRef(new URLSearchParams(search).get("assistant"));
   useEffect(() => {
@@ -1100,7 +1143,6 @@ function useChatStore(desktopViewport: boolean) {
       initialAssistant.current !== "1" &&
       !(initialAssistant.current === "side" && initialLinks.current.redirecting);
     const restoreSide = !initialLinks.current.sideLinked && initialAssistant.current !== "side";
-    const stored = parseChatTabs(readStorage(CHAT_TABS_KEY));
     const restoredDrafts = (stored.draftTabs ?? []).map((saved) => ({
       ...blankTab(defaults.current, saved.projectId),
       key: saved.key,
@@ -1120,21 +1162,41 @@ function useChatStore(desktopViewport: boolean) {
         : !initialLinks.current.pageShown && initialLinks.current.sideShown
           ? stored.active
           : null;
-    void Promise.allSettled(stored.threads.map((id) => api.chat.get(id))).then((results) => {
-      for (const result of results) {
-        if (result.status !== "fulfilled") continue;
-        const activatePage = restorePage && result.value.id === stored.active;
-        const activateSide = restoreSide && result.value.id === restoreSideId;
-        const key = openThread("page", result.value, {
-          activate: activatePage,
-          projectId: stored.projectIds?.[result.value.id],
-        });
-        const draft = stored.threadDrafts?.[result.value.id];
-        if (draft) update(key, (tab) => ({ draft: tab.draft || draft }));
-        if (activateSide) activate("side", key);
-      }
-    });
-  }, [activate, mutate, openThread, update]);
+    let active = true;
+    for (const id of pendingTabs.current) {
+      void restoreThread(id).then(
+        (thread) => {
+          if (!active) return;
+          pendingTabs.current.delete(id);
+          const untouched = (surface: ChatSurface) =>
+            activeKeysRef.current[surface] === initials[surface].key &&
+            tabsRef.current.some((tab) => tab.key === initials[surface].key && isBlank(tab));
+          const activatePage = restorePage && id === stored.active && untouched("page");
+          const activateSide = restoreSide && id === restoreSideId && untouched("side");
+          const key = openThread("page", thread, {
+            activate: activatePage,
+            projectId: stored.projectIds?.[id],
+          });
+          const draft = stored.threadDrafts?.[id];
+          if (draft) update(key, (tab) => ({ draft: tab.draft || draft }));
+          if (activateSide) activate("side", key);
+        },
+        (cause) => {
+          if (
+            active &&
+            cause instanceof ApiError &&
+            (cause.status === 404 || cause.status === 410)
+          ) {
+            pendingTabs.current.delete(id);
+            mutate((current) => current);
+          }
+        },
+      );
+    }
+    return () => {
+      active = false;
+    };
+  }, [activate, mutate, openThread, update, initials, stored, restoreThread]);
   useEffect(() => {
     const threads = tabs.flatMap((tab) => (tab.thread && !tab.hidden ? [tab.thread.id] : []));
     const activeTab = tabs.find((tab) => tab.key === activeKeys.page);
@@ -1167,12 +1229,31 @@ function useChatStore(desktopViewport: boolean) {
           : [],
       )
       .slice(0, 20);
+    // A slow or temporarily unavailable daemon must not erase unresolved tabs
+    // or their unsent drafts on the first render after a reload.
+    for (const id of pendingTabs.current) {
+      if (threads.includes(id)) continue;
+      threads.push(id);
+      const draft = stored.threadDrafts?.[id];
+      if (draft) threadDrafts[id] = draft;
+      const project = stored.projectIds?.[id];
+      if (project !== undefined) projectIds[id] = project;
+    }
     writeStorage(
       CHAT_TABS_KEY,
       JSON.stringify({
         threads,
-        active,
-        sideActive,
+        active:
+          activeTab && isBlank(activeTab) && stored.active && pendingTabs.current.has(stored.active)
+            ? stored.active
+            : active,
+        sideActive:
+          sideTab &&
+          isBlank(sideTab) &&
+          stored.sideActive &&
+          pendingTabs.current.has(stored.sideActive)
+            ? stored.sideActive
+            : sideActive,
         ...(activeTab && !activeTab.thread ? { activeKey: activeTab.key } : {}),
         ...(sideTab && !sideTab.thread ? { sideActiveKey: sideTab.key } : {}),
         ...(Object.keys(projectIds).length ? { projectIds } : {}),
@@ -1180,7 +1261,7 @@ function useChatStore(desktopViewport: boolean) {
         ...(draftTabs.length ? { draftTabs } : {}),
       }),
     );
-  }, [tabs, activeKeys]);
+  }, [tabs, activeKeys, stored]);
 
   const tabFor = useCallback(
     (surface: ChatSurface) =>
@@ -2026,7 +2107,7 @@ function useChatSurfaceController(
     [store.forceQueued, surface],
   );
   const refresh = useCallback(
-    (rebuild?: boolean) => store.refresh(surface, rebuild),
+    (rebuild?: boolean, recover?: boolean) => store.refresh(surface, rebuild, recover),
     [store.refresh, surface],
   );
   const setChildWork = useCallback(

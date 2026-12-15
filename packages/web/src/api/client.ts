@@ -1104,6 +1104,7 @@ export const api = {
         running: boolean;
         idleCompactionRunId?: string;
         backgroundRunId?: string;
+        backgroundTasks?: import("@orc/core/chat").ChatLostBackgroundWorkItem[];
         workingChildren: number;
         waitingChildren: number;
         stopping: boolean;

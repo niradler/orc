@@ -371,7 +371,7 @@ type ClaudeTurn = {
   /** Final result emitted or interrupt decided; no further input is accepted. */
   closing: boolean;
   wroteText: boolean;
-  streamedText: boolean;
+  streamedText: Map<string, string[]>;
   lastResult: SDKResultMessage | undefined;
   /** Claude's TaskCreate / TaskUpdate / TaskList checklist for this turn. */
   readonly plan: PlanTracker;
@@ -497,7 +497,7 @@ class ClaudeSDKSession implements AgentSession {
       stopping: false,
       closing: false,
       wroteText: false,
-      streamedText: false,
+      streamedText: new Map(),
       lastResult: undefined,
       plan: stream.plan,
       pendingSteers: new Set(),
@@ -1220,16 +1220,28 @@ class ClaudeSDKSession implements AgentSession {
         if (msg.type === "stream_event") {
           if (!turn || turn.closing) continue;
           const event = msg.event;
+          const parent = msg.parent_tool_use_id ?? "";
+          if (event.type === "message_start") turn.streamedText.delete(parent);
           if (event.type === "message_start" && !msg.parent_tool_use_id) {
             turn.cacheRequests = (turn.cacheRequests ?? 0) + 1;
             turn.promptCache = observeClaudePromptCache(event.message.usage, turn.submittedAt);
           }
           if (event.type === "content_block_start" && event.content_block.type === "text") {
-            if (turn.wroteText) push({ type: "text", data: "\n\n" });
+            const blocks = turn.streamedText.get(parent) ?? [];
+            blocks.push("");
+            turn.streamedText.set(parent, blocks);
+          } else if (
+            event.type === "content_block_delta" &&
+            event.delta.type === "text_delta" &&
+            event.delta.text
+          ) {
+            const blocks = turn.streamedText.get(parent) ?? [""];
+            if (!blocks.at(-1) && turn.wroteText) push({ type: "text", data: "\n\n" });
+            blocks[blocks.length - 1] += event.delta.text;
+            turn.streamedText.set(parent, blocks);
             turn.wroteText = true;
-            turn.streamedText = true;
-          } else if (event.type === "content_block_delta" && event.delta.type === "text_delta")
             push({ type: "text", data: event.delta.text });
+          }
           continue;
         }
         if (msg.type === "rate_limit_event") {
@@ -1438,9 +1450,15 @@ class ClaudeSDKSession implements AgentSession {
           }
           if (!turn || turn.closing) continue;
           for (const block of msg.message.content) {
-            if (block.type === "text" && block.text) {
-              if (!turn.streamedText)
-                push({ type: "text", data: turn.wroteText ? `\n\n${block.text}` : block.text });
+            if (block.type === "text") {
+              // Subagent messages can interleave with the parent’s partial blocks.
+              const parent = msg.parent_tool_use_id ?? "";
+              const blocks = turn.streamedText.get(parent);
+              const prefix = blocks?.shift() ?? "";
+              if (!blocks?.length) turn.streamedText.delete(parent);
+              if (!block.text?.startsWith(prefix) || block.text === prefix) continue;
+              if (!prefix && turn.wroteText) push({ type: "text", data: "\n\n" });
+              push({ type: "text", data: block.text.slice(prefix.length) });
               turn.wroteText = true;
             } else if (block.type === "thinking" && "thinking" in block && block.thinking) {
               push({ type: "thinking", data: block.thinking as string });
@@ -1466,7 +1484,6 @@ class ClaudeSDKSession implements AgentSession {
               turn.plan.observeToolUse(block.id, block.name, block.input);
             }
           }
-          if (!msg.parent_tool_use_id) turn.streamedText = false;
           continue;
         }
 
@@ -1603,7 +1620,6 @@ class ClaudeSDKSession implements AgentSession {
         const stderrNote = stream.stderrTail.trim()
           ? `\n${stream.stderrTail.trim().slice(-600)}`
           : "";
-        stopSubagents("interrupted");
         push({
           type: "error",
           data: `${detail}${stderrNote}`,
@@ -1612,7 +1628,8 @@ class ClaudeSDKSession implements AgentSession {
     } finally {
       clearContinuationGrace();
       const lostBackgroundWork = stream.intentionalClose ? [] : collectActiveBackgroundWork();
-      if (lostBackgroundWork.length > 0) stopSubagents("interrupted");
+      // A parked session reports its lost inventory through onUnexpectedExit.
+      if (stream.turn && lostBackgroundWork.length > 0) stopSubagents("interrupted");
       stream.closed = true;
       stream.input.end();
       try {

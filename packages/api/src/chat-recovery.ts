@@ -1,6 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { hostname } from "node:os";
-import { type ChatMessage, type ChatThread, parseChatThread } from "@orc/core/chat";
+import {
+  type ChatMessage,
+  ChatMessageSchema,
+  type ChatTurnLease,
+  ChatTurnLeaseSchema,
+} from "@orc/core/chat";
 import { chatTurnLeaseIsLive } from "@orc/core/chat-lease";
 import { createLogger } from "@orc/core/logger";
 import { ChatStore } from "@orc/db/chat";
@@ -45,19 +50,17 @@ export async function reconcileChatTurnLeases(
   const now = options.now ?? Date.now();
   const rows = db
     .query<{ id: string; data: string }, []>(
-      `SELECT id, data FROM chat_threads
+      `SELECT id, json_extract(data, '$.turn') AS data FROM chat_threads
         WHERE json_valid(data) AND (json_extract(data, '$.turn.status') = 'running'
-          OR (json_extract(data, '$.turn.status') = 'completed' AND json_array_length(data, '$.turn.backgroundTasks') > 0))
-        ORDER BY json_extract(data, '$.turn.startedAt')
-        LIMIT 500`,
+          OR (json_extract(data, '$.turn.status') IN ('completed', 'failed') AND json_array_length(data, '$.turn.backgroundTasks') > 0))`,
     )
     .all();
   const summary: ChatLeaseReconcileSummary = { scanned: rows.length, interrupted: 0, live: 0 };
   const me = hostname();
   for (const row of rows) {
-    let thread: ChatThread;
+    let lease: ChatTurnLease;
     try {
-      thread = parseChatThread(JSON.parse(row.data));
+      lease = ChatTurnLeaseSchema.parse(JSON.parse(row.data));
     } catch (error) {
       // An unreadable row is left for the reconcile of a build that can read it.
       logger.warn("Skipping an unparsable chat thread during lease reconcile", {
@@ -66,16 +69,14 @@ export async function reconcileChatTurnLeases(
       });
       continue;
     }
-    const lease = thread.turn;
-    if (!lease) continue;
     if (chatTurnLeaseIsLive({ ...lease, status: "running" }, { now, host: me })) {
       summary.live++;
       continue;
     }
-    if (interruptStaleLease(db, thread.id, lease.runId, now)) {
+    if (interruptStaleLease(db, row.id, lease.runId, now)) {
       summary.interrupted++;
       logger.info("Reconciled a chat turn lease left running by the previous daemon", {
-        threadId: thread.id,
+        threadId: row.id,
         runId: lease.runId,
       });
     }
@@ -96,7 +97,9 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
     db.transaction(() => {
       const thread = store.get(threadId);
       if (thread?.turn?.runId !== runId) return;
-      const parked = thread.turn.status === "completed" && !!thread.turn.backgroundTasks?.length;
+      const parked =
+        ["completed", "failed"].includes(thread.turn.status) &&
+        !!thread.turn.backgroundTasks?.length;
       if (!parked && thread.turn.status !== "running") return;
       const lease = thread.turn;
       thread.turn = { ...lease, status: "interrupted" };
@@ -118,10 +121,19 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
       const lostNotice = lease.backgroundTasks?.length
         ? ` Background work cancelled by restart: ${lease.backgroundTasks.map((item) => item.label).join(", ")}.`
         : "";
+      const checkpoint = !parked ? store.readReplyCheckpoint(threadId, runId) : null;
+      const partial = ChatMessageSchema.safeParse(checkpoint);
+      const reply =
+        partial.success &&
+        partial.data.role === "assistant" &&
+        !thread.messages.some((message) => message.id === partial.data.id)
+          ? partial.data
+          : undefined;
       const note: ChatMessage = {
-        id: crypto.randomUUID(),
+        id: reply?.id ?? crypto.randomUUID(),
         role: "assistant",
-        content: "",
+        content: reply?.content ?? "",
+        ...(reply?.model ? { model: reply.model } : {}),
         timestamp: now,
         agent: thread.config.agent,
         activity: [

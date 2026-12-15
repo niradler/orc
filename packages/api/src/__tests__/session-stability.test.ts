@@ -7,6 +7,7 @@ import {
   type AgentEvent,
   type AgentSession,
   type AgentUnexpectedExit,
+  chatBackendFor,
   createBackend,
   registerBackend,
 } from "@orc/agent-runtime";
@@ -16,7 +17,7 @@ import type { SessionStatus } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
 import { reconcileChatTurnLeases } from "../chat-recovery.js";
-import { chatStatus, drainChatTurns, setChatTurnLimits } from "../routes/chat.js";
+import { chatStatus, drainChatTurns, setChatTurnLimits, stopChat } from "../routes/chat.js";
 import type { createApp } from "../server.js";
 import { chatHistory } from "../sessions/chat-history.js";
 import { parseTranscriptContent, readTranscriptBytes } from "../sessions/transcript.js";
@@ -412,6 +413,8 @@ describe("session stability (#565, #566, #567)", () => {
           started = true;
           yield { type: "background_task", data: task };
           yield { type: "text", data: "started" };
+        } else if (prompts.length === 3) {
+          yield { type: "background_task", data: task };
         } else yield { type: "text", data: prompts.length === 1 ? "finished" : "next" };
         yield { type: "result", data: { runtimeSessionId: "native-shell", durationMs: 10 } };
       },
@@ -442,9 +445,12 @@ describe("session stability (#565, #566, #567)", () => {
       expect(first?.turn?.status).toBe("completed");
       expect(first?.turn?.backgroundTasks?.[0]?.id).toBe("shell");
       expect(chatStatus(threadId).background_tasks?.[0]?.status).toBe("running");
+      const inventory = async () => (await req("GET", `/chat/threads/${threadId}/session`)).json();
+      expect(await inventory()).toMatchObject({ backgroundTasks: [{ id: "shell" }] });
       running = false;
       hooks.wake?.("tasks");
       expect(store.get(threadId)?.turn?.backgroundTasks).toBeUndefined();
+      expect(await inventory()).toMatchObject({ backgroundTasks: [] });
       hooks.wake?.("turn");
       const completed = await waitFor(() => {
         const thread = store.get(threadId);
@@ -466,6 +472,17 @@ describe("session stability (#565, #566, #567)", () => {
       expect(await next.text()).toContain('"type":"done"');
       expect(store.get(threadId)?.messages.at(-1)?.content).toBe("next");
       expect(prompts).toHaveLength(2);
+      running = true;
+      hooks.wake?.("tasks");
+      const blank = await req("POST", "/chat/stream", {
+        threadId,
+        messages: [{ role: "user", content: "still there?" }],
+      });
+      expect(await blank.text()).toContain("empty response");
+      expect(prompts).toHaveLength(3);
+      expect(await inventory()).toMatchObject({ backgroundTasks: [{ id: "shell" }] });
+      expect(stopChat(threadId, false, null)).toEqual([threadId]);
+      expect(store.get(threadId)?.turn?.backgroundTasks).toBeUndefined();
     } finally {
       registerBackend("claude", () => originalClaude);
     }
@@ -633,3 +650,45 @@ describe("session stability (#565, #566, #567)", () => {
     }
   });
 });
+
+test.each(["claude", "codex", "opencode", "cursor"] as const)(
+  "an empty %s result is a visible durable failure",
+  async (agent) => {
+    const backend = chatBackendFor(agent);
+    const original = createBackend(backend);
+    registerBackend(backend, () => ({
+      name: backend,
+      preflight: async () => ({ ok: true }),
+      stop: async () => {},
+      startSession: async () => ({
+        id: "blank",
+        alive: () => true,
+        send: async () => {},
+        respondPermission: () => {},
+        close: async () => {},
+        async *events(): AsyncIterable<AgentEvent> {
+          yield { type: "thinking", data: "working" };
+          yield { type: "result", data: { runtimeSessionId: "native-blank", durationMs: 10 } };
+        },
+      }),
+      resumeSession: async () => {
+        throw new Error("unexpected resume");
+      },
+    }));
+    try {
+      const response = await req("POST", "/chat/stream", {
+        agent,
+        workspace: { cwd: workDir },
+        messages: [{ role: "user", content: "hello" }],
+      });
+      expect(await response.clone().text()).toContain("empty response");
+      const id = await parseSseThreadId(response);
+      const thread = new ChatStore(getSqlite()).get(id);
+      expect(thread?.turn?.status).toBe("failed");
+      expect(thread?.messages.at(-1)?.turn?.error).toContain("empty response");
+      expect(thread?.runtimeId).toBe("native-blank");
+    } finally {
+      registerBackend(backend, () => original);
+    }
+  },
+);
