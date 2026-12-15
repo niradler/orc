@@ -23,7 +23,6 @@ import { useInvalidateKb, useKbMaintenance } from "@/hooks/useKnowledge";
 import { useListSelection } from "@/hooks/useListSelection";
 import { saveFile } from "@/lib/save-file";
 import { cn } from "@/lib/utils";
-import { KbTrash } from "./KbTrash";
 
 const SHELF = 4;
 
@@ -60,7 +59,6 @@ export function KbHome({
   onLabel,
   onFolder,
   onOpen,
-  onNewDocument,
   onIntake,
   onLabels,
   onBulkDone,
@@ -75,7 +73,6 @@ export function KbHome({
   onLabel: (label: string | null) => void;
   onFolder: (folder: string) => void;
   onOpen: (documentId: string) => void;
-  onNewDocument: () => void;
   onIntake: () => void;
   onLabels: () => void;
   onBulkDone: () => void;
@@ -220,16 +217,6 @@ export function KbHome({
               {kb.parser ? `Parser ${kb.parser}` : "Workspace parser"}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" data-testid="kb-new-document" onClick={onNewDocument}>
-              <FilePlus size={16} />
-              New document
-            </Button>
-            <Button size="sm" variant="outline" data-testid="kb-intake-open" onClick={onIntake}>
-              <Upload size={16} />
-              Add
-            </Button>
-          </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-outline">
           <button
@@ -261,7 +248,6 @@ export function KbHome({
           </button>
         </div>
       </header>
-      {kb.editable_by.includes("ui") && <KbTrash key={kb.id} kbId={kb.id} />}
 
       {intake && (intake.processing > 0 || intake.failed > 0) && (
         <section
@@ -504,16 +490,8 @@ export function KbHome({
             <Upload size={22} className="text-primary" aria-hidden />
             <span>
               This knowledge base is empty. Drop PDF, Word, PowerPoint, Excel, HTML, Markdown or
-              text files here, or
+              text files here or use Add in the toolbar.
             </span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onNewDocument}
-              data-testid="kb-overview-new-document"
-            >
-              add a document
-            </Button>
           </div>
         ) : rows.length === 0 ? (
           <p className="py-4 text-sm text-outline" data-testid="kb-documents-empty">

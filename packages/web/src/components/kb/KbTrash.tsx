@@ -1,9 +1,16 @@
 import type { KbTrashItem } from "@orc/core/kb";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronDown, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { KB_KEY, useInvalidateKb } from "@/hooks/useKnowledge";
 
@@ -29,23 +36,35 @@ export function KbTrash({ kbId }: { kbId: string }) {
     },
   });
   return (
-    <section className="text-sm">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="min-h-11 sm:min-h-8"
-        data-testid="kb-trash"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-          setSelected(null);
-          setConfirm("");
-        }}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        setSelected(null);
+        setConfirm("");
+        action.reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="max-sm:size-11"
+          data-testid="kb-trash"
+          aria-label="Trash"
+          title="Trash"
+        >
+          <Trash2 size={16} />
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        className="text-sm max-sm:w-[calc(100%-2rem)] max-sm:rounded-lg"
+        aria-describedby={undefined}
       >
-        <Trash2 size={15} /> Trash <ChevronDown size={14} className={open ? "rotate-180" : ""} />
-      </Button>
-      {open && (
-        <div className="divide-y divide-outline-variant" data-testid="kb-trash-list">
+        <DialogHeader>
+          <DialogTitle>Trash</DialogTitle>
+        </DialogHeader>
+        <div className="min-w-0 divide-y divide-outline-variant" data-testid="kb-trash-list">
           {trash.isPending ? (
             <p role="status">Loading Trash…</p>
           ) : trash.error ? (
@@ -139,7 +158,7 @@ export function KbTrash({ kbId }: { kbId: string }) {
           )}
           {action.error && <p role="alert">{action.error.message}</p>}
         </div>
-      )}
-    </section>
+      </DialogContent>
+    </Dialog>
   );
 }

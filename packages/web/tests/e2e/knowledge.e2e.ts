@@ -38,7 +38,7 @@ test.describe("Knowledge bases", () => {
       "page",
     );
 
-    await page.getByTestId("kb-new-document").click();
+    await page.getByTestId("kb-top-add").click();
     await page.getByTestId("kb-doc-title-input").fill("Deploy runbook");
     // Labels become chips: a separator ends one, Backspace removes the last, and text still
     // being typed counts when the form is submitted.
@@ -121,7 +121,7 @@ test.describe("Knowledge bases", () => {
     const kb = await createKb(request, tid("pw-kb-paste"));
     try {
       await openKb(page, kb.name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await expect(page.getByTestId("kb-doc-create-submit")).toBeDisabled();
       await page
         .getByTestId("kb-doc-content-input")
@@ -150,7 +150,7 @@ test.describe("Knowledge bases", () => {
     const kb = await createKb(request, tid("pw-kb-upload-one"));
     try {
       await openKb(page, kb.name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       // A Markdown file is read here, so its title, path and text can be edited first.
       await page.getByTestId("kb-doc-file-input").setInputFiles({
         name: "release-notes.md",
@@ -168,7 +168,7 @@ test.describe("Knowledge bases", () => {
 
       // Any other format keeps the original file and is converted after it is added.
       await page.getByTestId("kb-breadcrumb-kb").click();
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-file-input").setInputFiles({
         name: "team.csv",
         mimeType: "text/csv",
@@ -218,7 +218,7 @@ test.describe("Knowledge bases", () => {
     try {
       await openKb(page, kb.name);
       // Several files chosen at once skip the review and upload together.
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-file-input").setInputFiles([
         {
           name: "notes.md",
@@ -374,11 +374,15 @@ test.describe("Knowledge bases", () => {
       await page.getByTestId("kb-doc-menu").click();
       await page.getByTestId("kb-doc-delete").click();
       await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByRole("button", { name: "Add knowledge", exact: true })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "New document", exact: true })).toHaveCount(0);
       await page.getByTestId("kb-trash").click();
       await expect(page.getByTestId("kb-trash-list")).toContainText(doc.title);
       await expect(docRow(page, doc.title)).toHaveCount(0);
       await expect(page.getByTestId("kb-trash-purge")).toHaveCount(0);
       await page.getByTestId("kb-trash-restore").click();
+      await expect(page.getByTestId("kb-trash-list")).toHaveText("Trash is empty.");
+      await page.keyboard.press("Escape");
       await expect(docRow(page, doc.title)).toBeVisible();
       expect(await apiGet<Doc>(request, `/kb/documents/${doc.id}`)).toMatchObject({
         id: doc.id,

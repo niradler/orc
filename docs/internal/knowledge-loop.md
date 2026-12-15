@@ -16,6 +16,10 @@ At work-unit completion, `orc-sdlc` directs the agent to the delivery section of
 
 MCP uses readable `project` names, defaulting to configured activeProject. `scope: "global"` explicitly selects shared instructions. REST uses `project_id`; absent scope is global. A project skill instruction edit overrides a global edit. Unknown projects fail closed.
 
+## Knowledge toolbar
+
+Use **Add** (the plus icon on phones) to write a document, upload files or add a folder. Open the adjacent **Trash** icon to restore deleted documents with their revision history. Only editable knowledge bases show Trash.
+
 ## Document Trash migration
 
 The catalog installer adds nullable deletion time, actor and purge start columns and a partial
