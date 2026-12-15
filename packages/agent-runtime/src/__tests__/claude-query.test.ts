@@ -307,8 +307,8 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     return { [Symbol.asyncIterator]: () => stream, close: () => {}, return: async () => stream.return() };
   },
 }));
-const {createTestDb, closeDb, getSqlite} = await import("@orc/db/client");
-const {SessionMessageStore} = await import("@orc/db/session-messages");
+const {createTestDb, closeDb, getSqlite} = await import("@orcai/db/client");
+const {SessionMessageStore} = await import("@orcai/db/session-messages");
 createTestDb();
 const sqlite = getSqlite();
 sqlite.run("INSERT INTO bridge_chats (id, platform, chat_id) VALUES ('fixture-chat', 'test', 'fixture-chat')");

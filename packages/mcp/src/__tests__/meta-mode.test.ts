@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { parseMcpMode, searchTools } from "../meta-tools.js";
 import { createMcpServer } from "../server.js";
 import { specToolDefinitions } from "../spec-tools.js";

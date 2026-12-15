@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { userHome } from "@orc/core/home";
+import { userHome } from "@orcai/core/home";
 import {
   expandAgentHome,
   providerConfiguredHome,
   storedProviderProfiles,
-} from "@orc/core/provider-service";
-import type { UsageQuota } from "@orc/core/usage";
+} from "@orcai/core/provider-service";
+import type { UsageQuota } from "@orcai/core/usage";
 import { z } from "zod";
 
 const Percent = z.number().finite().min(0).max(100);

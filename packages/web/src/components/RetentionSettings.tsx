@@ -1,4 +1,4 @@
-import { monitorDefaults, monitorPreferenceFields } from "@orc/core/monitors";
+import { monitorDefaults, monitorPreferenceFields } from "@orcai/core/monitors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/api/client";

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { SessionHandoff, SessionHandoffUpload } from "@orc/core/session-handoff";
+import type { SessionHandoff, SessionHandoffUpload } from "@orcai/core/session-handoff";
 import { expect, test } from "@playwright/test";
 import { API_BASE, AUTH_HEADERS, apiGet, apiPost, gotoView, tid } from "./_helpers";
 

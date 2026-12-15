@@ -11,10 +11,10 @@ import {
   ScratchpadSchema,
   ScratchpadUpdateSchema,
   scratchpadFilename,
-} from "@orc/core/scratchpad";
-import { TtlDaysSchema } from "@orc/core/ttl";
-import { getSqlite } from "@orc/db/client";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+} from "@orcai/core/scratchpad";
+import { TtlDaysSchema } from "@orcai/core/ttl";
+import { getSqlite } from "@orcai/db/client";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { auditActor } from "../lib/audit-actor.js";

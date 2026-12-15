@@ -1,4 +1,4 @@
-import type { Monitor } from "@orc/core/monitors";
+import type { Monitor } from "@orcai/core/monitors";
 import { expect, type Page, test } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";

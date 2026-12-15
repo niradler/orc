@@ -1,4 +1,4 @@
-import { previewLink, previewWebUrl } from "@orc/core/desktop-preview";
+import { previewLink, previewWebUrl } from "@orcai/core/desktop-preview";
 import { workspacePage } from "./workspace-navigation";
 
 const PREFIX = "#orc-preview-file=";

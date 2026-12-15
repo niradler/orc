@@ -5,10 +5,10 @@ import {
   discoverAgents,
   readAgent,
   updateAgent,
-} from "@orc/core/agent-service";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError } from "@orc/core/errors";
-import { hostExec } from "@orc/core/exec-host";
+} from "@orcai/core/agent-service";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError } from "@orcai/core/errors";
+import { hostExec } from "@orcai/core/exec-host";
 import {
   acquireApmSource,
   discoverRepositoryPackages,
@@ -16,13 +16,13 @@ import {
   importAcquiredPackage,
   importRepositoryPackage,
   writePackageCommand,
-} from "@orc/core/package-catalog";
+} from "@orcai/core/package-catalog";
 import {
   AgentSetupSchema,
   listAgentSetups,
   packageToolCommands,
   saveAgentSetup,
-} from "@orc/core/package-launch";
+} from "@orcai/core/package-launch";
 import {
   createPackage,
   deletePackage,
@@ -32,7 +32,7 @@ import {
   readPackage,
   readPackageFile,
   updatePackage,
-} from "@orc/core/package-service";
+} from "@orcai/core/package-service";
 import { preparePackageLaunch } from "../lib/package-launch.js";
 import { createRouter } from "../lib/router.js";
 import { selectedTerminalHost, TerminalHostQuerySchema } from "../terminals/host.js";

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig, updateGlobalConfig } from "@orc/core/config";
+import { resetConfig, updateGlobalConfig } from "@orcai/core/config";
 import { CodexSession, hasConfiguredOrcMcp, resolveCodexLaunch } from "../codex.js";
 import { createBackend } from "../registry.js";
 import type { AgentEvent } from "../types.js";

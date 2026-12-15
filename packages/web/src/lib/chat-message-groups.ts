@@ -1,4 +1,4 @@
-import type { ChatMessage } from "@orc/core/chat";
+import type { ChatMessage } from "@orcai/core/chat";
 
 export interface ChatMessageGroups {
   messages: ChatMessage[];

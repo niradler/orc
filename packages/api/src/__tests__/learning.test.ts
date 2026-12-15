@@ -7,18 +7,18 @@ import {
   createBackend,
   registerBackend,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { flowTemplates } from "@orc/core/flow-templates";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { GLOBAL_MEMORY, MemoryStore } from "@orc/db/memories";
-import { planMemoryExport } from "@orc/db/memory-transfer";
-import { sourceFingerprint } from "@orc/db/task-audit";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
-import { executeJob } from "@orc/runner/executor";
-import { drainFactory } from "@orc/runner/factory-dispatch";
-import { setLessonWriter, viewRun } from "@orc/runner/factory-ledger";
-import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
+} from "@orcai/agent-runtime";
+import { flowTemplates } from "@orcai/core/flow-templates";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { GLOBAL_MEMORY, MemoryStore } from "@orcai/db/memories";
+import { planMemoryExport } from "@orcai/db/memory-transfer";
+import { sourceFingerprint } from "@orcai/db/task-audit";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
+import { executeJob } from "@orcai/runner/executor";
+import { drainFactory } from "@orcai/runner/factory-dispatch";
+import { setLessonWriter, viewRun } from "@orcai/runner/factory-ledger";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
 import { bootstrapAssistant } from "../sessions/agent-definitions.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 

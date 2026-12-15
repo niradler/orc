@@ -1,5 +1,9 @@
-import type { ChatActivity, ChatBackgroundKind, ChatLostBackgroundWorkItem } from "@orc/core/chat";
-import type { SessionStatus, SessionSubagents } from "@orc/core/session-messages";
+import type {
+  ChatActivity,
+  ChatBackgroundKind,
+  ChatLostBackgroundWorkItem,
+} from "@orcai/core/chat";
+import type { SessionStatus, SessionSubagents } from "@orcai/core/session-messages";
 import { toolView } from "./chat-tools";
 import { liveSubagentTree, subagentState } from "./subagent-links";
 

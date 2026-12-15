@@ -1,5 +1,5 @@
-import { ChatAgentOptionsSchema, chatRuntime } from "@orc/core/chat-options";
-import { chatRuntimeFor } from "@orc/core/coding-agents";
+import { ChatAgentOptionsSchema, chatRuntime } from "@orcai/core/chat-options";
+import { chatRuntimeFor } from "@orcai/core/coding-agents";
 import { useEffect, useId, useState } from "react";
 import { agentDisplayName } from "@/components/AgentIcon";
 import { HelpPopover } from "@/components/HelpPopover";

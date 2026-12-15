@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { createTestDb } from "@orc/db/client";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { createTestDb } from "@orcai/db/client";
 import {
   bridge_chats,
   bridge_messages,
@@ -10,7 +10,7 @@ import {
   job_runs,
   jobs,
   sessions,
-} from "@orc/db/schema";
+} from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import {
   pruneHistory,
@@ -33,7 +33,7 @@ afterAll(() => {
 
 describe("Scheduler - one-shot jobs", () => {
   test("fires one-shot job at run_at time and records a run", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     const jobId = ulid();
     const now = new Date();
@@ -71,7 +71,7 @@ describe("Scheduler - one-shot jobs", () => {
 
 describe("Scheduler - cron jobs", () => {
   test("startScheduler loads cron jobs from DB without error", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     const jobId = ulid();
     const now = new Date();
@@ -93,7 +93,7 @@ describe("Scheduler - cron jobs", () => {
 
 describe("Scheduler - syncJob", () => {
   test("disabling a scheduled cron job stops it firing and re-enabling resumes it", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     const jobId = ulid();
     const now = new Date();
@@ -136,7 +136,7 @@ describe("Scheduler - syncJob", () => {
   }, 20_000);
 
   test("is a no-op while the scheduler is not running", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     const jobId = ulid();
     const now = new Date();
@@ -162,7 +162,7 @@ describe("Scheduler - syncJob", () => {
 
 describe("Scheduler - pruneHistory", () => {
   test("prunes old runs and terminal gateway sessions, nulling FK referrers without errors", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     // Older than the 90-day job history window.
     const old = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000);
@@ -253,7 +253,7 @@ describe("Scheduler - pruneHistory", () => {
   });
 
   test("prune action clears terminal runs inside the window when the database is over the limit", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     const jobId = ulid();
     await db.insert(jobs).values({

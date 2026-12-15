@@ -1,4 +1,4 @@
-import type { ChatSettings, ChatThread } from "@orc/core/chat";
+import type { ChatSettings, ChatThread } from "@orcai/core/chat";
 import { HelpPopover } from "@/components/HelpPopover";
 import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
 

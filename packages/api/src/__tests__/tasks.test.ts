@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
+import { AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

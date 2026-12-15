@@ -2,11 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentEvent, type AgentSession, registerBackend } from "@orc/agent-runtime";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb, getDb } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
-import { listGoals, stopGoal } from "@orc/runner/goal-service";
+import { type AgentEvent, type AgentSession, registerBackend } from "@orcai/agent-runtime";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb, getDb } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
+import { listGoals, stopGoal } from "@orcai/runner/goal-service";
 import { executeTool } from "../tools.js";
 
 let scope: string;

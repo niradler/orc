@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { userHome } from "@orc/core/home";
+import { userHome } from "@orcai/core/home";
 
 export function installCli(opts: {
   bin: string;

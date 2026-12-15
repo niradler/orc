@@ -1,6 +1,6 @@
-import type { ChannelService } from "@orc/channels";
-import { type ChannelSend, targetAccepts } from "@orc/core/channels";
-import { getSqlite } from "@orc/db/client";
+import type { ChannelService } from "@orcai/channels";
+import { type ChannelSend, targetAccepts } from "@orcai/core/channels";
+import { getSqlite } from "@orcai/db/client";
 import { appendMessage, updateMessageMetadata } from "./store.js";
 
 type Delivery = {

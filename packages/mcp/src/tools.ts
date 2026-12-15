@@ -1,54 +1,54 @@
-import { agentDefinition, agentDefinitionIds } from "@orc/core/agent-instance-files";
-import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
+import { agentDefinition, agentDefinitionIds } from "@orcai/core/agent-instance-files";
+import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
 import {
   createAgent,
   deleteAgent,
   discoverAgents,
   readAgent,
   updateAgent,
-} from "@orc/core/agent-service";
-import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orc/core/coding-agents";
+} from "@orcai/core/agent-service";
+import { ChannelSendSchema, ChannelUpdateSchema } from "@orcai/core/channels";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orcai/core/coding-agents";
 import {
   clearSetupDismissal,
   loadConfig,
   resolveApiBase,
   resolveDashboardBase,
-} from "@orc/core/config";
+} from "@orcai/core/config";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   OrcError,
   ValidationError,
-} from "@orc/core/errors";
-import { ALIAS_PATTERN } from "@orc/core/exec-host";
-import { FactoryReportSchema } from "@orc/core/factory-report";
-import { templateCatalog } from "@orc/core/flow-templates";
-import { isGitRemoteUrl } from "@orc/core/git-remote";
+} from "@orcai/core/errors";
+import { ALIAS_PATTERN } from "@orcai/core/exec-host";
+import { FactoryReportSchema } from "@orcai/core/factory-report";
+import { templateCatalog } from "@orcai/core/flow-templates";
+import { isGitRemoteUrl } from "@orcai/core/git-remote";
 import {
   GithubSyncConfigSchema,
   type GithubSyncState,
   validateGithubTaskEdit,
-} from "@orc/core/github-sync";
-import { GoalSpecSchema } from "@orc/core/goal";
+} from "@orcai/core/github-sync";
+import { GoalSpecSchema } from "@orcai/core/goal";
 import {
   CommandSpecSchema,
   HumanRequestInputSchema,
   HumanRequestSchema,
   SecretClaimResultSchema,
-} from "@orc/core/human-requests";
-import { shortId, ulid } from "@orc/core/ids";
-import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
-import { JobSettingsSchema } from "@orc/core/job-settings";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/human-requests";
+import { shortId, ulid } from "@orcai/core/ids";
+import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orcai/core/job-input";
+import { JobSettingsSchema } from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
 import {
   commandOptions,
   MonitorCreateFields,
   MonitorCreateSchema,
   monitorInputs,
-} from "@orc/core/monitors";
+} from "@orcai/core/monitors";
 import {
   createPackage,
   deletePackage,
@@ -57,10 +57,10 @@ import {
   readPackage,
   readPackageFile,
   updatePackage,
-} from "@orc/core/package-service";
-import { PortForwardIdSchema, PortForwardInputSchema } from "@orc/core/port-proxy";
-import { providerChatDefaults } from "@orc/core/provider-service";
-import type { ProviderSettings } from "@orc/core/providers";
+} from "@orcai/core/package-service";
+import { PortForwardIdSchema, PortForwardInputSchema } from "@orcai/core/port-proxy";
+import { providerChatDefaults } from "@orcai/core/provider-service";
+import type { ProviderSettings } from "@orcai/core/providers";
 import {
   HTML_PAD_GUIDANCE,
   HTML_PAD_STARTER,
@@ -73,10 +73,10 @@ import {
   ScratchpadContentUrlSchema,
   type ScratchpadKind,
   type ScratchpadListItem,
-} from "@orc/core/scratchpad";
-import { registerRedactedSecrets } from "@orc/core/secret-redactor";
-import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orc/core/session-archive";
-import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orc/core/session-handoff";
+} from "@orcai/core/scratchpad";
+import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
+import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orcai/core/session-archive";
+import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orcai/core/session-handoff";
 import {
   SESSION_MESSAGE_MAX_BODY,
   SessionAssociationSchema,
@@ -92,23 +92,23 @@ import {
   SessionUpdateSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
-} from "@orc/core/session-messages";
-import { type SkillDownload, SkillDownloadSchema } from "@orc/core/skill-download";
+} from "@orcai/core/session-messages";
+import { type SkillDownload, SkillDownloadSchema } from "@orcai/core/skill-download";
 import {
   createSkill as createSkillFs,
   type SkillFileInput,
   type SkillFull,
   type SkillRefContent,
-} from "@orc/core/skill-service";
-import { SkillUpdateSchema } from "@orc/core/skill-update";
-import { type TeamRequest, TeamRequestSchema } from "@orc/core/team";
-import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orc/core/ttl";
-import type { TaskStatus } from "@orc/core/types";
-import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orc/core/types";
-import { AuditLog } from "@orc/db/audit";
-import { getDb, getSqlite } from "@orc/db/client";
-import { projectKbCount } from "@orc/db/kb";
-import { KbDigestStore } from "@orc/db/kb-digest";
+} from "@orcai/core/skill-service";
+import { SkillUpdateSchema } from "@orcai/core/skill-update";
+import { type TeamRequest, TeamRequestSchema } from "@orcai/core/team";
+import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orcai/core/ttl";
+import type { TaskStatus } from "@orcai/core/types";
+import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orcai/core/types";
+import { AuditLog } from "@orcai/db/audit";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projectKbCount } from "@orcai/db/kb";
+import { KbDigestStore } from "@orcai/db/kb-digest";
 import {
   GLOBAL_MEMORY,
   MEMORY_DESCRIPTION_MAX,
@@ -117,7 +117,7 @@ import {
   type MemoryListSort,
   type MemoryPrincipal,
   MemoryStore,
-} from "@orc/db/memories";
+} from "@orcai/db/memories";
 import {
   comments,
   job_run_logs,
@@ -127,13 +127,13 @@ import {
   sessions,
   task_links,
   tasks,
-} from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { AgentProjectAccess, SessionMessageStore } from "@orc/db/session-messages";
-import { SkillHistory, type SkillListSort } from "@orc/db/skill-history";
-import { withTaskAudit } from "@orc/db/task-audit";
-import { executeJob } from "@orc/runner/executor";
-import { addTaskComment, updateTaskStatus } from "@orc/task-service";
+} from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
+import { SkillHistory, type SkillListSort } from "@orcai/db/skill-history";
+import { withTaskAudit } from "@orcai/db/task-audit";
+import { executeJob } from "@orcai/runner/executor";
+import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
@@ -3624,7 +3624,7 @@ async function runTool(
           .run();
       });
       const proj = resolved ? ` (${resolved.name})` : "";
-      import("@orc/runner/flow-pickup")
+      import("@orcai/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Created: ${id} - ${title}${proj}`;
@@ -3702,7 +3702,7 @@ async function runTool(
           })
           .where(eq(tasks.id, id));
       }
-      import("@orc/runner/flow-pickup")
+      import("@orcai/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Updated: ${id}`;
@@ -3898,7 +3898,7 @@ async function runTool(
           link_type,
           created_at: new Date(),
         });
-        import("@orc/runner/flow-pickup")
+        import("@orcai/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Linked ${id} ${link_type} ${to_task_id} [link: ${linkId}]`;
@@ -3910,7 +3910,7 @@ async function runTool(
           throw new NotFoundError("TaskLink", link_id);
         requireTask(link.from_task_id === id ? link.to_task_id : link.from_task_id);
         await db.delete(task_links).where(eq(task_links.id, link_id));
-        import("@orc/runner/flow-pickup")
+        import("@orcai/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
@@ -4294,7 +4294,7 @@ async function runTool(
       runBatch();
 
       const lines = items.map((item) => `  ${item.ref} → ${mapping[item.ref]} - ${item.title}`);
-      import("@orc/runner/flow-pickup")
+      import("@orcai/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Created ${items.length} tasks:\n${lines.join("\n")}`;
@@ -4611,7 +4611,7 @@ async function runTool(
     }
     case "flow_report": {
       if (args && typeof args === "object" && "run_id" in args) {
-        const { reportFactoryOutcome } = await import("@orc/runner/factory-agent");
+        const { reportFactoryOutcome } = await import("@orcai/runner/factory-agent");
         const result = reportFactoryOutcome(args, options.agentSessionId);
         return result.ok
           ? "Saved your verdict. Finish this turn without further actions."
@@ -4633,7 +4633,7 @@ async function runTool(
         vars?: Record<string, unknown>;
       };
       requireTask(taskId);
-      const { reportNodeOutcome } = await import("@orc/runner/flow-runner");
+      const { reportNodeOutcome } = await import("@orcai/runner/flow-runner");
       const result = await reportNodeOutcome({
         taskId,
         reporter: { sessionId: options.agentSessionId ?? null, nodeRunId: node_run_id },
@@ -4687,14 +4687,14 @@ async function runTool(
         ...(resolved ? { project_id: resolved.id } : {}),
         ...(a.task ? { task_id: a.task } : {}),
       });
-      const { createGoal } = await import("@orc/runner/goal-service");
+      const { createGoal } = await import("@orcai/runner/goal-service");
       const goal = await createGoal(spec);
       return `Goal ${goal.id} started on task ${goal.task_id} (${goal.run?.status ?? "active"}). Watch it with goal_status.`;
     }
 
     case "goal_status": {
       const { id, task } = args as { id?: string; task?: string };
-      const { getGoal, getTaskGoal } = await import("@orc/runner/goal-service");
+      const { getGoal, getTaskGoal } = await import("@orcai/runner/goal-service");
       if (id) {
         const found = await getGoal(id);
         if (!found) return `Goal not found: ${id}`;
@@ -4713,7 +4713,7 @@ async function runTool(
 
     case "goal_stop": {
       const { id } = args as { id: string };
-      const { getGoal, stopGoal } = await import("@orc/runner/goal-service");
+      const { getGoal, stopGoal } = await import("@orcai/runner/goal-service");
       const found = await getGoal(id);
       if (!found) return `Goal not found: ${id}`;
       requireTask(found.goal.task_id);
@@ -4729,7 +4729,7 @@ async function runTool(
         return `Task not found: ${taskId}`;
       }
       projectAccess().require(owner.project_id);
-      const { getLatestFlowRunForTask } = await import("@orc/runner/flow-runner");
+      const { getLatestFlowRunForTask } = await import("@orcai/runner/flow-runner");
       const run = getLatestFlowRunForTask(taskId);
       if (!run) {
         setData?.({ task_id: taskId, found: true, run: null });
@@ -4801,7 +4801,7 @@ async function runTool(
               .join("\n")
           : "No templates found.";
       }
-      const { listFlows, listBrokenFlows } = await import("@orc/core/flow-service");
+      const { listFlows, listBrokenFlows } = await import("@orcai/core/flow-service");
       const flows = listFlows({
         ...(q ? { q } : {}),
         ...(source ? { source } : {}),
@@ -4824,7 +4824,7 @@ async function runTool(
 
     case "flow_read": {
       const { name: flowName } = args as { name: string };
-      const { readFlow } = await import("@orc/core/flow-service");
+      const { readFlow } = await import("@orcai/core/flow-service");
       const flow = readFlow(flowName);
       if (!flow) {
         setData?.({ name: flowName, found: false });
@@ -4853,7 +4853,7 @@ async function runTool(
         overwrite?: boolean;
         shadow_builtin?: boolean;
       };
-      const { createFlow } = await import("@orc/core/flow-service");
+      const { createFlow } = await import("@orcai/core/flow-service");
       try {
         const flow = createFlow(definition, {
           overwrite: overwrite ?? false,
@@ -4888,7 +4888,7 @@ async function runTool(
         return `Error: task is ${target.status}; move it back to todo before starting a flow on it.`;
 
       if (definition) {
-        const { parseFlowDefinition } = await import("@orc/core/flow");
+        const { parseFlowDefinition } = await import("@orcai/core/flow");
         const parsed = parseFlowDefinition(definition);
         if (!parsed.ok) return `Error: invalid flow definition:\n  ${parsed.errors.join("\n  ")}`;
         await db
@@ -4900,7 +4900,7 @@ async function runTool(
           })
           .where(eq(tasks.id, taskId));
       } else {
-        const { readFlow } = await import("@orc/core/flow-service");
+        const { readFlow } = await import("@orcai/core/flow-service");
         if (!readFlow(flowName as string)) return `Flow not found: ${flowName}`;
         await db
           .update(tasks)
@@ -4918,7 +4918,7 @@ async function runTool(
       if (!start)
         return `Attached ${label} to task ${shortId(taskId)}. It runs on the next loop cycle.`;
 
-      const { startFlowForTask } = await import("@orc/runner/flow-runner");
+      const { startFlowForTask } = await import("@orcai/runner/flow-runner");
       const started = await startFlowForTask(taskId);
       return started.ok
         ? `Attached ${label} and started run ${started.flowRunId}.`

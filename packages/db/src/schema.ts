@@ -1,8 +1,8 @@
-import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orc/core/github-sync";
-import { type JobAction, upgradeJobAction } from "@orc/core/job-actions";
-import type { JobEnvironment, JobSettings } from "@orc/core/job-settings";
-import type { SessionHandoffRequest } from "@orc/core/session-handoff";
-import type { WorkspaceEnvironment } from "@orc/core/workspace-settings";
+import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
+import { type JobAction, upgradeJobAction } from "@orcai/core/job-actions";
+import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
+import type { SessionHandoffRequest } from "@orcai/core/session-handoff";
+import type { WorkspaceEnvironment } from "@orcai/core/workspace-settings";
 import { sql } from "drizzle-orm";
 import {
   customType,

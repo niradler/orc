@@ -1,5 +1,5 @@
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { getSqlite } from "@orc/db/client";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { getSqlite } from "@orcai/db/client";
 
 export type McpProject = { id: string; name: string };
 

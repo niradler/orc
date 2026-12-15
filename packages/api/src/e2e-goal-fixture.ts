@@ -5,7 +5,7 @@ import {
   type AgentSession,
   registerBackend,
   type SessionOpts,
-} from "@orc/agent-runtime";
+} from "@orcai/agent-runtime";
 
 /**
  * Deterministic goal worker for the browser e2e loop test, loaded only when

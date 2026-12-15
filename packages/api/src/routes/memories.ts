@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
-import { AgentInstanceIdSchema } from "@orc/core/chat";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { getSqlite } from "@orc/db/client";
-import { MEMORY_DESCRIPTION_MAX, MEMORY_PRIORITY_MAX, MemoryStore } from "@orc/db/memories";
+import { AgentInstanceIdSchema } from "@orcai/core/chat";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
+import { MEMORY_DESCRIPTION_MAX, MEMORY_PRIORITY_MAX, MemoryStore } from "@orcai/db/memories";
 import {
   exportNativeMemories,
   importNativeMemories,
   listNativeMemorySources,
   planMemoryExport,
   previewMemoryImport,
-} from "@orc/db/memory-transfer";
-import { readSourceFromHeader } from "@orc/db/read-usage";
+} from "@orcai/db/memory-transfer";
+import { readSourceFromHeader } from "@orcai/db/read-usage";
 import type { Context } from "hono";
 import { secretMatches } from "../lib/access-tokens.js";
 import { createRouter } from "../lib/router.js";

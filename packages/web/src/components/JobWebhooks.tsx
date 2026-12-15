@@ -1,4 +1,4 @@
-import type { WebhookSubscription } from "@orc/core/job-actions";
+import type { WebhookSubscription } from "@orcai/core/job-actions";
 import { type ReactElement, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { getApiUrl, type Job, type ManagedWebhook } from "@/api/client";

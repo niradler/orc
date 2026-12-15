@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
-import { ChatStore } from "@orc/db/chat";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { OrcError } from "@orcai/core/errors";
+import { ChatStore } from "@orcai/db/chat";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { Hono } from "hono";
 import { mcpRouter } from "../routes/mcp.js";
 import { createApp } from "../server.js";

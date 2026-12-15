@@ -1,6 +1,6 @@
-import { OrcError } from "@orc/core/errors";
-import type { HostRuntime } from "@orc/core/exec-host";
-import type { CacheTokenUsage, SessionCacheUsage } from "@orc/core/usage";
+import { OrcError } from "@orcai/core/errors";
+import type { HostRuntime } from "@orcai/core/exec-host";
+import type { CacheTokenUsage, SessionCacheUsage } from "@orcai/core/usage";
 import { z } from "zod";
 import { parsePiSession } from "./pi.js";
 import { readTranscriptFile } from "./transcript-source.js";

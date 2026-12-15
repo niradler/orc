@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { PARSED_DOCUMENT_SCHEMA_VERSION, type ParsedDocument } from "@orc/core/kb";
+import { PARSED_DOCUMENT_SCHEMA_VERSION, type ParsedDocument } from "@orcai/core/kb";
 import { markdownToBlocks } from "../markdown.js";
 
 export const BASIC_PARSER_ID = "basic";

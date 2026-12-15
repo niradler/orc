@@ -1,5 +1,5 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
-import type { FactoryRun } from "@orc/core/factory";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
+import type { FactoryRun } from "@orcai/core/factory";
 import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import { CHAT_DASHBOARD_HTML } from "../fixtures/chat-dashboard";
 import { chatUiGalleryMessage } from "../fixtures/chat-ui-gallery";

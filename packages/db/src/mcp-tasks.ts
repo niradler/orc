@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { isProcessAlive } from "@orc/core/daemon-runtime";
-import { ulid } from "@orc/core/ids";
+import { isProcessAlive } from "@orcai/core/daemon-runtime";
+import { ulid } from "@orcai/core/ids";
 
 /**
  * Durable state for MCP Tasks (both the SDK 2025-11-25 task-augmented flavor

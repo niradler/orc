@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OrcConfigSchema } from "@orc/core/config";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import { KB_DIGEST_TEMPLATE, type KbCallContext, LEARNINGS_DESCRIPTION } from "@orc/core/kb";
-import { createTestDb, getSqlite } from "@orc/db";
-import { downgradeKbTrash, installKnowledgeBases, migrateStarterDigests } from "@orc/db/kb";
-import { KbDigestStore, kbDigestCommand } from "@orc/db/kb-digest";
+import { OrcConfigSchema } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
+import { KB_DIGEST_TEMPLATE, type KbCallContext, LEARNINGS_DESCRIPTION } from "@orcai/core/kb";
+import { createTestDb, getSqlite } from "@orcai/db";
+import { downgradeKbTrash, installKnowledgeBases, migrateStarterDigests } from "@orcai/db/kb";
+import { KbDigestStore, kbDigestCommand } from "@orcai/db/kb-digest";
 import type { KnowledgeConfig } from "../engine.js";
 import { digestBackendWarning, KnowledgeService } from "../service.js";
 

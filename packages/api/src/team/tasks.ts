@@ -1,11 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { backendSupportsIsolation, openAgentSession } from "@orc/agent-runtime";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import { orcHome } from "@orc/core/home";
-import { decryptSecret, encryptSecret } from "@orc/core/secrets";
-import { TeamFields, type TeamGrant, validTeamMessage } from "@orc/core/team";
-import { getSqlite } from "@orc/db/client";
+import { backendSupportsIsolation, openAgentSession } from "@orcai/agent-runtime";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
+import { orcHome } from "@orcai/core/home";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
+import { TeamFields, type TeamGrant, validTeamMessage } from "@orcai/core/team";
+import { getSqlite } from "@orcai/db/client";
 import { z } from "zod";
 import {
   agentProfileInstructions,

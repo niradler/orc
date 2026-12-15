@@ -3,9 +3,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import { LIVE_CHAT_ID } from "../sessions/common";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 

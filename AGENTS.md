@@ -23,8 +23,8 @@ extra agents, production changes, publication, or imply hook enforcement.
 ## Working in this repository
 
 - Use Bun workspaces (`bun install`), TypeScript strict/ESM, and Biome. Shared
-  contracts use Zod; shared types live in `@orc/core/types` and IDs use
-  `ulid()` from `@orc/core/ids`. Avoid barrel re-exports and comments that do
+  contracts use Zod; shared types live in `@orcai/core/types` and IDs use
+  `ulid()` from `@orcai/core/ids`. Avoid barrel re-exports and comments that do
   not explain non-obvious intent.
 - Define MCP input constraints in each tool's Zod schema. Use Zod field
   validators and refinements for rules about the input itself. Declare

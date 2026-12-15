@@ -2,12 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import { RuleAskUserSchema } from "@orc/core/rule-types";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { resetConfig } from "@orcai/core/config";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import { RuleAskUserSchema } from "@orcai/core/rule-types";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { sessionRules } from "../rules.js";
 import {
   createRulesHook,

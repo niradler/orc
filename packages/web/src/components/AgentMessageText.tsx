@@ -1,4 +1,4 @@
-import { ORC_CONTEXT_TAG } from "@orc/core/chat-context";
+import { ORC_CONTEXT_TAG } from "@orcai/core/chat-context";
 import { ChevronRight } from "lucide-react";
 import { createContext, memo, type ReactNode, useContext, useMemo } from "react";
 import { ChatUiBlock } from "@/components/chat-ui/ChatUiBlock";

@@ -7,8 +7,8 @@ import {
   packageRevision,
   readPackage,
   updatePackage,
-} from "@orc/core/package-service";
-import { reloadCache } from "@orc/core/skill-service";
+} from "@orcai/core/package-service";
+import { reloadCache } from "@orcai/core/skill-service";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;

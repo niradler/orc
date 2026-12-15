@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { parseFlowDefinition } from "@orc/core/flow";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { parseFlowDefinition } from "@orcai/core/flow";
 import {
   createFlow,
   FlowConflictError,
@@ -10,9 +10,9 @@ import {
   listBrokenFlows,
   listFlows,
   readFlow,
-} from "@orc/core/flow-service";
-import { getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
+} from "@orcai/core/flow-service";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
 
@@ -402,7 +402,7 @@ app.openapi(createFlowRoute, (c) => {
 app.openapi(getTaskFlowRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { run_id } = c.req.valid("query");
-  const { getLatestFlowRunForTask, getFlowRunView } = await import("@orc/runner/flow-runner");
+  const { getLatestFlowRunForTask, getFlowRunView } = await import("@orcai/runner/flow-runner");
   const run = run_id ? getFlowRunView(run_id) : getLatestFlowRunForTask(id);
   if (!run || run.task_id !== id) throw new NotFoundError("Flow run for task", id);
   return c.json({
@@ -453,7 +453,7 @@ app.openapi(attachRoute, async (c) => {
     );
   }
 
-  const { startFlowForTask, drainPendingNodes } = await import("@orc/runner/flow-runner");
+  const { startFlowForTask, drainPendingNodes } = await import("@orcai/runner/flow-runner");
   const result = await startFlowForTask(id);
   if (result.ok) await drainPendingNodes();
   return c.json({
@@ -467,7 +467,7 @@ app.openapi(attachRoute, async (c) => {
 app.openapi(resumeRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { outcome, summary, vars, author } = c.req.valid("json");
-  const { resumeHumanNode, drainPendingNodes } = await import("@orc/runner/flow-runner");
+  const { resumeHumanNode, drainPendingNodes } = await import("@orcai/runner/flow-runner");
   const result = await resumeHumanNode({
     taskId: id,
     outcome,
@@ -483,7 +483,7 @@ app.openapi(resumeRoute, async (c) => {
 app.openapi(haltRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { reason } = c.req.valid("json");
-  const { haltFlowRunForTask } = await import("@orc/runner/flow-runner");
+  const { haltFlowRunForTask } = await import("@orcai/runner/flow-runner");
   const halted = await haltFlowRunForTask(id, reason ?? "halted via API", "human");
   return c.json({ halted });
 });

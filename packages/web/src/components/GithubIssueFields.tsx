@@ -1,4 +1,4 @@
-import type { GithubIssueDiscussion, GithubIssueEdit, GithubIssueOptions } from "@orc/sdk/types";
+import type { GithubIssueDiscussion, GithubIssueEdit, GithubIssueOptions } from "@orcai/sdk/types";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useState } from "react";

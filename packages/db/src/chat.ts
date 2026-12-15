@@ -7,8 +7,8 @@ import {
   type ChatThread,
   type ChatTurnLease,
   parseChatThread,
-} from "@orc/core/chat";
-import { ConflictError } from "@orc/core/errors";
+} from "@orcai/core/chat";
+import { ConflictError } from "@orcai/core/errors";
 
 type ChatSummary = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   assistantId: string | null;

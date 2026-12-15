@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import {
   chatAnalyticsFor,
   readChatAnalytics,

@@ -1,16 +1,16 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { changes } from "@orc/core/changes";
+import { changes } from "@orcai/core/changes";
 import {
   type ChannelConnection,
   ChannelConnectionSchema,
   type ChannelInbound,
   type ChannelReceipt,
   ChannelRouteSchema,
-} from "@orc/core/channels";
-import { ConflictError, NotFoundError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/channels";
+import { ConflictError, NotFoundError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import { installNotificationReceiptPins } from "./notification-deliveries.js";
 
 const logger = createLogger("db:channels");

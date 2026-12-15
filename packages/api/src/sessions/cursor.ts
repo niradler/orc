@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathLabel } from "@orc/core/display-path";
-import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { pathLabel } from "@orcai/core/display-path";
+import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
 import { readRange } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";

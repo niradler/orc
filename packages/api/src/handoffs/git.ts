@@ -1,13 +1,13 @@
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { type ExecHost, hostRuntime } from "@orc/core/exec-host";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, hostRuntime } from "@orcai/core/exec-host";
 import {
   excludeOrcWorktrees,
   gitError,
   gitRunner,
   repoRoot,
   worktreePath,
-} from "@orc/core/session-dir";
-import type { SessionHandoffRequest } from "@orc/core/session-handoff";
+} from "@orcai/core/session-dir";
+import type { SessionHandoffRequest } from "@orcai/core/session-handoff";
 
 export function repositoryIdentity(value: string): string {
   const url = value.trim().replace(/\\/g, "/");

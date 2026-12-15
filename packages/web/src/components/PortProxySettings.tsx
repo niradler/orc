@@ -1,7 +1,7 @@
 import {
   PortProxySettingsSchema,
   type PortProxySettings as ProxySettings,
-} from "@orc/core/port-proxy";
+} from "@orcai/core/port-proxy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, getApiUrl } from "@/api/client";

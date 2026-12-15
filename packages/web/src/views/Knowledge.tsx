@@ -1,4 +1,4 @@
-import type { KbScope, KbSearchMode } from "@orc/core/kb";
+import type { KbScope, KbSearchMode } from "@orcai/core/kb";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowLeft, ChevronRight, Menu, PanelRight, Plus, Settings } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useState } from "react";

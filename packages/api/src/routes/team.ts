@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ForbiddenError, UnauthorizedError } from "@orc/core/errors";
-import { TeamChangeResultSchema, TeamChangeSchema, TeamSettingsSchema } from "@orc/core/team";
+import { ForbiddenError, UnauthorizedError } from "@orcai/core/errors";
+import { TeamChangeResultSchema, TeamChangeSchema, TeamSettingsSchema } from "@orcai/core/team";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { clientOrigin } from "../lib/client-origin.js";

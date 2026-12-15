@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { loadConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { deriveSecretKey } from "@orc/core/secrets";
+import { loadConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { deriveSecretKey } from "@orcai/core/secrets";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";

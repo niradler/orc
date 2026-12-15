@@ -1,4 +1,4 @@
-import type { PushSubscriptionInput, PushTopic } from "@orc/core/push";
+import type { PushSubscriptionInput, PushTopic } from "@orcai/core/push";
 
 export type PushSupport = "supported" | "insecure" | "install-required" | "unsupported";
 

@@ -3,9 +3,9 @@ import {
   HumanRequestInputSchema,
   HumanRespondPayloadSchema,
   parseSnoozeDurationSeconds,
-} from "@orc/core/human-requests";
-import { createOrcClient } from "@orc/sdk";
-import type { ApiResult } from "@orc/sdk/types";
+} from "@orcai/core/human-requests";
+import { createOrcClient } from "@orcai/sdk";
+import type { ApiResult } from "@orcai/sdk/types";
 import { Command } from "commander";
 
 function unwrap<T>(result: ApiResult<T>): T {

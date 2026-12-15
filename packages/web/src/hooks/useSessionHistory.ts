@@ -1,6 +1,6 @@
-import { nativeChatAgent } from "@orc/core/chat";
-import { projectForFolder } from "@orc/core/project-path";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import { nativeChatAgent } from "@orcai/core/chat";
+import { projectForFolder } from "@orcai/core/project-path";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";

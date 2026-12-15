@@ -1,9 +1,9 @@
 import { z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { OrcError, ValidationError } from "@orc/core/errors";
-import { type ExecHost, execHostFor } from "@orc/core/exec-host";
-import type { githubPullReference } from "@orc/core/github-sync";
-import { gitRunner } from "@orc/core/session-dir";
+import { loadConfig } from "@orcai/core/config";
+import { OrcError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, execHostFor } from "@orcai/core/exec-host";
+import type { githubPullReference } from "@orcai/core/github-sync";
+import { gitRunner } from "@orcai/core/session-dir";
 import { GithubCiSchema, type GithubDeps, githubAuth, githubRemote } from "./github.js";
 import { gitStatus } from "./panel.js";
 

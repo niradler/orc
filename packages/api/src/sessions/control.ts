@@ -1,14 +1,14 @@
-import { permissionModeRank } from "@orc/core/agent-run";
-import { changes } from "@orc/core/changes";
+import { permissionModeRank } from "@orcai/core/agent-run";
+import { changes } from "@orcai/core/changes";
 import {
   AgentInstanceIdSchema,
   ASSISTANT_ID,
   type ChatThread,
   nativeChatAgent,
-} from "@orc/core/chat";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/chat";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import { createLogger } from "@orcai/core/logger";
 import {
   childOutcomeSummary,
   DEFAULT_SESSION_NOTIFY,
@@ -27,10 +27,10 @@ import {
   sessionMessageContext,
   sessionMessageHookSupported,
   sessionMessageReceipt,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { sessionWaitingForHuman } from "../session-watcher.js";
 import { assistantDefinition, assistantSettings } from "./assistant.js";
 import { isCoordinatorThread } from "./coordinator.js";

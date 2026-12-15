@@ -1,4 +1,4 @@
-import type { ChatTurn, CompactionContext } from "@orc/core/chat";
+import type { ChatTurn, CompactionContext } from "@orcai/core/chat";
 import { formatTokenCount } from "./token-count";
 
 export type CompactionTrigger = "manual" | "auto" | null;

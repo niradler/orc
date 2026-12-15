@@ -3,10 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp } from "@orc/api/server";
-import { resetConfig } from "@orc/core/config";
-import { getUserFlowsDir } from "@orc/core/flow-service";
-import { closeKnowledgeService } from "@orc/knowledge";
+import { createApp } from "@orcai/api/server";
+import { resetConfig } from "@orcai/core/config";
+import { getUserFlowsDir } from "@orcai/core/flow-service";
+import { closeKnowledgeService } from "@orcai/knowledge";
 
 const CLI = join(import.meta.dir, "index.ts");
 const SECRET = "cli-test-secret";

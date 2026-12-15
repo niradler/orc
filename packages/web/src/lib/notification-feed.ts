@@ -1,5 +1,5 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 
 /** The open workspace the notifier compares against without importing UI modules. */
 export type NotificationView = {

@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
 import {
   formatProjectSecretRef,
   type ProjectSecretCheck,
@@ -14,9 +14,9 @@ import {
   ProjectSecretUpsertSchema,
   parseProjectSecretRef,
   SecretRefsMapSchema,
-} from "@orc/core/project-secrets";
-import { registerRedactedSecrets } from "@orc/core/secret-redactor";
-import { decryptSecret, encryptSecret } from "@orc/core/secrets";
+} from "@orcai/core/project-secrets";
+import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
 import { type AuditActor, AuditLog, installAudit } from "./audit.js";
 
 export function installProjectSecrets(sqlite: Database): void {

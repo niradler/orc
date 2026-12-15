@@ -1,4 +1,4 @@
-import type { SessionDelivery, SessionDeliveryLink } from "@orc/core/session-messages";
+import type { SessionDelivery, SessionDeliveryLink } from "@orcai/core/session-messages";
 
 /**
  * Notifications and bookmarks stored before the session list moved into the

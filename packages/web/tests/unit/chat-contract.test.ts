@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import {
   chatSurfaceLinks,
   initialChatSurfaceLinks,

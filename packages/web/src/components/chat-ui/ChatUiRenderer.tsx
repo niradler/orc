@@ -1,5 +1,5 @@
 import { JSONUIProvider, Renderer, type Spec } from "@json-render/react";
-import { parseChatUiSpec } from "@orc/core/chat-ui";
+import { parseChatUiSpec } from "@orcai/core/chat-ui";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChatUiActionProvider, useChatUiHandlers } from "./actions";

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { backendSupportsToolAllowlist, chatBackendFor, createBackend } from "@orc/agent-runtime";
-import { agentDefinition, safePath } from "@orc/core/agent-instance-files";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { resolveAssistantSettings, selectedAssistantProvider } from "@orc/core/assistant-runtime";
+import { backendSupportsToolAllowlist, chatBackendFor, createBackend } from "@orcai/agent-runtime";
+import { agentDefinition, safePath } from "@orcai/core/agent-instance-files";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { resolveAssistantSettings, selectedAssistantProvider } from "@orcai/core/assistant-runtime";
 import {
   AgentInstanceIdSchema,
   ASSISTANT_HANDOFF_HEADINGS,
@@ -12,21 +12,21 @@ import {
   type AssistantSettings,
   type ChatMessage,
   type ChatThread,
-} from "@orc/core/chat";
-import { withChatEffort } from "@orc/core/chat-options";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { orcHome } from "@orc/core/home";
-import { ulid } from "@orc/core/ids";
-import { providerEffectiveHome } from "@orc/core/provider-service";
-import { copyRuleTemplate } from "@orc/core/rule-catalog";
-import { DEFAULT_SESSION_NOTIFY } from "@orc/core/session-messages";
-import { readSkill, renderSkillInstructions } from "@orc/core/skill-service";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { quoted, startupMemory } from "@orc/db/startup-memory";
-import { toolDefinitions } from "@orc/mcp/tools";
+} from "@orcai/core/chat";
+import { withChatEffort } from "@orcai/core/chat-options";
+import { loadConfig, updateGlobalConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { orcHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
+import { providerEffectiveHome } from "@orcai/core/provider-service";
+import { copyRuleTemplate } from "@orcai/core/rule-catalog";
+import { DEFAULT_SESSION_NOTIFY } from "@orcai/core/session-messages";
+import { readSkill, renderSkillInstructions } from "@orcai/core/skill-service";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { quoted, startupMemory } from "@orcai/db/startup-memory";
+import { toolDefinitions } from "@orcai/mcp/tools";
 import { z } from "zod";
 import {
   agentProfileInstructions,

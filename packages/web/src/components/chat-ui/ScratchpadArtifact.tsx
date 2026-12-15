@@ -1,4 +1,4 @@
-import type { Scratchpad } from "@orc/core/scratchpad";
+import type { Scratchpad } from "@orcai/core/scratchpad";
 import { lazy, Suspense } from "react";
 import { Markdown } from "@/components/Markdown";
 import { withOrcKit } from "@/lib/orc-kit";

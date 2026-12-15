@@ -2,7 +2,7 @@ import {
   SESSION_MESSAGE_MAX_BODY,
   type SessionMessage,
   sessionMessageHookSupported,
-} from "@orc/core/session-messages";
+} from "@orcai/core/session-messages";
 import { ChevronDown, ChevronRight, ChevronUp, Send, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import type { LiveSession } from "@/api/client";

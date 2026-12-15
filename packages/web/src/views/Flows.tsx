@@ -1,6 +1,6 @@
-import type { FactoryFlow } from "@orc/core/factory";
-import type { FlowDefinition } from "@orc/core/flow";
-import { flowTemplates } from "@orc/core/flow-templates";
+import type { FactoryFlow } from "@orcai/core/factory";
+import type { FlowDefinition } from "@orcai/core/flow";
+import { flowTemplates } from "@orcai/core/flow-templates";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,

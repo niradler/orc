@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { ParsedBlock } from "@orc/core/kb";
+import type { ParsedBlock } from "@orcai/core/kb";
 import type { DocRow, SourceRow } from "./catalog.js";
 import type { Engine } from "./engine.js";
 import { markdownToBlocks } from "./markdown.js";

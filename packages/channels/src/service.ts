@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { resolveAssistantSettings } from "@orc/core/assistant-runtime";
-import { changes } from "@orc/core/changes";
+import { resolveAssistantSettings } from "@orcai/core/assistant-runtime";
+import { changes } from "@orcai/core/changes";
 import {
   CHANNEL_ANY,
   type ChannelConnection,
@@ -15,14 +15,18 @@ import {
   type ChannelView,
   GitHubChannelRepositorySchema,
   targetAccepts,
-} from "@orc/core/channels";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
-import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orc/core/secrets";
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES, type UploadFile } from "@orc/core/session-file-types";
-import { ChannelStore } from "@orc/db/channels";
-import { getSqlite } from "@orc/db/client";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
+} from "@orcai/core/channels";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orcai/core/secrets";
+import {
+  UPLOAD_MAX_BYTES,
+  UPLOAD_MAX_FILES,
+  type UploadFile,
+} from "@orcai/core/session-file-types";
+import { ChannelStore } from "@orcai/db/channels";
+import { getSqlite } from "@orcai/db/client";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
 import {
   type ChannelTransport,
   ProviderFailure,

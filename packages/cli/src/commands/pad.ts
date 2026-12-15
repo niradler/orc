@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolveDashboardBase } from "@orc/core/config";
-import { SCRATCHPAD_KINDS, scratchpadFilename } from "@orc/core/scratchpad";
-import { createOrcClient } from "@orc/sdk/client";
-import type { ApiResult, Scratchpad, ScratchpadKind } from "@orc/sdk/types";
+import { resolveDashboardBase } from "@orcai/core/config";
+import { SCRATCHPAD_KINDS, scratchpadFilename } from "@orcai/core/scratchpad";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { ApiResult, Scratchpad, ScratchpadKind } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";

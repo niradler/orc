@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { type AgentSession, registerBackend } from "@orc/agent-runtime";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { readSkill, type SkillRefContent } from "@orc/core/skill-service";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
-import { SkillHistory } from "@orc/db/skill-history";
-import { addTaskComment } from "@orc/task-service";
+import { type AgentSession, registerBackend } from "@orcai/agent-runtime";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { readSkill, type SkillRefContent } from "@orcai/core/skill-service";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
+import { SkillHistory } from "@orcai/db/skill-history";
+import { addTaskComment } from "@orcai/task-service";
 import {
   cancelFlowRun,
   drainPendingNodes,

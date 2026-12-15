@@ -1,4 +1,4 @@
-import type { AgentCapabilities } from "@orc/core/types";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { UNKNOWN_CAPABILITIES } from "./capabilities.js";
 import { createBackend, listRegisteredBackends } from "./registry.js";
 import type { AgentBackendName, BackendKind } from "./types.js";

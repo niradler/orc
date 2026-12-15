@@ -1,6 +1,6 @@
-import { probeBackends } from "@orc/agent-runtime";
-import { loadConfig } from "@orc/core/config";
-import { readDbStorageStats } from "@orc/db/client";
+import { probeBackends } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import { readDbStorageStats } from "@orcai/db/client";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 

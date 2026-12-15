@@ -1,4 +1,4 @@
-import { previewWebUrl } from "@orc/core/desktop-preview";
+import { previewWebUrl } from "@orcai/core/desktop-preview";
 import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
 
 const MAX_SUGGESTIONS = 5;

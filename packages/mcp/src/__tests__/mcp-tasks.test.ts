@@ -3,14 +3,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type CallToolRequest, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import {
   clampTaskTtl,
   installMcpTasks,
   MCP_TASK_MAX_TTL_MS,
   McpTaskStore,
-} from "@orc/db/mcp-tasks";
+} from "@orcai/db/mcp-tasks";
 import { maybeAugmentCallTool, TASKS_EXTENSION_ID } from "../mcp-tasks.js";
 import type { ToolResult } from "../meta-tools.js";
 import { createMcpServer } from "../server.js";

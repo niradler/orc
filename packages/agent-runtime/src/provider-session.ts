@@ -1,9 +1,9 @@
-import type { ChatBackgroundTask } from "@orc/core/chat";
+import type { ChatBackgroundTask } from "@orcai/core/chat";
 import {
   providerExecutable,
   providerForAgent,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { sessionExecHost } from "./execution-host.js";
 import { openCodeCompactionConfig } from "./opencode-config.js";
 import {

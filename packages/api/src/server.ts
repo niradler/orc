@@ -1,9 +1,9 @@
 import { swaggerUI } from "@hono/swagger-ui";
-import { type ChangeResource, changes } from "@orc/core/changes";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
-import { ORC_VERSION } from "@orc/core/version";
+import { type ChangeResource, changes } from "@orcai/core/changes";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { OrcError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import { ORC_VERSION } from "@orcai/core/version";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { ZodError, z } from "zod";

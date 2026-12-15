@@ -1,4 +1,4 @@
-import type { ScopeQuery, SkillVisibility } from "@orc/sdk/types";
+import type { ScopeQuery, SkillVisibility } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type CreateSkillInput } from "@/api/client";
 

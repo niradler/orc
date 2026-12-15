@@ -1,31 +1,31 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { readFlow } from "@orc/core/flow-service";
-import { ulid } from "@orc/core/ids";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { readFlow } from "@orcai/core/flow-service";
+import { ulid } from "@orcai/core/ids";
 import {
   type JobAction,
   JobActionSchema,
   PICKUP_COMMAND,
   WebhookSubscriptionSchema,
-} from "@orc/core/job-actions";
-import { publicJobEnvironment, storeJobEnvironment } from "@orc/core/job-environment";
-import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
+} from "@orcai/core/job-actions";
+import { publicJobEnvironment, storeJobEnvironment } from "@orcai/core/job-environment";
+import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orcai/core/job-input";
 import {
   type JobEnvironment,
   JobEnvironmentSchema,
   type JobSettings,
   JobSettingsSchema,
-} from "@orc/core/job-settings";
-import { createLogger } from "@orc/core/logger";
-import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orc/core/types";
-import { getDb, getSqlite } from "@orc/db/client";
-import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orc/db/kb-digest";
-import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orc/db/schema";
-import { deleteJob, withTx } from "@orc/db/tx";
-import { digestBackendWarning } from "@orc/knowledge";
-import { executeJob } from "@orc/runner/executor";
-import { assertFactoryJobTarget } from "@orc/runner/factory-jobs";
-import { syncJob, unscheduleJob } from "@orc/runner/scheduler";
+} from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
+import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orcai/core/types";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orcai/db/kb-digest";
+import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orcai/db/schema";
+import { deleteJob, withTx } from "@orcai/db/tx";
+import { digestBackendWarning } from "@orcai/knowledge";
+import { executeJob } from "@orcai/runner/executor";
+import { assertFactoryJobTarget } from "@orcai/runner/factory-jobs";
+import { syncJob, unscheduleJob } from "@orcai/runner/scheduler";
 import { Cron } from "croner";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";

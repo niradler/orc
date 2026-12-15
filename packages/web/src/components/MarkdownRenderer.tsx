@@ -1,4 +1,4 @@
-import { previewLink } from "@orc/core/desktop-preview";
+import { previewLink } from "@orcai/core/desktop-preview";
 import { code } from "@streamdown/code";
 import { mermaid } from "@streamdown/mermaid";
 import { ImageIcon } from "lucide-react";

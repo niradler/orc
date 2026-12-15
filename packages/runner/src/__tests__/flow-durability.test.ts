@@ -4,10 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
-import { updateTaskStatus } from "@orc/task-service";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
+import { updateTaskStatus } from "@orcai/task-service";
 import {
   cancelFlowRun,
   drainPendingNodes,
@@ -79,7 +79,7 @@ async function runChild(source: string) {
     [
       "-e",
       `
-    import { getSqlite } from "@orc/db/client";
+    import { getSqlite } from "@orcai/db/client";
     const db = getSqlite();
     if (db.filename !== process.env.ORC_DB_PATH) throw Error("wrong DB");
     ${source}

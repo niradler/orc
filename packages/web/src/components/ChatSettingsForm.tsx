@@ -1,4 +1,4 @@
-import { type ChatSettings, ChatSettingsSchema, type IdleCompactionPolicy } from "@orc/core/chat";
+import { type ChatSettings, ChatSettingsSchema, type IdleCompactionPolicy } from "@orcai/core/chat";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";

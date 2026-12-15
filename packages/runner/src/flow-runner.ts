@@ -1,10 +1,10 @@
 import { posix, win32 } from "node:path";
-import type { AgentSession } from "@orc/agent-runtime";
-import { openAgentSession } from "@orc/agent-runtime";
-import { readAgent } from "@orc/core/agent-service";
-import { changes } from "@orc/core/changes";
-import { loadConfig } from "@orc/core/config";
-import { isProcessAlive } from "@orc/core/daemon-runtime";
+import type { AgentSession } from "@orcai/agent-runtime";
+import { openAgentSession } from "@orcai/agent-runtime";
+import { readAgent } from "@orcai/core/agent-service";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { isProcessAlive } from "@orcai/core/daemon-runtime";
 import {
   type ExecHost,
   type ExecResult,
@@ -13,10 +13,10 @@ import {
   hostExec,
   hostPlatform,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import type { FlowCondition, FlowDefinition, FlowNode, NumericOperand } from "@orc/core/flow";
-import { declaredOutcomes, resolvePlaceholder } from "@orc/core/flow";
-import type { FlowAction, FlowState, FlowStep } from "@orc/core/flow-engine";
+} from "@orcai/core/exec-host";
+import type { FlowCondition, FlowDefinition, FlowNode, NumericOperand } from "@orcai/core/flow";
+import { declaredOutcomes, resolvePlaceholder } from "@orcai/core/flow";
+import type { FlowAction, FlowState, FlowStep } from "@orcai/core/flow-engine";
 import {
   advanceFlow,
   checkFlowTimeout,
@@ -24,29 +24,29 @@ import {
   exhaustTokenBudget,
   interruptCommand,
   startFlow,
-} from "@orc/core/flow-engine";
-import { resolveFlowForTask } from "@orc/core/flow-service";
-import { GOAL_TOKENS_VAR } from "@orc/core/goal";
-import { ulid } from "@orc/core/ids";
-import { jobShellArgv } from "@orc/core/job-settings";
-import { createLogger } from "@orc/core/logger";
-import { excludeOrcWorktrees, gitRunner, repoRoot, worktreePath } from "@orc/core/session-dir";
-import type { SkillFull } from "@orc/core/skill-service";
-import { renderSkillInstructions } from "@orc/core/skill-service";
-import type { TaskStatus } from "@orc/core/types";
-import { resultUsageTokens } from "@orc/core/usage";
-import { getDb, getSqlite } from "@orc/db/client";
-import { flow_runs, gateway_sessions } from "@orc/db/schema";
-import type { EffectiveSkill } from "@orc/db/skill-history";
-import { SkillHistory } from "@orc/db/skill-history";
-import { withTaskAudit } from "@orc/db/task-audit";
-import { deleteWorkspaceEnvironment } from "@orc/db/workspaces";
+} from "@orcai/core/flow-engine";
+import { resolveFlowForTask } from "@orcai/core/flow-service";
+import { GOAL_TOKENS_VAR } from "@orcai/core/goal";
+import { ulid } from "@orcai/core/ids";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
+import { excludeOrcWorktrees, gitRunner, repoRoot, worktreePath } from "@orcai/core/session-dir";
+import type { SkillFull } from "@orcai/core/skill-service";
+import { renderSkillInstructions } from "@orcai/core/skill-service";
+import type { TaskStatus } from "@orcai/core/types";
+import { resultUsageTokens } from "@orcai/core/usage";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { flow_runs, gateway_sessions } from "@orcai/db/schema";
+import type { EffectiveSkill } from "@orcai/db/skill-history";
+import { SkillHistory } from "@orcai/db/skill-history";
+import { withTaskAudit } from "@orcai/db/task-audit";
+import { deleteWorkspaceEnvironment } from "@orcai/db/workspaces";
 import {
   addTaskComment,
   type TransitionResult,
   writeFlowTaskStatus,
   writeTaskComment,
-} from "@orc/task-service";
+} from "@orcai/task-service";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:flow");

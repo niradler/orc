@@ -12,11 +12,11 @@
  *   ORC_AGENT_LOOP_ENABLED=true
  */
 
-import { createApp } from "@orc/api/server";
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
-import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
-import { startScheduler, stopScheduler } from "@orc/runner/scheduler";
+import { createApp } from "@orcai/api/server";
+import { loadConfig } from "@orcai/core/config";
+import { createLogger } from "@orcai/core/logger";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
+import { startScheduler, stopScheduler } from "@orcai/runner/scheduler";
 
 const logger = createLogger("test-daemon");
 const config = loadConfig();

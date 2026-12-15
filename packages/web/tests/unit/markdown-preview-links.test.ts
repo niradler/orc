@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BrowserActionSchema, PreviewOpenSchema, previewLink } from "@orc/core/desktop-preview";
+import { BrowserActionSchema, PreviewOpenSchema, previewLink } from "@orcai/core/desktop-preview";
 import {
   appRouteDestination,
   checkoutRelativeFile,

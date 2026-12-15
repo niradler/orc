@@ -1,13 +1,13 @@
 import { z } from "@hono/zod-openapi";
-import type { OrcConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
+import type { OrcConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
 import {
   ALIAS_PATTERN,
   type ExecHost,
   execHostFor,
   listSshConfigHosts,
   resolveExecHost,
-} from "@orc/core/exec-host";
+} from "@orcai/core/exec-host";
 
 export const TerminalHostSchema = z.string().max(255).regex(ALIAS_PATTERN).nullable();
 export const TerminalHostQuerySchema = z

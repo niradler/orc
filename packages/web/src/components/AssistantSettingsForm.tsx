@@ -1,5 +1,9 @@
-import { ASSISTANT_NATIVE_TOOLS, type AssistantSettings, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
+import {
+  ASSISTANT_NATIVE_TOOLS,
+  type AssistantSettings,
+  NATIVE_CHAT_AGENTS,
+} from "@orcai/core/chat";
+import { agentLabel } from "@orcai/core/coding-agents";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";

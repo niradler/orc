@@ -1,5 +1,5 @@
-import { ConflictError, OrcError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
+import { ConflictError, OrcError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
 
 const logger = createLogger("api:lifecycle");
 export const instanceId = crypto.randomUUID();

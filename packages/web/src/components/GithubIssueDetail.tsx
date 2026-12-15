@@ -1,4 +1,4 @@
-import type { GithubIssueDiscussion, GithubIssueEdit, GithubIssueRelated } from "@orc/sdk/types";
+import type { GithubIssueDiscussion, GithubIssueEdit, GithubIssueRelated } from "@orcai/sdk/types";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";

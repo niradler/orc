@@ -12,9 +12,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath } from "@orc/core/config";
-import { getUserSkillsDir, readSkill, reloadCache, type SkillFull } from "@orc/core/skill-service";
-import { getSqlite } from "@orc/db/client";
+import { globalConfigPath } from "@orcai/core/config";
+import {
+  getUserSkillsDir,
+  readSkill,
+  reloadCache,
+  type SkillFull,
+} from "@orcai/core/skill-service";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

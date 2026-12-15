@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "../../src/api/client";
 import {
   chatHistoryList,

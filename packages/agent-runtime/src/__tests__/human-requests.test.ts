@@ -2,11 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { resetRedactedSecrets } from "@orc/core/secret-redactor";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
+import { resetConfig } from "@orcai/core/config";
+import { resetRedactedSecrets } from "@orcai/core/secret-redactor";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
 import { withHumanRequests } from "../human-requests.js";
 import type { AgentEvent, AgentSession, SessionOpts } from "../types.js";
 

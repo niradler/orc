@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError } from "@orc/core/errors";
-import { getSqlite } from "@orc/db/client";
-import { detachLegacyKnowledgeCollections, projectKbCount } from "@orc/db/kb";
-import { MemoryStore } from "@orc/db/memories";
-import { deleteProjectSecrets } from "@orc/db/project-secrets";
-import { withSqliteTx } from "@orc/db/tx";
-import { deleteProjectWorkspaceEnvironments } from "@orc/db/workspaces";
+import { ConflictError } from "@orcai/core/errors";
+import { getSqlite } from "@orcai/db/client";
+import { detachLegacyKnowledgeCollections, projectKbCount } from "@orcai/db/kb";
+import { MemoryStore } from "@orcai/db/memories";
+import { deleteProjectSecrets } from "@orcai/db/project-secrets";
+import { withSqliteTx } from "@orcai/db/tx";
+import { deleteProjectWorkspaceEnvironments } from "@orcai/db/workspaces";
 import { invalidateProjectFolderCache } from "./sessions/common.js";
 
 /** Assigned skills block deletion: they are deliberate, project-scoped choices. */

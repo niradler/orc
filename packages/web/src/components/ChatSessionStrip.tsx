@@ -1,4 +1,4 @@
-import type { CacheTokenUsage } from "@orc/core/usage";
+import type { CacheTokenUsage } from "@orcai/core/usage";
 import { useQuery } from "@tanstack/react-query";
 import { Gauge } from "lucide-react";
 import { lazy, Suspense } from "react";

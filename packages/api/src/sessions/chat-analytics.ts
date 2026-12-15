@@ -1,4 +1,4 @@
-import { type ChatThread, nativeChatAgent } from "@orc/core/chat";
+import { type ChatThread, nativeChatAgent } from "@orcai/core/chat";
 import {
   type ChatAnalytics,
   type ChatContextAnalytics,
@@ -10,17 +10,17 @@ import {
   type ChatUsageSource,
   type ChatUsageSummary,
   EMPTY_CHAT_USAGE_SUMMARY,
-} from "@orc/core/chat-analytics";
-import { agentLabel, codingAgent } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host";
+} from "@orcai/core/chat-analytics";
+import { agentLabel, codingAgent } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor, type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
 import {
   estimateUsageCost,
   type ModelPricingMap,
   netCacheSavingsUsd,
   resolveModelPrice,
   roundUsd,
-} from "@orc/core/usage";
+} from "@orcai/core/usage";
 import {
   emptySessionCacheUsage,
   emptySessionUsageDetail,

@@ -195,7 +195,7 @@ try {
       backendCalls++;
       throw new Error("A held native writer must never start another agent");
     };
-    const { registerBackend } = await import("@orc/agent-runtime");
+    const { registerBackend } = await import("@orcai/agent-runtime");
     registerBackend("codex-cli", () => ({
       name: "codex-cli",
       preflight: async () => ({ ok: true }),

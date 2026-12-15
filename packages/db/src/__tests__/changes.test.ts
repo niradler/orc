@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changes, type ResourceChange } from "@orc/core/changes";
+import { changes, type ResourceChange } from "@orcai/core/changes";
 import { installChangeTracking, stopChangeTracking } from "../changes.js";
 import { HumanRequestStore } from "../human-requests.js";
 import { installKnowledgeBases } from "../kb.js";

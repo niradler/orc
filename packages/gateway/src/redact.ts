@@ -1,4 +1,4 @@
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 
 const SENSITIVE_KEYS = new Set([
   "token",

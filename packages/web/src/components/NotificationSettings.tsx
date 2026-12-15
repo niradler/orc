@@ -1,4 +1,4 @@
-import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orc/core/push";
+import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orcai/core/push";
 import { Bell, BellOff, Send, Trash2, Volume2 } from "lucide-react";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";

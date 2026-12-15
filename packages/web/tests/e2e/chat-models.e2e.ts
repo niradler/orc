@@ -1,4 +1,4 @@
-import { ChatSettingsSchema, ChatThreadSchema } from "@orc/core/chat";
+import { ChatSettingsSchema, ChatThreadSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import {
   chooseChatAgent,

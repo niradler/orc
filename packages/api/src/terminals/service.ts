@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
-import { loadConfig, type OrcConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
+import { loadConfig, type OrcConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -17,11 +17,11 @@ import {
   resolveExecHost,
   sshArgv,
   writeHostFile,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { ulid } from "@orc/core/ids";
-import { resolvePackageAgentBinary } from "@orc/core/package-launch";
-import { excludeOrcWorktrees, gitRunner, type SessionDirDeps } from "@orc/core/session-dir";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
+import { resolvePackageAgentBinary } from "@orcai/core/package-launch";
+import { excludeOrcWorktrees, gitRunner, type SessionDirDeps } from "@orcai/core/session-dir";
 import { forgetPreview, recordPreview } from "../workspaces/service.js";
 import type { Launch, LaunchDeps } from "./launch.js";
 import { TerminalManager } from "./manager.js";

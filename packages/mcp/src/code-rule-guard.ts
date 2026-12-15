@@ -1,12 +1,12 @@
-import { loadConfig } from "@orc/core/config";
-import { ForbiddenError } from "@orc/core/errors";
-import { runHumanRuleActions } from "@orc/core/human-request-client";
-import { readRegistrations } from "@orc/core/live-session";
-import { RULE_EVENT_ADAPTERS, type RuleHookBackend } from "@orc/core/rule-events";
-import { matchesRuleFilter } from "@orc/core/rule-filters";
-import type { RuleDecision, RuleEvent } from "@orc/core/rule-types";
-import { getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
+import { loadConfig } from "@orcai/core/config";
+import { ForbiddenError } from "@orcai/core/errors";
+import { runHumanRuleActions } from "@orcai/core/human-request-client";
+import { readRegistrations } from "@orcai/core/live-session";
+import { RULE_EVENT_ADAPTERS, type RuleHookBackend } from "@orcai/core/rule-events";
+import { matchesRuleFilter } from "@orcai/core/rule-filters";
+import type { RuleDecision, RuleEvent } from "@orcai/core/rule-types";
+import { getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
 
 export function checkNestedTool(
   sessionId: string | null | undefined,

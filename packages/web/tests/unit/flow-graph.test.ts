@@ -1,14 +1,14 @@
 // Unit tests for the pure half of the flow UI: reading a definition, deriving
 // routable outcomes, and laying the graph out. No browser needed.
 //
-// `@orc/core` is a dev-only dependency of @orc/web, imported here so these tests
+// `@orcai/core` is a dev-only dependency of @orcai/web, imported here so these tests
 // run against the *real* shipped flow definitions - a builtin that starts using
 // a field the reader drops should fail here rather than render a wrong picture.
 // It must never be imported from `src/`: it is a Node package (fs, sqlite) and
 // the browser bundle cannot take it.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { BUILTIN_FLOW_SOURCES } from "@orc/core/flows/builtin";
+import { BUILTIN_FLOW_SOURCES } from "@orcai/core/flows/builtin";
 import {
   awaitingHumanRun,
   describeCondition,

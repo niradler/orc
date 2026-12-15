@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { loadConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import type { OrcNotification } from "@orc/core/notifications";
+import { loadConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import type { OrcNotification } from "@orcai/core/notifications";
 
 export function installAudit(sqlite: Database): void {
   sqlite.exec(`

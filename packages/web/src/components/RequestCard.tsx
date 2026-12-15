@@ -2,7 +2,7 @@ import type {
   HumanRequest,
   HumanRequestSnoozeInput,
   HumanRespondPayload,
-} from "@orc/core/human-requests";
+} from "@orcai/core/human-requests";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   BellRing,

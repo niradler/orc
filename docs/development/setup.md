@@ -42,9 +42,9 @@ bun dev
 Run one piece at a time:
 
 ```bash
-bun run --filter @orc/api dev
-bun run --filter @orc/web dev
-bun run --filter @orc/desktop dev             # desktop app (Electron)
+bun run --filter @orcai/api dev
+bun run --filter @orcai/web dev
+bun run --filter @orcai/desktop dev             # desktop app (Electron)
 cd packages/cli && bun --env-file ../../.env src/index.ts task list   # CLI from source
 ```
 

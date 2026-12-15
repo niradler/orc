@@ -1,5 +1,5 @@
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import { readPeerResponse } from "./peer-rpc.js";
 import { registerBackend } from "./registry.js";
 import type {

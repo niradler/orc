@@ -4,8 +4,8 @@ import {
   type ChatToolStat,
   type ChatTurnStat,
   EMPTY_CHAT_USAGE_SUMMARY,
-} from "@orc/core/chat-analytics";
-import type { SessionCacheUsage } from "@orc/core/usage";
+} from "@orcai/core/chat-analytics";
+import type { SessionCacheUsage } from "@orcai/core/usage";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { api } from "@/api/client";

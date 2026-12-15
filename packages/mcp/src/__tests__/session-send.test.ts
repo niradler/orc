@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { SessionMessageResultSchema } from "@orc/core/session-messages";
+import { resetConfig } from "@orcai/core/config";
+import { SessionMessageResultSchema } from "@orcai/core/session-messages";
 import { executeTool } from "../tools.js";
 
 let server: ReturnType<typeof Bun.serve>;

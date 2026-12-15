@@ -16,10 +16,10 @@ Effort: S = under a day, M = 1-3 days, L = a week or more. Items the detail docs
 
 | ID | What | Where | Fix | Size |
 |---|---|---|---|---|
-| A-1 | Every `db.transaction(async ...)` is not a transaction: Drizzle's bun-sqlite transaction is synchronous, so awaited statements run after COMMIT and nothing rolls back (verified at runtime). Covers job create/update/delete, project delete, webhook create, webhook run reservation, runner job actions | `api/routes/jobs.ts:371,433,479`, `projects.ts:416`, `webhooks.ts:200,411`, `runner/job-actions.ts:30` | Shared sync-only `withTx` in `@orc/db` (async callback becomes a compile error); grep/lint gate on `transaction(async` | S |
+| A-1 | Every `db.transaction(async ...)` is not a transaction: Drizzle's bun-sqlite transaction is synchronous, so awaited statements run after COMMIT and nothing rolls back (verified at runtime). Covers job create/update/delete, project delete, webhook create, webhook run reservation, runner job actions | `api/routes/jobs.ts:371,433,479`, `projects.ts:416`, `webhooks.ts:200,411`, `runner/job-actions.ts:30` | Shared sync-only `withTx` in `@orcai/db` (async callback becomes a compile error); grep/lint gate on `transaction(async` | S |
 | A-2 | `batchCreate` does raw `BEGIN ... await ... COMMIT` on the one shared connection; concurrent writes get pulled into it and rolled back with it | `api/routes/tasks.ts:624-689` | `withTx` plus one multi-row insert; validate all items before the tx | S |
 | A-5 | Task status transitions have a TOCTOU race (last write wins, `claimed_by` can be overwritten), side effects are separate autocommits, and unblock is N+1 | `task-service/src/transitions.ts:64-226` | `UPDATE ... WHERE id=? AND status=?` and 409 on 0 changes; wrap DB side effects in `withTx`; one set-based unblock UPDATE | M |
-| A-4 | FKs are `NO ACTION` at runtime, with three hand-written "null referrers then delete job" copies. The route copy reads run ids outside its (non-atomic) tx. Plausible source of `SQLITE_CONSTRAINT_FOREIGNKEY` | `db/client.ts`, `api/routes/jobs.ts:467-502`, `runner/executor.ts:212-242` | Interim: one `deleteJob` in `@orc/db` (promote `deleteJobRow`) with an IMMEDIATE tx; executor inserts guarded by `WHERE EXISTS`. Real fix is a table-rebuild migration and needs your explicit approval | M |
+| A-4 | FKs are `NO ACTION` at runtime, with three hand-written "null referrers then delete job" copies. The route copy reads run ids outside its (non-atomic) tx. Plausible source of `SQLITE_CONSTRAINT_FOREIGNKEY` | `db/client.ts`, `api/routes/jobs.ts:467-502`, `runner/executor.ts:212-242` | Interim: one `deleteJob` in `@orcai/db` (promote `deleteJobRow`) with an IMMEDIATE tx; executor inserts guarded by `WHERE EXISTS`. Real fix is a table-rebuild migration and needs your explicit approval | M |
 | A-9 | FK/unique constraint errors surface as 500; no parent-existence checks on `project_id` | `api/server.ts` `onError`, `routes/tasks.ts`, `jobs.ts`, `sessions.ts` | Map `SQLITE_CONSTRAINT_*` to 422/409; add `assertExists` before writes | S |
 | A-19 | Task delete leaves its comments forever (polymorphic, no FK) | `api/routes/tasks.ts:558-574` | Delete comments inside the same `withTx` | S |
 
@@ -31,8 +31,8 @@ Effort: S = under a day, M = 1-3 days, L = a week or more. Items the detail docs
 | R-2 | No `bot.catch`: one thrown handler error stops the bot for good | `gateway/telegram.ts` | `bot.catch` plus a shared `safeDispatch()` | S |
 | R-9 | Agent/task text interpolated into Telegram HTML unescaped (e.g. `2>&1` makes Telegram reject the message and the permission is never answered) | `gateway/agent-runner.ts:193`, `manager.ts:593`, `direct.ts` | Shared `escapeHtml` / escaping `html` template; escape, then slice | S |
 | R-3 | Task loop wedges permanently if the `job_runs` insert or job lookup throws (flag set before the `try`) | `runner/task-loop.ts:146-166` | Move lookup and insert inside the `try`. Also add a `rerunRequested` flag for dropped `triggerTaskCheck` calls | S |
-| R-4 | Job timeout kills `sh` but not grandchildren; stream readers never finish, the run stays `running` and holds a concurrency slot; `daemon stop` on Windows skips shutdown hooks | `runner/executor.ts:121-204`, `core/exec-host.ts:832`, `cli/daemon.ts:291` | Shared `killTree` in `@orc/core` (reuse `api/terminals/spawn.ts:22`); cancel readers after a grace period | M |
-| R-6 | Bundled CLI still has async-module initialisers (18); the `@orc/mcp` barrel calls child inits without await, working only by import order (the #111 class) | `mcp/src/index.ts`, `knowledge/parsers/worker.ts:47`, `api/routes/mcp.ts:5` | Move the `import.meta.main` blocks to entry files; import `@orc/mcp/server` directly; add a `validate:package` check for `__esm(async` | S |
+| R-4 | Job timeout kills `sh` but not grandchildren; stream readers never finish, the run stays `running` and holds a concurrency slot; `daemon stop` on Windows skips shutdown hooks | `runner/executor.ts:121-204`, `core/exec-host.ts:832`, `cli/daemon.ts:291` | Shared `killTree` in `@orcai/core` (reuse `api/terminals/spawn.ts:22`); cancel readers after a grace period | M |
+| R-6 | Bundled CLI still has async-module initialisers (18); the `@orcai/mcp` barrel calls child inits without await, working only by import order (the #111 class) | `mcp/src/index.ts`, `knowledge/parsers/worker.ts:47`, `api/routes/mcp.ts:5` | Move the `import.meta.main` blocks to entry files; import `@orcai/mcp/server` directly; add a `validate:package` check for `__esm(async` | S |
 | R-8 | `claude.ts` and `acpx.ts` lose exit/auth errors on EOF and report success (`"(no output)"`) | `agent-runtime/claude.ts:191-303`, `acpx.ts:333-352` | Use the codex pattern: await stdout and stderr drained before deciding | S |
 | R-15 | `send()` race: the previous turn's cleanup ends the new turn | `claude-sdk.ts:200-208`, `agentapi.ts:71-176` | Per-turn generation in a shared event channel (see R-14 below) | S |
 | R-22 | One-shot jobs more than 24.8 days out fire immediately (setTimeout clamp); callback has no try | `runner/scheduler.ts:226-236` | `setLongTimeout` helper; wrap the callback | S |
@@ -144,19 +144,19 @@ Overlapping proposals across the three docs, merged.
 
 | Helper | Where it lives | Replaces | Source IDs |
 |---|---|---|---|
-| `withTx` (sync-only, IMMEDIATE) | `@orc/db` | Async drizzle transactions, raw BEGIN in batchCreate, three `deleteJob` variants (promote `deleteJobRow`) | A-1, A-2, A-4, A-5, A-19 |
+| `withTx` (sync-only, IMMEDIATE) | `@orcai/db` | Async drizzle transactions, raw BEGIN in batchCreate, three `deleteJob` variants (promote `deleteJobRow`) | A-1, A-2, A-4, A-5, A-19 |
 | `findOr404`, `IdParam`, `ErrorSchema`/`errorResponses`, `isoDates`, `PageQuery`/`paged`, `taskRowToDto` | `api/src/lib/route-helpers.ts` | 39 find-then-throw sites, 31 id param schemas, 10 `toDto` date mappers, duplicated `rawToDto`; makes 4xx typed in the SDK | A-11, A-10, A-16 |
-| Service layer for task/job/project writes | `task-service`, `@orc/db` | SQL in routes; `task_create` in MCP duplicating the API handler | A-12, R-18 |
+| Service layer for task/job/project writes | `task-service`, `@orcai/db` | SQL in routes; `task_create` in MCP duplicating the API handler | A-12, R-18 |
 | `errorMessage`, `useAction`, `Field`, `ErrorLine`, `FormDialog` | `web/lib/errors.ts`, `components/form/` | 38 `instanceof Error` copies, 73 `setError(`; existing `kb/KbDialogs` helpers promoted app-wide | W-14, W-15, W-23 |
 | `useConfirm` on `ConfirmDialog` | web | 8 `window.confirm` calls | W-17 |
 | `useResumeInChat`, `SkeletonRows`, `statusTone` | web | Duplicated resume flow, 8 skeleton lists, scattered status color maps | W-16, W-18 |
-| `killTree` | `@orc/core/process` (from `api/terminals/spawn.ts:22`) | Executor kill, `hostSpawn` kill, backend `close()`, parser registry, `daemon stop` | R-4 |
-| `resolveApiBase` / `resolveApiAuthHeaders` | `@orc/core/api-endpoint.ts` | 8+ resolvers across sdk, mcp, core, cli, agent-runtime, desktop; honours `ORC_API_BASE`, maps `0.0.0.0`/`::` to loopback | R-17, R-26 |
+| `killTree` | `@orcai/core/process` (from `api/terminals/spawn.ts:22`) | Executor kill, `hostSpawn` kill, backend `close()`, parser registry, `daemon stop` | R-4 |
+| `resolveApiBase` / `resolveApiAuthHeaders` | `@orcai/core/api-endpoint.ts` | 8+ resolvers across sdk, mcp, core, cli, agent-runtime, desktop; honours `ORC_API_BASE`, maps `0.0.0.0`/`::` to loopback | R-17, R-26 |
 | `session-kit.ts` (`EventChannel`, `spawnJsonLines`, `buildAllowedEnv`) | `agent-runtime` | Event queue copied in 7 backends, 4 stderr policies, 3 kill grace periods, near-duplicate env builders; fixes R-8 and R-15 as a side effect | R-14, R-8, R-15 |
 | `runAgentTurn` | `runner/src/agent-turn.ts` | 3 runner copies (job-actions, kb-digest, flow-runner) with throttled activity updates; gateway can reuse | R-16 |
 | CLI `run()` and shared `client()` | `cli/src/run.ts` | 4 helper variants, 66 `createOrcClient()` calls, 103 inline `isJson()` checks | R-11 |
 | `defineTool` registry | `mcp` | 60+ case switch, unvalidated `args as` casts | R-18 |
-| `ignoreError` / `logRejection`, `withRetry`, shared Telegram `formatAndChunk` | `@orc/core`, `gateway` | Silent `catch {}` and floating promises; 429 retries; message truncation | R-25, R-27 |
+| `ignoreError` / `logRejection`, `withRetry`, shared Telegram `formatAndChunk` | `@orcai/core`, `gateway` | Silent `catch {}` and floating promises; 429 retries; message truncation | R-25, R-27 |
 | `GatewaySessions` | `gateway` | Split ownership of DB rows and live processes; orphaned agents on shutdown | R-20 |
 
 ---
@@ -165,8 +165,8 @@ Overlapping proposals across the three docs, merged.
 
 ### Package cycles
 
-- **task-service and runner** form a cycle hidden behind dynamic `import()` (`transitions.ts:236,244`). Invert with an injected hook registry in task-service that the runner registers at startup, then drop the `@orc/runner` dependency (A-13, R-24, M).
-- api and mcp: `@orc/api` is a devDependency of mcp only for one test; move that test to `packages/api` (R-24).
+- **task-service and runner** form a cycle hidden behind dynamic `import()` (`transitions.ts:236,244`). Invert with an injected hook registry in task-service that the runner registers at startup, then drop the `@orcai/runner` dependency (A-13, R-24, M).
+- api and mcp: `@orcai/api` is a devDependency of mcp only for one test; move that test to `packages/api` (R-24).
 - Turn dynamic imports of already-depended modules into static ones (`api/routes/flows.ts`, `tasks.ts:567`, `mcp/tools.ts:2006-2168`) (R-24, R-18).
 
 ### Oversized files, top few

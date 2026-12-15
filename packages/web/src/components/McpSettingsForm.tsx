@@ -1,4 +1,4 @@
-import { type McpServerSettings, McpServerSettingsSchema } from "@orc/core/mcp-prompts";
+import { type McpServerSettings, McpServerSettingsSchema } from "@orcai/core/mcp-prompts";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";

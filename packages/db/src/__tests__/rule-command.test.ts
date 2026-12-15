@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { RuleEventSchema } from "@orc/core/rules";
+import { RuleEventSchema } from "@orcai/core/rules";
 import { RuleStore } from "../rules.js";
 
 test("should dry-run routing without execution, recheck all policies and scripts, and retain only input hashes", () => {

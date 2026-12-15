@@ -1,9 +1,9 @@
-import { DEFAULT_GITHUB_STATUS_LABELS, type GithubSyncConfig } from "@orc/core/github-sync";
+import { DEFAULT_GITHUB_STATUS_LABELS, type GithubSyncConfig } from "@orcai/core/github-sync";
 import {
   defaultWorkspaceEnvironment,
   type WorkspaceEnvironment,
   WorkspaceEnvironmentSchema,
-} from "@orc/core/workspace-settings";
+} from "@orcai/core/workspace-settings";
 import { useState } from "react";
 import type { CreateProjectInput, ProjectStatus } from "@/api/client";
 import { FolderPickerDialog } from "@/components/FolderPickerDialog";

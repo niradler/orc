@@ -19,7 +19,7 @@ import {
   registerBackend,
   type SessionOpts,
   SteerNotConsumedError,
-} from "@orc/agent-runtime";
+} from "@orcai/agent-runtime";
 import {
   CHAT_QUESTION_DISMISS_ANSWER,
   type ChatEvent,
@@ -28,15 +28,15 @@ import {
   ChatSettingsSchema,
   type ChatThread,
   ChatThreadSchema,
-} from "@orc/core/chat";
-import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
-import { userHome } from "@orc/core/home";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/chat";
+import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { reconcileChatTurnLeases } from "../chat-recovery";
 import { drainChatTurns, setChatTurnLimits } from "../routes/chat";

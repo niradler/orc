@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
 import {
   emptyScratchpadContent,
   MAX_EXPIRES_AT,
@@ -10,9 +10,9 @@ import {
   type ScratchpadListQuery,
   type ScratchpadUpdate,
   validateScratchpadContent,
-} from "@orc/core/scratchpad";
-import { normalizeTags } from "@orc/core/tags";
-import { parseTtlSeconds } from "@orc/core/ttl";
+} from "@orcai/core/scratchpad";
+import { normalizeTags } from "@orcai/core/tags";
+import { parseTtlSeconds } from "@orcai/core/ttl";
 import { restoreTtl, scheduleTtl } from "./ttl.js";
 
 type Row = Omit<Scratchpad, "tags" | "pinned" | "keep_alive"> & {

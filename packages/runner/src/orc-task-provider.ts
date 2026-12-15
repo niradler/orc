@@ -3,10 +3,10 @@ import type {
   TaskProvider,
   TaskStatusUpdateOpts,
   TaskStatusUpdateResult,
-} from "@orc/core";
-import { getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
-import { updateTaskStatus as _updateTaskStatus, addTaskComment } from "@orc/task-service";
+} from "@orcai/core";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
+import { updateTaskStatus as _updateTaskStatus, addTaskComment } from "@orcai/task-service";
 import { eq } from "drizzle-orm";
 
 export class OrcTaskProvider implements TaskProvider {

@@ -1,9 +1,9 @@
-import { loadConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { type RuleEvent, RuleEventSchema, RulePolicySchema } from "@orc/core/rules";
-import { getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
+import { loadConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { type RuleEvent, RuleEventSchema, RulePolicySchema } from "@orcai/core/rules";
+import { getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
 import { executeJob } from "./executor.js";
 
 const logger = createLogger("runner:rules");

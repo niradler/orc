@@ -1,5 +1,5 @@
-import type { ChatSettings } from "@orc/core/chat";
-import { DEFAULT_SESSION_NOTIFY } from "@orc/core/session-messages";
+import type { ChatSettings } from "@orcai/core/chat";
+import { DEFAULT_SESSION_NOTIFY } from "@orcai/core/session-messages";
 import { HelpPopover } from "@/components/HelpPopover";
 
 /**

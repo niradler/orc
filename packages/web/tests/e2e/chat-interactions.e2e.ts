@@ -1,4 +1,8 @@
-import { CHAT_QUESTION_DISMISS_ANSWER, ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import {
+  CHAT_QUESTION_DISMISS_ANSWER,
+  ChatSettingsSchema,
+  type ChatThread,
+} from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatActions, openChatSettings, settingsSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";

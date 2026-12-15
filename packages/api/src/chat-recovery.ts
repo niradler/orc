@@ -5,11 +5,11 @@ import {
   ChatMessageSchema,
   type ChatTurnLease,
   ChatTurnLeaseSchema,
-} from "@orc/core/chat";
-import { chatTurnLeaseIsLive } from "@orc/core/chat-lease";
-import { createLogger } from "@orc/core/logger";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/chat";
+import { chatTurnLeaseIsLive } from "@orcai/core/chat-lease";
+import { createLogger } from "@orcai/core/logger";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 
 const logger = createLogger("api:chat-recovery");
 

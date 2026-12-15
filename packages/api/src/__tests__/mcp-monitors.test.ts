@@ -9,12 +9,12 @@ import {
   retireCommandLog,
   startBackgroundJob,
   terminateManagedCommand,
-} from "@orc/core/background-jobs";
-import type { Monitor } from "@orc/core/monitors";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { MonitorStore } from "@orc/db/monitors";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/background-jobs";
+import type { Monitor } from "@orcai/core/monitors";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { MonitorStore } from "@orcai/db/monitors";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { checkMonitors, interruptMonitors } from "../monitors.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

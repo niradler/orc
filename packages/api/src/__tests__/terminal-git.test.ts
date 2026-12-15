@@ -9,12 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatThreadSchema, draftCheckoutId } from "@orc/core/chat";
-import { resetConfig } from "@orc/core/config";
-import { LOCAL_HOST } from "@orc/core/exec-host";
-import { runGit } from "@orc/core/session-dir";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+import { ChatThreadSchema, draftCheckoutId } from "@orcai/core/chat";
+import { resetConfig } from "@orcai/core/config";
+import { LOCAL_HOST } from "@orcai/core/exec-host";
+import { runGit } from "@orcai/core/session-dir";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import { gitStatus, parseStatus } from "../git/panel.js";
 import { listWorktrees } from "../git/worktrees.js";
 import { shutdownTerminals } from "../terminals/service.js";

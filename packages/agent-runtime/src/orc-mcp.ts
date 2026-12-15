@@ -2,7 +2,12 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configuredApiSecret, loadConfig, type OrcConfig, resolveApiBase } from "@orc/core/config";
+import {
+  configuredApiSecret,
+  loadConfig,
+  type OrcConfig,
+  resolveApiBase,
+} from "@orcai/core/config";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -13,9 +18,9 @@ import {
   resolveExecHost,
   type SshExecHost,
   writeHostFile,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import type { McpSettings } from "@orc/core/mcp-settings";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import type { McpSettings } from "@orcai/core/mcp-settings";
 
 export const ORC_MCP_SERVER_NAME = "orc";
 export const ORC_TOOL_PREFIX = `mcp__${ORC_MCP_SERVER_NAME}__`;

@@ -1,5 +1,5 @@
-import { type AgentDefinition, AgentDefinitionSchema } from "@orc/core/agent-instances";
-import { AgentInstanceIdSchema, AssistantSettingsSchema } from "@orc/core/chat";
+import { type AgentDefinition, AgentDefinitionSchema } from "@orcai/core/agent-instances";
+import { AgentInstanceIdSchema, AssistantSettingsSchema } from "@orcai/core/chat";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/api/client";

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { ScratchpadCreateSchema } from "@orc/core/scratchpad";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+import { resetConfig } from "@orcai/core/config";
+import { ScratchpadCreateSchema } from "@orcai/core/scratchpad";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 async function verifyNestedRule(phase: string) {

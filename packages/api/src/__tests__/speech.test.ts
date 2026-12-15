@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
+import { resetConfig } from "@orcai/core/config";
 import { setupTestApp, teardownTestApp } from "./helpers";
 
 const auth = { Authorization: "Bearer test-secret" };

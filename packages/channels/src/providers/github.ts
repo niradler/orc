@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { type ChannelInbound, GitHubChannelRepositorySchema } from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
+import { type ChannelInbound, GitHubChannelRepositorySchema } from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, ProviderFailure, type TransportFactory } from "./base.js";
 
 const replyMarker = "<!-- orc-channel -->";

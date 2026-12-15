@@ -1,4 +1,4 @@
-import type { ChannelInbound } from "@orc/core/channels";
+import type { ChannelInbound } from "@orcai/core/channels";
 import {
   type NativePayload,
   ProviderFailure,

@@ -1,5 +1,5 @@
-import { GithubPullUrlSchema, githubPullReference } from "@orc/core/github-sync";
-import type { LinkedPullStatus } from "@orc/sdk/types";
+import { GithubPullUrlSchema, githubPullReference } from "@orcai/core/github-sync";
+import type { LinkedPullStatus } from "@orcai/sdk/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, ExternalLink, FileDiff, RefreshCw, Unlink } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
