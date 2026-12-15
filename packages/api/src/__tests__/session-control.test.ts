@@ -31,6 +31,7 @@ import {
   deliverIdleSessionMessages,
   startSessionMessageDelivery,
 } from "../session-message-delivery";
+import { notifyNativeParent } from "../sessions/control";
 import { chatControl } from "../sessions/turns";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -2089,6 +2090,7 @@ describe("session notify policy (#767)", () => {
     await until(async () => (await status(child.session_id)).status === "idle", "child turn ended");
 
     const store = new SessionMessageStore(getSqlite());
+    // Queued replies are not delivered yet, so they are not answers...
     for (const id of [first.message.id, second.message.id])
       expect(
         store.hasReplyForRequest({
@@ -2096,15 +2098,15 @@ describe("session notify policy (#767)", () => {
           targetSessionId: parent.id,
           requestIds: [id],
         }),
-      ).toBe(true);
-    // Durable queued replies for every request suppress the duplicate forward.
+      ).toBe(false);
+    // ...but they durably reserve both requests, so no duplicate forward is queued.
     expect(
-      store.hasReplyForRequest({
+      store.openRequestIds({
         senderSessionId: child.session_id,
         targetSessionId: parent.id,
         requestIds: [first.message.id, second.message.id],
       }),
-    ).toBe(true);
+    ).toEqual([]);
 
     const answerTurn = await wakeUntil(
       () => turns.find((turn) => turn.prompt.includes("answer two")),
@@ -2310,21 +2312,14 @@ describe("session notify policy (#767)", () => {
     expect(answer.message.reply_to).toBe(first.message.id);
 
     const store = new SessionMessageStore(getSqlite());
+    // The queued reply reserved the first request; the second is still open.
     expect(
-      store.hasReplyForRequest({
-        senderSessionId: child.session_id,
-        targetSessionId: parent.id,
-        requestIds: [first.message.id],
-      }),
-    ).toBe(true);
-    // One answered request does not answer the whole batch.
-    expect(
-      store.hasReplyForRequest({
+      store.openRequestIds({
         senderSessionId: child.session_id,
         targetSessionId: parent.id,
         requestIds: [first.message.id, second.message.id],
       }),
-    ).toBe(false);
+    ).toEqual([second.message.id]);
 
     requestTurn.release();
     await until(
@@ -2356,7 +2351,7 @@ describe("session notify policy (#767)", () => {
     await until(() => !chatControl().running(parent.id), "partial parent idle");
   });
 
-  test("final sends one compact report across multiple normal turns", async () => {
+  test("final reports once at termination, not on ordinary turns", async () => {
     const parent = await startParent("final parent: dispatch", repo);
     const parentTurn = await turnFor("final parent: dispatch");
     const child = await spawnChild(parent.id, "final child: work", { notify: "final" });
@@ -2364,17 +2359,15 @@ describe("session notify policy (#767)", () => {
     spawnTurn.release();
     await until(async () => (await status(child.session_id)).status === "idle", "final spawn idle");
 
-    const firstReport = await until(
-      async () =>
-        (await inbox(parent.id)).find(
-          (message) =>
-            message.sender_session_id === child.session_id &&
-            message.body.includes("outcome=finished"),
-        ),
-      "final first report",
-    );
-    expect(firstReport.body).not.toContain("Last reply:");
-    expect(JSON.stringify(firstReport.delivery ?? {})).not.toContain("Last reply:");
+    const cards = async () =>
+      (await inbox(parent.id)).filter(
+        (message) =>
+          message.sender_session_id === child.session_id &&
+          message.body.startsWith("[orc child-session"),
+      );
+    // Completing an ordinary turn is not termination: nothing is reported yet.
+    await Bun.sleep(200);
+    expect(await cards()).toHaveLength(0);
 
     await humanSend(child.session_id, "final child: second turn");
     const secondTurn = await turnFor("final child: second turn");
@@ -2383,19 +2376,200 @@ describe("session notify policy (#767)", () => {
       async () => (await status(child.session_id)).status === "idle",
       "final second idle",
     );
-    await Bun.sleep(100);
+    await Bun.sleep(200);
+    expect(await cards()).toHaveLength(0);
 
-    const cards = (await inbox(parent.id)).filter(
-      (message) =>
-        message.sender_session_id === child.session_id &&
-        message.body.startsWith("[orc child-session"),
+    // Session termination (stopping a running turn) produces exactly one report.
+    await humanSend(child.session_id, "final child: terminating turn");
+    const finalTurn = await turnFor("final child: terminating turn");
+    expect((await req(app, "POST", `/sessions/live/${child.session_id}/stop`)).status).toBe(200);
+    await until(async () => (await status(child.session_id)).status === "stopped", "final stopped");
+    finalTurn.release();
+    const report = await until(
+      async () => (await cards()).find((card) => card.body.includes("outcome=stopped")),
+      "final stop report",
     );
-    expect(cards).toHaveLength(1);
-    expect(cards[0]?.id).toBe(firstReport.id);
+    expect(report.body).not.toContain("Last reply:");
+    expect(JSON.stringify(report.delivery ?? {})).not.toContain("Last reply:");
+    await Bun.sleep(200);
+    expect(await cards()).toHaveLength(1);
 
     parentTurn.release();
     for (const turn of turns) turn.release();
     await until(() => !chatControl().running(parent.id), "final parent idle");
+  });
+
+  test("native turn attribution fails closed until this process observes a boundary", async () => {
+    const db = getSqlite();
+    const insert = (id: string, runtime: string, spawnedFrom: string | null) =>
+      db
+        .query(
+          `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title, spawned_from_session_id)
+           VALUES (?, '__live-sessions__', 'claude', 'direct', ?, 'idle', ?, ?)`,
+        )
+        .run(id, runtime, id, spawnedFrom);
+    const parentId = "native-attr-parent";
+    const childId = "native-attr-child";
+    const childNative = "native-attr-child-runtime";
+    insert(parentId, "native-attr-parent-runtime", null);
+    insert(childId, childNative, parentId);
+    const row = {
+      id: childId,
+      backend: "claude",
+      runtime_session_id: childNative,
+      title: "native child",
+      spawned_from_session_id: parentId,
+      notify: "auto",
+    };
+    const mails = new SessionMessageStore(db);
+    const deliverRequest = (body: string) => {
+      mails.create(
+        { session_id: childId, body, mode: "queue" },
+        { kind: "session", session_id: parentId, label: "parent session" },
+      );
+      mails.deliver(
+        mails.claim("claude", childNative).map((entry) => entry.id),
+        "hook",
+      );
+    };
+    const cards = () =>
+      mails
+        .list(parentId)
+        .filter(
+          (message) =>
+            message.sender_session_id === childId && message.body.startsWith("[orc child-session"),
+        );
+
+    // First sight (e.g. after a restart): the running boundary was never seen,
+    // so the request inside this turn must not make it parent-started.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliverRequest("private request one");
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    expect(cards()).toHaveLength(0);
+
+    // Once this process observes the boundary, the next finished turn attributes.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliverRequest("request two");
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    await until(
+      () => cards().some((message) => message.body.includes("outcome=finished")),
+      "native card",
+    );
+    expect(cards()).toHaveLength(1);
+  });
+
+  test("native attribution covers input delivered before the running observation", async () => {
+    const db = getSqlite();
+    const insert = (id: string, runtime: string, spawnedFrom: string | null) =>
+      db
+        .query(
+          `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title, spawned_from_session_id)
+           VALUES (?, '__live-sessions__', 'claude', 'direct', ?, 'idle', ?, ?)`,
+        )
+        .run(id, runtime, id, spawnedFrom);
+    const parentId = "native-window-parent";
+    const childId = "native-window-child";
+    const childNative = "native-window-child-runtime";
+    insert(parentId, "native-window-parent-runtime", null);
+    insert(childId, childNative, parentId);
+    const row = {
+      id: childId,
+      backend: "claude",
+      runtime_session_id: childNative,
+      title: "native child",
+      spawned_from_session_id: parentId,
+      notify: "auto",
+    };
+    const mails = new SessionMessageStore(db);
+    const deliver = (body: string, sender: { kind: "human" | "session"; session_id?: string }) => {
+      mails.create(
+        { session_id: childId, body, mode: "queue" },
+        sender.kind === "session"
+          ? { kind: "session", session_id: sender.session_id, label: "parent session" }
+          : { kind: "human", label: "human relay" },
+      );
+      mails.deliver(
+        mails.claim("claude", childNative).map((entry) => entry.id),
+        "hook",
+      );
+    };
+    const cards = () =>
+      mails
+        .list(parentId)
+        .filter(
+          (message) =>
+            message.sender_session_id === childId && message.body.startsWith("[orc child-session"),
+        );
+
+    // Observe the idle boundary, then a human relay wakes the turn. The watcher
+    // only notices it running afterwards, so attributing from the observation
+    // time would drop the human input from the window and leak the answer.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliver("private human answer", { kind: "human" });
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliver("parent request", { kind: "session", session_id: parentId });
+    // Separate the idle boundary from the turn's deliveries so the next turn's
+    // window starts after them (the real watcher observes seconds apart).
+    await Bun.sleep(5);
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    // The human input delivered before the running observation makes it mixed.
+    expect(cards()).toHaveLength(0);
+
+    // A pure parent-started turn still forwards exactly one card.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    await Bun.sleep(5);
+    deliver("parent request two", { kind: "session", session_id: parentId });
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    await until(
+      () => cards().some((message) => message.body.includes("outcome=finished")),
+      "native card",
+    );
+    expect(cards()).toHaveLength(1);
   });
 
   test("only the starter or an ancestor can change a child's report policy", async () => {

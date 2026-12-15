@@ -159,6 +159,7 @@ export async function sendToSession(
   request: SessionMessageCreate,
   sender: SessionMessageSender,
   structuredDelivery?: SessionDelivery | null,
+  fallbackRequests?: readonly string[],
 ): Promise<SessionMessageResult> {
   const mails = new SessionMessageStore(getSqlite());
   const chats = new ChatStore(getSqlite());
@@ -242,6 +243,7 @@ export async function sendToSession(
           ...(links?.length ? { links } : {}),
         }
       : (structuredDelivery ?? null),
+    fallbackRequests,
   );
   let delivery: SessionMessageResult["target"]["delivery"] = chat
     ? "chat"
@@ -504,33 +506,26 @@ export function notifySpawner(thread: ChatThread, eventId: string, outcome: Chil
   const policy = spawn.notify ?? DEFAULT_SESSION_NOTIFY;
   if (policy === "none") return;
   const waiting = outcome === "question" || outcome === "approval";
-  // `final` reports each child once, at its first finished, failed, stopped or
-  // interrupted outcome; the stable request id below dedupes every later turn.
-  const terminal =
-    outcome === "finished" ||
-    outcome === "failed" ||
-    outcome === "stopped" ||
-    outcome === "interrupted";
+  // `final` reports once, at session termination. Completing an ordinary turn
+  // (`finished`) is not termination; only a failure, stop or interruption is.
+  const terminal = outcome === "failed" || outcome === "stopped" || outcome === "interrupted";
   const parentStarted = turnStartedByParent(thread);
   // Human-started finished turns are never forwarded.
   if (policy === "auto" && outcome === "finished" && !parentStarted) return;
   // final reports only the terminal session outcome, once.
   if (policy === "final" && !terminal) return;
-  // Suppress only the duplicate finished result. A failure, stop or waiting card
-  // must still reach the parent even when a reply already answered this turn.
+  // A finished result that already has a delivered (or queued) answer must not
+  // be forwarded again. Failure, stop and waiting cards always reach the parent.
   const triggers = thread.turn?.originRequestIds ?? [];
-  if (
-    policy !== "final" &&
-    outcome === "finished" &&
-    parentStarted &&
-    triggers.length > 0 &&
-    new SessionMessageStore(getSqlite()).hasReplyForRequest({
+  let reserve: string[] = [];
+  if (policy !== "final" && outcome === "finished" && parentStarted && triggers.length > 0) {
+    reserve = new SessionMessageStore(getSqlite()).openRequestIds({
       senderSessionId: thread.id,
       targetSessionId: spawn.sessionId,
       requestIds: triggers,
-    })
-  )
-    return;
+    });
+    if (!reserve.length) return;
+  }
   // auto: excerpts only for parent-started turns. all: today's behavior. final: compact.
   const includeReply =
     policy === "all" ? !waiting : policy === "final" ? false : parentStarted && !waiting;
@@ -559,6 +554,7 @@ export function notifySpawner(thread: ChatThread, eventId: string, outcome: Chil
       label: `child session ${thread.title}`.slice(0, 200),
     },
     card.delivery,
+    reserve.length ? reserve : undefined,
   ).catch((error) =>
     logger.warn("Could not notify the parent session", {
       child: thread.id,
@@ -603,7 +599,15 @@ function childOutcomeCard(input: {
   };
 }
 
-const nativeTurnStarts = new Map<string, number>();
+/**
+ * Per-native session observation, so turn attribution can fail closed. A turn is
+ * only attributed when this process saw the non-running boundary it started from;
+ * after a restart or a gap the window is unknown and the turn stays status-only.
+ */
+const nativeObservations = new Map<
+  string,
+  { lastStatus: string; turnStart: number | null; lastNonRunningAt: number | null }
+>();
 
 /**
  * D4 native reader: a gateway child's notify policy is consumed here, on the
@@ -650,22 +654,49 @@ export function notifyNativeParent(
         : false),
   );
   if (managed) return;
-  if (transition.status === "running" && transition.previous !== "running")
-    nativeTurnStarts.set(row.id, Date.now());
+  const observed = nativeObservations.get(row.id);
+  // A running turn's window starts only if this process observed the non-running
+  // boundary it came from. Anything else (first sight, restart, dropped event)
+  // is unattributable and must not read as parent-started.
+  const boundaryObserved =
+    observed !== undefined &&
+    transition.previous !== null &&
+    observed.lastStatus === transition.previous;
+  const now = Date.now();
+  let turnStart: number | null = null;
+  if (transition.status === "running")
+    turnStart =
+      transition.previous === "running"
+        ? (observed?.turnStart ?? null)
+        : boundaryObserved
+          ? // Start where the turn really began: the last observed non-running
+            // boundary, not the moment we noticed it running. Requests delivered
+            // between the real turn start and this observation (e.g. the human
+            // relay that woke the turn) stay inside the attribution window, so a
+            // mixed batch is still read as human and stays private.
+            (observed?.lastNonRunningAt ?? now)
+          : null;
+  else if (transition.previous === "running") turnStart = observed?.turnStart ?? null;
+  nativeObservations.set(row.id, {
+    lastStatus: transition.status,
+    turnStart: transition.status === "running" ? turnStart : null,
+    lastNonRunningAt: transition.status !== "running" ? now : (observed?.lastNonRunningAt ?? null),
+  });
   const waiting = transition.waiting;
   let outcome: ChildOutcome;
+  // The adapter's SessionStatus is running|idle|stopped; a gateway "error" status
+  // never reaches this classifier, so there is no error outcome to restore.
   if (transition.status === "stopped" && transition.previous !== "stopped") outcome = "stopped";
   else if (waiting && !transition.wasWaiting)
     outcome = transition.waitingReason === "permission" ? "approval" : "question";
   else if (transition.previous === "running" && transition.status !== "running" && !waiting)
     outcome = "finished";
   else return;
-  const turnStart = nativeTurnStarts.get(row.id);
   const mails = new SessionMessageStore(getSqlite());
-  // A restart loses the turn-start marker; without it no turn is provably
-  // parent-started, so private human text stays private.
+  // Without a provable turn window no request is parent-started, so private
+  // human text stays private (fail closed).
   const requests =
-    turnStart === undefined
+    turnStart === null
       ? []
       : mails.deliveredRequests({ sessionId: row.id, nativeId, since: turnStart });
   // A batch that carries any human input belongs to the human: even a parent
@@ -682,23 +713,20 @@ export function notifyNativeParent(
       );
   const parentStarted = fromParent.length > 0;
   if (policy === "auto" && outcome === "finished" && !parentStarted) return;
-  // `final` sends one report per child, at its first terminal outcome; the
-  // stable request id below dedupes later turns exactly like the chat path.
-  const terminal = outcome === "finished" || outcome === "stopped";
+  // `final` reports once, at session termination. A native session returning to
+  // idle after a turn (`finished`) is an ordinary turn boundary, not termination.
+  const terminal = outcome === "stopped";
   if (policy === "final" && !terminal) return;
   const triggers = fromParent.map((request) => request.id);
-  if (
-    policy !== "final" &&
-    outcome === "finished" &&
-    parentStarted &&
-    triggers.length > 0 &&
-    mails.hasReplyForRequest({
+  let reserve: string[] = [];
+  if (policy !== "final" && outcome === "finished" && parentStarted && triggers.length > 0) {
+    reserve = mails.openRequestIds({
       senderSessionId: row.id,
       targetSessionId: parent,
       requestIds: triggers,
-    })
-  )
-    return;
+    });
+    if (!reserve.length) return;
+  }
   const includeReply =
     policy === "all" ? !waiting : policy === "final" ? false : parentStarted && !waiting;
   const card = childOutcomeCard({
@@ -725,6 +753,7 @@ export function notifyNativeParent(
       label: `child session ${row.title ?? row.id}`.slice(0, 200),
     },
     card.delivery,
+    reserve.length ? reserve : undefined,
   ).catch((error) =>
     logger.warn("Could not notify the parent session", {
       child: row.id,

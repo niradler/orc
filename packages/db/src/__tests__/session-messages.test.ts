@@ -277,7 +277,16 @@ test("migrates a legacy session_messages table missing the delivery column", () 
   }
 });
 
-test("durable queued and in-flight replies answer a request; a whole batch is required", () => {
+function answered(
+  store: SessionMessageStore,
+  requestIds: string[],
+  senderSessionId = "child",
+  targetSessionId = "parent",
+): boolean {
+  return store.hasReplyForRequest({ senderSessionId, targetSessionId, requestIds });
+}
+
+test("only a delivered reply answers a request; queued and in-flight do not", () => {
   const { store } = fixture([
     { id: "parent", backend: "claude", native: "native-parent" },
     { id: "child", backend: "claude", native: "native-child" },
@@ -289,39 +298,334 @@ test("durable queued and in-flight replies answer a request; a whole batch is re
     agent("child"),
   );
 
-  // A queued reply is durable: a restart before delivery must not re-forward.
+  // Queued is durable but not delivered, so it is not an answer yet.
   expect(reply.state).toBe("queued");
-  expect(
-    store.hasReplyForRequest({
-      senderSessionId: "child",
-      targetSessionId: "parent",
-      requestIds: [first.id],
-    }),
-  ).toBe(true);
+  expect(answered(store, [first.id])).toBe(false);
 
-  // An in-flight reply still answers the request.
+  // In flight is still not delivered.
   store.claimTarget("parent");
   expect(store.get(reply.id).state).toBe("delivering");
-  expect(
-    store.hasReplyForRequest({
-      senderSessionId: "child",
-      targetSessionId: "parent",
-      requestIds: [first.id],
-    }),
-  ).toBe(true);
+  expect(answered(store, [first.id])).toBe(false);
+
+  store.deliver([reply.id], "chat");
+  expect(answered(store, [first.id])).toBe(true);
 
   // Answering one request in a multi-request batch is not the whole batch.
+  expect(answered(store, [first.id, second.id])).toBe(false);
+  // The reservation already covers the answered request; only the other is open.
   expect(
-    store.hasReplyForRequest({
+    store.openRequestIds({
       senderSessionId: "child",
       targetSessionId: "parent",
       requestIds: [first.id, second.id],
     }),
-  ).toBe(false);
+  ).toEqual([second.id]);
 });
 
-test("a cancelled or failed reply no longer counts as answered", () => {
+test("a notify-mode delivery is an FYI, never an answer", () => {
   const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const note = store.create(
+    { session_id: "parent", body: "fyi", reply_to: request.id, mode: "notify" },
+    agent("child"),
+    { kind: "notify", title: "fyi", summary: "fyi" },
+  );
+  store.claimNotify(["parent"]);
+  store.deliver([note.id], "chat");
+  expect(store.get(note.id).state).toBe("delivered");
+  expect(answered(store, [request.id])).toBe(false);
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([request.id]);
+});
+
+test("a queued automatic fallback reserves the request and an explicit reply supersedes it", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  // Fallback first: the child finished before its explicit reply was consumed.
+  const fallback = store.create({ session_id: "parent", body: "auto card" }, agent("child"), null, [
+    request.id,
+  ]);
+  expect(fallback.state).toBe("queued");
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([]);
+
+  // The explicit reply wins the reservation and the queued fallback is dropped.
+  const reply = store.create(
+    { session_id: "parent", body: "real answer", reply_to: request.id },
+    agent("child"),
+  );
+  expect(store.get(fallback.id).state).toBe("cancelled");
+  expect(store.claimTarget("parent").map((entry) => entry.id)).toEqual([reply.id]);
+});
+
+test("a superseded fallback is revived when the explicit reply fails", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const fallback = store.create({ session_id: "parent", body: "auto card" }, agent("child"), null, [
+    request.id,
+  ]);
+  const reply = store.create(
+    { session_id: "parent", body: "real answer", reply_to: request.id },
+    agent("child"),
+  );
+  expect(store.get(fallback.id).state).toBe("cancelled");
+
+  // The reply dies before the parent consumes it.
+  const claimed = store.claimTarget("parent");
+  expect(claimed.map((entry) => entry.id)).toEqual([reply.id]);
+  store.failed([reply.id], "delivery failed");
+
+  // The original turn-end card returns to the queue and owns the request again.
+  expect(store.get(fallback.id).state).toBe("queued");
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([]);
+  // Exactly that one result is delivered, with its original content.
+  const delivered = store.claimTarget("parent");
+  expect(delivered.map((entry) => entry.id)).toEqual([fallback.id]);
+  expect(delivered[0]?.body).toBe("auto card");
+});
+
+test("a superseded fallback is revived when the explicit reply is interrupted by a restart", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const fallback = store.create({ session_id: "parent", body: "auto card" }, agent("child"), null, [
+    request.id,
+  ]);
+  store.create({ session_id: "parent", body: "real answer", reply_to: request.id }, agent("child"));
+  expect(store.get(fallback.id).state).toBe("cancelled");
+
+  store.claimTarget("parent");
+  expect(store.interruptInFlight()).toBe(1);
+
+  expect(store.get(fallback.id).state).toBe("queued");
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([]);
+  expect(store.claimTarget("parent").map((entry) => entry.id)).toEqual([fallback.id]);
+});
+
+test("a delivered reply keeps its request and a later failure revives nothing", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const fallback = store.create({ session_id: "parent", body: "auto card" }, agent("child"), null, [
+    request.id,
+  ]);
+  const reply = store.create(
+    { session_id: "parent", body: "real answer", reply_to: request.id },
+    agent("child"),
+  );
+  store.claimTarget("parent");
+  store.deliver([reply.id], "chat");
+  expect(answered(store, [request.id])).toBe(true);
+
+  // An unrelated message failing must not touch this request's result.
+  const unrelated = store.create({ session_id: "parent", body: "other" }, agent("other-child"));
+  store.claimTarget("parent");
+  store.failed([unrelated.id], "delivery failed");
+  // Even a late failure signal for the already-delivered reply is a no-op.
+  store.failed([reply.id], "late failure");
+
+  expect(store.get(fallback.id).state).toBe("cancelled");
+  expect(answered(store, [request.id])).toBe(true);
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([]);
+});
+
+test("a pruned superseded fallback leaves the request open when the reply dies", () => {
+  const { store, advance } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const fallback = store.create({ session_id: "parent", body: "auto card" }, agent("child"), null, [
+    request.id,
+  ]);
+  const reply = store.create(
+    { session_id: "parent", body: "real answer", reply_to: request.id },
+    agent("child"),
+  );
+  expect(store.get(fallback.id).state).toBe("cancelled");
+
+  // Age the cancelled fallback past retention and let a create trigger prune().
+  advance(7 * 24 * 60 * 60 * 1000 + 1_000);
+  store.create({ session_id: "parent", body: "trigger prune" }, agent("parent"));
+  expect(() => store.get(fallback.id)).toThrow();
+
+  store.claimTarget("parent");
+  store.failed([reply.id], "delivery failed");
+  // Nothing to revive: the request is simply open for a later notification.
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([request.id]);
+});
+
+test("a reply queued before the fallback leaves no open request", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  store.create({ session_id: "parent", body: "answer", reply_to: request.id }, agent("child"));
+  // The caller must see nothing open, so no fallback is queued behind the reply.
+  expect(
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    }),
+  ).toEqual([]);
+});
+
+test("a failed, cancelled or interrupted reply releases its request", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const open = () =>
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    });
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+
+  const failed = store.create(
+    { session_id: "parent", body: "answer", reply_to: request.id },
+    agent("child"),
+  );
+  store.claimTarget("parent");
+  store.failed([failed.id], "delivery failed");
+  expect(answered(store, [request.id])).toBe(false);
+  expect(open()).toEqual([request.id]);
+
+  const interrupted = store.create(
+    { session_id: "parent", body: "answer two", reply_to: request.id },
+    agent("child"),
+  );
+  store.claimTarget("parent");
+  store.interrupted([interrupted.id]);
+  expect(open()).toEqual([request.id]);
+
+  const cancelled = store.create(
+    { session_id: "parent", body: "answer three", reply_to: request.id },
+    agent("child"),
+  );
+  store.cancel(cancelled.id);
+  expect(open()).toEqual([request.id]);
+});
+
+test("a second explicit reply for one request returns the existing receipt", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const first = store.create(
+    { session_id: "parent", body: "answer", reply_to: request.id },
+    agent("child"),
+  );
+  const second = store.create(
+    { session_id: "parent", body: "answer", reply_to: request.id },
+    agent("child"),
+  );
+  expect(second.id).toBe(first.id);
+  expect(store.list("parent").filter((entry) => entry.reply_to === request.id)).toHaveLength(1);
+});
+
+test("a reply arriving after the fallback is claimed returns that result, not a duplicate", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  store.create({ session_id: "parent", body: "auto card" }, agent("child"), null, [request.id]);
+  const claimed = store.claimTarget("parent");
+  expect(claimed.map((entry) => entry.state)).toEqual(["delivering"]);
+  const reply = store.create(
+    { session_id: "parent", body: "explicit answer", reply_to: request.id },
+    agent("child"),
+  );
+  expect(claimed[0]?.id).toBe(reply.id);
+  expect(store.list("parent").filter((entry) => entry.state === "queued")).toHaveLength(0);
+});
+
+test("a reply interrupted by a restart releases its request and a later reply takes over", () => {
+  const { store } = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  const request = store.create({ session_id: "child", body: "question" }, agent("parent"));
+  const open = () =>
+    store.openRequestIds({
+      senderSessionId: "child",
+      targetSessionId: "parent",
+      requestIds: [request.id],
+    });
+  const first = store.create(
+    { session_id: "parent", body: "answer", reply_to: request.id },
+    agent("child"),
+  );
+  store.claimTarget("parent");
+  expect(store.interruptInFlight()).toBe(1);
+  expect(store.get(first.id).state).toBe("interrupted");
+  expect(open()).toEqual([request.id]);
+
+  // The stale reservation must not swallow the retry; the new reply owns it.
+  const retry = store.create(
+    { session_id: "parent", body: "answer again", reply_to: request.id },
+    agent("child"),
+  );
+  expect(open()).toEqual([]);
+  store.claimTarget("parent");
+  store.deliver([retry.id], "chat");
+  expect(answered(store, [request.id])).toBe(true);
+});
+
+test("a queued reply stays reserved across a restart", () => {
+  const { db, store } = fixture([
     { id: "parent", backend: "claude", native: "native-parent" },
     { id: "child", backend: "claude", native: "native-child" },
   ]);
@@ -330,14 +634,13 @@ test("a cancelled or failed reply no longer counts as answered", () => {
     { session_id: "parent", body: "answer", reply_to: request.id },
     agent("child"),
   );
-  store.claimTarget("parent");
-  store.failed([reply.id], "delivery failed");
-  // A failure keeps the automatic forward visible, so it must not suppress it.
+  const restarted = new SessionMessageStore(db, () => 2_000_000);
+  expect(restarted.get(reply.id).state).toBe("queued");
   expect(
-    store.hasReplyForRequest({
+    restarted.openRequestIds({
       senderSessionId: "child",
       targetSessionId: "parent",
       requestIds: [request.id],
     }),
-  ).toBe(false);
+  ).toEqual([]);
 });

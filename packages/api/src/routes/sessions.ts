@@ -1536,12 +1536,14 @@ function sessionAncestorIds(
   const { thread, gateway } = session;
   if (thread) for (const id of spawnChain(thread.id)) addSessionIds(ids, id);
   const seen = new Set<string>();
-  let parent = gateway?.spawned_from_session_id ?? gateway?.parent_session_id ?? null;
+  // Only the ORC spawn marker grants ancestor authority; native process
+  // parentage is informational and must not widen it.
+  let parent = gateway?.spawned_from_session_id ?? null;
   while (parent && !seen.has(parent)) {
     seen.add(parent);
     addSessionIds(ids, parent);
     const ref = resolveSessionRef(parent);
-    parent = ref?.gateway?.spawned_from_session_id ?? ref?.gateway?.parent_session_id ?? null;
+    parent = ref?.gateway?.spawned_from_session_id ?? null;
   }
   return ids;
 }
