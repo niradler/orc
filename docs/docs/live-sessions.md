@@ -386,8 +386,10 @@ session-origin message starts the turn, the envelope also says **This turn was
 started by session `<id>`, not by the human**; attribution is computed on the
 server and never taken from the message text. Both sides get the contract
 line: a reply does not obligate another reply, and further work needs an
-explicit request. A chain still ends after three hops, and `reply_to` keeps
-out-of-order answers on the right thread.
+explicit request. A chain ends after three hops. A fresh human assignment
+starts a new chain in the same chat. A reply using `reply_to` continues the
+original request's chain, even if newer requests have arrived. Omitting
+`reply_to` during an agent-driven turn still counts toward the limit.
 
 #### Wake
 

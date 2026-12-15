@@ -365,22 +365,66 @@ export class SessionMessageStore {
     return sender.session_id ?? sender.label;
   }
 
-  private hopFor(sender: SessionMessageSender): number {
+  private hopFor(
+    sender: SessionMessageSender,
+    replyTo: string | null | undefined,
+    triggerHop: number,
+  ): number {
     if (sender.kind !== "session" || !sender.session_id) return 0;
-    // The chain continues from the highest hop this sender already received.
-    const row = this.db
-      .query<{ hop: number | null }, [string]>(
-        `SELECT MAX(hop) AS hop FROM session_messages
-         WHERE target_session_id = ? AND sender_kind = 'session'
-           AND state IN ('delivered','delivering') AND hop > 0`,
-      )
-      .get(sender.session_id);
-    const next = (row?.hop ?? 0) + 1;
+    // A correlated reply continues the chain from the request it answers; an
+    // uncorrelated send continues the chain that triggered the sender's turn.
+    const depth = replyTo
+      ? (this.db
+          .query<{ hop: number }, [string]>("SELECT hop FROM session_messages WHERE id = ?")
+          .get(replyTo)?.hop ?? 0)
+      : triggerHop;
+    const next = depth + 1;
     if (next > SESSION_MESSAGE_HOP_LIMIT)
       throw new ConflictError(
         `Message hop limit (${SESSION_MESSAGE_HOP_LIMIT}) reached; ask a human to relay this request`,
       );
     return next;
+  }
+
+  /** Highest hop among the given message ids; 0 when none encode a chain depth. */
+  triggerHopForRequests(ids: readonly string[]): number {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return 0;
+    const row = this.db
+      .query<{ hop: number | null }, string[]>(
+        `SELECT MAX(hop) AS hop FROM session_messages
+         WHERE id IN (${unique.map(() => "?").join(",")})`,
+      )
+      .get(...unique);
+    return row?.hop ?? 0;
+  }
+
+  /**
+   * Highest hop of session messages delivered to a target that could have
+   * triggered its current turn. With a proven window only messages delivered
+   * since it count; otherwise just the in-flight rows, which a restart
+   * interrupts so a later human turn starts a fresh chain.
+   */
+  triggerHopForTarget(sessionId: string, since: number | null): number {
+    const row =
+      since === null
+        ? this.db
+            .query<{ hop: number | null }, [string]>(
+              `SELECT MAX(hop) AS hop FROM session_messages
+               WHERE target_session_id = ? AND sender_kind = 'session'
+                 AND hop > 0 AND state = 'delivering' AND NOT ${NOTIFY}`,
+            )
+            .get(sessionId)
+        : this.db
+            .query<{ hop: number | null }, [string, number]>(
+              `SELECT MAX(hop) AS hop FROM session_messages
+               WHERE target_session_id = ? AND sender_kind = 'session'
+                 AND hop > 0 AND NOT ${NOTIFY}
+                 AND (state = 'delivering'
+                      OR (state = 'delivered' AND delivered_at >= ?))`,
+            )
+            .get(sessionId, since);
+    return row?.hop ?? 0;
   }
 
   private checkRate(sender: SessionMessageSender, targetSessionId: string): void {
@@ -440,6 +484,7 @@ export class SessionMessageStore {
     sender: SessionMessageSender,
     delivery?: SessionDelivery | null,
     fallbackRequests?: readonly string[],
+    triggerHop = 0,
   ): SessionMessage {
     const normalizedSender = {
       ...sender,
@@ -504,7 +549,10 @@ export class SessionMessageStore {
           return this.get(held.message_id);
         this.prune();
         this.checkRate(normalizedSender, target.id);
-        const hop = this.hopFor(normalizedSender);
+        const hop =
+          normalizedSender.kind === "system" && fallbackRequests?.length
+            ? this.triggerHopForRequests(fallbackRequests)
+            : this.hopFor(normalizedSender, input.reply_to, triggerHop);
         const position =
           this.db
             .query<{ position: number | null }, [string]>(

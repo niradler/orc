@@ -230,6 +230,27 @@ export async function sendToSession(
   }
   if (notify && !chat)
     throw new ConflictError("mode notify only reaches ORC chat sessions; use mode queue");
+  // An uncorrelated send continues the chain that triggered the sender's turn.
+  // A reply derives its depth from the request it answers inside the store.
+  let triggerHop = 0;
+  if (!effectiveInput.reply_to && sender.kind === "session" && sender.session_id) {
+    const thread = chats.get(sender.session_id);
+    if (thread) {
+      const lease = thread.turn;
+      if (lease?.status === "running") {
+        // Hook deliveries can join an active turn after its lease was claimed.
+        triggerHop = Math.max(
+          mails.triggerHopForRequests(lease.originRequestIds ?? []),
+          mails.triggerHopForTarget(sender.session_id, lease.startedAt),
+        );
+      }
+    } else {
+      triggerHop = mails.triggerHopForTarget(
+        sender.session_id,
+        nativeObservations.get(sender.session_id)?.turnStart ?? null,
+      );
+    }
+  }
   const message = mails.create(
     effectiveInput,
     sender,
@@ -244,6 +265,7 @@ export async function sendToSession(
         }
       : (structuredDelivery ?? null),
     fallbackRequests,
+    triggerHop,
   );
   let delivery: SessionMessageResult["target"]["delivery"] = chat
     ? "chat"
@@ -632,28 +654,6 @@ export function notifyNativeParent(
     waitingReason?: "question" | "permission" | "dialog" | null;
   },
 ): void {
-  // Only the ORC spawn marker counts; native process parentage is not a spawn.
-  const parent = row.spawned_from_session_id;
-  if (!parent) return;
-  const policy =
-    row.notify === "all" || row.notify === "final" || row.notify === "none"
-      ? row.notify
-      : DEFAULT_SESSION_NOTIFY;
-  if (policy === "none") return;
-  const host = row.execution_host ?? null;
-  const nativeId = row.runtime_session_id;
-  // An ORC chat turn on this native session reports through notifySpawner instead.
-  const backends =
-    row.backend === "codex" || row.backend === "codex-cli" ? ["codex", "codex-cli"] : [row.backend];
-  const chats = new ChatStore(getSqlite());
-  const managed = backends.some(
-    (backend) =>
-      (nativeId && activeTurns.has(turnKey(host, backend, nativeId))) ||
-      (nativeId
-        ? chats.byRuntime(backend, host, nativeId).some((thread) => activeTurns.has(thread.id))
-        : false),
-  );
-  if (managed) return;
   const observed = nativeObservations.get(row.id);
   // A running turn's window starts only if this process observed the non-running
   // boundary it came from. Anything else (first sight, restart, dropped event)
@@ -677,11 +677,36 @@ export function notifyNativeParent(
             (observed?.lastNonRunningAt ?? now)
           : null;
   else if (transition.previous === "running") turnStart = observed?.turnStart ?? null;
-  nativeObservations.set(row.id, {
-    lastStatus: transition.status,
-    turnStart: transition.status === "running" ? turnStart : null,
-    lastNonRunningAt: transition.status !== "running" ? now : (observed?.lastNonRunningAt ?? null),
-  });
+  if (transition.status === "stopped") nativeObservations.delete(row.id);
+  else
+    nativeObservations.set(row.id, {
+      lastStatus: transition.status,
+      turnStart: transition.status === "running" ? turnStart : null,
+      lastNonRunningAt:
+        transition.status !== "running" ? now : (observed?.lastNonRunningAt ?? null),
+    });
+  // Only the ORC spawn marker counts; native process parentage is not a spawn.
+  const parent = row.spawned_from_session_id;
+  if (!parent) return;
+  const policy =
+    row.notify === "all" || row.notify === "final" || row.notify === "none"
+      ? row.notify
+      : DEFAULT_SESSION_NOTIFY;
+  if (policy === "none") return;
+  const host = row.execution_host ?? null;
+  const nativeId = row.runtime_session_id;
+  // An ORC chat turn on this native session reports through notifySpawner instead.
+  const backends =
+    row.backend === "codex" || row.backend === "codex-cli" ? ["codex", "codex-cli"] : [row.backend];
+  const chats = new ChatStore(getSqlite());
+  const managed = backends.some(
+    (backend) =>
+      (nativeId && activeTurns.has(turnKey(host, backend, nativeId))) ||
+      (nativeId
+        ? chats.byRuntime(backend, host, nativeId).some((thread) => activeTurns.has(thread.id))
+        : false),
+  );
+  if (managed) return;
   const waiting = transition.waiting;
   let outcome: ChildOutcome;
   // The adapter's SessionStatus is running|idle|stopped; a gateway "error" status

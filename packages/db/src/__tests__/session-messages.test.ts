@@ -80,40 +80,119 @@ test("resolves a native target id and delivers only at a claimed safe point", ()
   }
 });
 
-test("stops an agent ping-pong at the hop limit", () => {
+test("continues a correlated reply chain and blocks the fourth hop", () => {
   const { db, store } = fixture([
     { id: "s1", backend: "claude" },
     { id: "s2", backend: "codex" },
   ]);
   try {
-    const relay = (target: string) => {
-      const message = store.create({ session_id: target, body: `to ${target}` }, human);
-      store.claim(message.target_backend, message.target_native_id as string);
-      store.deliver([message.id], "hook");
-      return message;
-    };
-    relay("s1");
-    const first = store.create({ session_id: "s2", body: "one" }, agent("s1"));
+    const request = store.create({ session_id: "s1", body: "question" }, human);
+    const first = store.create(
+      { session_id: "s2", body: "one", reply_to: request.id },
+      agent("s1"),
+    );
     expect(first.hop).toBe(1);
-    store.deliver(
-      store.claim("codex", "native-s2").map((entry) => entry.id),
-      "hook",
-    );
-    const second = store.create({ session_id: "s1", body: "two" }, agent("s2"));
+    const second = store.create({ session_id: "s1", body: "two", reply_to: first.id }, agent("s2"));
     expect(second.hop).toBe(2);
-    store.deliver(
-      store.claim("claude", "native-s1").map((entry) => entry.id),
-      "hook",
+    const third = store.create(
+      { session_id: "s2", body: "three", reply_to: second.id },
+      agent("s1"),
     );
-    const third = store.create({ session_id: "s2", body: "three" }, agent("s1"));
     expect(third.hop).toBe(3);
-    store.deliver(
-      store.claim("codex", "native-s2").map((entry) => entry.id),
-      "hook",
+    expect(() =>
+      store.create({ session_id: "s1", body: "four", reply_to: third.id }, agent("s2")),
+    ).toThrow(/hop limit/);
+  } finally {
+    db.close();
+  }
+});
+
+test("an uncorrelated send continues the turn trigger and a fresh chain starts at hop 1", () => {
+  const { db, store } = fixture([
+    { id: "s1", backend: "claude" },
+    { id: "s2", backend: "codex" },
+  ]);
+  try {
+    const trigger = store.create(
+      { session_id: "s1", body: "trigger" },
+      agent("s2"),
+      null,
+      undefined,
+      1,
     );
-    expect(() => store.create({ session_id: "s1", body: "four" }, agent("s2"))).toThrow(
-      /hop limit/,
+    expect(trigger.hop).toBe(2);
+    expect(store.triggerHopForRequests([trigger.id])).toBe(2);
+    expect(store.triggerHopForRequests([])).toBe(0);
+    expect(
+      store.create({ session_id: "s2", body: "continues" }, agent("s1"), null, undefined, 2).hop,
+    ).toBe(3);
+    expect(() =>
+      store.create({ session_id: "s2", body: "too deep" }, agent("s1"), null, undefined, 3),
+    ).toThrow(/hop limit/);
+    // No trigger request: a human-started chain begins at hop 1.
+    expect(store.create({ session_id: "s2", body: "fresh" }, agent("s1")).hop).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
+test("a correlated reply derives its depth from the answered request, not the inbox", () => {
+  const { db, store } = fixture([
+    { id: "s1", backend: "claude" },
+    { id: "s2", backend: "codex" },
+  ]);
+  try {
+    const request = store.create({ session_id: "s1", body: "human request" }, human);
+    // A higher-hop unrelated message sits in the sender's retained inbox.
+    const higher = store.create(
+      { session_id: "s1", body: "unrelated" },
+      agent("s2"),
+      null,
+      undefined,
+      2,
     );
+    expect(higher.hop).toBe(3);
+    expect(
+      store.create({ session_id: "s2", body: "answer", reply_to: request.id }, agent("s1")).hop,
+    ).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
+test("counts only the proven trigger window and resets interrupted in-flight hops", () => {
+  const { db, store } = fixture([{ id: "s1", backend: "claude" }]);
+  try {
+    const windowStart = store.now();
+    const delivered = store.create(
+      { session_id: "s1", body: "in window" },
+      agent("s2"),
+      null,
+      undefined,
+      2,
+    );
+    store.claim("claude", "native-s1");
+    store.deliver([delivered.id], "hook");
+    expect(store.triggerHopForTarget("s1", windowStart)).toBe(3);
+    // A window that begins after delivery does not include it.
+    expect(store.triggerHopForTarget("s1", (store.get(delivered.id).delivered_at ?? 0) + 1)).toBe(
+      0,
+    );
+
+    // Unprovable window: only in-flight rows count.
+    const inFlight = store.create(
+      { session_id: "s1", body: "delivering" },
+      agent("s2"),
+      null,
+      undefined,
+      1,
+    );
+    expect(inFlight.hop).toBe(2);
+    store.claim("claude", "native-s1");
+    expect(store.triggerHopForTarget("s1", null)).toBe(2);
+    // A restart interrupts in-flight rows, so a later turn starts fresh.
+    store.interruptInFlight();
+    expect(store.triggerHopForTarget("s1", null)).toBe(0);
   } finally {
     db.close();
   }

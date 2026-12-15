@@ -1803,6 +1803,64 @@ describe("observable worker sessions (#533)", () => {
 });
 
 describe("session notify policy (#767)", () => {
+  test("a fresh human assignment starts a new chain after three autonomous hops", async () => {
+    const a = await startParent("first assignment", repo);
+    const b = await startParent("stand by", repo);
+    const finish = async (session: ChatThread, turn: Turn) => {
+      turn.release();
+      await until(async () => (await status(session.id)).status === "idle", "turn finished");
+    };
+    const send = (from: ChatThread, to: ChatThread, body: string, reply_to?: string) =>
+      req(app, "POST", "/session-messages", { session_id: to.id, body, reply_to }, as(from.id));
+    const wake = (text: string) =>
+      wakeUntil(() => turns.find((turn) => turn.prompt.includes(text)), text);
+
+    await finish(b, await turnFor("stand by"));
+    const one = await (await send(a, b, "request-1")).json<SessionMessageResult>();
+    expect(one.message.hop).toBe(1);
+    await finish(a, await turnFor("first assignment"));
+    const secondTurn = await wake("request-1");
+    const two = await (await send(b, a, "answer-2", one.message.id)).json<SessionMessageResult>();
+    expect(two.message.hop).toBe(2);
+    await finish(b, secondTurn);
+    const thirdTurn = await wake("answer-2");
+    const three = await (await send(a, b, "followup-3")).json<SessionMessageResult>();
+    expect(three.message.hop).toBe(3);
+    await finish(a, thirdTurn);
+    const fourthTurn = await wake("followup-3");
+    expect((await send(b, a, "autonomous fourth hop")).status).toBe(409);
+    await finish(b, fourthTurn);
+
+    await humanSend(b.id, "fresh assignment");
+    expect((await send(b, a, "late reply", three.message.id)).status).toBe(409);
+    const fresh = await send(b, a, "unrelated request");
+    expect(fresh.status).toBe(200);
+    expect((await fresh.json<SessionMessageResult>()).message.hop).toBe(1);
+    await finish(b, await turnFor("fresh assignment"));
+    await finish(a, await wake("unrelated request"));
+  });
+
+  test("a hook delivery continues the chain inside an already running human turn", async () => {
+    const a = await startParent("hook requester", repo);
+    const b = await startParent("hook recipient", repo);
+    const store = new SessionMessageStore(getSqlite());
+    const send = async (from: string, to: string) => {
+      const response = await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: to, body: "hook request", mode: "queue" },
+        as(from),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json<SessionMessageResult>()).message;
+    };
+    const first = await send(a.id, b.id);
+    expect(store.claimTarget(b.id).map((item) => item.id)).toEqual([first.id]);
+    store.deliver([first.id], "hook");
+    expect((await send(b.id, a.id)).hop).toBe(2);
+  });
+
   async function spawnChild(
     parentId: string,
     prompt: string,
@@ -2180,6 +2238,10 @@ describe("session notify policy (#767)", () => {
       expect(batch.prompt).toContain("parent request");
       // A batch with human input is never attributed to the session.
       expect(batch.prompt).not.toContain("This turn was started by session");
+      expect(new ChatStore(getSqlite()).get(child.session_id)?.turn).toMatchObject({
+        origin: "human",
+        originRequestIds: [expect.any(String)],
+      });
       batch.release();
       await until(
         async () => (await status(child.session_id)).status === "idle",
@@ -2397,6 +2459,41 @@ describe("session notify policy (#767)", () => {
     parentTurn.release();
     for (const turn of turns) turn.release();
     await until(() => !chatControl().running(parent.id), "final parent idle");
+  });
+
+  test("native session depth is tracked even without a parent to notify", async () => {
+    const parent = await startParent("native request", repo);
+    const row = {
+      id: "independent-native",
+      backend: "claude",
+      runtime_session_id: "independent-runtime",
+      title: "Independent native session",
+    };
+    const db = getSqlite();
+    db.query(
+      `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title)
+       VALUES (?, '__live-sessions__', 'claude', 'direct', ?, 'idle', ?)`,
+    ).run(row.id, row.runtime_session_id, row.title);
+    const observation = { waiting: false, wasWaiting: false };
+    notifyNativeParent(row, { ...observation, previous: null, status: "idle" });
+    const mails = new SessionMessageStore(db);
+    const request = mails.create(
+      { session_id: row.id, body: "review" },
+      { kind: "session", session_id: parent.id, label: "requester" },
+    );
+    expect(mails.claim("claude", row.runtime_session_id).map((m) => m.id)).toEqual([request.id]);
+    mails.deliver([request.id], "hook");
+    notifyNativeParent(row, { ...observation, previous: "idle", status: "running" });
+    const result = await req(
+      app,
+      "POST",
+      "/session-messages",
+      { session_id: parent.id, body: "review response", mode: "queue" },
+      as(row.id),
+    );
+    expect(result.status).toBe(200);
+    expect((await result.json<SessionMessageResult>()).message.hop).toBe(2);
+    notifyNativeParent(row, { ...observation, previous: "running", status: "stopped" });
   });
 
   test("native turn attribution fails closed until this process observes a boundary", async () => {

@@ -168,7 +168,12 @@ test("attributes the whole batch to the human in either order when a human relay
       // A human relay anywhere in the batch keeps the turn human (AC9).
       expect(prompts[0]).not.toContain("This turn was started by session");
       expect(options[0]).toMatchObject({ origin: "human" });
-      expect(options[0]?.originRequestIds).toBeUndefined();
+      expect(options[0]?.originRequestIds).toEqual(
+        store
+          .list("session-a")
+          .filter((m) => m.sender_kind === "session")
+          .map((m) => m.id),
+      );
     } finally {
       db.close();
     }

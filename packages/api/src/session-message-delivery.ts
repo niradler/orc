@@ -189,9 +189,13 @@ function deliver(
       }),
     deliveries: (claimed) => claimed.map(sessionDeliveryFromMessage),
     turnOptions: (messages) => {
-      // Any human input in the batch keeps the whole turn human, in either order.
+      // Mixed turns keep human privacy while retaining their causal inputs.
+      const originRequestIds = messages
+        .filter((message) => message.sender_kind === "session" || message.hop > 0)
+        .map((message) => message.id)
+        .slice(-20);
       if (!messages.every((message) => message.sender_kind === "session"))
-        return { origin: "human" };
+        return { origin: "human", originRequestIds };
       const sender = [...messages]
         .reverse()
         .find((message) => message.sender_kind === "session" && message.sender_session_id);
@@ -199,7 +203,7 @@ function deliver(
         ? {
             origin: "session",
             originSessionId: sender.sender_session_id,
-            originRequestIds: messages.map((message) => message.id).slice(-20),
+            originRequestIds,
           }
         : { origin: "human" };
     },
