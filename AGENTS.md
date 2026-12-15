@@ -34,6 +34,9 @@ extra agents, production changes, publication, or imply hook enforcement.
 - Test through interfaces: user-flow e2e, then API/CLI/MCP integration. Unit tests only for
   core or shared capability (parsing, migrations, auth, path safety). What gets a test:
   [orc-build verify.md](.agents/skills/orc-build/verify.md#what-gets-a-test).
+- Always use a low-cost model such as Terra, Luna or a comparable option for live
+  session tests. Select it explicitly so checks do not inherit an expensive default.
+  Use fixtures or catalog reads for model discovery and picker tests.
 - Tests are scoped to the change; never run the whole suite while iterating.
   `bun run ci:pr` (pre-push hook and the PR CI job) diffs against `origin/master` and runs:
   the full suite of each changed package, only the dependent-package test files whose

@@ -951,7 +951,10 @@ refresh for the same provider, host and workspace. For Codex,
 Sending a message to an existing Codex session saved with a blank model restores
 its model in the same session. The picker gets model IDs and effort levels from that profile’s Codex executable
 in the selected folder on the ORC server or its SSH host. Different Codex versions
-can report different catalogs. On the ORC server, **Settings → Agents → Providers**
+can report different catalogs. If a model appears in the desktop app but
+not in ORC, check which executable the profile uses. Reopening the picker
+retries a failed lookup or refreshes a list older than two minutes. Search
+by name and version in either order, for example `Astra6.3` or `6.3 Astra`. On the ORC server, **Settings → Agents → Providers**
 lets you set the Codex executable for a profile. Effort stays
 in agent options. The permissions chip shows the open session's mode — including
 **Ask in chat** — when the backend supports changing it live. Each agent lists

@@ -450,3 +450,42 @@ test("closing an idle chat during a failed model save restores the saved choice"
   await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
   await expect(page.getByTestId("chat-model-current")).toHaveText("First model");
 });
+
+test("reopening recovers a failed catalog and refreshes stale models without losing the draft", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { chat: ChatSettingsSchema.parse({ agent: "codex" }) },
+  });
+  let phase = 0;
+  const models = Array.from({ length: 7 }, (_, i) => ({ id: `luna-${i}`, label: `Luna ${i}` }));
+  await page.route("**/api/chat/models?**", (route) => {
+    if (!phase) return route.fulfill({ status: 503, json: { error: "temporary failure" } });
+    const astra = { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", efforts: ["ultra", "persistent"] };
+    return route.fulfill({
+      json: { models: phase === 1 ? models : [...models, astra], warning: null },
+    });
+  });
+  await page.clock.install();
+  await gotoView(page, "activity");
+  await page.goto("/?chat=open");
+  await page.getByTestId("chat-input").fill("Keep this draft");
+  await openChatModel(page);
+  await expect(page.getByTestId("chat-model-warning")).toBeVisible();
+  await page.keyboard.press("Escape");
+  phase = 1;
+  await openChatModel(page);
+  await expect(page.getByTestId("chat-model-option-luna-0")).toBeVisible();
+  await page.keyboard.press("Escape");
+  phase = 2;
+  await page.clock.fastForward(121_000);
+  await openChatModel(page);
+  await page.getByTestId("chat-model-search").fill("astra6.3");
+  await page.getByTestId("chat-model-option-gpt-6.3-astra").click();
+  await openChatModel(page);
+  await expect(page.getByTestId("chat-effort-option-persistent")).toHaveText("Persistent");
+  await expect(page.getByTestId("chat-effort-option-ultra")).toBeVisible();
+  await expect(page.getByTestId("chat-input")).toHaveValue("Keep this draft");
+});

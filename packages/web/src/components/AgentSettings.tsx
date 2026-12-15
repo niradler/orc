@@ -582,7 +582,13 @@ export function AgentSettings() {
                 list="provider-model-choices"
                 disabled={busy}
                 onFocus={() => {
-                  if (!dirty && catalog.data?.warning) void catalog.refetch();
+                  if (
+                    !dirty &&
+                    supportsModelDiscovery(profile.agent) &&
+                    !catalog.isFetching &&
+                    (catalog.isStale || catalog.isError)
+                  )
+                    void catalog.refetch();
                 }}
                 onChange={(event) => patch({ model: event.target.value })}
               />
