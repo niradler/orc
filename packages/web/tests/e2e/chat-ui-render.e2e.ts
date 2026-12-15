@@ -1379,6 +1379,74 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("live scratchpad refreshes native and custom visuals without replacing the frame", async ({
+  page,
+  request,
+}) => {
+  const { id } = await apiPost<{ id: string }>(request, "/scratchpads", {
+    kind: "doc",
+    title: "Release",
+    tags: ["chat-data"],
+    content: JSON.stringify({ stage: "Build", percent: 25 }),
+  });
+  try {
+    const spec = {
+      root: "all",
+      source: { padId: id },
+      elements: {
+        all: { type: "Stack", children: ["native", "html"] },
+        native: {
+          type: "Metric",
+          props: { label: { $state: "/stage" }, value: { $state: "/percent" } },
+        },
+        html: {
+          type: "Html",
+          props: {
+            html: `<style>output{color:var(--orc-progress)}</style><input aria-label="Draft"><output></output>
+      <script>addEventListener("orc-data",e=>document.querySelector("output").textContent=e.detail.stage + " " + e.detail.percent)</script>`,
+          },
+        },
+      },
+    };
+    await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const metric = page.getByTestId("chat-ui-metric");
+    const frame = page.frameLocator('[data-testid="chat-ui-html"]');
+    await expect(metric).toContainText("Build");
+    await expect(frame.locator("output")).toHaveText("Build 25");
+    await frame.getByLabel("Draft").fill("keep");
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { stage: "Test" } },
+    });
+    await expect(metric).toContainText("Test");
+    await expect(frame.locator("output")).toHaveText("Test 25");
+    await expect(frame.getByLabel("Draft")).toHaveValue("keep");
+    await expect(page.getByTestId("chat-ui-expand")).toHaveCount(0);
+    await frame.locator("body").evaluate((el) => {
+      el.style.height = "580px";
+    });
+    await page.getByTestId("chat-ui-expand").click();
+    await expect(page.getByTestId("chat-ui-expand")).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("chat-ui-fullscreen").click();
+    await expect(frame.locator("output")).toHaveText("Test 25");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { percent: 90 } },
+    });
+    await expect(frame.locator("output")).toHaveText("Test 90");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-ui-fullscreen-dialog")).toHaveCount(0);
+    await page.reload();
+    await expect(metric).toContainText("90");
+    await expect(frame.locator("output")).toHaveText("Test 90");
+  } finally {
+    await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
+  }
+});
+
 test("inline HTML fits a compact row, repairs pastel contrast and caps growth", async ({
   page,
 }) => {

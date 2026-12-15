@@ -232,6 +232,9 @@ has:
   for HTML you want to save or edit; inline chat HTML is not saved as a
   scratchpad.
 
+**Live chat visuals** can follow a scratchpad as the agent edits it.
+See [Live chat visuals](#live-chat-visuals) for the binding format.
+
 `SessionUsage` shows the same figure as the header strip for a session the answer
 talks about: the latest request's input tokens and the share served from the
 provider's cache, with the same explanation. A session that records no usage yet
@@ -241,6 +244,36 @@ In the Sessions list, **Done** counts finished activity that this browser has
 yet to see. A native process observed before its transcript is available can
 appear in the list and show live activity. It contributes to **Done** after the
 transcript is indexed or matched to a saved conversation or archive.
+
+### Live chat visuals
+
+Ask the agent to keep one visual updated as work progresses. For tasks and
+flows, prefer the built-in task and flow views. For custom data, the agent
+can create a document scratchpad tagged `chat-data` and use its ID in a chat
+block. Only tag data intended for display. **Any generated HTML bound to the
+pad can read the entire JSON object.** Keep secrets and private notes out.
+
+For a doc containing `{"activeStage":"Build","progress":25}`, a webchat reply
+can display a progress bar with this block, substituting the real ID.
+
+```orc-ui
+{"root":"bar","source":{"padId":"<id>"},"elements":{"bar":{"type":"Progress","props":{"label":{"$state":"/activeStage"},"value":{"$state":"/progress"}}}}}
+```
+
+Use `$state` with a field name such as `progress` or a JSON pointer such as
+`/build/progress` for whole display properties on Metric, Progress, Table,
+KeyValue, Sparkline, Chart and Callout. Stack groups them. Keep buttons,
+entity references and inline state in separate blocks. For custom Html, use
+`addEventListener("orc-data", ({detail}) => { document.querySelector("output").textContent = detail.activeStage })`.
+The event carries the initial object and subsequent snapshots. Read the latest
+from `window.orcData` after delivery. This gives the frame no API access.
+
+The agent can [patch individual fields](./mcp.md) at milestones. Existing
+views follow revisions, including when you reopen chat. Expand for more
+space or open fullscreen. Layouts should wrap to the available width.
+Opening fullscreen or switching themes may restart an HTML frame.
+If the pad expires, is untagged or contains invalid data, the view reports
+the problem. Restore the same pad or correct its contents to resume.
 
 ### Review a flow in chat
 

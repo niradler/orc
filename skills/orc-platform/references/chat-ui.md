@@ -35,6 +35,14 @@ catalog with examples.
 
 ## Write a component
 
+Prefer native components for structured visuals. Use Mermaid for ordinary diagrams
+and Html only for layouts or interactions the catalog cannot express. For live
+custom data see [Live visuals in webchat](html-kit.md#live-visuals-in-webchat).
+Bind a JSON doc tagged `chat-data` using top-level `"source":{"padId":"<id>"}`.
+Use `{"$state":"/progress"}` for a whole display prop, or the `orc-data` event
+in Html. Update that same pad with `pad_update` and a small `patch` at milestones.
+Never place secrets in the data. Use native entity components for live tasks and flows.
+
 Reply with a fenced block in the language `orc-ui` that holds one JSON spec. Text
 around the block renders as Markdown.
 
