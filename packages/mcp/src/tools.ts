@@ -77,7 +77,6 @@ import { registerRedactedSecrets } from "@orc/core/secret-redactor";
 import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orc/core/session-archive";
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orc/core/session-handoff";
 import {
-  DEFAULT_SESSION_NOTIFY,
   SESSION_MESSAGE_MAX_BODY,
   SessionAssociationSchema,
   SessionListResponseSchema,
@@ -2723,7 +2722,7 @@ async function runTool(
           await orcApi("POST", "/sessions/live/spawn", {
             body: {
               ...input,
-              notify: input.notify ?? (coordinator ? "none" : DEFAULT_SESSION_NOTIFY),
+              ...(coordinator && input.notify === undefined ? { notify: "none" } : {}),
               ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),

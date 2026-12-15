@@ -31140,7 +31140,7 @@ export interface paths {
                         title?: string;
                         notify?: boolean | ("auto" | "all" | "final" | "none");
                         /**
-                         * @description Tell the child to report its result back to the spawning session. Set false for children that should answer only the human.
+                         * @description Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.
                          * @default true
                          */
                         report_to_parent?: boolean;

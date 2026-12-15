@@ -229,17 +229,22 @@ export function spawnDirectionalPreamble(input: {
   parentSessionId: string;
   parentTitle?: string | undefined;
   reportToParent?: boolean | undefined;
+  notify?: SessionNotify | undefined;
   requestId?: string | undefined;
 }): string {
   const parent = input.parentSessionId;
   const title = input.parentTitle?.trim();
   const replyTo = input.requestId ? `,"reply_to":"${input.requestId}"` : "";
+  const automatic = input.notify !== "none" && input.notify !== "final";
   return [
     `You were spawned by session \`${parent}\`${title ? ` (${title})` : ""}. Messages typed in this chat are from a human — answer them here, in this chat. Never send your answers to the human to the parent or any other session.`,
     `Messages in an ORC envelope are from other sessions. When a reply is needed, reply with session_send {"session_id": "<sender>","reply_to":"<message id>"}; do not answer them in this chat — the human here is not the sender.`,
+    automatic
+      ? "ORC forwards this turn's final answer to the parent automatically. Give the result here once."
+      : "ORC does not forward this turn's final answer to the parent.",
     input.reportToParent === false
       ? "Do not report back to the spawning session; answer the human only."
-      : `When your task is complete, report the result to the parent with session_send {"session_id": "${parent}"${replyTo}}.`,
+      : `Only if asked for a separate report, send just the requested, shareable summary via session_send {"session_id": "${parent}"${replyTo},"prompt":"<summary>"}. Never include private chat text.`,
   ].join("\n");
 }
 
@@ -585,7 +590,7 @@ export const SessionSpawnSchema = z
       .boolean()
       .default(true)
       .describe(
-        "Tell the child to report its result back to the spawning session. Set false for children that should answer only the human.",
+        "Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.",
       ),
     request_id: z.string().trim().min(1).max(128).optional(),
   })

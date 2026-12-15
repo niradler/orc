@@ -316,7 +316,7 @@ An enabled provider can still require CLI installation or login.
 | `base`           | With `worktree`, the branch it branches from; omitted uses the checkout's current HEAD                                                                       |
 | `profile`        | Composer profile id or name from Settings (`agent`, `provider_id`, `model`, `effort`, `permission_mode`), overridden by any explicit field                   |
 | `notify`         | How the child reports to its parent: `auto` (default), `all`, `final` or `none`; omitted inherits the global Settings → Agents → Chat → **Child sessions report** (`spawnNotify`) default |
-| `report_to_parent` | Default `true`, which tells the child in the spawn wrapper to report its result to the parent; `false` makes it answer the human only                      |
+| `report_to_parent` | Default `true` gives the child instructions for a separately requested summary. Set `false` for human-only replies. Automatic forwarding follows `notify` independently. |
 
 The resolved folder must exist on the resolved host.
 
@@ -338,8 +338,8 @@ status transitions. A legacy `true`/`false` is read as `all`/`none`.
 | --- | --- |
 | `auto` (default) | Lifecycle events (waiting for a human, failed, stopped, interrupted) always as compact cards; the reply excerpt only when the parent or another ancestor started the turn. A finished turn the human started is never forwarded, and a human or mixed turn reports lifecycle status only, without private text. |
 | `all` | Every lifecycle event with the reply excerpt (the pre-#767 behavior). |
-| `final` | One compact report per child session, sent at its first finished, failed, stopped or interrupted outcome; later turns are deduped into that single card. No per-event cards and no reply excerpt. |
-| `none` | Nothing. |
+| `final` | One compact status card on termination (failure, stop or interruption in chat, stop for a managed native session). Finishing a turn or waiting for input leaves the card available. No reply excerpt. |
+| `none` | No automatic reports. The child can still send messages explicitly. |
 
 `auto` is the smart default: a child that is only talking to the human in its
 own chat does not forward those turns to a parent, so that conversation stays
@@ -348,9 +348,26 @@ recorded when the turn starts (`human`, `session`, `spawn` or `system`) with the
 sender session id, so a message arriving mid-turn cannot reclassify it; a mixed
 turn counts as human.
 
-`report_to_parent` (default `true`) controls the instruction the child receives,
-not the delivery: with `false` the spawn wrapper tells the child to answer the
-human only. Keep it aligned with `notify` when suppressing a child's reports.
+#### Choosing a reporting pattern
+
+| What you want | How to ask the Assistant |
+| --- | --- |
+| One review | “Start a reviewer with `notify: auto`. Give me its verdict and the most important finding.” ORC forwards the first answer automatically. No extra send is needed. |
+| Private interview | “Start an interviewer with `notify: none` and `report_to_parent: false`. Ask me one question at a time in that chat.” |
+| An approved summary | “Start an interviewer with `notify: none` and `report_to_parent: true`. Show me a draft. Only after I approve it, send that summary to the parent as a reply to the original request.” This keeps the greeting from using the result slot. |
+| Peer review | “Have the architect ask the reviewer directly. Give it the reviewer's session ID. Have the reviewer reply to that message. Return one recommendation.” Use `reply_to` for each question that needs its own answer. |
+| Progress without a wake-up | “Send a progress card using `mode: notify`.” This is a single message. It leaves the result slot open. |
+
+For an explicit answer, use `session_send` with the received message ID, for
+example `{"reply_to":"<message id>","prompt":"Choose 24 minutes."}`.
+Use `mode: "queue"` to wait for a safe point. Reuse the same `request_id` when
+retrying a send after a timeout. Check the message state before retrying.
+A queued reply reserves its result slot. Delivery confirms receipt. A failed or
+cancelled reply can release that slot for the automatic result.
+
+Treat `report_to_parent` as prompt guidance. It cannot restrict tool access
+or prevent a later explicit send. Avoid `all` when a person may enter private
+information. Automatic reports can include excerpts and session titles.
 
 ![Child sessions report in Settings → Agents → Chat with demo data](/screens/chat-spawn-notify-desktop.png)
 
@@ -364,21 +381,17 @@ waits in its pending-message queue (visible in chat with **Deliver now**,
 reorder and cancel controls; never injected as an answer while waiting on a
 human prompt) and delivers when the turn finishes, or starts the parent's next
 chat turn when it is idle. The same delivery path carries human messages and
-channel relays.
+channel relays. If a resumed Codex chat still has an active writer in the
+original CLI, queued delivery waits for it to release the session. Check the
+original session before resending. ORC checks again on the next delivery pass.
 
 #### Direction
 
-ORC injects a short wrapper before a spawned child's prompt. It names the parent
-session (and title), says that messages typed in the child's chat are from a
-human and must be answered there, that messages in an ORC envelope are from
-other sessions and must be answered with
-`session_send {"session_id": "<sender>", "reply_to": "<message id>"}`, and —
-unless `report_to_parent` is false — tells the child to report its result to the
-parent with `reply_to` set to the spawn-request message id. Each spawn stores
-that durable spawn-request message (parent → child, already delivered), so the
-report is correlated with the request that started the child; when the child's
-explicit report answers the turn's triggering request, the automatic reply
-forward is suppressed so the parent sees one result, not two.
+The spawn prompt names the parent and explains whether ORC forwards the
+initial answer. Human questions belong in the child's chat. For a separately
+requested report, the child receives the original spawn message ID to use
+with `reply_to`. ORC stores that request before work begins. An explicit
+answer and the automatic result share one slot for the same request.
 
 A delivered envelope names the sender, its relation to the recipient (`your
 parent`, `your child` or `peer`), and the exact reply call. When a

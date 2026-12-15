@@ -121,7 +121,7 @@ test("@sanity a child reports to its parent only for parent-started turns and wa
   );
   expect(wrapper?.content).toContain(`You were spawned by session \`${parent.id}\``);
   expect(wrapper?.content).toContain("Messages typed in this chat are from a human");
-  expect(wrapper?.content).toContain("report the result to the parent with session_send");
+  expect(wrapper?.content).toContain("ORC forwards this turn's final answer");
   expect(wrapper?.content).toContain(`"reply_to"`);
 
   // AC1: a human turn in the child's own chat is never forwarded.

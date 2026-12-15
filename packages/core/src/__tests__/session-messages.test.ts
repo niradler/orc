@@ -275,22 +275,28 @@ describe("notify policy and directional contract (#767)", () => {
     expect(preamble).toContain("Never send your answers to the human to the parent");
     expect(preamble).toContain("Messages in an ORC envelope are from other sessions");
     expect(preamble).toContain('session_send {"session_id": "<sender>","reply_to":"<message id>"}');
-    expect(preamble).toContain(
-      'When your task is complete, report the result to the parent with session_send {"session_id": "parent-1"}',
-    );
+    expect(preamble).toContain("ORC forwards this turn's final answer");
+    expect(preamble).toContain("Only if asked for a separate report");
+    for (const notify of ["none", "final"] as const) {
+      const manual = spawnDirectionalPreamble({ parentSessionId: "parent-1", notify });
+      expect(manual).toContain("ORC does not forward this turn's final answer");
+      expect(manual).not.toContain("automatically");
+    }
 
     // A spawn request id lets the child correlate its report so the automatic forward is suppressed.
     const correlated = spawnDirectionalPreamble({
       parentSessionId: "parent-1",
       requestId: "spawn-7",
     });
-    expect(correlated).toContain('session_send {"session_id": "parent-1","reply_to":"spawn-7"}');
+    expect(correlated).toContain(
+      'session_send {"session_id": "parent-1","reply_to":"spawn-7","prompt":"<summary>"}',
+    );
 
     const quiet = spawnDirectionalPreamble({
       parentSessionId: "parent-1",
       reportToParent: false,
     });
-    expect(quiet).not.toContain("When your task is complete");
+    expect(quiet).not.toContain("separate report");
     expect(quiet).toContain("Do not report back to the spawning session");
   });
 

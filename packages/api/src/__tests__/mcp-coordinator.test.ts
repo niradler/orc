@@ -418,6 +418,37 @@ describe("MCP coordinator identity", () => {
     expect(JSON.stringify(invoked.content)).toContain(coordinatorSessionId("grok-bot"));
   });
 
+  test("bound starts inherit the chat policy, explicit overrides win and coordinators stay quiet", async () => {
+    const setPolicy = (spawnNotify: "auto" | "final") =>
+      updateGlobalConfig((raw) => {
+        raw.preferences = {
+          chat: { agent: "claude", model: "fixture", autoApprove: false, spawnNotify },
+        };
+      });
+    setPolicy("final");
+    try {
+      const coordinator = await connect({ client: "custom-policy" });
+      const parent = await call(coordinator, "session_start", {
+        prompt: "Reply with exactly: ready",
+      });
+      const id = parent.data.session_id as string;
+      expect(thread(id)?.spawnedBy?.notify).toBe("none");
+      await call(coordinator, "session_wait", { session_id: id, timeout_s: 15 });
+      const bound = await connect({ session: id });
+      const inherited = await call(bound, "session_start", {
+        prompt: "Reply with exactly: inherited",
+      });
+      expect(thread(inherited.data.session_id as string)?.spawnedBy?.notify).toBe("final");
+      const override = await call(bound, "session_start", {
+        prompt: "Reply with exactly: override",
+        notify: "none",
+      });
+      expect(thread(override.data.session_id as string)?.spawnedBy?.notify).toBe("none");
+    } finally {
+      setPolicy("auto");
+    }
+  });
+
   test("bound ?session= and X-ORC-Session clients behave exactly as before", async () => {
     const coordinator = await connect({ client: "bound-parent" });
     const start = await call(coordinator, "session_start", {

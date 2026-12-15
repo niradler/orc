@@ -3790,6 +3790,7 @@ async function openChat(
           parentSessionId: spawnedBy.sessionId,
           parentTitle: store().get(spawnedBy.sessionId)?.title,
           reportToParent: spawnedBy.reportToParent,
+          notify: spawnedBy.notify,
           requestId: spawnRequestId,
         })}\n\n${input}`
       : input;
@@ -5422,6 +5423,7 @@ function startPendingChildren(): void {
       parentSessionId: spawn.sessionId,
       parentTitle: store().get(spawn.sessionId)?.title,
       reportToParent: spawn.reportToParent,
+      notify: spawn.notify,
       requestId: spawnRequestId,
     })}\n\n${prompt}`;
     beginTurn(thread, wrapped, {

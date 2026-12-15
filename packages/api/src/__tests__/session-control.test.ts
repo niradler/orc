@@ -1887,7 +1887,7 @@ describe("session notify policy (#767)", () => {
     expect(spawnTurn.prompt).toContain(`You were spawned by session \`${parent.id}\``);
     expect(spawnTurn.prompt).toContain("Messages typed in this chat are from a human");
     expect(spawnTurn.prompt).toContain("Never send your answers to the human to the parent");
-    expect(spawnTurn.prompt).toContain("report the result to the parent with session_send");
+    expect(spawnTurn.prompt).toContain("ORC forwards this turn's final answer");
     expect(new ChatStore(getSqlite()).get(child.session_id)?.spawnedBy?.notify).toBe("auto");
 
     // A spawn-origin turn forwards one outcome with its reply.

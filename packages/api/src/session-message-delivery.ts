@@ -36,23 +36,24 @@ const SWEEP_MS = 5 * 60 * 1000;
 /** Pending targets are retried this often so an idle parent wakes without waiting for the sweep. */
 const RETRY_MS = 3000;
 
-type DeliveryTarget = PushTarget & { managedNative?: boolean };
+type DeliveryTarget = PushTarget & { managedNative?: boolean; nativeSourceId?: string };
 
 type DeliveryDeps = {
   store: SessionMessageStore;
   authorize?(message: SessionMessage): void;
   target(sessionId: string): Promise<DeliveryTarget | null>;
-  idle(target: PushTarget): Promise<boolean>;
+  idle(target: DeliveryTarget): Promise<boolean>;
   resumed(target: PushTarget): Promise<void>;
   backend: ReturnType<typeof defaultDeliveryBackend>;
   chatTurn(target: PushTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
 };
 
-function chatTarget(threadId: string): PushTarget | null {
+function chatTarget(threadId: string): DeliveryTarget | null {
   const thread = new ChatStore(getSqlite()).get(threadId);
   if (!thread || thread.spawnedBy?.prompt) return null;
   return {
     sourceId: thread.id,
+    ...(thread.sourceId && thread.runtimeId ? { nativeSourceId: thread.sourceId } : {}),
     agent: thread.config.agent,
     backend: thread.backend,
     runtimeId: thread.runtimeId ?? thread.id,
@@ -113,10 +114,14 @@ function defaultDeps(): DeliveryDeps {
         });
     },
     target: deliveryTarget,
-    idle: async (target) =>
-      target.threadId
-        ? !chatControl().running(target.threadId) && !chatControl().full()
-        : ((await managedNativeIdle(target)) ?? (await sessionIdle(target))),
+    async idle(target) {
+      if (!target.threadId) return (await managedNativeIdle(target)) ?? sessionIdle(target);
+      if (chatControl().running(target.threadId) || chatControl().full()) return false;
+      // A resumed chat can be quiet while its original CLI still owns the writer.
+      if (target.nativeSourceId && target.agent === "codex")
+        return sessionIdle({ ...target, sourceId: target.nativeSourceId });
+      return true;
+    },
     resumed: (target) => getHandoffService().markResumed(target.sourceId),
     backend: defaultDeliveryBackend(),
     chatTurn: (target, prompt, options) =>
