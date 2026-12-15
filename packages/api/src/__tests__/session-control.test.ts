@@ -325,12 +325,16 @@ describe("agent session control", () => {
     expect(result.status).toBe(201);
     const { monitor } = await result.json();
     const job = { id: monitor.source.job_id };
-    await until(
-      async () =>
-        (await (await req(app, "GET", `/monitors/${monitor.id}`)).json()).command.status ===
-        "completed",
-      "detached build completed",
-    );
+    const command = await until(async () => {
+      const response = await req(app, "GET", `/monitors/${monitor.id}`);
+      expect(response.status).toBe(200);
+      const { command } = await response.json();
+      return command.status === "running" ? false : command;
+    }, "detached build to exit");
+    expect({ status: command.status, exit: command.exit_code }).toEqual({
+      status: "completed",
+      exit: 0,
+    });
     await checkMonitors();
     await deliverIdleSessionMessages();
     const marker = `Monitor ${monitor.id} reported`;
