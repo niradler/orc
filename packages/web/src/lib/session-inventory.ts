@@ -141,6 +141,19 @@ function visual(source: string, entries: Entry[]): Entry | undefined {
   };
 }
 
+function visibleText(message: ChatMessage) {
+  const visible =
+    message.role === "user"
+      ? (splitTurnPreamble(message.content)?.rest ?? message.content)
+      : message.content;
+
+  return splitAgentMessage(visible)
+    .filter((part) => part.kind === "text")
+    .map((part) => part.text)
+    .join("\n")
+    .trim();
+}
+
 const cache = new WeakMap<ChatMessage, Entry[]>();
 function discover(message: ChatMessage) {
   const cached = cache.get(message);
@@ -161,10 +174,7 @@ function discover(message: ChatMessage) {
       title: file.name,
       gallery: { images: [], attachments: [file] },
     });
-  const visible =
-    message.role === "user"
-      ? (splitTurnPreamble(message.content)?.rest ?? message.content)
-      : message.content;
+  const visible = visibleText(message);
   for (const part of splitUiBlocks(visible)) {
     if (part.kind === "ui") {
       const entry = message.role === "assistant" && part.complete && visual(part.source, entries);
@@ -185,15 +195,12 @@ function discover(message: ChatMessage) {
       }
     }
     if (!/https?:\/\//i.test(part.text)) continue;
-    for (const chunk of splitAgentMessage(part.text)) {
-      if (chunk.kind !== "text") continue;
-      const prose = maskCode(chunk.text);
-      for (const m of prose.matchAll(
-        /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>"']+/gi,
-      )) {
-        const entry = link(m[2] ?? m[0].replace(/[.,;:!?)}\]]+$/, ""), m[1]);
-        if (entry) entries.push(entry);
-      }
+    const prose = maskCode(part.text);
+    for (const m of prose.matchAll(
+      /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>"']+/gi,
+    )) {
+      const entry = link(m[2] ?? m[0].replace(/[.,;:!?)}\]]+$/, ""), m[1]);
+      if (entry) entries.push(entry);
     }
   }
   cache.set(message, entries);
@@ -216,7 +223,7 @@ export function inventory(
     items.set(entry.key, {
       ...old,
       ...entry,
-      ...(old?.associated ? { title: old.title } : {}),
+      ...(old?.associated ? { title: old.title, href: old.href } : {}),
       associated: !message || old?.associated,
       time: message?.timestamp ?? entry.time,
       refs,
@@ -254,17 +261,35 @@ export function inventory(
   for (const message of messages) {
     if (message.automation) continue;
     for (const entry of discover(message)) add(entry, message);
-    if (pins.includes(message.id))
+    if (pins.includes(message.id)) {
+      const text = visibleText(message);
+      if (!text) continue;
       add(
         {
           kind: "Pinned messages",
           key: `pin:${message.id}`,
-          title: message.content.slice(0, 100),
-          text: message.content,
+          title: text.slice(0, 100),
+          text,
           subtitle: message.role === "user" ? "You" : "Assistant",
         },
         message,
       );
+    }
   }
-  return [...items.values()].reverse().sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+  // Transcript order is authoritative. Imported turns without clocks can have
+  // the current load time, so never sort two chat references by timestamp.
+  const timeline = [...items.values()].reverse();
+  const resources = timeline
+    .filter((item) => !item.refs.length)
+    .sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+  const result: InventoryItem[] = [];
+  for (const item of timeline) {
+    if (!item.refs.length) continue;
+    while (resources.length && (resources[resources.length - 1]?.time ?? 0) > (item.time ?? 0)) {
+      const next = resources.pop();
+      if (next) result.push(next);
+    }
+    result.push(item);
+  }
+  return result.concat(resources.reverse());
 }

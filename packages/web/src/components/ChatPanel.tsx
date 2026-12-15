@@ -860,7 +860,7 @@ export function ChatPanel({
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
   });
-  useInventoryJump(scroll.viewport, {
+  useInventoryJump(scroll.element, {
     thread,
     messages,
     loadingHistory,
@@ -1671,7 +1671,6 @@ export function ChatPanel({
                               </div>
                             </div>
                             {!live &&
-                              message.id !== streamingId &&
                               !isDelivery &&
                               (message.role === "user" ||
                                 !!content.trim() ||
@@ -1679,7 +1678,7 @@ export function ChatPanel({
                                 !!stored?.model ||
                                 !!usage?.input_tokens) && (
                                 <ChatMessageActions
-                                  threadId={thread?.id}
+                                  threadId={message.id === streamingId ? undefined : thread?.id}
                                   messageId={message.id}
                                   role={message.role === "user" ? "user" : "assistant"}
                                   content={content}

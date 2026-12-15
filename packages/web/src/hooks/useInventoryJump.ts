@@ -1,10 +1,10 @@
-import { type RefObject, useEffect } from "react";
+import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { groupChatMessages } from "@/lib/chat-message-groups";
 import type { useChat } from "./useChat";
 
 export function useInventoryJump(
-  viewport: RefObject<HTMLElement | null>,
+  viewport: HTMLElement | null,
   chat: Pick<
     ReturnType<typeof useChat>,
     "thread" | "messages" | "loadingHistory" | "loadOlder" | "historyBefore" | "error"
@@ -22,16 +22,10 @@ export function useInventoryJump(
       void loadOlder();
       return;
     }
-    const frame = requestAnimationFrame(() => {
-      const el = viewport.current?.querySelector<HTMLElement>(
-        `[data-message-id="${CSS.escape(displayId ?? id)}"]`,
-      );
-      if (!el) return;
-      el.scrollIntoView({ block: "center" });
-      el.animate(
-        [{ backgroundColor: "var(--color-surface-highest)" }, { backgroundColor: "transparent" }],
-        { duration: 2000 },
-      );
+    if (!viewport) return;
+    // Older messages reach the assistant runtime after the history state changes.
+    // Wait for its DOM commit before consuming the one-shot navigation.
+    function consume() {
       setParams(
         (current) => {
           const next = new URLSearchParams(current);
@@ -41,7 +35,37 @@ export function useInventoryJump(
         },
         { replace: true },
       );
+    }
+    const root = viewport;
+    const target = displayId ?? id;
+    const observer = new MutationObserver(reveal);
+    const timer = window.setTimeout(() => {
+      observer.disconnect();
+      consume();
+    }, 5000);
+    function reveal() {
+      const el = root.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`);
+      if (!el) return;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      el.scrollIntoView({ block: "center" });
+      el.animate(
+        [{ backgroundColor: "var(--color-surface-highest)" }, { backgroundColor: "transparent" }],
+        { duration: 2000 },
+      );
+      consume();
+    }
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-message-id"],
     });
-    return () => cancelAnimationFrame(frame);
+    const frame = requestAnimationFrame(reveal);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
   }, [active, viewport, id, messages, loadingHistory, historyBefore, error, loadOlder, setParams]);
 }

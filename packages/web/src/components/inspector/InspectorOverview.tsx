@@ -42,7 +42,7 @@ import { useTerminals } from "@/lib/terminals";
 
 import { InspectorPullRequests } from "./InspectorPullRequests";
 import { useSessionWatches, WatchRow } from "./InspectorWatches";
-import { SessionInventory } from "./SessionInventory";
+import { InventoryOrigin, SessionInventory } from "./SessionInventory";
 
 /** Git status + the branch's GitHub PR, shared by every inspector surface so
  *  the desktop panel and the phone page read (and cache) the same data. */
@@ -215,6 +215,7 @@ function ArtifactLinks({
               )}
               <span className="min-w-0">{item.title}</span>
             </Link>
+            <InventoryOrigin identity={item.href} />
             {item.githubIssue && (
               <a
                 href={item.githubIssue}
@@ -300,6 +301,7 @@ function InspectorIssues({
                 >
                   {issue.title ?? issue.reference}
                 </button>
+                <InventoryOrigin identity={issue.url} />
                 <ActionHelp label="Open on GitHub">
                   <a
                     href={issue.url}
@@ -437,13 +439,7 @@ function InspectorArtifacts({
   const thread = activeThread ?? linkedThread.data;
   const chat = useChat();
   const current = !!thread && chat.thread?.id === thread.id;
-  const loaded = useMemo(
-    () =>
-      current
-        ? chat.messages.filter((message) => message.id !== chat.streamingId)
-        : thread?.messages,
-    [current, chat.messages, chat.streamingId, thread?.messages],
-  );
+  const loaded = current ? chat.messages : thread?.messages;
   const before = current ? chat.historyBefore : thread?.historyBefore;
   const { pins } = useInventoryPins(thread?.id);
   const missingPins = pins.some((id) => !loaded?.some((message) => message.id === id));
@@ -543,17 +539,23 @@ function InspectorArtifacts({
                   <ul className="ml-3 border-l border-border">{unresolved.map(row)}</ul>
                 )}
                 {runs.map((run) => (
-                  <Link
-                    key={flowRunPath(run.id, run.task_id)}
-                    to={flowRunPath(run.id, run.task_id)}
-                    className="flex min-h-9 items-center gap-2 rounded px-2 text-xs hover:bg-surface-high max-sm:min-h-11"
-                  >
-                    <span className="min-w-0 flex-1 py-1">
-                      <span className="block font-medium [overflow-wrap:anywhere]">{run.name}</span>
-                      <span className="block text-muted-foreground">{run.status}</span>
-                    </span>
-                    <span className="shrink-0 font-mono">{run.id}</span>
-                  </Link>
+                  <div className="flex items-center" key={run.id}>
+                    <Link
+                      to={flowRunPath(run.id, run.task_id)}
+                      className="flex min-w-0 flex-1 min-h-9 items-center gap-2 rounded px-2 text-xs hover:bg-surface-high max-sm:min-h-11"
+                    >
+                      <span className="min-w-0 flex-1 py-1">
+                        <span className="block font-medium [overflow-wrap:anywhere]">
+                          {run.name}
+                        </span>
+                        <span className="block text-muted-foreground">{run.status}</span>
+                      </span>
+                      <span className="shrink-0 font-mono">{run.id}</span>
+                    </Link>
+                    <InventoryOrigin
+                      identity={run.task_id ? `flow:task:${run.task_id}` : `flow:run:${run.id}`}
+                    />
+                  </div>
                 ))}
                 {extra.map((run) => (
                   <RunProgress key={run.id} run={run} row />

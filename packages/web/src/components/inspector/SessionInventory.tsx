@@ -14,7 +14,7 @@ import {
   Reply,
   Workflow,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChatUiBlock } from "@/components/chat-ui/ChatUiBlock";
 import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
@@ -40,6 +40,12 @@ const icons = {
 const action =
   "inline-flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-highest hover:text-foreground max-md:size-11 pointer-coarse:size-11";
 const modeKey = "orc:inventory:mode";
+const OriginContext = createContext<(key: string) => ReactNode>(() => null);
+export function InventoryOrigin({ identity }: { identity: string }) {
+  const origin = useContext(OriginContext);
+  return origin(identity);
+}
+
 function displayTime(time: number) {
   return new Date(time).toLocaleTimeString([], {
     hour: "2-digit",
@@ -163,9 +169,25 @@ export function SessionInventory({
       return next;
     });
   }
+  function origin(item?: InventoryItem) {
+    if (!item) return null;
+    const last = item.refs[item.refs.length - 1];
+    if (!last) return null;
+    return (
+      <button
+        type="button"
+        className={action}
+        data-testid="inventory-jump"
+        aria-label={`Jump to ${item.title} in chat`}
+        title="Jump to chat"
+        onClick={() => jump(last.id)}
+      >
+        <Reply size={16} />
+      </button>
+    );
+  }
   function row(item: InventoryItem) {
     const Icon = icons[item.kind];
-    const last = item.refs[item.refs.length - 1];
     const external = item.href?.startsWith("https:") || item.href?.startsWith("http:");
     const title = (
       <>
@@ -223,18 +245,7 @@ export function SessionInventory({
               {title}
             </Link>
           )}
-          {last && (
-            <button
-              type="button"
-              className={action}
-              data-testid="inventory-jump"
-              aria-label={`Jump to ${item.title} in chat`}
-              title="Jump to chat"
-              onClick={() => jump(last.id)}
-            >
-              <Reply size={16} />
-            </button>
-          )}
+          {origin(item)}
         </div>
         {item.refs.length > 1 && (
           <details className="px-1 text-xs text-muted-foreground">
@@ -315,6 +326,13 @@ export function SessionInventory({
         )}
       </div>
     );
+  const associated = new Map<string, InventoryItem>();
+  if (grouped)
+    for (const item of items) {
+      if (!item.refs.length) continue;
+      associated.set(item.key, item);
+      if (item.href) associated.set(item.href, item);
+    }
   const recent = items.slice(0, limit);
   return (
     <>
@@ -359,10 +377,12 @@ export function SessionInventory({
               </details>
             );
           })}
-          {children(
-            (kind) => items.filter((item) => item.kind === kind && !item.associated).map(row),
-            row,
-          )}
+          <OriginContext.Provider value={(key) => origin(associated.get(key))}>
+            {children(
+              (kind) => items.filter((item) => item.kind === kind && !item.associated).map(row),
+              row,
+            )}
+          </OriginContext.Provider>
           {branchUrl && !branch && branchRow}
         </>
       ) : (

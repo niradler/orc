@@ -197,6 +197,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
         <button
           type="button"
           data-testid="chat-message-selection-menu"
+          data-can-pin={!!threadId}
           aria-label="Selection actions"
           aria-haspopup="menu"
           title="Selection actions"

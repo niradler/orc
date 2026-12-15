@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { useSessionAssociation } from "@/hooks/useSessions";
+import { InventoryOrigin } from "./SessionInventory";
 
 const decisionLabel: Record<NonNullable<LinkedPullStatus["decision"]>, string> = {
   APPROVED: "Approved",
@@ -92,6 +93,7 @@ function PullRow({
         </p>
       )}
       <div className="flex flex-wrap items-center">
+        <InventoryOrigin identity={url} />
         <ActionHelp label="Review pull request">
           <button
             type="button"

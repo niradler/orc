@@ -62,3 +62,39 @@ test("different visual bindings to one pad stay distinct, one repeated diagram k
   expect(items[0]?.refs).toHaveLength(2);
   expect(items.find((i) => i.kind === "Pinned messages")?.text).toBe(view("A"));
 });
+
+test("inventory and pins exclude user preambles and wrapped components", () => {
+  const body = [
+    "internal preamble",
+    "<orc-context>",
+    "https://private.example",
+    "```mermaid",
+    "A-->B",
+    "```",
+    "```orc-ui",
+    '{"root":"x","elements":{"x":{"type":"Progress","props":{"value":42}}}}',
+    "```",
+    "</orc-context>",
+    "Public request",
+  ].join("\n");
+  const user = { ...turn(1, body), role: "user" as const };
+  const items = inventory([user, turn(2, body.slice(body.indexOf("<orc-context>")))], undefined, [
+    "1",
+    "2",
+  ]);
+  expect(items).toHaveLength(2);
+  for (const item of items)
+    expect(item).toMatchObject({
+      title: "Public request",
+      text: "Public request",
+      kind: "Pinned messages",
+    });
+});
+test("older imported turns with a synthesized current time never displace the latest mention", () => {
+  const items = inventory(
+    [turn(Date.now(), "https://old.example"), turn(2000, "https://new.example")],
+    undefined,
+    [],
+  );
+  expect(items.map((item) => item.subtitle)).toEqual(["new.example", "old.example"]);
+});

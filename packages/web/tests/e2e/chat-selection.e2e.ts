@@ -143,6 +143,7 @@ test("offers the same actions in the message menu for keyboard use", async ({ pa
   await page.getByTestId("chat-input").fill("");
 
   const trigger = assistant.getByTestId("chat-message-selection-menu");
+  await expect(trigger).toHaveAttribute("data-can-pin", "true");
   await trigger.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("chat-message-selection-actions");
@@ -267,4 +268,33 @@ test.describe("touch", () => {
       expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
     }
   });
+});
+
+test("completed replies keep local actions and inventory when the saved thread cannot refresh", async ({
+  page,
+}) => {
+  await page.goto("/tasks?chat=full");
+  let failed = 0;
+  await page.route(/\/api\/chat\/threads\/[^/?]+$/, (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    failed++;
+    return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+  });
+  await page
+    .getByTestId("chat-input")
+    .fill("Respond after 100ms. Review https://example.org/review");
+  await page.getByTestId("chat-send-button").click();
+  const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+  await expect(assistant).toContainText("example.org");
+  await expect.poll(() => failed).toBeGreaterThan(0);
+  const menu = assistant.getByTestId("chat-message-selection-menu");
+  await expect(menu).toHaveAttribute("data-can-pin", "false");
+  await menu.click();
+  await expect(page.getByTestId("chat-message-selection-copy")).toBeVisible();
+  await expect(page.getByTestId("chat-message-pin")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+  await expect(page.getByTestId("inventory-item").filter({ hasText: "example.org" })).toContainText(
+    "2 references",
+  );
 });
