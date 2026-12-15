@@ -38,7 +38,7 @@ export const DEFAULT_MCP_PROMPTS: McpPrompt[] = [
     title: "Render ORC components",
     description: "Answer with live ORC components in web chat, Markdown elsewhere.",
     content: `Answer the request below.
-- Only when <orc-context> says source: webchat, add an orc-ui fence from the catalog for tasks, jobs, sessions or pads the user wants to watch, act on or open. Write everything else in Markdown, including anything the catalog has no component for (such as flow status); with any other or no source, reply in Markdown only.
+- Only when <orc-context> says source: webchat, add an orc-ui fence from the catalog for useful visuals, live data, actions or saved artifacts. Prefer native components before Html. Use Markdown for prose and Mermaid for diagrams; with any other or no source, reply in Markdown only.
 - Use real ids, never names or placeholders: task ids from task_list or task_get (find a task the request names with search and resources ["tasks"]), the project id from project_list (or project_create when the request needs a project that does not exist yet), job ids from job_list, pad ids from pad_list or pad_create.
 - Use only the component types, props and actions in the catalog; anything else makes the block invalid.
 - Components let the user act: do not run jobs or change tasks yourself when the request is to show them. Job already has Run now, so it needs no extra button.

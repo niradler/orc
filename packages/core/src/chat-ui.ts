@@ -397,6 +397,8 @@ function typeLabel(node: JsonNode): string {
   return [node.type ?? "any"].flat().join("|");
 }
 
+const renderingGuidance = `Markdown for prose, Mermaid for diagrams. Prefer native ORC components for visuals and actions. Html only if needed: reuse the ORC kit, pair colors, fit mobile.`;
+
 /**
  * Agent-facing component reference. "lean" rides in every webchat system prompt; "full" adds
  * composition examples for the render-ui MCP prompt.
@@ -419,9 +421,9 @@ export function chatUiCatalogText(detail: "lean" | "full" = "full"): string {
   if (detail === "lean")
     return `# ORC chat UI components (webchat only)
 
-Use only for source: webchat in <orc-context>. Prefer Markdown unless live data, actions or saved
-artifacts help. Resolve ids with ORC tools. Use an orc-ui fence. Only Stack takes children.
-Actions require a Button press. Presentation blocks show supplied data. Html is sandboxed.
+${renderingGuidance}
+Only for source: webchat in <orc-context>. Resolve ids with ORC tools. Use an orc-ui fence. Only Stack takes children.
+Button press for actions. Html is sandboxed.
 FlowPreview runId is for Assistant factory runs only. Use taskId for task flows.
 ${example}
 
@@ -433,11 +435,11 @@ ${actionLines.join("\n")}
 `;
   return `# ORC chat UI components
 
-Webchat only: use components only when <orc-context> says source: webchat.
-Use Markdown by default. Use components for live data, interaction and saved scratchpads.
+Only for source: webchat in <orc-context>.
+${renderingGuidance}
 Resolve ids first. Live data uses the signed-in user's access.
 
-Reply with an orc-ui fence; ordinary text outside it is Markdown:
+Wrap JSON like this:
 ${example}
 
 Rules:

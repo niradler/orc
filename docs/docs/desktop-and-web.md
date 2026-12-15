@@ -213,10 +213,16 @@ has:
 - `KeyValue` — a compact definition list for up to eight labelled values.
 - `Callout` — an info, warn, error or done note. A small icon carries the tone
   and the text stays readable.
-- `Html` — a short inline HTML snippet inside a sandboxed frame. It follows the
+- `Html` — a short inline HTML snippet inside a sandboxed frame. Prefer native
+  components for charts and structured data, and Mermaid for ordinary diagrams.
+  Use HTML for custom interactions or layouts that these cannot express.
+  Reuse the ORC HTML kit and design for a narrow chat column. The frame fits
+  its contents up to 15rem (`short`) or 26rem (`tall`), then scrolls. It follows the
   active webchat theme, including text in SVGs without an explicit fill. Use
-  `--orc-bg`, `--orc-fg`, `--orc-muted` and `--orc-border` in custom styles so
-  the snippet stays readable in both themes. The frame runs
+  `--orc-bg`, `--orc-fg`, `--orc-muted`, `--orc-border` and `--orc-accent` in
+  custom styles. Pair text and background colors. ORC adjusts low-contrast HTML
+  text on solid RGB backgrounds. Check images, gradients and SVGs in both themes.
+  The frame runs
   on an opaque origin with no ORC storage, credentials, API or parent access, and
   the injected CSP blocks scripted requests (fetch, network images, fonts and
   forms), so it can run its own inline scripts and styles and show `data:` or

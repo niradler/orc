@@ -1,4 +1,5 @@
 import type { Theme } from "@/lib/theme";
+import inlineDocument from "./inline-document.js?raw";
 
 // An opaque origin plus CSP keeps generated scripts away from ORC storage and API
 // credentials. CSP blocks scripted requests, network images, fonts and forms; a frame
@@ -13,10 +14,14 @@ const inlineTheme = `<style id="orc-html-theme">
   --orc-fg: rgb(var(--foreground));
   --orc-muted: rgb(var(--muted-foreground));
   --orc-border: rgb(var(--border));
+  --orc-accent: rgb(var(--primary));
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-body { background-color: var(--orc-bg); color: var(--orc-fg); }
+:root, :root body { background-color: var(--orc-bg) !important; color: var(--orc-fg) !important; }
+:root body { padding: 0; display: flow-root; }
+[data-orc-ink="black"] { color: black !important; }
+[data-orc-ink="white"] { color: white !important; }
 :where(svg text:not([fill], [fill] *)) { fill: currentColor; }
 </style>`;
 
@@ -24,7 +29,7 @@ body { background-color: var(--orc-bg); color: var(--orc-fg); }
 export function isolatedHtml(content: string, theme?: Theme): string {
   const policy = `<meta http-equiv="Content-Security-Policy" content="${HTML_POLICY}">`;
   const head = theme
-    ? `${policy}${inlineTheme}<script>document.documentElement.dataset.theme=${JSON.stringify(theme)};</script>`
+    ? `${policy}${inlineTheme}<script>document.documentElement.dataset.theme=${JSON.stringify(theme)};${inlineDocument}</script>`
     : policy;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(content);
   return doctype ? `${doctype[0]}${head}${content.slice(doctype[0].length)}` : `${head}${content}`;

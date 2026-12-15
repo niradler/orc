@@ -1379,6 +1379,44 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("inline HTML fits a compact row, repairs pastel contrast and caps growth", async ({
+  page,
+}) => {
+  const html = `<style>body{background:white;color:black}
+    .b{background:#d9f2e3;padding:8px;height:48px;box-sizing:border-box}
+    small{color:#aaa}</style><div class="b">Step one <small>detail</small></div>`;
+  const spec = {
+    root: "row",
+    elements: { row: { type: "Html", props: { html, height: "short" } } },
+  };
+  await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("orc_theme", "dark");
+  });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const frame = page.getByTestId("chat-ui-html");
+  const row = frame.contentFrame().locator(".b");
+  await expect(frame.contentFrame().locator("body")).not.toHaveCSS(
+    "background-color",
+    "rgb(255, 255, 255)",
+  );
+  expect(await row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(true);
+  await expect(row).toHaveCSS("background-color", "rgb(217, 242, 227)");
+  await expect(row).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(row.locator("small")).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(frame).toHaveCSS("height", "48px");
+  await row.evaluate((el) => {
+    el.style.height = "800px";
+  });
+  await expect(frame).toHaveCSS("height", "240px");
+  await row.evaluate((el) => {
+    el.style.height = "60px";
+  });
+  await expect(frame).toHaveCSS("height", "60px");
+});
+
 test("inline HTML and unstyled SVG text follow the webchat theme in place", async ({
   page,
 }, testInfo) => {
