@@ -6,10 +6,10 @@ import {
   type RemoteHost,
   RemoteHostSchema,
   updateGlobalConfig,
-} from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { ALIAS_PATTERN } from "@orc/core/exec-host";
-import { SEND_BLOCKED_HEADERS } from "@orc/core/session-send";
+} from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { ALIAS_PATTERN } from "@orcai/core/exec-host";
+import { SEND_BLOCKED_HEADERS } from "@orcai/core/session-send";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { findRemoteHost, remoteFetch, remoteJson } from "../remote-hosts.js";

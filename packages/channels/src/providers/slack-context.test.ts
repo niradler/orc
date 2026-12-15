@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ChannelConnectionSchema, type ChannelInbound } from "@orc/core/channels";
+import { ChannelConnectionSchema, type ChannelInbound } from "@orcai/core/channels";
 import type { NativePayload } from "./base.js";
 import { createChannelTransport } from "./registry.js";
 import { readSlackContext } from "./slack-context.js";

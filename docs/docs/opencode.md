@@ -1,6 +1,6 @@
 # OpenCode
 
-[`@orc/opencode`](https://www.npmjs.com/package/@orc/opencode) enforces ORC rules inside
+[`@orcai/opencode`](https://www.npmjs.com/package/@orcai/opencode) enforces ORC rules inside
 [OpenCode](https://opencode.ai) through OpenCode's native plugin hooks. The same workspace
 policies that guard Claude, Codex, Cursor, Gemini and Pi also guard OpenCode: block
 dangerous tool calls, gate prompts, inject guidance and trigger ORC automation.
@@ -13,7 +13,7 @@ Requires OpenCode 2.x and the `orc` executable on `PATH`. Add the plugin to
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@orc/opencode"]
+  "plugins": ["@orcai/opencode"]
 }
 ```
 
@@ -23,7 +23,7 @@ resolves a plugin directory through its `package.json`; a single `.js` file is i
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/absolute/path/to/@orc/opencode"]
+  "plugins": ["/absolute/path/to/@orcai/opencode"]
 }
 ```
 
@@ -109,7 +109,7 @@ Pass options through the plugin entry:
 {
   "plugins": [
     {
-      "package": "@orc/opencode",
+      "package": "@orcai/opencode",
       "options": {
         "command": "orc",
         "rules": true,

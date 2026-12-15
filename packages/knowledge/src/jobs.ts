@@ -1,5 +1,5 @@
 import { extname } from "node:path";
-import { ulid } from "@orc/core/ids";
+import { ulid } from "@orcai/core/ids";
 import type { DocRow, JobKind, JobRow } from "./catalog.js";
 import { chunkBlocks } from "./chunker.js";
 import { documentText } from "./content.js";

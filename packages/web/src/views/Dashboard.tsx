@@ -1,5 +1,5 @@
 import "./ActivityPreview.css";
-import type { UsageReport } from "@orc/core/usage";
+import type { UsageReport } from "@orcai/core/usage";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";

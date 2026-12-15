@@ -1,10 +1,10 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { parseDraftCheckoutId } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import type { ExecHost } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
+import { parseDraftCheckoutId } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import type { ExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
 import { previewSession } from "../desktop-preview/session.js";
 import { checkoutFiles, saveCheckoutFile } from "../git/files.js";
 import { checkoutGithubFeed, GithubCiSchema } from "../git/github.js";

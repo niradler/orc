@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ArchiveSearchResult } from "@orc/core/session-archive";
+import type { ArchiveSearchResult } from "@orcai/core/session-archive";
 import { expect } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import {

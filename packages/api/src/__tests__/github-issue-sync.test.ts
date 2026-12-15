@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orc/core/github-sync";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, projects, tasks } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp/tools";
-import { createOrcClient } from "@orc/sdk/client";
-import { updateTaskStatus } from "@orc/task-service";
+import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orcai/core/github-sync";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, projects, tasks } from "@orcai/db/schema";
+import { executeTool } from "@orcai/mcp/tools";
+import { createOrcClient } from "@orcai/sdk/client";
+import { updateTaskStatus } from "@orcai/task-service";
 import { eq } from "drizzle-orm";
 import { type GithubSyncDeps, syncGithubProject } from "../git/issue-sync.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";

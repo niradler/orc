@@ -2,14 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChangeResource, changes } from "@orc/core/changes";
-import type { ChatThread } from "@orc/core/chat";
-import { globalConfigPath, resetConfig } from "@orc/core/config";
+import { type ChangeResource, changes } from "@orcai/core/changes";
+import type { ChatThread } from "@orcai/core/chat";
+import { globalConfigPath, resetConfig } from "@orcai/core/config";
 import {
   initializeAgentPreferences,
   readProviderSettings,
   saveProviderSettings,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { continuationPrompt } from "../routes/chat.js";
 import type { createApp } from "../server.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";

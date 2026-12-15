@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { ASSISTANT_ID } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { ASSISTANT_ID } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
 import {
   SESSION_MESSAGE_HOP_LIMIT,
   SESSION_MESSAGE_HOURLY_LIMIT,
@@ -16,7 +16,7 @@ import {
   type SessionMessageSender,
   sessionMessageBackend,
   sessionMessageHookSupported,
-} from "@orc/core/session-messages";
+} from "@orcai/core/session-messages";
 import { AuditLog, installAudit } from "./audit.js";
 import { installChat } from "./chat.js";
 

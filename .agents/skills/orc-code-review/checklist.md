@@ -10,7 +10,7 @@
 
 ## 2. Correctness, contracts, and blast radius
 
-- [ ] Traced all connected callers across `@orc/core`, `@orc/db`, `@orc/agent-runtime`, `@orc/api`, `@orc/mcp`, `@orc/sdk`, and `@orc/web`.
+- [ ] Traced all connected callers across `@orcai/core`, `@orcai/db`, `@orcai/agent-runtime`, `@orcai/api`, `@orcai/mcp`, `@orcai/sdk`, and `@orcai/web`.
 - [ ] DB schema changes are idempotent on existing `~/.orc/orc.db` databases (safe `PRAGMA table_info` + `ALTER TABLE` or additive migration).
 - [ ] API route or schema changes include regenerated `packages/sdk/src/openapi.gen.ts` (`bun run sdk:generate`).
 - [ ] Local dev/test/fixture/preview servers bind explicitly to `127.0.0.1` (never `0.0.0.0`, `::`, or bare `--host`).

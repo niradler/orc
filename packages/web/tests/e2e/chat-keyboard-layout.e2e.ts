@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { devices, expect, test } from "@playwright/test";
 import { openChatSurface } from "./_chat-ui";
 import { API_SECRET, gotoView, repoRoot } from "./_helpers";

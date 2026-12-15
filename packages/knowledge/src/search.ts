@@ -5,8 +5,8 @@ import type {
   KbSearchHit,
   KbSearchRequest,
   KbSearchResult,
-} from "@orc/core/kb";
-import { KbEvidenceSchema, KbSearchSchema } from "@orc/core/kb";
+} from "@orcai/core/kb";
+import { KbEvidenceSchema, KbSearchSchema } from "@orcai/core/kb";
 import { DOC_COLUMNS, type DocRow, type KbRow } from "./catalog.js";
 import { estimateTokens } from "./chunker.js";
 import type { Engine } from "./engine.js";

@@ -1,4 +1,4 @@
-import { displayPath } from "@orc/core/display-path";
+import { displayPath } from "@orcai/core/display-path";
 import { SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SessionContext } from "@/components/SessionHome";

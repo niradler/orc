@@ -1,4 +1,4 @@
-import { SCRATCHPAD_FILES, type Scratchpad, scratchpadFilename } from "@orc/core/scratchpad";
+import { SCRATCHPAD_FILES, type Scratchpad, scratchpadFilename } from "@orcai/core/scratchpad";
 import { withOrcKit } from "./orc-kit";
 import { saveFile } from "./save-file";
 import type { DarkBackground, Theme } from "./theme";

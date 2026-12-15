@@ -8,10 +8,10 @@ import {
   LOCAL_HOST,
   projectHostKey,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { projectForFolder } from "@orc/core/project-path";
-import { getDb, getSqlite } from "@orc/db/client";
-import { projects } from "@orc/db/schema";
+} from "@orcai/core/exec-host";
+import { projectForFolder } from "@orcai/core/project-path";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projects } from "@orcai/db/schema";
 import type { KnownSession, SessionRecord, SessionStatus } from "./types.js";
 
 export const LIVE_CHAT_ID = "__live-sessions__";

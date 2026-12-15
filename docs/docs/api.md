@@ -188,10 +188,10 @@ curl -s -H "$H" -H "Content-Type: application/json" -X POST http://127.0.0.1:770
 
 ## TypeScript SDK
 
-`@orc/sdk` (`packages/sdk`) wraps the API. It reads `ORC_API_BASE` (or the configured host and port) and `api.secret` unless you pass them.
+`@orcai/sdk` (`packages/sdk`) wraps the API. It reads `ORC_API_BASE` (or the configured host and port) and `api.secret` unless you pass them.
 
 ```ts
-import { createOrcClient } from "@orc/sdk";
+import { createOrcClient } from "@orcai/sdk";
 
 const orc = createOrcClient({ baseUrl: "http://127.0.0.1:7700", secret: process.env.ORC_API_SECRET });
 const { data, error } = await orc.tasks.list({ status: "doing" });

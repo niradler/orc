@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { NotFoundError, TooManyRequestsError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { type Monitor, MonitorSchema, monitorDefaults } from "@orc/core/monitors";
+import { NotFoundError, TooManyRequestsError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { type Monitor, MonitorSchema, monitorDefaults } from "@orcai/core/monitors";
 
 import { AuditLog } from "./audit.js";
 import { SessionMessageStore } from "./session-messages.js";

@@ -1,19 +1,19 @@
-import { ChatAgentOptionsSchema, chatRuntime } from "@orc/core/chat-options";
+import { ChatAgentOptionsSchema, chatRuntime } from "@orcai/core/chat-options";
 import {
   agentLabel,
   CODING_AGENTS,
   supportsManualCompaction,
   supportsModelDiscovery,
   usesDirectAcp,
-} from "@orc/core/coding-agents";
-import { ulid } from "@orc/core/ids";
+} from "@orcai/core/coding-agents";
+import { ulid } from "@orcai/core/ids";
 import {
   type ProviderProfile,
   type ProviderSettings,
   ProviderSettingsSchema,
   providerCompactionRange,
   providerSecretName,
-} from "@orc/core/providers";
+} from "@orcai/core/providers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

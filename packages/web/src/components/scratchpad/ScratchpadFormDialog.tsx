@@ -3,7 +3,7 @@ import {
   SCRATCHPAD_TITLE_MAX,
   type Scratchpad,
   type ScratchpadKind,
-} from "@orc/core/scratchpad";
+} from "@orcai/core/scratchpad";
 import { useRef, useState } from "react";
 import type { LiveSession } from "@/api/client";
 import { FormDialog } from "@/components/FormDialog";

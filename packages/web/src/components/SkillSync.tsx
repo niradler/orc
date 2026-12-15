@@ -1,4 +1,4 @@
-import type { SkillSyncInput } from "@orc/sdk/types";
+import type { SkillSyncInput } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/api/client";

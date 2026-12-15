@@ -3,9 +3,9 @@ import type {
   ChannelInbound,
   ChannelMessage,
   ChannelProviderInfo,
-} from "@orc/core/channels";
-import { OrcError, ValidationError } from "@orc/core/errors";
-import { UPLOAD_MAX_BYTES, type UploadFile } from "@orc/core/session-file-types";
+} from "@orcai/core/channels";
+import { OrcError, ValidationError } from "@orcai/core/errors";
+import { UPLOAD_MAX_BYTES, type UploadFile } from "@orcai/core/session-file-types";
 
 export type NativePayload = Record<string, unknown>;
 export type ProviderIdentity = { id: string; name: string };

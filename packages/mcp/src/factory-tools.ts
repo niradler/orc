@@ -1,5 +1,5 @@
-import { ASSISTANT_ID } from "@orc/core/chat";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
+import { ASSISTANT_ID } from "@orcai/core/chat";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
 import {
   type FactoryDraft,
   type FactoryFlow,
@@ -7,12 +7,12 @@ import {
   factorySignal,
   factorySimulation,
   factoryStart,
-} from "@orc/core/factory";
-import { flowTemplates, templateCatalog } from "@orc/core/flow-templates";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { AgentProjectAccess } from "@orc/db/session-messages";
+} from "@orcai/core/factory";
+import { flowTemplates, templateCatalog } from "@orcai/core/flow-templates";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import { waitForInlineResponse } from "./elicit.js";

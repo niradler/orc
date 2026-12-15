@@ -2,17 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { hostRuntime } from "@orc/core/exec-host";
+import { resetConfig } from "@orcai/core/config";
+import { hostRuntime } from "@orcai/core/exec-host";
 import {
   MAX_HANDOFF_BYTES,
   type SessionBundle,
   type SessionHandoffInput,
   SessionHandoffSchema,
-} from "@orc/core/session-handoff";
-import { getDb } from "@orc/db/client";
-import { gateway_sessions, projects, session_handoffs } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp/tools";
+} from "@orcai/core/session-handoff";
+import { getDb } from "@orcai/db/client";
+import { gateway_sessions, projects, session_handoffs } from "@orcai/db/schema";
+import { executeTool } from "@orcai/mcp/tools";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { handoffAdapters } from "../handoffs/adapters.js";
@@ -497,7 +497,7 @@ describe("native session handoff", () => {
         [
           process.execPath,
           "-e",
-          `import { executeTool } from '@orc/mcp/tools'; const result = JSON.parse(await executeTool('session_handoff', ${JSON.stringify(input())})); if (result.status !== 'pending') throw new Error('Unexpected status'); console.log('API_ONLY_OK');`,
+          `import { executeTool } from '@orcai/mcp/tools'; const result = JSON.parse(await executeTool('session_handoff', ${JSON.stringify(input())})); if (result.status !== 'pending') throw new Error('Unexpected status'); console.log('API_ONLY_OK');`,
         ],
         {
           cwd: join(import.meta.dir, "../.."),

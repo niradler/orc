@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orc/core/config";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orcai/core/config";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   KB_CALL_SOURCES,
   KB_COMMENT_STATUSES,
@@ -22,12 +22,12 @@ import {
   KbTrashItemSchema,
   KbUpdateSchema,
   KbUrlAddSchema,
-} from "@orc/core/kb";
-import { encryptSecret } from "@orc/core/secrets";
-import { getSqlite } from "@orc/db/client";
-import { kbOwner } from "@orc/db/kb";
-import { AgentProjectAccess } from "@orc/db/session-messages";
-import { getKnowledgeService, parseCitation } from "@orc/knowledge";
+} from "@orcai/core/kb";
+import { encryptSecret } from "@orcai/core/secrets";
+import { getSqlite } from "@orcai/db/client";
+import { kbOwner } from "@orcai/db/kb";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
+import { getKnowledgeService, parseCitation } from "@orcai/knowledge";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { withKbJobHooks } from "../kb-jobs.js";

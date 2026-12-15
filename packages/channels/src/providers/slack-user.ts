@@ -1,7 +1,7 @@
 import { type InboundMessage, listen, type Transport } from "@niradler55/earshot";
 import { extractFromDesktop } from "@niradler55/earshot/session";
-import type { ChannelInbound } from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
+import type { ChannelInbound } from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
 import { slack, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";

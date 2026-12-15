@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
+import { parseMarkdownFrontmatter } from "@orcai/core/markdown-frontmatter";
 import { createDb, getSqlite } from "../client.js";
 import { GLOBAL_MEMORY, MemoryStore } from "../memories.js";
 import {

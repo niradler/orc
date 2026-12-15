@@ -10,7 +10,7 @@ Prerequisites: Pi 1.7+ (Node 22.19+), ORC running (desktop app, or `orc daemon s
 `http://127.0.0.1:7700`), and the `orc` executable on `PATH`.
 
 ```bash
-pi install npm:@orc/pi      # or, from a checkout: pi install ./packages/pi
+pi install npm:@orcai/pi      # or, from a checkout: pi install ./packages/pi
 ```
 
 Start Pi in a repository and run `/orc` to pick the ORC project for the folder. Then just work:

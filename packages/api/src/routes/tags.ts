@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createRoute, z } from "@hono/zod-openapi";
-import { getDb } from "@orc/db/client";
+import { getDb } from "@orcai/db/client";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();

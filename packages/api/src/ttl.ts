@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { loadConfig } from "@orc/core/config";
-import { getSqlite } from "@orc/db/client";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { sweepTtl, type TtlSweep, type TtlSweepOutcome } from "@orc/db/ttl";
+import { loadConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { sweepTtl, type TtlSweep, type TtlSweepOutcome } from "@orcai/db/ttl";
 import { purgeProject } from "./project-purge.js";
 
 /**

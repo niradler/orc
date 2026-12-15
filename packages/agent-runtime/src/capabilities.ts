@@ -1,6 +1,6 @@
-import { chatRuntimeFor } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import type { AgentCapabilities } from "@orc/core/types";
+import { chatRuntimeFor } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import type { AgentCapabilities } from "@orcai/core/types";
 
 export const UNKNOWN_CAPABILITIES: AgentCapabilities = Object.freeze({
   version: 1,

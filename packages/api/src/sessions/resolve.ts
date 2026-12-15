@@ -1,9 +1,9 @@
-import { permissionModeRank } from "@orc/core/agent-run";
-import type { ChatMessage, ChatThread } from "@orc/core/chat";
-import { sessionMessageBackend } from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { gateway_sessions } from "@orc/db/schema";
+import { permissionModeRank } from "@orcai/core/agent-run";
+import type { ChatMessage, ChatThread } from "@orcai/core/chat";
+import { sessionMessageBackend } from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "./common.js";
 

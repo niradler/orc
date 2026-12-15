@@ -1,15 +1,15 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { agentDefinition } from "@orc/core/agent-instance-files";
-import { AgentDefinitionSchema, AgentInventorySchema } from "@orc/core/agent-instances";
+import { agentDefinition } from "@orcai/core/agent-instance-files";
+import { AgentDefinitionSchema, AgentInventorySchema } from "@orcai/core/agent-instances";
 import {
   AgentInstanceIdSchema,
   AssistantConversationSchema,
   AssistantSelectionSchema,
   ChatThreadSchema,
-} from "@orc/core/chat";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/chat";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import {

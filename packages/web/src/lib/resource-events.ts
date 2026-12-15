@@ -1,4 +1,4 @@
-import { CHANGE_RESOURCES, type ChangeResource, type ResourceChange } from "@orc/core/changes";
+import { CHANGE_RESOURCES, type ChangeResource, type ResourceChange } from "@orcai/core/changes";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
 type ResourceConnection = "connecting" | "connected" | "disconnected";

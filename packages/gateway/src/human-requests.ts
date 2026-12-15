@@ -1,7 +1,7 @@
-import { changes } from "@orc/core/changes";
-import { type HumanRequest, parseSnoozeDurationSeconds } from "@orc/core/human-requests";
-import { currentHumanRequest, type HumanRequestStore } from "@orc/db/human-requests";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
+import { changes } from "@orcai/core/changes";
+import { type HumanRequest, parseSnoozeDurationSeconds } from "@orcai/core/human-requests";
+import { currentHumanRequest, type HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
 import { redactSecrets } from "./redact.js";
 import type { GatewayAdapter, IncomingMessage, SupportsInlineButtons } from "./types.js";
 

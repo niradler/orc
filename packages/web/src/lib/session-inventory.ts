@@ -1,6 +1,6 @@
-import type { ChatMessage } from "@orc/core/chat";
-import { parseChatUiSpec } from "@orc/core/chat-ui";
-import type { SessionArtifacts } from "@orc/sdk/types";
+import type { ChatMessage } from "@orcai/core/chat";
+import { parseChatUiSpec } from "@orcai/core/chat-ui";
+import type { SessionArtifacts } from "@orcai/sdk/types";
 import { maskCode, splitAgentMessage, splitTurnPreamble, splitUiBlocks } from "./agent-message";
 import { sessionImages } from "./chat-tools";
 import { scratchpadPath } from "./scratchpad-routes";

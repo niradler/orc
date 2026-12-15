@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { ChannelService } from "@orc/channels";
-import { ChannelConnectionSchema } from "@orc/core/channels";
-import type { FactoryRun } from "@orc/core/factory";
-import { ChannelStore } from "@orc/db/channels";
-import { getSqlite } from "@orc/db/client";
-import { drainFactory } from "@orc/runner/factory-dispatch";
-import { reconcileFactoryEffect } from "@orc/runner/factory-effects";
-import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
-import { startScheduler, stopScheduler } from "@orc/runner/scheduler";
+import { ChannelService } from "@orcai/channels";
+import { ChannelConnectionSchema } from "@orcai/core/channels";
+import type { FactoryRun } from "@orcai/core/factory";
+import { ChannelStore } from "@orcai/db/channels";
+import { getSqlite } from "@orcai/db/client";
+import { drainFactory } from "@orcai/runner/factory-dispatch";
+import { reconcileFactoryEffect } from "@orcai/runner/factory-effects";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
+import { startScheduler, stopScheduler } from "@orcai/runner/scheduler";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const project_id = "p-job";

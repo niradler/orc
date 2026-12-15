@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ChatMessage } from "@orc/core/chat";
+import type { ChatMessage } from "@orcai/core/chat";
 import { inventory } from "../../src/lib/session-inventory";
 
 function turn(timestamp: number, content: string): ChatMessage {

@@ -1,4 +1,4 @@
-import { type AgentDefinition, AgentDefinitionSchema } from "@orc/core/agent-instances";
+import { type AgentDefinition, AgentDefinitionSchema } from "@orcai/core/agent-instances";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronRight, Download, PackagePlus, Settings2, Upload } from "lucide-react";
 import { useRef, useState } from "react";

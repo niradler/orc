@@ -1,7 +1,7 @@
 import { dlopen, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { join, posix } from "node:path";
-import type { HostRuntime } from "@orc/core/exec-host";
+import type { HostRuntime } from "@orcai/core/exec-host";
 
 const REMOTE_WRITER_PROBE = `
 import fcntl, json, os, sys

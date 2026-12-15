@@ -1,6 +1,6 @@
-import type { SessionOpts } from "@orc/agent-runtime";
-import { metaToolDefinitions, runMetaTool } from "@orc/mcp/meta-tools";
-import { executeTool, toolDefinitions } from "@orc/mcp/tools";
+import type { SessionOpts } from "@orcai/agent-runtime";
+import { metaToolDefinitions, runMetaTool } from "@orcai/mcp/meta-tools";
+import { executeTool, toolDefinitions } from "@orcai/mcp/tools";
 
 // Keep owner credentials and the local MCP transport out of remote sessions.
 // Trusted access is deliberately installation-wide, with no onward delegation.

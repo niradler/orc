@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ChatMessage, ChatTurn } from "@orc/core/chat";
+import type { ChatMessage, ChatTurn } from "@orcai/core/chat";
 import { retryPrompt } from "../../src/lib/chat-retry";
 
 const user = (id: string, content: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({

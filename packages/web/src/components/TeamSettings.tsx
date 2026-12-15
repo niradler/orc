@@ -1,6 +1,6 @@
-import { AgentDefinitionSchema } from "@orc/core/agent-instances";
-import { type AssistantSettings, AssistantSettingsSchema } from "@orc/core/chat";
-import type { TeamChange, TeamSettings } from "@orc/core/team";
+import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
+import { type AssistantSettings, AssistantSettingsSchema } from "@orcai/core/chat";
+import type { TeamChange, TeamSettings } from "@orcai/core/team";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { api, getApiUrl } from "@/api/client";

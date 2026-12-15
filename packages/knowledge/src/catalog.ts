@@ -7,9 +7,9 @@ import type {
   KbParseState,
   KbRevision,
   KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 
-/** Row shapes and mappers for the orc.db catalog tables (see @orc/db/kb). */
+/** Row shapes and mappers for the orc.db catalog tables (see @orcai/db/kb). */
 
 export type KbRow = {
   id: string;

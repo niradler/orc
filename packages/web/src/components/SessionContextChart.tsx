@@ -1,4 +1,4 @@
-import type { SessionCacheUsage } from "@orc/core/usage";
+import type { SessionCacheUsage } from "@orcai/core/usage";
 import {
   Area,
   AreaChart,

@@ -1,4 +1,4 @@
-import { nativeChatAgent } from "@orc/core/chat";
+import { nativeChatAgent } from "@orcai/core/chat";
 import { LoaderCircle, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";

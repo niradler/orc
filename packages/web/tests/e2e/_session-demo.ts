@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import type { APIRequestContext, Page, Route } from "@playwright/test";
 import { API_SECRET, apiPost, tid } from "./_helpers";
 

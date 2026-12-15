@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
-import { AgentInstanceIdSchema, ASSISTANT_ID } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { validateSkillName } from "@orc/core/skill-service";
+import { AgentInstanceIdSchema, ASSISTANT_ID } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { validateSkillName } from "@orcai/core/skill-service";
 import { AuditLog } from "./audit.js";
 import {
   addReads,

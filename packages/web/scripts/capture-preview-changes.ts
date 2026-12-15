@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { chromium, type Page } from "@playwright/test";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");

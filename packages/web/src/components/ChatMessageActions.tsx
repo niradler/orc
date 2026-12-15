@@ -1,4 +1,4 @@
-import type { ChatThread } from "@orc/core/chat";
+import type { ChatThread } from "@orcai/core/chat";
 import {
   Bookmark,
   Check,

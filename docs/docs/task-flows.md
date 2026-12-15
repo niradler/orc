@@ -1,7 +1,7 @@
 # Task Flows — graphs and loops
 
 > **Status:** Implemented
-> **Packages:** `@orc/core` (schema + engine + service), `@orc/runner` (flow runner), `@orc/api`, `@orc/mcp`, `@orc/cli`
+> **Packages:** `@orcai/core` (schema + engine + service), `@orcai/runner` (flow runner), `@orcai/api`, `@orcai/mcp`, `@orcai/cli`
 
 ## Library and flow templates
 

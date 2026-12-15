@@ -11,11 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OrcConfigSchema } from "@orc/core/config";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import type { KbCallContext } from "@orc/core/kb";
-import { createTestDb, getSqlite } from "@orc/db";
-import { projectKbCount } from "@orc/db/kb";
+import { OrcConfigSchema } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
+import type { KbCallContext } from "@orcai/core/kb";
+import { createTestDb, getSqlite } from "@orcai/db";
+import { projectKbCount } from "@orcai/db/kb";
 import { chunkBlocks } from "../chunker.js";
 import { createEmbeddingProvider, type EmbeddingProvider } from "../embeddings.js";
 import type { KnowledgeConfig } from "../engine.js";

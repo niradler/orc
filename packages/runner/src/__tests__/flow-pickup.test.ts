@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { job_runs, jobs, tasks } from "@orc/db/schema";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { job_runs, jobs, tasks } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import {
   cleanupStaleSessions,

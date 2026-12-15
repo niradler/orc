@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
 import { TranscriptScans } from "../sessions/transcript-scan";
 
 const dir = mkdtempSync(join(tmpdir(), "orc-scan-"));

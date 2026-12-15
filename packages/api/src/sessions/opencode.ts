@@ -1,5 +1,5 @@
-import { type HostRuntime, hostRuntime, LOCAL_HOST, probeHost } from "@orc/core/exec-host";
-import { USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { type HostRuntime, hostRuntime, LOCAL_HOST, probeHost } from "@orcai/core/exec-host";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";

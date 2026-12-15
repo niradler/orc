@@ -1,20 +1,20 @@
-import { changes } from "@orc/core/changes";
-import { loadConfig } from "@orc/core/config";
-import { installationIdentity } from "@orc/core/installation";
-import { createLogger } from "@orc/core/logger";
-import { RESTART_EXIT_CODE } from "@orc/core/process-supervisor";
-import { initializeAgentPreferences } from "@orc/core/provider-service";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { importConfigMcpPrompts } from "@orc/db/mcp-prompts";
-import { ProjectSecretStore } from "@orc/db/project-secrets";
-import { startChannelRuntime } from "@orc/gateway/channel-runtime";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { installationIdentity } from "@orcai/core/installation";
+import { createLogger } from "@orcai/core/logger";
+import { RESTART_EXIT_CODE } from "@orcai/core/process-supervisor";
+import { initializeAgentPreferences } from "@orcai/core/provider-service";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { importConfigMcpPrompts } from "@orcai/db/mcp-prompts";
+import { ProjectSecretStore } from "@orcai/db/project-secrets";
+import { startChannelRuntime } from "@orcai/gateway/channel-runtime";
 import {
   closeKnowledgeService,
   getKnowledgeService,
   startKnowledgeMaintenance,
-} from "@orc/knowledge";
-import { setLessonWriter } from "@orc/runner/factory-ledger";
-import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
+} from "@orcai/knowledge";
+import { setLessonWriter } from "@orcai/runner/factory-ledger";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { reconcileChatTurnLeases } from "./chat-recovery.js";
 import { startGithubIssueSync } from "./git/issue-sync.js";

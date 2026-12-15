@@ -1,9 +1,9 @@
 import type { HookCallback, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
-import { runHumanRuleActions } from "@orc/core/human-request-client";
-import { runRuleBuiltinActions } from "@orc/core/rule-builtin";
-import { processRuleCommand } from "@orc/core/rule-command";
-import { ruleEventCapability } from "@orc/core/rule-events";
-import { normalizeRuleHook, ruleHookOutput } from "@orc/core/rule-hooks";
+import { runHumanRuleActions } from "@orcai/core/human-request-client";
+import { runRuleBuiltinActions } from "@orcai/core/rule-builtin";
+import { processRuleCommand } from "@orcai/core/rule-command";
+import { ruleEventCapability } from "@orcai/core/rule-events";
+import { normalizeRuleHook, ruleHookOutput } from "@orcai/core/rule-hooks";
 import type { SessionRuleGuard } from "./rules.js";
 import type { AgentEvent } from "./types.js";
 
@@ -20,9 +20,9 @@ async function pendingSessionMessages(
   if (!sessionId) return null;
   try {
     const [{ getSqlite }, { SessionMessageStore }, { sessionMessageContext }] = await Promise.all([
-      import("@orc/db/client"),
-      import("@orc/db/session-messages"),
-      import("@orc/core/session-messages"),
+      import("@orcai/db/client"),
+      import("@orcai/db/session-messages"),
+      import("@orcai/core/session-messages"),
     ]);
     const store = new SessionMessageStore(getSqlite());
     const messages = store.claim(backend, sessionId);

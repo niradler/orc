@@ -2,8 +2,8 @@ import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatModelsSchema } from "@orc/core/chat";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
+import { ChatModelsSchema } from "@orcai/core/chat";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
 import { removeTempTree, setupTestApp, teardownTestApp } from "./helpers";
 
 test("catalogs share in-flight probes, retry busy scopes and keep successful results during failures", async () => {

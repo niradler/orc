@@ -4,9 +4,9 @@ import {
   PushDeviceSchema,
   PushDeviceUpdateSchema,
   PushSubscriptionInputSchema,
-} from "@orc/core/push";
-import { getSqlite } from "@orc/db/client";
-import { PushStore } from "@orc/db/push";
+} from "@orcai/core/push";
+import { getSqlite } from "@orcai/db/client";
+import { PushStore } from "@orcai/db/push";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import { sendPush, vapidPublicKey } from "../push/service.js";

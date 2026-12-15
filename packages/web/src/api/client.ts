@@ -1,4 +1,4 @@
-import type { AgentDefinition, AgentInventory } from "@orc/core/agent-instances";
+import type { AgentDefinition, AgentInventory } from "@orcai/core/agent-instances";
 import type {
   ChannelConnection,
   ChannelPairingView,
@@ -7,7 +7,7 @@ import type {
   ChannelRetryView,
   ChannelSend,
   ChannelView,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 import type {
   AssistantConversation,
   AssistantSelection,
@@ -15,17 +15,17 @@ import type {
   ChatMessage,
   ChatModels,
   ChatThread,
-} from "@orc/core/chat";
-import type { ChatAnalytics } from "@orc/core/chat-analytics";
-import type { TerminalLaunchOptions } from "@orc/core/chat-options";
-import type { PreviewFile, PreviewRequest } from "@orc/core/desktop-preview";
-import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orc/core/factory";
-import type { GithubSyncState } from "@orc/core/github-sync";
+} from "@orcai/core/chat";
+import type { ChatAnalytics } from "@orcai/core/chat-analytics";
+import type { TerminalLaunchOptions } from "@orcai/core/chat-options";
+import type { PreviewFile, PreviewRequest } from "@orcai/core/desktop-preview";
+import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orcai/core/factory";
+import type { GithubSyncState } from "@orcai/core/github-sync";
 import type {
   HumanRequest,
   HumanRequestSnoozeInput,
   HumanRespondPayload,
-} from "@orc/core/human-requests";
+} from "@orcai/core/human-requests";
 import type {
   KbBulkAction,
   KbBulkResult,
@@ -60,9 +60,9 @@ import type {
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
-} from "@orc/core/kb";
-import type { McpServerSettings } from "@orc/core/mcp-prompts";
-import type { Monitor } from "@orc/core/monitors";
+} from "@orcai/core/kb";
+import type { McpServerSettings } from "@orcai/core/mcp-prompts";
+import type { Monitor } from "@orcai/core/monitors";
 import type {
   NotificationDelivery,
   NotificationFilter,
@@ -70,25 +70,29 @@ import type {
   NotificationPage,
   NotificationUpdate,
   OrcNotification,
-} from "@orc/core/notifications";
-import type { PortForward, PortForwardInput, PortForwardPage } from "@orc/core/port-proxy";
-import type { PackageDiscovery } from "@orc/core/primitive-types";
+} from "@orcai/core/notifications";
+import type { PortForward, PortForwardInput, PortForwardPage } from "@orcai/core/port-proxy";
+import type { PackageDiscovery } from "@orcai/core/primitive-types";
 import type {
   ProjectSecretCheck,
   ProjectSecretCheckResult,
   ProjectSecretMetadata,
   ProjectSecretRotate,
   ProjectSecretUpsert,
-} from "@orc/core/project-secrets";
-import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orc/core/push";
-import type { RuleEventCapability } from "@orc/core/rule-events";
-import type { Scratchpad, ScratchpadKind, ScratchpadListItem } from "@orc/core/scratchpad";
-import type { ArchiveSearchResult, ArchiveSession, ArchiveUpload } from "@orc/core/session-archive";
-import type { SessionHandoff } from "@orc/core/session-handoff";
-import type { SessionAssociation } from "@orc/core/session-messages";
-import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
-import type { TeamChange, TeamSettings } from "@orc/core/team";
-import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
+} from "@orcai/core/project-secrets";
+import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orcai/core/push";
+import type { RuleEventCapability } from "@orcai/core/rule-events";
+import type { Scratchpad, ScratchpadKind, ScratchpadListItem } from "@orcai/core/scratchpad";
+import type {
+  ArchiveSearchResult,
+  ArchiveSession,
+  ArchiveUpload,
+} from "@orcai/core/session-archive";
+import type { SessionHandoff } from "@orcai/core/session-handoff";
+import type { SessionAssociation } from "@orcai/core/session-messages";
+import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orcai/core/session-send";
+import type { TeamChange, TeamSettings } from "@orcai/core/team";
+import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orcai/core/usage";
 import type {
   GithubIssueComment,
   GithubIssueCreate,
@@ -101,7 +105,7 @@ import type {
   GithubIssueSearch,
   LinkedPullStatus,
   SessionArtifacts,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
 import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
@@ -121,7 +125,7 @@ export type RemoteHostDraft = {
   headers?: { name: string; value: string }[];
 };
 
-export type { PackageDiscovery } from "@orc/core/primitive-types";
+export type { PackageDiscovery } from "@orcai/core/primitive-types";
 
 import type {
   AuditEntry,
@@ -150,7 +154,7 @@ import type {
   SkillUpdate,
   SkillVisibility,
   SystemAbout,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 
 export type {
   LocalSkill,
@@ -164,12 +168,12 @@ export type {
   SkillDiscovery,
   SkillImportInput,
   SkillImportOrigin,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 
-import type { RulePolicy, RuleRevision } from "@orc/core/rule-types";
+import type { RulePolicy, RuleRevision } from "@orcai/core/rule-types";
 
 // Browser-compatible ORC API client.
-// Types imported from @orc/sdk for end-to-end type safety.
+// Types imported from @orcai/sdk for end-to-end type safety.
 // Dev: Vite proxies /api/* → http://localhost:7701/api/*
 // Override via localStorage: orc_api_url. Auth is the HttpOnly session cookie from sign-in.
 
@@ -254,7 +258,7 @@ export type {
   UpdateProjectInput,
   UpdateTaskInput,
   WorkspaceRecord,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 
 import type {
   AgentBackendInfo,
@@ -320,7 +324,7 @@ import type {
   UpdateProjectInput,
   UpdateTaskInput,
   WorkspaceRecord,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 
 export type SecuritySettings = { session_days: number; cors_origins: string[] };
 
@@ -988,13 +992,13 @@ export const api = {
       req<{
         backend: string;
         supportsToolAllowlist: boolean;
-        capabilities: import("@orc/core/types").AgentCapabilities;
+        capabilities: import("@orcai/core/types").AgentCapabilities;
       }>(
         "GET",
         `/chat/capabilities?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`,
       ),
     steer: (runId: string, input: string, requestId: string = crypto.randomUUID()) =>
-      req<import("@orc/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
+      req<import("@orcai/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
         input,
         requestId,
       }),
@@ -1031,7 +1035,7 @@ export const api = {
       cwd?: string,
       providerId?: string,
     ) =>
-      req<import("@orc/core/chat").ChatAgentCommands>("GET", "/chat/commands", undefined, {
+      req<import("@orcai/core/chat").ChatAgentCommands>("GET", "/chat/commands", undefined, {
         agent,
         threadId,
         host: host === null ? "__local__" : host,
@@ -1039,7 +1043,7 @@ export const api = {
         providerId,
       }),
     files: (path: string, threadId?: string, host?: string | null, cwd?: string) =>
-      req<import("@orc/core/chat").ChatFiles>("GET", "/chat/files", undefined, {
+      req<import("@orcai/core/chat").ChatFiles>("GET", "/chat/files", undefined, {
         path,
         threadId,
         host: host === null ? "__local__" : host,
@@ -1104,7 +1108,7 @@ export const api = {
         running: boolean;
         idleCompactionRunId?: string;
         backgroundRunId?: string;
-        backgroundTasks?: import("@orc/core/chat").ChatLostBackgroundWorkItem[];
+        backgroundTasks?: import("@orcai/core/chat").ChatLostBackgroundWorkItem[];
         workingChildren: number;
         waitingChildren: number;
         stopping: boolean;
@@ -1166,12 +1170,12 @@ export const api = {
   settings: {
     assistant: {
       get: () =>
-        req<{ id: "assistant"; settings: import("@orc/core/chat").AssistantSettings }>(
+        req<{ id: "assistant"; settings: import("@orcai/core/chat").AssistantSettings }>(
           "GET",
           "/settings/assistant",
         ),
-      save: (settings: import("@orc/core/chat").AssistantSettings) =>
-        req<{ id: "assistant"; settings: import("@orc/core/chat").AssistantSettings }>(
+      save: (settings: import("@orcai/core/chat").AssistantSettings) =>
+        req<{ id: "assistant"; settings: import("@orcai/core/chat").AssistantSettings }>(
           "PUT",
           "/settings/assistant",
           settings,
@@ -1179,20 +1183,28 @@ export const api = {
     },
     portProxy: {
       get: () =>
-        req<import("@orc/core/port-proxy").PortProxySettings>("GET", "/settings/port-proxy"),
-      save: (settings: import("@orc/core/port-proxy").PortProxySettings) =>
-        req<import("@orc/core/port-proxy").PortProxySettings>(
+        req<import("@orcai/core/port-proxy").PortProxySettings>("GET", "/settings/port-proxy"),
+      save: (settings: import("@orcai/core/port-proxy").PortProxySettings) =>
+        req<import("@orcai/core/port-proxy").PortProxySettings>(
           "PUT",
           "/settings/port-proxy",
           settings,
         ),
     },
     providers: {
-      get: () => req<import("@orc/core/providers").ProviderSettings>("GET", "/settings/providers"),
+      get: () =>
+        req<import("@orcai/core/providers").ProviderSettings>("GET", "/settings/providers"),
       accounts: () =>
-        req<import("@orc/core/providers").ProviderAccounts>("GET", "/settings/providers/accounts"),
-      save: (settings: import("@orc/core/providers").ProviderSettings) =>
-        req<import("@orc/core/providers").ProviderSettings>("PUT", "/settings/providers", settings),
+        req<import("@orcai/core/providers").ProviderAccounts>(
+          "GET",
+          "/settings/providers/accounts",
+        ),
+      save: (settings: import("@orcai/core/providers").ProviderSettings) =>
+        req<import("@orcai/core/providers").ProviderSettings>(
+          "PUT",
+          "/settings/providers",
+          settings,
+        ),
     },
     usageHistory: (days: string) => req<UsageHistory>("GET", "/usage/history", undefined, { days }),
     usageReport: (params: {
@@ -1787,22 +1799,22 @@ export const api = {
         association,
       }),
     lineage: (id: string) =>
-      req<import("@orc/core/session-messages").SessionLineage>(
+      req<import("@orcai/core/session-messages").SessionLineage>(
         "GET",
         `/sessions/live/${encodeURIComponent(id)}/lineage`,
       ),
     subagents: (id: string) =>
-      req<import("@orc/core/session-messages").SessionSubagents>(
+      req<import("@orcai/core/session-messages").SessionSubagents>(
         "GET",
         `/sessions/live/${encodeURIComponent(id)}/subagents`,
       ),
     children: (id: string) =>
-      req<{ sessions: import("@orc/core/session-messages").SessionStatus[] }>(
+      req<{ sessions: import("@orcai/core/session-messages").SessionStatus[] }>(
         "GET",
         `/sessions/live/${encodeURIComponent(id)}/children`,
       ),
     stop: (id: string, cascade = true) =>
-      req<import("@orc/core/session-messages").SessionStatus>(
+      req<import("@orcai/core/session-messages").SessionStatus>(
         "POST",
         `/sessions/live/${encodeURIComponent(id)}/stop`,
         undefined,

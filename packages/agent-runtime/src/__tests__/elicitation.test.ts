@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CHAT_QUESTION_DISMISS_ANSWER } from "@orc/core/chat";
+import { CHAT_QUESTION_DISMISS_ANSWER } from "@orcai/core/chat";
 import { acpElicitationForm, elicitationForm } from "../elicitation.js";
 
 test("should translate primitive MCP forms into real questions and typed native content", () => {

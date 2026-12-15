@@ -1,4 +1,4 @@
-import { nativeChatAgent } from "@orc/core/chat";
+import { nativeChatAgent } from "@orcai/core/chat";
 import { useQuery } from "@tanstack/react-query";
 import { LoaderCircle, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

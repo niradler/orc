@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
 import { drainRuleActions, reconcileRuleActions } from "../rule-actions.js";
 
 const root = mkdtempSync(join(tmpdir(), "orc-rules-runner-"));

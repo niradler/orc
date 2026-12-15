@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import {
   type SessionDelivery,
   SessionMessageSchema,
   sessionMessageContext,
-} from "@orc/core/session-messages";
+} from "@orcai/core/session-messages";
 import { expect, type Page, test } from "@playwright/test";
 import { holdChatStream } from "./_chat-stream";
 import { API_SECRET, repoRoot } from "./_helpers";

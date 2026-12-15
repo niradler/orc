@@ -1,4 +1,4 @@
-import type { OrcConfig } from "@orc/core/config";
+import type { OrcConfig } from "@orcai/core/config";
 import { mimeForFormat, requestSignal, type SpeechToText, type TextToSpeech } from "./audio.js";
 
 export function qwenSpeechToText(config: OrcConfig): SpeechToText | null {

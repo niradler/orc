@@ -26,9 +26,9 @@ import {
   type CompactionContext,
   CompactionContextSchema,
   ORC_TASK_GUIDANCE,
-} from "@orc/core/chat";
-import { ChatAgentOptionsSchema, type ClaudeChatOptions } from "@orc/core/chat-options";
-import { loadConfig, localAgentBinary } from "@orc/core/config";
+} from "@orcai/core/chat";
+import { ChatAgentOptionsSchema, type ClaudeChatOptions } from "@orcai/core/chat-options";
+import { loadConfig, localAgentBinary } from "@orcai/core/config";
 import {
   type ExecHost,
   hostBinary,
@@ -36,14 +36,14 @@ import {
   prepareSshSpawn,
   resolveExecHost,
   type SshExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { providerProcessEnvironment } from "@orc/core/provider-service";
-import { RULE_EVENT_ADAPTERS } from "@orc/core/rule-events";
-import { claudeConfigDirectory } from "@orc/db/agent-memory";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { providerProcessEnvironment } from "@orcai/core/provider-service";
+import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import { claudeConfigDirectory } from "@orcai/db/agent-memory";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { CLAUDE_CAPABILITIES } from "./capabilities.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { observeClaudePromptCache } from "./claude-prompt-cache.js";

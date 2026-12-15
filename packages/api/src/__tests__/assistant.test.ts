@@ -10,24 +10,24 @@ import {
   createBackend,
   registerBackend,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { AgentDefinitionSchema } from "@orc/core/agent-instances";
+} from "@orcai/agent-runtime";
+import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
 import {
   ASSISTANT_HANDOFF_HEADINGS,
   type AssistantSettings,
   type ChatThread,
-} from "@orc/core/chat";
-import { resetConfig } from "@orc/core/config";
-import { orcHome } from "@orc/core/home";
-import { createPackage, packageRevision, updatePackage } from "@orc/core/package-service";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { SessionSpawnSchema } from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { GLOBAL_MEMORY, MemoryStore } from "@orc/db/memories";
-import { RuleStore } from "@orc/db/rules";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/chat";
+import { resetConfig } from "@orcai/core/config";
+import { orcHome } from "@orcai/core/home";
+import { createPackage, packageRevision, updatePackage } from "@orcai/core/package-service";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { SessionSpawnSchema } from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { GLOBAL_MEMORY, MemoryStore } from "@orcai/db/memories";
+import { RuleStore } from "@orcai/db/rules";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { provisionAgents } from "../routes/agent-instances";
 import {
   currentAssistant,

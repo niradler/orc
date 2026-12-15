@@ -15,11 +15,11 @@ import {
   type ChatTurn,
   type ChatWorkspace,
   ownsChatActivity,
-} from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import { projectForFolder } from "@orc/core/project-path";
-import type { ProviderProfile } from "@orc/core/providers";
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES } from "@orc/core/session-file-types";
+} from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import { projectForFolder } from "@orcai/core/project-path";
+import type { ProviderProfile } from "@orcai/core/providers";
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES } from "@orcai/core/session-file-types";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -67,7 +67,7 @@ import {
 } from "./chat-contract";
 import { type ProviderDrafts, providerSelection } from "./chat-provider-config";
 
-export type { ChatMessage } from "@orc/core/chat";
+export type { ChatMessage } from "@orcai/core/chat";
 export { CHAT_THREAD_PARAM, type ChatSurface, SIDE_CHAT_THREAD_PARAM };
 
 function wakeOnConnectivity(wake: () => void): () => void {

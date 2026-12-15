@@ -2,8 +2,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import type { HumanRequest } from "@orc/core/human-requests";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { expect, test } from "@playwright/test";
 import {
   browseWorkspace,

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError } from "@orc/core/errors";
+import { ConflictError } from "@orcai/core/errors";
 import { AuditLog } from "./audit.js";
 
 /** A digest's job runs this sentinel command; the runner starts the KB's digest instead of a shell. */

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatThread } from "@orc/core/chat";
+import type { ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { openChatHistory, setWorkspaceFolder } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";

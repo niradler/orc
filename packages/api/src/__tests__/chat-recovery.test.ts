@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { hostname } from "node:os";
-import { CHAT_TURN_LEASE_STALE_MS, type ChatTurnLease, parseChatThread } from "@orc/core/chat";
-import { ChatStore, installChat } from "@orc/db/chat";
+import { CHAT_TURN_LEASE_STALE_MS, type ChatTurnLease, parseChatThread } from "@orcai/core/chat";
+import { ChatStore, installChat } from "@orcai/db/chat";
 import {
   reconcileChatTurnLeases,
   TURN_INTERRUPTED_NOTICE,

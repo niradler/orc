@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { ForbiddenError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
+import { ForbiddenError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
 import {
   CODE_LIMITS,
   type CodeOutput,

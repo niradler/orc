@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { resetConfig } from "@orc/core/config";
-import { createSkill } from "@orc/core/skill-service";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { OrcMcpClient } from "@orc/pi";
+import { resetConfig } from "@orcai/core/config";
+import { createSkill } from "@orcai/core/skill-service";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { OrcMcpClient } from "@orcai/pi";
 import { z } from "zod";
 import { maybeAugmentCallTool, TASKS_EXTENSION_ID } from "../mcp-tasks.js";
 
@@ -36,7 +36,7 @@ beforeAll(async () => {
   Object.assign(process.env, env);
   resetConfig();
   getSqlite();
-  const { createApp } = await import("@orc/api/server");
+  const { createApp } = await import("@orcai/api/server");
   const app = createApp();
   server = Bun.serve({
     hostname: "127.0.0.1",

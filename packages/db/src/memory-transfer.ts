@@ -11,16 +11,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { userHome } from "@orc/core/home";
-import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { userHome } from "@orcai/core/home";
+import { parseMarkdownFrontmatter } from "@orcai/core/markdown-frontmatter";
 import {
   closestMatch,
   compareProfiles,
   type SimilarityLevel,
   type TextProfile,
   textProfile,
-} from "@orc/core/similarity";
+} from "@orcai/core/similarity";
 import { claudeConfigDirectory, isMemoryFile, memoryName, nameOf } from "./agent-memory.js";
 import { GLOBAL_MEMORY, MemoryStore, type MemoryWriter, memoryTable } from "./memories.js";
 import { currentLesson } from "./task-audit.js";

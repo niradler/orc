@@ -2,23 +2,23 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { changes } from "@orc/core/changes";
-import { loadConfig, type OrcConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { userHome } from "@orc/core/home";
-import { ulid } from "@orc/core/ids";
+import { changes } from "@orcai/core/changes";
+import { loadConfig, type OrcConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { userHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
 import type {
   ArchiveSearch,
   ArchiveSearchResult,
   ArchiveSession,
   ArchiveUpload,
-} from "@orc/core/session-archive";
-import { ArchiveUploadSchema } from "@orc/core/session-archive";
-import { getSqlite } from "@orc/db/client";
-import { splitPassageText } from "@orc/knowledge/chunker";
-import { embedPendingBatch } from "@orc/knowledge/embedding-batch";
-import { createEmbeddingProvider, type EmbeddingProvider } from "@orc/knowledge/embeddings";
-import { IndexDb } from "@orc/knowledge/index-db";
+} from "@orcai/core/session-archive";
+import { ArchiveUploadSchema } from "@orcai/core/session-archive";
+import { getSqlite } from "@orcai/db/client";
+import { splitPassageText } from "@orcai/knowledge/chunker";
+import { embedPendingBatch } from "@orcai/knowledge/embedding-batch";
+import { createEmbeddingProvider, type EmbeddingProvider } from "@orcai/knowledge/embeddings";
+import { IndexDb } from "@orcai/knowledge/index-db";
 import { hasTranscriptReader, parseTranscriptContent, type TranscriptTurn } from "./transcript.js";
 
 type Row = Omit<ArchiveSession, "metadata"> & { metadata: string };

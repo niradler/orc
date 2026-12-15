@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendChatActivity, type ChatMessage } from "@orc/core/chat";
+import { appendChatActivity, type ChatMessage } from "@orcai/core/chat";
 import type { TranscriptTurn } from "./transcript.js";
 
 /** Display the imported transcript without replaying it as a new prompt. */

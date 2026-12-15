@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -8,15 +8,15 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import {
   providerExecutable,
   providerForAgent,
   providerProcessEnvironment,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { CODEX_CAPABILITIES, CODEX_EXEC_CAPABILITIES } from "./capabilities.js";
 import { CodexAppSession } from "./codex-app.js";
 import { sessionExecHost } from "./execution-host.js";

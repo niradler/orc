@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
-import { RULES_REFRESH_MS } from "@orc/rule-client/gate";
-import { DEFAULT_HOOK_MS } from "@orc/rule-client/hook";
+import { RULES_REFRESH_MS } from "@orcai/rule-client/gate";
+import { DEFAULT_HOOK_MS } from "@orcai/rule-client/hook";
 import {
   OPENCODE_BLOCKING_EVENTS,
   type OpenCodeNativeEvent,
@@ -8,8 +8,8 @@ import {
   planFromResponse,
   ruleHookGate,
   runRuleHook,
-} from "@orc/rule-client/opencode";
-import type { RulesPlanResponse } from "@orc/rule-client/types";
+} from "@orcai/rule-client/opencode";
+import type { RulesPlanResponse } from "@orcai/rule-client/types";
 
 export type OrcPluginOptions = {
   /** ORC executable; defaults to ORC_COMMAND or `orc` on PATH. */

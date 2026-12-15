@@ -2,13 +2,13 @@ import {
   RULE_EVENT_ADAPTERS,
   type RuleHookBackend,
   ruleEventCapability,
-} from "@orc/core/rule-events";
+} from "@orcai/core/rule-events";
 import {
   type EventRule,
   EventRuleSchema,
   ORC_RULE_ACTIONS,
   type RuleOrcAction,
-} from "@orc/core/rule-types";
+} from "@orcai/core/rule-types";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";

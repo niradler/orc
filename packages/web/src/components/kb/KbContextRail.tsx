@@ -1,4 +1,4 @@
-import type { KnowledgeBase } from "@orc/core/kb";
+import type { KnowledgeBase } from "@orcai/core/kb";
 import { ArrowRight, Search } from "lucide-react";
 import { KbComments } from "@/components/kb/KbComments";
 import { SOURCE_LABELS } from "@/components/kb/KbDialogs";

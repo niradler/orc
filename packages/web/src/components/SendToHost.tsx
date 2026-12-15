@@ -1,4 +1,4 @@
-import type { SessionSend, SessionSendPreview } from "@orc/core/session-send";
+import type { SessionSend, SessionSendPreview } from "@orcai/core/session-send";
 import { Check, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type LiveSession, type RemoteHost } from "@/api/client";

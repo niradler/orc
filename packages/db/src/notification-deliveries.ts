@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { changes } from "@orc/core/changes";
-import type { ChannelConnection, ChannelTarget } from "@orc/core/channels";
-import { loadConfig } from "@orc/core/config";
+import { changes } from "@orcai/core/changes";
+import type { ChannelConnection, ChannelTarget } from "@orcai/core/channels";
+import { loadConfig } from "@orcai/core/config";
 import {
   type NotificationDelivery,
   type NotificationForwardingPolicy,
@@ -11,7 +11,7 @@ import {
   notificationMatches,
   notificationTitle,
   type OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import { z } from "zod";
 import { hasHumanRequestSnooze, NotificationStore } from "./notifications.js";
 

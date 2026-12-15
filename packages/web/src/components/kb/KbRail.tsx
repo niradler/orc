@@ -1,4 +1,4 @@
-import type { KbDocumentListing, KnowledgeBase } from "@orc/core/kb";
+import type { KbDocumentListing, KnowledgeBase } from "@orcai/core/kb";
 import { BookOpen, Check, ChevronDown, Folder, FolderTree, Plus, Search, Tag } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";

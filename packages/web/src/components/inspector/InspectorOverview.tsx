@@ -1,8 +1,7 @@
-import type { ChatThread } from "@orc/core/chat";
-
-import { displayPath } from "@orc/core/display-path";
-import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
-import type { SessionArtifacts } from "@orc/sdk/types";
+import type { ChatThread } from "@orcai/core/chat";
+import { displayPath } from "@orcai/core/display-path";
+import { githubIssueReference, githubIssueWebUrl } from "@orcai/core/github-sync";
+import type { SessionArtifacts } from "@orcai/sdk/types";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
@@ -39,7 +38,6 @@ import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
 import { inventory } from "@/lib/session-inventory";
 import { useTerminals } from "@/lib/terminals";
-
 import { InspectorPullRequests } from "./InspectorPullRequests";
 import { useSessionWatches, WatchRow } from "./InspectorWatches";
 import { InventoryOrigin, SessionInventory } from "./SessionInventory";

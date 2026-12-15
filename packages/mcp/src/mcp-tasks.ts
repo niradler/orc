@@ -12,10 +12,10 @@ import {
   ProtocolErrorCode,
   type Server,
 } from "@modelcontextprotocol/server";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { getSqlite } from "@orc/db/client";
-import { type McpTaskFlavor, type McpTaskRow, McpTaskStore } from "@orc/db/mcp-tasks";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { getSqlite } from "@orcai/db/client";
+import { type McpTaskFlavor, type McpTaskRow, McpTaskStore } from "@orcai/db/mcp-tasks";
 import { z } from "zod";
 import type { ElicitFn } from "./code-mode.js";
 import { assertNonSecretElicitSchema, validateElicitResponse } from "./elicit.js";

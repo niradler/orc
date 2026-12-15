@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { MemoryStore } from "@orc/db/memories";
-import { projects, sessions, tasks } from "@orc/db/schema";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { MemoryStore } from "@orcai/db/memories";
+import { projects, sessions, tasks } from "@orcai/db/schema";
 import { executeTool } from "../tools.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;

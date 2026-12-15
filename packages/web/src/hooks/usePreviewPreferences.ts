@@ -1,4 +1,4 @@
-import type { PreviewPreferences } from "@orc/core/desktop-preview";
+import type { PreviewPreferences } from "@orcai/core/desktop-preview";
 import { useEffect, useState } from "react";
 import { desktopBridge } from "@/lib/desktop-bridge";
 

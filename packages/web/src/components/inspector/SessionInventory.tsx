@@ -1,4 +1,4 @@
-import type { SessionArtifacts } from "@orc/sdk/types";
+import type { SessionArtifacts } from "@orcai/sdk/types";
 import {
   ArrowLeft,
   ArrowUpRight,

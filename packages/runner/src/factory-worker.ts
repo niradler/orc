@@ -1,11 +1,11 @@
-import { type AgentSession, openAgentSession } from "@orc/agent-runtime";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor } from "@orc/core/exec-host";
-import type { FactoryContext, FactoryResult } from "@orc/core/factory";
-import { FactoryVerdictSchema } from "@orc/core/factory-report";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { resultUsageTokens } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+import { type AgentSession, openAgentSession } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor } from "@orcai/core/exec-host";
+import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
+import { FactoryVerdictSchema } from "@orcai/core/factory-report";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { resultUsageTokens } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import {
   assertOwner,
   bindTurn,

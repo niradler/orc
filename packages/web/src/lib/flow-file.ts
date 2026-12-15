@@ -1,4 +1,4 @@
-import { type FlowDefinition, parseFlowDefinition } from "@orc/core/flow";
+import { type FlowDefinition, parseFlowDefinition } from "@orcai/core/flow";
 import { z } from "zod";
 
 const envelope = z.strictObject({

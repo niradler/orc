@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type HumanRequest, HumanRequestSchema } from "@orc/core/human-requests";
+import { type HumanRequest, HumanRequestSchema } from "@orcai/core/human-requests";
 import { z } from "zod";
 
 if (!process.argv.includes("--run"))

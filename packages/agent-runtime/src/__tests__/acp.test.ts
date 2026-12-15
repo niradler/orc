@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentCapabilities } from "@orc/core/types";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { AcpSession, SteerNotConsumedError } from "../acp.js";
 import { OPENCODE_CAPABILITIES } from "../capabilities.js";
 import {

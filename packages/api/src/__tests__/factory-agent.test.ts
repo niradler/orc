@@ -9,22 +9,22 @@ import {
   createBackend,
   registerBackend,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { loadConfig } from "@orc/core/config";
-import type { FactoryContext, FactoryRun } from "@orc/core/factory";
-import { FlowNodeSchema } from "@orc/core/flow";
-import { createPackage } from "@orc/core/package-service";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { getDb, getSqlite } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp/tools";
+} from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import type { FactoryContext, FactoryRun } from "@orcai/core/factory";
+import { FlowNodeSchema } from "@orcai/core/flow";
+import { createPackage } from "@orcai/core/package-service";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
+import { executeTool } from "@orcai/mcp/tools";
 import {
   executeFactoryAgent,
   freezeFactoryAgent,
   readFactoryReport,
   validateFactoryAgent,
-} from "@orc/runner/factory-agent";
-import { drainFactory } from "@orc/runner/factory-dispatch";
+} from "@orcai/runner/factory-agent";
+import { drainFactory } from "@orcai/runner/factory-dispatch";
 import { bootstrapAssistant } from "../sessions/agent-definitions.js";
 import { assistantSettings, saveAssistantSettings } from "../sessions/assistant.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

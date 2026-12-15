@@ -1,5 +1,5 @@
-import type { FactoryContext, FactoryResult } from "@orc/core/factory";
-import type { FlowNode } from "@orc/core/flow";
+import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
+import type { FlowNode } from "@orcai/core/flow";
 import { readReport, recordReport } from "./factory-agent-ledger.js";
 import { resolveFactoryAgent } from "./factory-agent-profile.js";
 

@@ -1,4 +1,4 @@
-import type { OrcConfig } from "@orc/core/config";
+import type { OrcConfig } from "@orcai/core/config";
 
 export type SpeechVoice = { id: string; name: string; language?: string; gender?: string };
 export type SpeechVoiceCatalog = {

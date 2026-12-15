@@ -1,4 +1,4 @@
-import { type HumanRequest, HumanRequestSchema } from "@orc/core/human-requests";
+import { type HumanRequest, HumanRequestSchema } from "@orcai/core/human-requests";
 
 export function attentionRequests(): HumanRequest[] {
   const created = Date.parse("2026-10-30T09:00:00Z");

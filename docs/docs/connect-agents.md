@@ -121,12 +121,12 @@ Clients that support HTTP can use `http://127.0.0.1:7700/mcp` with the bearer he
 
 ### Pi (porc)
 
-[`@orc/pi`](https://www.npmjs.com/package/@orc/pi), or **porc**, packages the ORC
+[`@orcai/pi`](https://www.npmjs.com/package/@orcai/pi), or **porc**, packages the ORC
 connection for [Pi](https://pi.dev): context, memories and skills read from and written
 to ORC, cron jobs, enforced ORC rules, an ORC system prompt section and the ORC theme.
 
 ```bash
-pi install npm:@orc/pi
+pi install npm:@orcai/pi
 ```
 
 It talks to ORC through `orc mcp` (meta tools), scoped to the matched project, enforces
@@ -144,14 +144,14 @@ security notes.
 
 ### OpenCode
 
-[`@orc/opencode`](https://www.npmjs.com/package/@orc/opencode) is a native OpenCode
+[`@orcai/opencode`](https://www.npmjs.com/package/@orcai/opencode) is a native OpenCode
 plugin that enforces ORC rules through OpenCode's own hooks. Add it to `opencode.json`
 (project) or `~/.config/opencode/opencode.json` (global):
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@orc/opencode"]
+  "plugins": ["@orcai/opencode"]
 }
 ```
 
@@ -216,7 +216,7 @@ orc rules install-hook gemini --target ~/.gemini/settings.json
 
 Rule enforcement is on by default (`rules.enabled`, `ORC_RULES_ENABLED`). See [Agent rules](./agent-rules.md) and [Human requests](./human-requests.md).
 
-Pi and OpenCode skip `install-hook`: `@orc/pi` and the `@orc/opencode` plugin embed the
+Pi and OpenCode skip `install-hook`: `@orcai/pi` and the `@orcai/opencode` plugin embed the
 same rule adapter and forward native events to `orc rules hook <backend>`.
 
 ::: warning Old hook scripts
@@ -245,7 +245,7 @@ orc skill export-to claude --dry-run
 
 Agents connected over MCP can also list and read skills without installing them (`skill_list`, `skill_read`). See [Skills](./skills.md).
 
-Pi users do not need a skill install: `@orc/pi` reads ORC skills on demand, and Pi still
+Pi users do not need a skill install: `@orcai/pi` reads ORC skills on demand, and Pi still
 loads local `.agents/skills` and `.pi/skills`. See [Pi and porc](./pi.md).
 
 ## Agents ORC runs itself
@@ -312,7 +312,7 @@ What each built-in chat agent supports in ORC:
 | Native fork                   | Yes    | Yes   | If advertised | No | Yes |
 | Plan checklist and subagents  | Yes    | Yes   | Yes      | Yes    | No  |
 | Agent-profile tool allowlist  | Yes    | No    | No       | No     | Yes |
-| Workspace rules enforced      | Yes    | No    | Yes      | No     | With `@orc/pi` |
+| Workspace rules enforced      | Yes    | No    | Yes      | No     | With `@orcai/pi` |
 | Separate account directory    | Yes    | Yes   | No       | Yes    | Yes |
 
 ¹ Only for actions Cursor's own approval mode does not already allow.

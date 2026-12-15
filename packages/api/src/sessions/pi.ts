@@ -1,7 +1,7 @@
 import { isAbsolute, join, posix } from "node:path";
-import { loadConfig } from "@orc/core/config";
-import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orc/core/exec-host";
-import { USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { loadConfig } from "@orcai/core/config";
+import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orcai/core/exec-host";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import { activityAdvanced, droppedTranscripts, oneLine } from "./common.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";

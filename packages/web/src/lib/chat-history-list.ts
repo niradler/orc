@@ -1,6 +1,6 @@
-import { type ChatThread, readChatActivity } from "@orc/core/chat";
-import { projectForFolder } from "@orc/core/project-path";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import { type ChatThread, readChatActivity } from "@orcai/core/chat";
+import { projectForFolder } from "@orcai/core/project-path";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "@/api/client";
 import type { ChatTab } from "@/hooks/useChat";
 import { type AgentState, liveSessionState, moreUrgent, rollupState } from "./agent-state";

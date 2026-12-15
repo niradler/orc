@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { ChannelConnectionSchema, type ChannelInbound } from "@orc/core/channels";
+import { ChannelConnectionSchema, type ChannelInbound } from "@orcai/core/channels";
 import { createChannelTransport } from "./registry.js";
 import { SLACK_USER_PREFIX, slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
 

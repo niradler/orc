@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
-import { ttlDeadline } from "@orc/core/ttl";
+import { ConflictError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import { ttlDeadline } from "@orcai/core/ttl";
 
 const logger = createLogger("db:ttl");
 

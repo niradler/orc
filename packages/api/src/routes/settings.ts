@@ -5,23 +5,23 @@ import {
   ComposerProfilesSchema,
   FavoriteModelsSchema,
   IdleCompactionPolicySchema,
-} from "@orc/core/chat";
-import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orc/core/coding-agents";
-import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orc/core/config";
-import { ConflictError } from "@orc/core/errors";
-import { McpServerSettingsSchema } from "@orc/core/mcp-prompts";
-import { monitorDefaults, monitorPreferenceFields } from "@orc/core/monitors";
-import { PortProxySettingsSchema } from "@orc/core/port-proxy";
+} from "@orcai/core/chat";
+import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orcai/core/coding-agents";
+import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orcai/core/config";
+import { ConflictError } from "@orcai/core/errors";
+import { McpServerSettingsSchema } from "@orcai/core/mcp-prompts";
+import { monitorDefaults, monitorPreferenceFields } from "@orcai/core/monitors";
+import { PortProxySettingsSchema } from "@orcai/core/port-proxy";
 import {
   applyProviderPreferencePatch,
   providerChatDefaults,
   readProviderSettings,
   saveProviderSettings,
-} from "@orc/core/provider-service";
-import { ProviderAccountsSchema, ProviderSettingsSchema } from "@orc/core/providers";
-import { ModelPricingMapSchema } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+} from "@orcai/core/provider-service";
+import { ProviderAccountsSchema, ProviderSettingsSchema } from "@orcai/core/providers";
+import { ModelPricingMapSchema } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { portProxy } from "../port-proxy/manager.js";

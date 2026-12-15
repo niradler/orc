@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { ForbiddenError, OrcError, UnauthorizedError } from "@orc/core/errors";
-import { PortForwardIdSchema } from "@orc/core/port-proxy";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { ForbiddenError, OrcError, UnauthorizedError } from "@orcai/core/errors";
+import { PortForwardIdSchema } from "@orcai/core/port-proxy";
 import { accessTokenExpiry, SESSION_COOKIE, secretMatches } from "../lib/access-tokens.js";
 import { credentialKey, type ProxyIdentity, portProxy } from "./manager.js";
 

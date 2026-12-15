@@ -1,4 +1,4 @@
-import { type Scratchpad, scratchpadFilename } from "@orc/core/scratchpad";
+import { type Scratchpad, scratchpadFilename } from "@orcai/core/scratchpad";
 import { Shield, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, getApiUrl } from "@/api/client";

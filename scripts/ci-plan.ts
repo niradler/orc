@@ -22,14 +22,17 @@ export function packageTestSteps(
   options: { e2e: boolean; sanity: boolean },
 ): Step[] {
   const steps: Step[] = [];
-  const webUnit: Step = ["Web unit tests", ["bun", "run", "--filter", "@orc/web", "test:unit"]];
+  const webUnit: Step = ["Web unit tests", ["bun", "run", "--filter", "@orcai/web", "test:unit"]];
   const webE2e: Step = ["Web e2e", ["bun", "packages/web/scripts/run-e2e.ts"]];
   const sanityE2e: Step = [
     "Sanity e2e",
     ["bun", "packages/web/scripts/run-e2e.ts", "--grep", "@sanity"],
   ];
   if (!selection || selection.runAll) {
-    steps.push(["Test", ["bun", "run", "--sequential", "--filter", "!@orc/web", "test"]], webUnit);
+    steps.push(
+      ["Test", ["bun", "run", "--sequential", "--filter", "!@orcai/web", "test"]],
+      webUnit,
+    );
   } else {
     const selected = new Set(selection.packageNames);
     const direct = new Set(selection.directNames);
@@ -40,7 +43,7 @@ export function packageTestSteps(
       if (!selected.has(domain.name) || !domain.hasTestScript) continue;
       if (direct.has(domain.name) || !packageFilesOnlySource) {
         steps.push(
-          domain.name === "@orc/web"
+          domain.name === "@orcai/web"
             ? webUnit
             : [`Test ${domain.name}`, ["bun", "run", "--filter", domain.name, "test"]],
         );
@@ -64,7 +67,7 @@ export function packageTestSteps(
       ]);
     }
   }
-  const webSelected = !selection || selection.packageNames.includes("@orc/web");
+  const webSelected = !selection || selection.packageNames.includes("@orcai/web");
   if (options.e2e && webSelected) steps.push(webE2e);
   else if (options.sanity || options.e2e) steps.push(sanityE2e);
   return steps;

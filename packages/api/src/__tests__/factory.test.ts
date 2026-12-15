@@ -2,10 +2,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { resetConfig } from "@orc/core/config";
-import type { FactoryRun } from "@orc/core/factory";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { drainFactory } from "@orc/runner/factory-dispatch";
+import { resetConfig } from "@orcai/core/config";
+import type { FactoryRun } from "@orcai/core/factory";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { drainFactory } from "@orcai/runner/factory-dispatch";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -200,8 +200,8 @@ test("separate Bun processes cannot claim the same command twice", async () => {
     edges: [edge("record", "done", "passed")],
   });
   const run = await post("runs", { project_id, key: "race", flow_id });
-  const script = `import {drainFactory} from "@orc/runner/factory-dispatch";
- import {getSqlite} from "@orc/db/client";
+  const script = `import {drainFactory} from "@orcai/runner/factory-dispatch";
+ import {getSqlite} from "@orcai/db/client";
  const db=getSqlite();if(!db.query("SELECT 1 FROM factory_runs WHERE id=?").get(process.argv.at(-1)))throw Error("Wrong database");
  await drainFactory();
  for(let i=0;i<120&&db.query("SELECT 1 FROM factory_steps WHERE status='running'").get();i++)await Bun.sleep(25);`;

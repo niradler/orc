@@ -10,12 +10,12 @@ import {
   chatBackendFor,
   createBackend,
   registerBackend,
-} from "@orc/agent-runtime";
-import { startBackgroundJob } from "@orc/core/background-jobs";
-import { ChatThreadSchema } from "@orc/core/chat";
-import type { SessionStatus } from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/agent-runtime";
+import { startBackgroundJob } from "@orcai/core/background-jobs";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import type { SessionStatus } from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import { reconcileChatTurnLeases } from "../chat-recovery.js";
 import { chatStatus, drainChatTurns, setChatTurnLimits, stopChat } from "../routes/chat.js";
 import type { createApp } from "../server.js";

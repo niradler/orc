@@ -1,4 +1,4 @@
-import { displayPath } from "@orc/core/display-path";
+import { displayPath } from "@orcai/core/display-path";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";

@@ -1,12 +1,12 @@
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { type JobAction, LearningChangeSchema } from "@orc/core/job-actions";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { projectLearnings } from "@orc/db/kb";
-import { MemoryStore } from "@orc/db/memories";
-import { currentLesson, reviewedTask, sourceFingerprint } from "@orc/db/task-audit";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { type JobAction, LearningChangeSchema } from "@orcai/core/job-actions";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { projectLearnings } from "@orcai/db/kb";
+import { MemoryStore } from "@orcai/db/memories";
+import { currentLesson, reviewedTask, sourceFingerprint } from "@orcai/db/task-audit";
 import { startFactoryRun } from "./factory.js";
 import { getFactoryFlow } from "./factory-catalog.js";
 

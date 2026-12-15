@@ -3,9 +3,9 @@ import {
   NotificationPageSchema,
   NotificationSchema,
   NotificationUpdateSchema,
-} from "@orc/core/notifications";
-import { getSqlite } from "@orc/db/client";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/notifications";
+import { getSqlite } from "@orcai/db/client";
+import { NotificationStore } from "@orcai/db/notifications";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 

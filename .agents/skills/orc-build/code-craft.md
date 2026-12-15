@@ -6,21 +6,21 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 
 | Package                                                                               | Owns                                                                                                               |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `@orc/core` (`packages/core`)                                                         | Shared Zod contracts, types (`@orc/core/types`), IDs (`ulid()` from `@orc/core/ids`), config, pure domain helpers  |
-| `@orc/db` (`packages/db`)                                                             | Drizzle SQLite schema, idempotent migrations, persistence stores                                                   |
-| `@orc/agent-runtime` (`packages/agent-runtime`)                                       | Agent backends (Claude, Codex, OpenCode, Pi, ACP/ACPX), human-request bridge, session execution                    |
-| `@orc/api` (`packages/api`)                                                           | Hono REST + OpenAPI routes, chat/session orchestration, event streams                                              |
-| `@orc/mcp` (`packages/mcp`)                                                           | MCP tool definitions and handlers calling ORC services                                                             |
-| `@orc/sdk` (`packages/sdk`)                                                           | Generated OpenAPI TypeScript types (`packages/sdk/src/openapi.gen.ts`) — regenerate with `bun run sdk:generate`    |
-| `@orc/web` (`packages/web`)                                                           | React 19 + Vite + Tailwind web dashboard (see `orc-ui`)                                                            |
+| `@orcai/core` (`packages/core`)                                                         | Shared Zod contracts, types (`@orcai/core/types`), IDs (`ulid()` from `@orcai/core/ids`), config, pure domain helpers  |
+| `@orcai/db` (`packages/db`)                                                             | Drizzle SQLite schema, idempotent migrations, persistence stores                                                   |
+| `@orcai/agent-runtime` (`packages/agent-runtime`)                                       | Agent backends (Claude, Codex, OpenCode, Pi, ACP/ACPX), human-request bridge, session execution                    |
+| `@orcai/api` (`packages/api`)                                                           | Hono REST + OpenAPI routes, chat/session orchestration, event streams                                              |
+| `@orcai/mcp` (`packages/mcp`)                                                           | MCP tool definitions and handlers calling ORC services                                                             |
+| `@orcai/sdk` (`packages/sdk`)                                                           | Generated OpenAPI TypeScript types (`packages/sdk/src/openapi.gen.ts`) — regenerate with `bun run sdk:generate`    |
+| `@orcai/web` (`packages/web`)                                                           | React 19 + Vite + Tailwind web dashboard (see `orc-ui`)                                                            |
 | `orc-ai` (`packages/cli`)                                                             | CLI & daemon bundle with embedded web assets (`@anthropic-ai/claude-agent-sdk`, `sqlite-vec`, `zod` stay external) |
-| `@orc/desktop` (`packages/desktop`)                                                   | Electron shell wrapping the daemon and web app                                                                     |
-| `@orc/runner`, `@orc/task-service`, `@orc/knowledge`, `@orc/channels`, `@orc/gateway` | Flows/jobs, task services, KB/memory, channel adapters, gateway runtime                                            |
+| `@orcai/desktop` (`packages/desktop`)                                                   | Electron shell wrapping the daemon and web app                                                                     |
+| `@orcai/runner`, `@orcai/task-service`, `@orcai/knowledge`, `@orcai/channels`, `@orcai/gateway` | Flows/jobs, task services, KB/memory, channel adapters, gateway runtime                                            |
 
 ## Structural rules
 
 - **Reuse first**: trace existing modules, hooks, routes, and shared Zod schemas before adding new abstractions. Prefer generic, extensible flows over one-off branches.
-- **Contracts live in `@orc/core`**: define request/response/domain shapes once with Zod, infer TypeScript types from them, and import those types across `db`, `api`, `mcp`, and `web`.
+- **Contracts live in `@orcai/core`**: define request/response/domain shapes once with Zod, infer TypeScript types from them, and import those types across `db`, `api`, `mcp`, and `web`.
 - **Database changes**: add idempotent migrations (`PRAGMA table_info` + `ALTER TABLE` or schema migration) so existing local `~/.orc/orc.db` files upgrade cleanly without data loss.
 - **API contract sync**: after adding or modifying any OpenAPI route or schema, run `bun run sdk:generate` and commit `packages/sdk/src/openapi.gen.ts`.
 - **Imports and exports**: keep imports at the top of the file (except genuine dynamic `import()`); avoid barrel re-exports (`index.ts` re-export chains).

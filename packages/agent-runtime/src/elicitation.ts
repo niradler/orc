@@ -2,7 +2,7 @@ import {
   CHAT_QUESTION_DISMISS_ANSWER,
   type ChatQuestion,
   ChatQuestionSchema,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))

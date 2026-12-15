@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { type HostRuntime, hostRuntime } from "@orc/core/exec-host";
-import { readRegistrations, writeRegistration } from "@orc/core/live-session";
-import { USAGE_EVENT_VERSION } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+import { type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
+import { readRegistrations, writeRegistration } from "@orcai/core/live-session";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import webpush from "web-push";
 import { runSync, startSessionWatcher } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";

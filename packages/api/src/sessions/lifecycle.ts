@@ -1,5 +1,5 @@
-import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { readRegistrations } from "@orc/core/live-session";
+import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { readRegistrations } from "@orcai/core/live-session";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 
 export async function lifecycleRecords(

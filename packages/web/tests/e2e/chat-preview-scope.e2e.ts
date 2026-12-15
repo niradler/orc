@@ -1,4 +1,4 @@
-import type { PreviewBrowserState } from "@orc/core/desktop-preview";
+import type { PreviewBrowserState } from "@orcai/core/desktop-preview";
 import { expect, type Page, test } from "@playwright/test";
 import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";

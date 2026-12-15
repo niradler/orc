@@ -1,11 +1,15 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { agentForSessionBackend, CodingAgentIdSchema, codingAgent } from "@orc/core/coding-agents";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import { storedProviderProfiles } from "@orc/core/provider-service";
-import { ArchiveIdentitySchema } from "@orc/core/session-archive";
-import { getSqlite } from "@orc/db/client";
+import {
+  agentForSessionBackend,
+  CodingAgentIdSchema,
+  codingAgent,
+} from "@orcai/core/coding-agents";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import { storedProviderProfiles } from "@orcai/core/provider-service";
+import { ArchiveIdentitySchema } from "@orcai/core/session-archive";
+import { getSqlite } from "@orcai/db/client";
 import { ZodError } from "zod";
 import { getSessionArchive } from "./archive.js";
 import { LIVE_CHAT_ID } from "./common.js";

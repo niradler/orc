@@ -1,6 +1,6 @@
-import type { AgentPermission } from "@orc/core/agent-run";
-import type { ComposerProfile } from "@orc/core/chat";
-import type { JobAction } from "@orc/core/job-actions";
+import type { AgentPermission } from "@orcai/core/agent-run";
+import type { ComposerProfile } from "@orcai/core/chat";
+import type { JobAction } from "@orcai/core/job-actions";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { AgentModelPicker } from "@/components/AgentModelPicker";

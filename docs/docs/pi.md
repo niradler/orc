@@ -1,13 +1,13 @@
 # Pi and porc
 
-[Pi](https://pi.dev) is a terminal coding agent. `@orc/pi`, called **porc**, makes ORC the
+[Pi](https://pi.dev) is a terminal coding agent. `@orcai/pi`, called **porc**, makes ORC the
 engine of a Pi setup. Memories, skills, project context, cron jobs and rules all live in ORC
 and are used from Pi. porc does not touch Pi's models or providers.
 
 ## Install
 
 ```bash
-pi install npm:@orc/pi
+pi install npm:@orcai/pi
 ```
 
 Start Pi in a repository and run `/orc`. ORC must be running, and `orc` must be on `PATH`.

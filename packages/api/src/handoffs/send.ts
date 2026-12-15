@@ -1,12 +1,12 @@
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import { ChatPermissionModeSchema } from "@orc/core/chat-options";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { gitError, gitRunner, repoRoot } from "@orc/core/session-dir";
+import { ChatPermissionModeSchema } from "@orcai/core/chat-options";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { gitError, gitRunner, repoRoot } from "@orcai/core/session-dir";
 import {
   HANDOFF_UPLOAD_PATH_PATTERN,
   MAX_HANDOFF_BYTES,
@@ -15,11 +15,11 @@ import {
   type SessionHandoffInput,
   SessionHandoffSchema,
   SessionHandoffUploadSchema,
-} from "@orc/core/session-handoff";
-import type { SessionSend, SessionSendPreview, SessionSendRequest } from "@orc/core/session-send";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { gateway_sessions, session_sends } from "@orc/db/schema";
+} from "@orcai/core/session-handoff";
+import type { SessionSend, SessionSendPreview, SessionSendRequest } from "@orcai/core/session-send";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { gateway_sessions, session_sends } from "@orcai/db/schema";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { codexWriterOwned } from "../sessions/ownership.js";

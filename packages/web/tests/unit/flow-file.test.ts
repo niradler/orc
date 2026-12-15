@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { flowTemplates } from "@orc/core/flow-templates";
+import { flowTemplates } from "@orcai/core/flow-templates";
 import { flowFile, readFlowFile } from "../../src/lib/flow-file";
 
 test("portable copies preserve each graph and never include project state", () => {
