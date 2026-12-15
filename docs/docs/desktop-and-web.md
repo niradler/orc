@@ -28,7 +28,7 @@ Use **Knowledge** to search project reference material and open its documents. *
 
 The dashboard adapts to the available width. On a narrow screen, chat and the inspector use the main page rather than a side panel; controls remain available in the header and menus. On desktop, panels can be resized with their splitter; double-click a splitter to restore its default width. Menus close when you click outside or press Escape.
 
-The desktop app adds a **Browser** tab to the session inspector when available. Browser actions run in the desktop environment. Web-only users can still use the dashboard's chat, task, knowledge and session features.
+The desktop app adds a **Browser** tab to the session inspector when available. Browser actions run in the desktop environment. In a browser you can still chat, review tasks and search project knowledge.
 
 ## Live chat visuals
 

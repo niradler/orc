@@ -43,5 +43,5 @@ onMounted(() => { if (matchMedia('(prefers-reduced-motion: reduce)').matches) mo
       <button v-if="selected===0 && motion" @click="motion=false">Hide animation</button>
     </figcaption>
   </figure>
-  <footer><a :href="withBase('/docs/what-is-orc')">All features</a><a :href="withBase('/docs/connect-agents')">Connect an agent</a><a :href="withBase('/llms.txt')">Agent index</a><a :href="withBase('/docs/self-hosted')">Self-hosting</a></footer>
+  <footer><a :href="withBase('/docs/what-is-orc')">Explore ORC</a><a :href="withBase('/docs/connect-agents')">Connect an agent</a><a :href="withBase('/llms.txt')">Agent index</a><a :href="withBase('/docs/self-hosted')">Self-hosting</a></footer>
 </main>
