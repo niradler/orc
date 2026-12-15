@@ -237,3 +237,39 @@ test("keeps reattaching through a long outage and recovers when the network retu
   await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
   await expect(page.getByTestId("chat-message-content")).toHaveCount(2);
 });
+
+test("focus after sleep replaces silent chat and event streams and restores a missed reply", async ({
+  page,
+}) => {
+  let connections = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/events") connections++;
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.clock.fastForward(30_000);
+  expect(await page.evaluate(() => window.reconnectTest.state.attaches)).toBe(0);
+  await page.evaluate(() => {
+    window.reconnectTest.finish(false);
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByTestId("chat-reconnecting")).toBeVisible();
+  await page.clock.runFor(1200);
+  await expect.poll(() => connections).toBe(1);
+  await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
+  expect(await page.evaluate(() => window.reconnectTest.state)).toMatchObject({
+    posts: 1,
+    attaches: 1,
+    cancels: 0,
+  });
+});
+
+test("online replaces a half-open live attachment without repeating the send", async ({ page }) => {
+  await page.evaluate(() => window.reconnectTest.drop(false));
+  await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(2);
+  await page.evaluate(() => window.reconnectTest.finish());
+  await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
+  expect(await page.evaluate(() => window.reconnectTest.state.posts)).toBe(1);
+});

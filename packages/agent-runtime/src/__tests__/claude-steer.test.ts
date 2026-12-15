@@ -269,7 +269,7 @@ try {
   );
 }, 15000);
 
-test("a steer uuid the CLI never answers ends the turn after the continuation grace", () => {
+test("an empty queue after a continuation settles a missing steer echo", () => {
   expectSuccess(
     harness(`async (handle, msg) => {
       if (handle.received.length === 1) {
@@ -297,8 +297,8 @@ try {
   await reading;
   const results = events.filter((event) => event.type === "result");
   if (results.length !== 1) throw new Error("a lost uuid must not hold the turn open forever");
-  if (!events.some((event) => event.type === "system_status" && event.data.includes("not answered")))
-    throw new Error("the unanswered steer must be surfaced, not silently completed");
+  if (events.some((event) => event.type === "system_status" && event.data.includes("not answered")))
+    throw new Error("an empty queue is not evidence of an unanswered steer");
   console.log("verified");
 } finally { openGate(); setClaudeSteerContinuationGraceMs(120000); await session.close(); }
 `,

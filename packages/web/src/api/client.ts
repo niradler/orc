@@ -1066,7 +1066,10 @@ export const api = {
       }>("GET", "/chat/threads", undefined, includeHidden ? { include_hidden: true } : undefined),
     cancel: (runId: string) =>
       req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/cancel`),
-    get: (id: string) => req<ChatThread>("GET", `/chat/threads/${encodeURIComponent(id)}`),
+    get: (id: string, signal?: AbortSignal) =>
+      req<ChatThread>("GET", `/chat/threads/${encodeURIComponent(id)}`, undefined, undefined, {
+        signal,
+      }),
     issueSessions: (url: string, projectId?: string) =>
       req<{ sessions: IssueSession[] }>("GET", "/chat/github-issue/sessions", undefined, {
         url,

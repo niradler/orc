@@ -379,6 +379,88 @@ describe("session stability (#565, #566, #567)", () => {
     }
   });
 
+  test("a background completion takes a new lease without sending a synthetic user message", async () => {
+    const hooks: { wake?: () => void } = {};
+    const prompts: string[] = [];
+    const session: AgentSession = {
+      id: "resident-shell",
+      reusable: true,
+      alive: () => true,
+      getRuntimeSessionId: () => "native-shell",
+      onBackgroundTurn(listener) {
+        hooks.wake = listener;
+        return () => {
+          delete hooks.wake;
+        };
+      },
+      async send(prompt) {
+        prompts.push(prompt);
+      },
+      respondPermission: () => {},
+      async close() {},
+      async *events(): AsyncIterable<AgentEvent> {
+        if (prompts.length === 1 && !started) {
+          started = true;
+          yield {
+            type: "background_task",
+            data: {
+              id: "shell",
+              kind: "shell",
+              description: "sleep",
+              startedAt: Date.now(),
+              status: "running",
+            },
+          };
+          yield { type: "text", data: "started" };
+        } else yield { type: "text", data: prompts.length === 1 ? "finished" : "next" };
+        yield { type: "result", data: { runtimeSessionId: "native-shell", durationMs: 10 } };
+      },
+    };
+    let started = false;
+    registerBackend("claude", () => ({
+      name: "claude",
+      preflight: async () => ({ ok: true }),
+      stop: async () => {},
+      startSession: async () => session,
+      resumeSession: async () => {
+        throw new Error("should stay resident");
+      },
+    }));
+    try {
+      const response = await req("POST", "/chat/stream", {
+        agent: "claude",
+        workspace: { cwd: workDir },
+        messages: [{ role: "user", content: "start" }],
+      });
+      const threadId = await parseSseThreadId(response);
+      const store = new ChatStore(getSqlite());
+      const first = store.get(threadId);
+      expect(first?.messages.at(-1)).toMatchObject({
+        content: "started",
+        turn: { outcome: "completed" },
+      });
+      expect(first?.turn?.status).toBe("completed");
+      hooks.wake?.();
+      const completed = await waitFor(() => {
+        const thread = store.get(threadId);
+        return thread?.turn?.origin === "system" && thread.turn.status === "completed"
+          ? thread
+          : null;
+      });
+      expect(completed.messages.map((m) => m.content)).toEqual(["start", "started", "finished"]);
+      expect(prompts).toHaveLength(1);
+      const next = await req("POST", "/chat/stream", {
+        threadId,
+        messages: [{ role: "user", content: "continue" }],
+      });
+      expect(await next.text()).toContain('"type":"done"');
+      expect(store.get(threadId)?.messages.at(-1)?.content).toBe("next");
+      expect(prompts).toHaveLength(2);
+    } finally {
+      registerBackend("claude", () => originalClaude);
+    }
+  });
+
   test("#566: resident session pools across turns, handles unexpected idle exit -> interrupted + recovery note, and lease reconcile preserves lostBackgroundWork", async () => {
     let startCount = 0;
     const promptsReceived: string[] = [];

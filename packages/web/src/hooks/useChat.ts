@@ -47,7 +47,7 @@ import {
 import { groupChatMessages } from "@/lib/chat-message-groups";
 import { permissionModes } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
-import { reconnectDelay, waitToReconnect } from "@/lib/reconnect";
+import { reconnectDelay, waitToReconnect, watchStream } from "@/lib/reconnect";
 import { getResourceConnection, subscribeResourceConnection } from "@/lib/resource-events";
 import { SESSION_LIVE_PARAM } from "@/lib/session-home";
 import {
@@ -669,11 +669,27 @@ function useChatStore(desktopViewport: boolean) {
         while (current() && !stream.controller.signal.aborted) {
           const connection = new AbortController();
           const signal = AbortSignal.any([stream.controller.signal, connection.signal]);
-          // The server pings every 25s. Recover a silent connection after two missed pings.
-          let idle = setTimeout(() => connection.abort(), 65_000);
+          const activity = watchStream(connection);
           let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
           try {
+            const threadId = find(key)?.thread?.id;
+            if (retried && threadId) {
+              // A replay cutoff hides pre-interjection prose: refresh the stored
+              // snapshot so a missed seal or human message is restored before the
+              // live continuation reattaches.
+              const snapshot = await api.chat.get(threadId, signal);
+              signal.throwIfAborted();
+              update(key, (tab) => ({
+                thread: snapshot,
+                messages: mergeLoadedHistory(tab.messages, snapshot.messages),
+                historyBefore: snapshot.historyBefore ?? null,
+                interjectionSegments: [],
+                streamText: "",
+                activity: [],
+              }));
+            }
             const response = await connect(signal);
+            signal.throwIfAborted();
             if (!current()) return true;
             if (response.status === 401) window.dispatchEvent(new Event(API_ACCESS_CHANGED));
             if (response.status === 204) {
@@ -685,7 +701,7 @@ function useChatStore(desktopViewport: boolean) {
                 (retried || tab?.messages[tab.messages.length - 1]?.role === "user")
               ) {
                 const loaded = find(key)?.messages ?? [];
-                const fresh = await api.chat.get(threadId);
+                const fresh = await api.chat.get(threadId, signal);
                 if (current())
                   update(key, () => ({
                     thread: fresh,
@@ -715,7 +731,6 @@ function useChatStore(desktopViewport: boolean) {
             }
             if (!response.body) throw new Error("The agent returned no response stream.");
             onOpen?.();
-            failures = 0;
             update(key, () => ({
               reconnecting: false,
               ...(retried
@@ -734,8 +749,9 @@ function useChatStore(desktopViewport: boolean) {
             while (current() && !stream.controller.signal.aborted) {
               const { done, value } = await reader.read();
               if (!current()) return true;
-              clearTimeout(idle);
-              idle = setTimeout(() => connection.abort(), 65_000);
+              signal.throwIfAborted();
+              activity();
+              if (!done) failures = 0;
               buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
               const lines = buffer.split("\n");
               buffer = lines.pop() ?? "";
@@ -804,20 +820,6 @@ function useChatStore(desktopViewport: boolean) {
             retried = true;
             failures++;
             update(key, () => ({ reconnecting: true }));
-            // A replay cutoff hides pre-interjection prose: refresh the stored
-            // snapshot so a missed seal or human message is restored before the
-            // live continuation reattaches.
-            const snapshot = await api.chat.get(threadId).catch(() => null);
-            if (!current() || stream.controller.signal.aborted) return true;
-            if (snapshot)
-              update(key, (tab) => ({
-                thread: snapshot,
-                messages: mergeLoadedHistory(tab.messages, snapshot.messages),
-                historyBefore: snapshot.historyBefore ?? null,
-                interjectionSegments: [],
-                streamText: "",
-                activity: [],
-              }));
             // Never repeat POST /chat/stream: it may already have started a turn.
             connect = (signal) =>
               fetch(`${getApiUrl()}/chat/threads/${encodeURIComponent(threadId)}/live`, {
@@ -826,7 +828,6 @@ function useChatStore(desktopViewport: boolean) {
                 signal,
               });
           } finally {
-            clearTimeout(idle);
             connection.abort();
             void reader?.cancel().catch(() => {});
             reader?.releaseLock();

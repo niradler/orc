@@ -231,6 +231,9 @@ export interface AgentSession {
   readonly reusable?: boolean | undefined;
   processIds?(): number[];
   canStopRuntime?(): boolean;
+  runningBackgroundTasks?(): ChatBackgroundTask[];
+  /** A resident provider started a turn without a new user prompt. */
+  onBackgroundTurn?(listener: () => void): () => void;
   onUnexpectedExit?(listener: (info: AgentUnexpectedExit) => void): () => void;
   events(): AsyncIterable<AgentEvent>;
   alive(): boolean;

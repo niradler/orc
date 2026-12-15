@@ -491,6 +491,26 @@ function parkResidentSession(
   }
   const unsubscribe =
     session.onUnexpectedExit?.((info) => handleIdleResidentExit(threadId, info)) ?? (() => {});
+  // A notification can arrive while the previous lease is still being saved.
+  // Wait for that fence (or a worker slot) before adopting the provider's turn.
+  const wake = async () => {
+    while (residentSessions.get(threadId) === entry && !drainingChatTurns) {
+      const previous = threadRun(threadId)?.[1];
+      if (previous || runs.size >= 4) {
+        await (previous?.finalized ?? Promise.race([...runs.values()].map((run) => run.finalized)));
+        continue;
+      }
+      const thread = store().get(threadId);
+      if (!thread || thread.runtimeId !== session.getRuntimeSessionId?.()) return;
+      await beginTurn(thread, "", { background: entry, origin: "system" });
+      return;
+    }
+  };
+  const unsubscribeWake = session.onBackgroundTurn?.(() => {
+    void wake().catch((error) =>
+      logger.warn("Could not attach background turn", { threadId, error }),
+    );
+  });
   const entry: ResidentSessionEntry = {
     session,
     fingerprint,
@@ -498,6 +518,7 @@ function parkResidentSession(
     idleSince: Date.now(),
     unsubExit: () => {
       clearTimeout(entry.idleCompaction?.timer);
+      unsubscribeWake?.();
       unsubscribe();
     },
   };
@@ -3855,6 +3876,7 @@ type TurnSetup = {
   originRequestIds?: string[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
   idleCompaction?: IdleCompactionAttempt;
+  background?: ResidentSessionEntry;
   handoff?: boolean;
   notes?: string | undefined;
   /** Title for a new thread; the raw prompt when a wrapper precedes the agent input. */
@@ -3883,7 +3905,7 @@ async function beginTurn(
     );
     assistantInstructionsText = instructions;
     if (thread.assistant.launch !== launch) {
-      if (setup.idleCompaction || setup.handoff || input.trim() === "/compact")
+      if (setup.background || setup.idleCompaction || setup.handoff || input.trim() === "/compact")
         throw new ConflictError("Send a message to apply the updated Assistant settings first.");
       if (thread.runtimeId) {
         setup.continuation = [continuationPrompt(thread.messages, "relaunch"), setup.continuation]
@@ -4051,7 +4073,7 @@ async function beginTurn(
   };
   runs.set(runId, run);
   try {
-    if (!setup.idleCompaction) await prepareTurn();
+    if (!setup.idleCompaction && !setup.background) await prepareTurn();
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -4059,17 +4081,18 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
-  thread.messages.push({
-    id: setup.messageId ?? crypto.randomUUID(),
-    role: "user",
-    content: input,
-    ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
-    ...(setup.handoff ? { automation: "handoff" as const } : {}),
-    ...(attachments.length ? { attachments } : {}),
-    ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
-    timestamp: Date.now(),
-  });
-  if (thread.title === "New chat") {
+  if (!setup.background)
+    thread.messages.push({
+      id: setup.messageId ?? crypto.randomUUID(),
+      role: "user",
+      content: input,
+      ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
+      ...(setup.handoff ? { automation: "handoff" as const } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
+      timestamp: Date.now(),
+    });
+  if (!setup.background && thread.title === "New chat") {
     const firstDelivery = setup.deliveries?.[0];
     thread.title = (firstDelivery ? firstDelivery.title : (setup.title ?? input)).slice(0, 100);
   }
@@ -4171,6 +4194,11 @@ async function beginTurn(
   let noResumableSession = false;
   let agentDurationMs: number | undefined;
   let agentOutcome: "completed" | "stopped" | "failed" | "interrupted" | undefined;
+  if (setup.background) {
+    setup.background.unsubExit();
+    residentSessions.delete(thread.id);
+    run.session = setup.background.session;
+  }
   let sessionFingerprint: string | null = null;
   /** This turn continued on a fresh session because the old one was gone. */
   let handedOff = false;
@@ -4387,8 +4415,8 @@ async function beginTurn(
               : undefined,
           resident: thread.backend === "claude",
         };
-        sessionFingerprint = residentFingerprint(thread, opts);
-        if (thread.sourceId) {
+        sessionFingerprint = setup.background?.fingerprint ?? residentFingerprint(thread, opts);
+        if (thread.sourceId && !setup.background) {
           await getHandoffService().verifyResume(thread.sourceId);
           const source = await getDb().query.gateway_sessions.findFirst({
             where: and(
@@ -4551,7 +4579,7 @@ async function beginTurn(
         const recoveryNote = !AGENT_COMMAND_PATTERN.test(turn)
           ? lostBackgroundWorkPromptNote(thread)
           : null;
-        if (recoveryNote) delete thread.lostBackgroundWork;
+        if (recoveryNote && !setup.background) delete thread.lostBackgroundWork;
         const withRecovery = recoveryNote ? `${recoveryNote}\n\n${message}` : message;
         const prefix = [setup.continuation, setup.notes].filter(Boolean).join("\n\n");
         const sent =
@@ -4571,7 +4599,7 @@ async function beginTurn(
               throw new ConflictError("Idle compaction is no longer eligible.");
             run.idleCompactionPending = false;
           }
-          await run.session?.send(promptToSend);
+          if (!setup.background) await run.session?.send(promptToSend);
           setup.onSent?.(true);
           delete setup.onSent;
           let outputBytes = 0;
@@ -4743,6 +4771,7 @@ async function beginTurn(
 
         const isEmptyTurn = () =>
           receivedResult &&
+          !setup.background &&
           !stopped &&
           !commandTurn &&
           failure === null &&
@@ -5047,7 +5076,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
-        if (setup.idleCompaction) changes.publish("sessions");
+        if (setup.idleCompaction || setup.background) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });
@@ -5648,17 +5677,18 @@ export function chatStatus(id: string): SessionStatus {
           : "The previous turn was interrupted.")
       : null;
     const now = Date.now();
-    const backgroundTasks = run
-      ? [...run.backgroundTasks.values()].map((task) => ({
-          id: task.id,
-          kind: task.kind,
-          description: task.description,
-          ...(task.command ? { command: task.command } : {}),
-          started_at: task.startedAt,
-          elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
-          status: task.status,
-        }))
-      : [];
+    const tasks = run
+      ? [...run.backgroundTasks.values()]
+      : (residentSessions.get(thread.id)?.session.runningBackgroundTasks?.() ?? []);
+    const backgroundTasks = tasks.map((task) => ({
+      id: task.id,
+      kind: task.kind,
+      description: task.description,
+      ...(task.command ? { command: task.command } : {}),
+      started_at: task.startedAt,
+      elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
+      status: task.status,
+    }));
     const lastActivityAt =
       run?.lastActivityAt ??
       thread.turn?.lastHeartbeatAt ??

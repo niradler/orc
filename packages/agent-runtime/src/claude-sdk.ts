@@ -414,7 +414,7 @@ class ClaudeSDKSession implements AgentSession {
   private humanWaitCount = 0;
   private readonly humanReceipts = new Map<string, { id: string; version: number }[]>();
   private done = false;
-  private readonly eventQueue: AgentEvent[] = [];
+  private eventQueue: AgentEvent[] = [];
   private resolveNext: (() => void) | null = null;
   private readonly permissionResolvers = new Map<
     string,
@@ -480,23 +480,51 @@ class ClaudeSDKSession implements AgentSession {
     return started;
   }
 
+  private backgroundListener?: () => void;
+  private backgroundPending = 0;
+
+  onBackgroundTurn(listener: () => void): () => void {
+    this.backgroundListener = listener;
+    if (this.backgroundPending) queueMicrotask(listener);
+    return () => {
+      delete this.backgroundListener;
+    };
+  }
+
+  private activateTurn(stream: ClaudeStream): void {
+    const turn: ClaudeTurn = {
+      submittedAt: Date.now(),
+      stopping: false,
+      closing: false,
+      wroteText: false,
+      streamedText: false,
+      lastResult: undefined,
+      plan: stream.plan,
+      pendingSteers: new Set(),
+    };
+    this.done = false;
+    this.turn = turn;
+    stream.turn = turn;
+    if (stream.observedModel) this.push({ type: "model", data: stream.observedModel });
+    for (const task of this.runningBackgroundTasks())
+      this.push({ type: "background_task", data: task });
+  }
+
   private async startTurn(prompt: string): Promise<void> {
-    if (this.reusable && this.stream && !this.stream.closed && !this.turn) {
-      const turn: ClaudeTurn = {
-        submittedAt: Date.now(),
-        stopping: false,
-        closing: false,
-        wroteText: false,
-        streamedText: false,
-        lastResult: undefined,
-        plan: this.stream.plan,
-        pendingSteers: new Set(),
-      };
-      this.done = false;
-      this.eventQueue.length = 0;
-      this.turn = turn;
-      this.stream.turn = turn;
-      if (this.stream.observedModel) this.push({ type: "model", data: this.stream.observedModel });
+    if (
+      this.reusable &&
+      this.stream &&
+      !this.stream.closed &&
+      (!this.turn || this.backgroundPending)
+    ) {
+      if (this.backgroundPending) {
+        // A human lease won the race with a notification during preflight.
+        // Keep the buffered output, but only the human result can finish it.
+        this.backgroundPending = 0;
+        this.eventQueue = this.eventQueue.filter((event) => event.type !== "result");
+        if (this.turn) return this.steer(prompt);
+      } else this.eventQueue.length = 0;
+      this.activateTurn(this.stream);
       this.stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
       return;
     }
@@ -513,24 +541,14 @@ class ClaudeSDKSession implements AgentSession {
       previous.input.end();
       await previous.finished;
     }
-    this.done = false;
+    this.backgroundPending = 0;
     this.eventQueue.length = 0;
     const plan = new PlanTracker();
-    const turn: ClaudeTurn = {
-      submittedAt: Date.now(),
-      stopping: false,
-      closing: false,
-      wroteText: false,
-      streamedText: false,
-      lastResult: undefined,
-      plan,
-      pendingSteers: new Set(),
-    };
     const stream: ClaudeStream = {
       controller: new AbortController(),
       input: new TurnInput(),
       query: undefined,
-      turn,
+      turn: null,
       closed: false,
       intentionalClose: false,
       stderrTail: "",
@@ -544,7 +562,7 @@ class ClaudeSDKSession implements AgentSession {
       finished: Promise.resolve(),
     };
     this.stream = stream;
-    this.turn = turn;
+    this.activateTurn(stream);
     // The initial prompt rides the same streaming input as steers; nobody
     // awaits its delivery ack, but a teardown rejection must not be unhandled.
     stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
@@ -605,7 +623,11 @@ class ClaudeSDKSession implements AgentSession {
 
   /** Events from an unwinding stream must never reach the next stream's queue. */
   private pushStream(stream: ClaudeStream, event: AgentEvent): void {
-    if (this.stream === stream) this.push(event);
+    if (this.stream !== stream) return;
+    // The inventory is authoritative between turns. Do not buffer progress
+    // for an idle session with no reader.
+    if (!stream.turn && (event.type === "background_task" || event.type === "subagent")) return;
+    this.push(event);
   }
 
   private async driveStream(stream: ClaudeStream): Promise<void> {
@@ -1141,15 +1163,10 @@ class ClaudeSDKSession implements AgentSession {
         }
       };
 
-      const armContinuationGrace = (turn: ClaudeTurn) => {
+      const armContinuationGrace = (turn: ClaudeTurn, delay: number) => {
         clearContinuationGrace();
         continuationGrace = setTimeout(() => {
-          if (
-            stream.turn === turn &&
-            !turn.closing &&
-            turn.lastResult &&
-            !hasPendingBackgroundWork()
-          ) {
+          if (stream.turn === turn && !turn.closing && turn.lastResult) {
             if (!turn.stopping && turn.pendingSteers.size > 0) {
               push({
                 type: "system_status",
@@ -1158,20 +1175,32 @@ class ClaudeSDKSession implements AgentSession {
             }
             emitResult(turn, turn.lastResult, false);
           }
-        }, steerContinuationGraceMs);
+        }, delay);
       };
 
       let receivedMessage = false;
       for await (const msg of q) {
         const firstMessage = !receivedMessage;
         receivedMessage = true;
+        // A resident query can start its own turn after a task notification.
+        // Task progress alone does not promise a result.
+        if (
+          !stream.turn &&
+          this.reusable &&
+          !stream.intentionalClose &&
+          msg.type === "system" &&
+          msg.subtype === "init"
+        ) {
+          this.activateTurn(stream);
+          this.backgroundPending++;
+          this.backgroundListener?.();
+        }
         const turn = stream.turn;
         if (turn?.closing && stream.intentionalClose) continue;
         if (
-          msg.type === "stream_event" ||
-          msg.type === "assistant" ||
+          ((msg.type === "stream_event" || msg.type === "assistant") && !msg.parent_tool_use_id) ||
           msg.type === "result" ||
-          (msg.type === "system" && msg.subtype === "task_started")
+          (msg.type === "system" && msg.subtype === "init")
         ) {
           clearContinuationGrace();
         }
@@ -1196,7 +1225,8 @@ class ClaudeSDKSession implements AgentSession {
           continue;
         }
         if (msg.type === "system" && msg.subtype === "task_started") {
-          if (msg.ambient) continue;
+          if (msg.ambient || (msg.task_type === "local_bash" && msg.is_backgrounded === false))
+            continue;
           const isSubagent = msg.task_type
             ? msg.task_type === "local_agent"
             : Boolean(msg.subagent_type);
@@ -1243,6 +1273,7 @@ class ClaudeSDKSession implements AgentSession {
         ) {
           const record = msg as unknown as {
             tasks?: Array<{
+              ambient?: boolean;
               task_id?: string;
               id?: string;
               task_type?: string;
@@ -1262,7 +1293,8 @@ class ClaudeSDKSession implements AgentSession {
             const seen = new Set<string>();
             for (const entry of record.tasks) {
               const id = entry.task_id ?? entry.id;
-              if (!id || subagents.has(id) || entry.task_type === "local_agent") continue;
+              if (!id || entry.ambient || subagents.has(id) || entry.task_type === "local_agent")
+                continue;
               seen.add(id);
               const existing = backgroundTasks.get(id);
               const nextStatus =
@@ -1298,9 +1330,6 @@ class ClaudeSDKSession implements AgentSession {
               }
             }
           }
-          if (turn && !turn.closing && turn.lastResult && !hasPendingBackgroundWork()) {
-            armContinuationGrace(turn);
-          }
           continue;
         }
         if (msg.type === "system" && msg.subtype === "task_progress") {
@@ -1327,9 +1356,6 @@ class ClaudeSDKSession implements AgentSession {
             } else if (backgroundTasks.has(msg.task_id)) {
               updateBackgroundTask(msg.task_id, { status: mapped, finishedAt: Date.now() });
             }
-            if (turn && !turn.closing && turn.lastResult && !hasPendingBackgroundWork()) {
-              armContinuationGrace(turn);
-            }
           }
           continue;
         }
@@ -1350,9 +1376,6 @@ class ClaudeSDKSession implements AgentSession {
               ...(msg.summary ? { summary: msg.summary.slice(0, 2000) } : {}),
               ...(msg.output_file ? { outputFile: msg.output_file.slice(0, 1000) } : {}),
             });
-          }
-          if (turn && !turn.closing && turn.lastResult && !hasPendingBackgroundWork()) {
-            armContinuationGrace(turn);
           }
           continue;
         }
@@ -1506,13 +1529,24 @@ class ClaudeSDKSession implements AgentSession {
           if (typeof trigger === "string") turn.pendingSteers.delete(trigger);
           const queued = "queued_turn_count" in msg ? msg.queued_turn_count : undefined;
           const trackable = typeof trigger === "string" || answered.length > 0;
-          const moreRuns =
-            (typeof queued === "number" && queued > 0) ||
-            (trackable && turn.pendingSteers.size > 0);
-          if (!turn.stopping && hasPendingBackgroundWork()) continue;
-          if (!turn.stopping && moreRuns) {
-            armContinuationGrace(turn);
+          // One-shot consumers cannot receive a later autonomous turn.
+          if (!this.reusable && !turn.stopping && !msg.is_error && hasPendingBackgroundWork()) {
+            armContinuationGrace(turn, steerContinuationGraceMs);
             continue;
+          }
+          if (!turn.stopping && !msg.is_error) {
+            if (typeof queued === "number" && queued > 0) {
+              armContinuationGrace(turn, steerContinuationGraceMs);
+              continue;
+            }
+            // A steer can cross an empty-queue result in transit. Give the CLI
+            // a short window to announce its next turn, without pinning the
+            // session for two minutes on a missing echo.
+            if (trackable && turn.pendingSteers.size > 0) {
+              if (queued === 0) turn.pendingSteers.clear();
+              armContinuationGrace(turn, Math.min(1500, steerContinuationGraceMs));
+              continue;
+            }
           }
           emitResult(turn, msg, false);
         }
@@ -1625,8 +1659,14 @@ class ClaudeSDKSession implements AgentSession {
     if (setter) await setter.call(this.stream?.query, model || undefined);
   }
 
+  runningBackgroundTasks(): ChatBackgroundTask[] {
+    return [...(this.stream?.backgroundTasks.values() ?? [])].filter(
+      (task) => task.status === "running",
+    );
+  }
+
   canStopRuntime(): boolean {
-    if (this.turn && !this.turn.closing) return false;
+    if (this.backgroundPending || (this.turn && !this.turn.closing)) return false;
     if (this.permissionResolvers.size > 0 || this.questionResolvers.size > 0) return false;
     const stream = this.stream;
     if (!stream || stream.closed) return true;
@@ -1664,16 +1704,20 @@ class ClaudeSDKSession implements AgentSession {
   }
 
   async *events(): AsyncIterable<AgentEvent> {
+    if (this.backgroundPending) this.backgroundPending--;
     while (true) {
-      // biome-ignore lint/style/noNonNullAssertion: shift() safe inside while(length>0)
-      while (this.eventQueue.length > 0) yield this.eventQueue.shift()!;
-      if (this.done) break;
-      await new Promise<void>((resolve) => {
-        this.resolveNext = resolve;
-      });
+      const event = this.eventQueue.shift();
+      if (event) {
+        yield event;
+        // A notification may have started the next turn before this reader
+        // drained its result. Leave those frames for the next consumer.
+        if (this.reusable && event.type === "result") return;
+      } else if (this.done) return;
+      else
+        await new Promise<void>((resolve) => {
+          this.resolveNext = resolve;
+        });
     }
-    // biome-ignore lint/style/noNonNullAssertion: shift() safe inside while(length>0)
-    while (this.eventQueue.length > 0) yield this.eventQueue.shift()!;
   }
 
   alive(): boolean {

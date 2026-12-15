@@ -541,6 +541,12 @@ export function withHumanRequests(
     ...(session.setModel
       ? { setModel: (model: string) => session.setModel?.(model) ?? Promise.resolve() }
       : {}),
+    ...(session.runningBackgroundTasks
+      ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
+      : {}),
+    ...(session.onBackgroundTurn
+      ? { onBackgroundTurn: session.onBackgroundTurn.bind(session) }
+      : {}),
     ...(session.onUnexpectedExit
       ? { onUnexpectedExit: (listener) => session.onUnexpectedExit?.(listener) ?? (() => {}) }
       : {}),
