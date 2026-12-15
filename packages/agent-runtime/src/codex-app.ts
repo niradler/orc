@@ -71,7 +71,7 @@ export class CodexAppSession implements AgentSession {
   private sequence = 0;
   private completedTurn = false;
   private compacting = false;
-  private readonly streamedItems = new Set<string>();
+  private readonly streamedItems = new Map<string, string>();
   /** The message whose text was streamed last; a new message starts a new paragraph. */
   private textItem: string | undefined;
   private readonly actionItems = new Map<string, Record<string, unknown>>();
@@ -426,8 +426,7 @@ export class CodexAppSession implements AgentSession {
         if (request.wireId === params.requestId) this.resolved(id);
     } else if (method === "item/agentMessage/delta" || method === "item/plan/delta") {
       const itemId = String(params.itemId ?? "");
-      this.streamedItems.add(itemId);
-      this.pushText(itemId, String(params.delta ?? ""));
+      if (typeof params.delta === "string" && params.delta) this.pushText(itemId, params.delta);
     } else if (method === "item/reasoning/summaryTextDelta") {
       this.push({ type: "thinking", data: String(params.delta ?? "") });
     } else if (method === "item/started" || method === "item/completed") {
@@ -442,13 +441,11 @@ export class CodexAppSession implements AgentSession {
       else if (method === "item/completed" && typeof item.id === "string")
         this.actionItems.delete(item.id);
       if (item.type === "plan" && method === "item/completed") {
-        if (!this.streamedItems.has(String(item.id)) && typeof item.text === "string" && item.text)
-          this.pushText(String(item.id), item.text);
+        this.finishText(item);
         return;
       }
       if (item.type === "agentMessage" && method === "item/completed") {
-        if (!this.streamedItems.has(String(item.id)) && typeof item.text === "string" && item.text)
-          this.pushText(String(item.id), item.text);
+        this.finishText(item);
         if (Array.isArray(item.questions) && item.questions.length) {
           const requestId = crypto.randomUUID();
           const parsed = ChatQuestionSchema.safeParse({
@@ -509,6 +506,12 @@ export class CodexAppSession implements AgentSession {
         });
     } else if (method === "turn/completed") {
       const turn = object(params.turn);
+      if (Array.isArray(turn.items)) {
+        for (const value of turn.items) {
+          const item = object(value);
+          if (item.type === "agentMessage" || item.type === "plan") this.finishText(item);
+        }
+      }
       if (this.compacting && turn.status === "completed")
         this.push({ type: "system_status", data: "Context compacted." });
       this.compacting = false;
@@ -560,7 +563,18 @@ export class CodexAppSession implements AgentSession {
     this.push({ type: "subagent", data: subagent });
   }
 
+  // Terminal frames may contain the only copy of a reply or the tail of a
+  // truncated delta stream. Never replay a prefix or guess at a divergent edit.
+  private finishText(item: Record<string, unknown>): void {
+    if (typeof item.text !== "string" || !item.text) return;
+    const id = String(item.id ?? "");
+    const prefix = this.streamedItems.get(id) ?? "";
+    if (item.text.length > prefix.length && item.text.startsWith(prefix))
+      this.pushText(id, item.text.slice(prefix.length));
+  }
+
   private pushText(itemId: string, text: string): void {
+    this.streamedItems.set(itemId, (this.streamedItems.get(itemId) ?? "") + text);
     const separated = this.textItem !== undefined && this.textItem !== itemId;
     this.textItem = itemId;
     this.push({ type: "text", data: separated ? `\n\n${text}` : text });

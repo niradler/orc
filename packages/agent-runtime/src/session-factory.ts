@@ -174,6 +174,12 @@ export async function openAgentSession(
       ...(session.setModel
         ? { setModel: (model: string) => session.setModel?.(model) ?? Promise.resolve() }
         : {}),
+      ...(session.runningBackgroundTasks
+        ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
+        : {}),
+      ...(session.onResidentEvent
+        ? { onResidentEvent: session.onResidentEvent.bind(session) }
+        : {}),
       ...(session.onUnexpectedExit
         ? { onUnexpectedExit: (listener) => session.onUnexpectedExit?.(listener) ?? (() => {}) }
         : {}),

@@ -14,6 +14,7 @@ declare global {
         finished: boolean;
         denied: boolean;
         unavailable: boolean;
+        readFailures: number;
       };
       drop(error: boolean): void;
       finish(connected?: boolean): void;
@@ -49,6 +50,7 @@ test.beforeEach(async ({ page }) => {
         finished: false,
         denied: false,
         unavailable: false,
+        readFailures: 0,
       };
       const emit = (event: unknown) =>
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -62,9 +64,9 @@ test.beforeEach(async ({ page }) => {
           finish(connected = true) {
             state.finished = true;
             thread.messages.push({
-              id: "reply",
+              id: state.finished && thread.messages.length > 1 ? "follow-up" : "reply",
               role: "assistant",
-              content: "First Second",
+              content: thread.messages.length > 1 ? "Follow-up" : "First Second",
               timestamp: Date.now(),
             });
             if (connected) {
@@ -85,6 +87,12 @@ test.beforeEach(async ({ page }) => {
         if (url.pathname.endsWith("/cancel")) state.cancels++;
         if (url.pathname === `/api/chat/threads/${thread.id}`) {
           state.reads++;
+          if (sessionStorage.getItem("daemon-restarting"))
+            return Response.json({ error: "Restarting" }, { status: 503 });
+          if (state.readFailures > 0) {
+            state.readFailures--;
+            return Response.json({ error: "Restarting" }, { status: 503 });
+          }
           return Response.json(thread);
         }
         if (
@@ -236,4 +244,96 @@ test("keeps reattaching through a long outage and recovers when the network retu
   await page.evaluate(() => window.reconnectTest.finish());
   await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
   await expect(page.getByTestId("chat-message-content")).toHaveCount(2);
+});
+
+test("focus after sleep replaces silent chat and event streams and restores a missed reply", async ({
+  page,
+}) => {
+  let connections = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/events") connections++;
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.clock.fastForward(30_000);
+  expect(await page.evaluate(() => window.reconnectTest.state.attaches)).toBe(0);
+  await page.evaluate(() => {
+    window.reconnectTest.finish(false);
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByTestId("chat-reconnecting")).toBeVisible();
+  await page.clock.runFor(1200);
+  await expect.poll(() => connections).toBe(1);
+  await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
+  expect(await page.evaluate(() => window.reconnectTest.state)).toMatchObject({
+    posts: 1,
+    attaches: 1,
+    cancels: 0,
+  });
+});
+
+test("online replaces a half-open live attachment without repeating the send", async ({ page }) => {
+  await page.evaluate(() => window.reconnectTest.drop(false));
+  await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(2);
+  await page.evaluate(() => window.reconnectTest.finish());
+  await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
+  expect(await page.evaluate(() => window.reconnectTest.state.posts)).toBe(1);
+});
+
+test("an entire background reply missed between streams reloads from the saved thread", async ({
+  page,
+}) => {
+  await page.evaluate(() => window.reconnectTest.finish());
+  await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+  const id = "10000000-0000-4000-8000-000000000011";
+  const backgroundRunId = crypto.randomUUID();
+  await page.route(`**/api/chat/threads/${id}/session`, (route) =>
+    route.fulfill({
+      json: { running: false, changed: false, live: null, queued: [], backgroundRunId },
+    }),
+  );
+  await page.evaluate(() => {
+    window.reconnectTest.finish(false);
+    window.reconnectTest.state.readFailures = 1;
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(page.getByTestId("chat-message-content").last()).toContainText("Follow-up");
+  expect(await page.evaluate(() => window.reconnectTest.state.posts)).toBe(1);
+});
+
+test("saved conversations retain their drafts across a daemon outage at startup", async ({
+  page,
+}) => {
+  const id = "10000000-0000-4000-8000-000000000011";
+  const deleted = crypto.randomUUID();
+  await page.route(`**/api/chat/threads/${deleted}`, (route) =>
+    route.fulfill({ status: 404, json: { error: "Deleted" } }),
+  );
+  await page.addInitScript(
+    ({ id, deleted }) => {
+      localStorage.setItem(
+        "orc_chat_tabs",
+        JSON.stringify({
+          threads: [id, deleted],
+          active: id,
+          threadDrafts: { [id]: "Keep my draft" },
+        }),
+      );
+      sessionStorage.setItem("daemon-restarting", "1");
+    },
+    { id, deleted },
+  );
+  await page.goto("/?chat=open");
+  await expect
+    .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("orc_chat_tabs") ?? "{}")))
+    .toMatchObject({ threads: [id], active: id, threadDrafts: { [id]: "Keep my draft" } });
+  await page.evaluate(() => {
+    sessionStorage.removeItem("daemon-restarting");
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(page.getByTestId("chat-input")).toHaveValue("Keep my draft");
+  await expect(page.getByTestId("chat-message-content").last()).toContainText("First");
+  expect(await page.evaluate(() => window.reconnectTest.state.posts)).toBe(0);
 });

@@ -486,7 +486,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `GET` | `/sessions/archive` | Search archived session passages |
 | `POST` | `/session-handoffs` | Start a session handoff |
 | `GET` `POST` | `/chat/threads` | Chat threads; each carries `workingChildren` / `waitingChildren` (child work rollup) and `stopping` (a Stop was requested and the turn has not ended yet) |
-| `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers |
+| `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers. Optional `backgroundRunId` identifies the latest turn when it was started by the system and has finished, so a returning client can reload a missed reply. When idle, Claude reports active background work in `backgroundTasks`. An empty list means all work has finished |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
 | `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model, effort, runtime options, native tool allowlist, permission mode and handoff thresholds |

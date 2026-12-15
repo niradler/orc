@@ -455,6 +455,12 @@ of tasks the agent created with `task_create`.
 
 [Phone layout of a child chat](/screens/session-lineage-phone.png)
 
+### Reconnecting to chat
+
+After sleep or a network change, chat shows **Reconnecting…** while it restores
+the conversation and follows any active reply. You can wait for the saved reply
+without resending your message. The session list refreshes when updates resume.
+
 ### Following background work in chat
 
 A conversation can keep working after its last message. Detached commands and
@@ -476,7 +482,13 @@ a stuck one:
 - The session list rolls the same truth up: a parent reads **Working** while a
   child holds a turn and **Needs you** when a child waits for a human, while
   its own status stays idle so a new message starts a turn immediately.
-- Detached tool rows come from the agent's latest turn and clear when the agent
+- ORC saves the first piece of streamed reply text and checkpoints additional
+  text every three seconds while it arrives. After an abrupt restart, the last
+  saved text appears as interrupted. Recent text may be missing. Check the
+  transcript and any tool changes before continuing. ORC does not resend the
+  prompt on restart.
+- Claude reports running background commands across turns. For agents without
+  a live inventory, detached tool rows come from the agent's latest turn and clear when the agent
   replies again: a backend that never reports a background command's exit
   cannot be checked, so ORC does not keep claiming it is running.
 - In a chat ORC runs, the agent reports its subagents live and the turn's tree
@@ -487,11 +499,11 @@ a stuck one:
   when the agent streams them, nested by `parentID`). A subagent waiting on a
   permission prompt reads **Needs you**, and so does the chat while a subagent in
   its latest turn failed or waits. Running subagents also show over the composer.
-- A Claude turn stays open while any subagent or background command (`local_bash`,
-  `Monitor`, or other non-ambient background task) still runs, deferring the idle
-  watchdog and surfacing live `background_tasks` on `session_status`; the agent's
-  follow-up reply lands in the same turn. Claude sessions stay resident across
-  turns while idle so process-local background work is not torn down between turns.
+- Claude chat saves the reply as soon as Claude finishes answering, even while
+  a background command runs. You can send another message in the same session.
+  When Claude responds to a task notification between turns, the follow-up
+  appears as a separate assistant reply. Steers queued for another response
+  continue on the live session.
   If a daemon restart or unexpected provider exit kills in-flight background work,
   the session reports `interrupted` (with `interruption_reason`) and notifies the
   agent on the next turn so it never assumes lost jobs succeeded. Use [Monitors](./mcp.md#session-monitors) for managed commands. Restart interrupts them.

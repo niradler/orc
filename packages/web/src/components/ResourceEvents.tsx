@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { getApiUrl } from "@/api/client";
 import { API_ACCESS_CHANGED } from "@/lib/api-credentials";
 import { activeApiHeaders } from "@/lib/api-hosts";
+import { watchStream } from "@/lib/reconnect";
 import {
   consumeResourceEvents,
   invalidateResources,
@@ -30,22 +31,17 @@ export function ResourceEvents(): null {
       activeAttempt = attemptController;
       const abort = (): void => attemptController.abort();
       controller.signal.addEventListener("abort", abort, { once: true });
-      let watchdog: ReturnType<typeof setTimeout> | undefined;
-      const keepAlive = (): void => {
-        clearTimeout(watchdog);
-        watchdog = setTimeout(abort, 60_000);
-      };
+      const keepAlive = watchStream(attemptController);
       try {
-        keepAlive();
         const response = await fetch(`${getApiUrl().replace(/\/+$/, "")}/events`, {
           headers: { Accept: "text/event-stream", ...activeApiHeaders() },
           credentials: "include",
           signal: attemptController.signal,
           cache: "no-store",
         });
-        if (controller.signal.aborted) {
+        if (attemptController.signal.aborted) {
           await response.body?.cancel();
-          return;
+          attemptController.signal.throwIfAborted();
         }
         if (response.status === 401) {
           await response.body?.cancel();
@@ -56,7 +52,7 @@ export function ResourceEvents(): null {
           response,
           attemptController.signal,
           (event, data) => {
-            if (controller.signal.aborted) return;
+            if (attemptController.signal.aborted) return;
             if (event === "ready") {
               setResourceConnection("connected");
               attempt = 0;
@@ -69,9 +65,9 @@ export function ResourceEvents(): null {
           keepAlive,
         );
       } catch (error) {
-        if (!controller.signal.aborted) console.warn("ORC update stream disconnected", error);
+        if (!attemptController.signal.aborted)
+          console.warn("ORC update stream disconnected", error);
       } finally {
-        clearTimeout(watchdog);
         controller.signal.removeEventListener("abort", abort);
         attemptController.abort();
         activeAttempt = undefined;

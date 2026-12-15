@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatBackgroundKind } from "@orc/core/chat";
+import type { ChatActivity, ChatBackgroundKind, ChatLostBackgroundWorkItem } from "@orc/core/chat";
 import type { SessionStatus, SessionSubagents } from "@orc/core/session-messages";
 import { toolView } from "./chat-tools";
 import { liveSubagentTree, subagentState } from "./subagent-links";
@@ -125,13 +125,27 @@ export function chatBackgroundWork(
   sessions: SessionStatus[],
   subagents: SessionSubagents["subagents"] = [],
   streaming = true,
+  tasks?: ChatLostBackgroundWorkItem[],
 ): ChatBackgroundItem[] {
   // Once the turn ends, its transcript is a frozen snapshot: subagent rows must come
   // from the live queries instead, or a finished subagent keeps reading as running.
-  // Detached commands have no live query here and keep the transcript source.
-  const fromActivity = backgroundActivity(activity).filter(
-    (item) => streaming || item.kind === "command",
-  );
+  // A live inventory supersedes detached calls from earlier turns, even when empty.
+  const fromActivity =
+    !streaming && tasks
+      ? tasks.flatMap((task): ChatBackgroundItem[] =>
+          task.kind === "subagent"
+            ? []
+            : [
+                {
+                  id: task.id,
+                  label: task.label,
+                  kind: "command",
+                  startedAt: null,
+                  status: "running",
+                },
+              ],
+        )
+      : backgroundActivity(activity).filter((item) => streaming || item.kind === "command");
   const seen = new Set<string>();
   return [
     ...fromActivity,

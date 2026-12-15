@@ -389,7 +389,7 @@ export function ChatAgentModelPicker() {
       modelsDisabled={modelsDisabled}
       defaultModelLabel={defaultModelLabel}
       onOpen={() => {
-        if (catalog.data?.warning) void catalog.refetch();
+        if (!catalog.isFetching && (catalog.isStale || catalog.isError)) void catalog.refetch();
       }}
       fetching={catalog.isFetching || catalog.data?.refreshing === true}
       warning={warning}

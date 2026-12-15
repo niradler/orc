@@ -42,6 +42,7 @@ import {
   ChatFilesSchema,
   ChatHistoryPageSchema,
   type ChatLostBackgroundWorkItem,
+  ChatLostBackgroundWorkItemSchema,
   type ChatMessage,
   ChatMessageSchema,
   ChatModelSchema,
@@ -305,6 +306,7 @@ interface ChatRun {
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
+  checkpoint?: () => void;
   unsealAssistant?: (sealed: ChatMessage, beforeId: string) => void;
   settleHeld?: () => Promise<void>;
 }
@@ -491,6 +493,54 @@ function parkResidentSession(
   }
   const unsubscribe =
     session.onUnexpectedExit?.((info) => handleIdleResidentExit(threadId, info)) ?? (() => {});
+  // A notification can arrive while the previous lease is still being saved.
+  // Wait for that fence (or a worker slot) before adopting the provider's turn.
+  const wake = async () => {
+    while (residentSessions.get(threadId) === entry && !drainingChatTurns) {
+      const previous = threadRun(threadId)?.[1];
+      if (previous || runs.size >= 4) {
+        await (previous?.finalized ?? Promise.race([...runs.values()].map((run) => run.finalized)));
+        continue;
+      }
+      const thread = store().get(threadId);
+      if (!thread || thread.runtimeId !== session.getRuntimeSessionId?.()) return;
+      await beginTurn(thread, "", { background: entry, origin: "system" });
+      return;
+    }
+  };
+  const syncTasks = () => {
+    if (
+      residentSessions.get(threadId) !== entry ||
+      threadRun(threadId) ||
+      !session.runningBackgroundTasks
+    )
+      return;
+    const thread = store().get(threadId);
+    if (
+      !thread?.turn ||
+      !["completed", "failed"].includes(thread.turn.status) ||
+      thread.runtimeId !== session.getRuntimeSessionId?.()
+    )
+      return;
+    const items = activeBackgroundItems(session.runningBackgroundTasks());
+    if (JSON.stringify(items) === JSON.stringify(thread.turn.backgroundTasks ?? [])) return;
+    thread.turn.backgroundTasks = items.length ? items : undefined;
+    store().saveTurn(thread, thread.turn.epoch ?? 0);
+    changes.publish("sessions");
+  };
+  const unsubscribeWake = session.onResidentEvent?.((event) => {
+    if (event === "tasks") {
+      try {
+        syncTasks();
+      } catch (error) {
+        logger.warn("Could not save resident work", { threadId, error });
+      }
+      return;
+    }
+    void wake().catch((error) =>
+      logger.warn("Could not attach background turn", { threadId, error }),
+    );
+  });
   const entry: ResidentSessionEntry = {
     session,
     fingerprint,
@@ -498,6 +548,7 @@ function parkResidentSession(
     idleSince: Date.now(),
     unsubExit: () => {
       clearTimeout(entry.idleCompaction?.timer);
+      unsubscribeWake?.();
       unsubscribe();
     },
   };
@@ -803,9 +854,9 @@ function lostBackgroundWorkPromptNote(thread: ChatThread): string | null {
   return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (use monitor_create with a timeout for managed commands).\n</orc-recovery>`;
 }
 
-function activeBackgroundItems(run: ChatRun): ChatLostBackgroundWorkItem[] {
+function activeBackgroundItems(tasks: Iterable<ChatBackgroundTask>): ChatLostBackgroundWorkItem[] {
   const items: ChatLostBackgroundWorkItem[] = [];
-  for (const task of run.backgroundTasks.values()) {
+  for (const task of tasks) {
     if (task.status === "running") {
       items.push({
         kind: task.kind,
@@ -1730,6 +1781,7 @@ async function steerRun(
         });
       }
     };
+    if (sealed) saveDelivery();
     dispatched = true;
     try {
       await steer(expandChatInput(input, run.thread.projectId ?? null));
@@ -2585,6 +2637,8 @@ app.openapi(
               changed: z.boolean(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
+              backgroundRunId: z.uuid().optional(),
+              backgroundTasks: z.array(ChatLostBackgroundWorkItemSchema).optional(),
               workingChildren: z.number().int(),
               waitingChildren: z.number().int(),
               stopping: z.boolean(),
@@ -2639,6 +2693,17 @@ app.openapi(
       running,
       ...(thread.turn?.automation === "idle_compaction"
         ? { idleCompactionRunId: thread.turn.runId }
+        : {}),
+      ...(thread.turn?.origin === "system" && thread.turn.status !== "running"
+        ? { backgroundRunId: thread.turn.runId }
+        : {}),
+      ...(!running && thread.backend === "claude"
+        ? {
+            backgroundTasks:
+              thread.turn && ["completed", "failed"].includes(thread.turn.status)
+                ? (thread.turn.backgroundTasks ?? [])
+                : [],
+          }
         : {}),
       workingChildren: childWork.working,
       waitingChildren: childWork.waiting,
@@ -3855,6 +3920,7 @@ type TurnSetup = {
   originRequestIds?: string[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
   idleCompaction?: IdleCompactionAttempt;
+  background?: ResidentSessionEntry;
   handoff?: boolean;
   notes?: string | undefined;
   /** Title for a new thread; the raw prompt when a wrapper precedes the agent input. */
@@ -3883,7 +3949,7 @@ async function beginTurn(
     );
     assistantInstructionsText = instructions;
     if (thread.assistant.launch !== launch) {
-      if (setup.idleCompaction || setup.handoff || input.trim() === "/compact")
+      if (setup.background || setup.idleCompaction || setup.handoff || input.trim() === "/compact")
         throw new ConflictError("Send a message to apply the updated Assistant settings first.");
       if (thread.runtimeId) {
         setup.continuation = [continuationPrompt(thread.messages, "relaunch"), setup.continuation]
@@ -4051,7 +4117,7 @@ async function beginTurn(
   };
   runs.set(runId, run);
   try {
-    if (!setup.idleCompaction) await prepareTurn();
+    if (!setup.idleCompaction && !setup.background) await prepareTurn();
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -4059,17 +4125,18 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
-  thread.messages.push({
-    id: setup.messageId ?? crypto.randomUUID(),
-    role: "user",
-    content: input,
-    ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
-    ...(setup.handoff ? { automation: "handoff" as const } : {}),
-    ...(attachments.length ? { attachments } : {}),
-    ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
-    timestamp: Date.now(),
-  });
-  if (thread.title === "New chat") {
+  if (!setup.background)
+    thread.messages.push({
+      id: setup.messageId ?? crypto.randomUUID(),
+      role: "user",
+      content: input,
+      ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
+      ...(setup.handoff ? { automation: "handoff" as const } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
+      timestamp: Date.now(),
+    });
+  if (!setup.background && thread.title === "New chat") {
     const firstDelivery = setup.deliveries?.[0];
     thread.title = (firstDelivery ? firstDelivery.title : (setup.title ?? input)).slice(0, 100);
   }
@@ -4121,6 +4188,7 @@ async function beginTurn(
     if (sealedAt >= 0) sealedSegments.splice(sealedAt, 1);
     assistant.content = sealed.content + (assistant.content ? `\n\n${assistant.content}` : "");
     assistant.activity = [...(sealed.activity ?? []), ...(assistant.activity ?? [])].slice(-200);
+    run.checkpoint?.();
   };
   // The lease claims the turn durably before any provider work starts: a crash
   // from here on is reconciled to `interrupted` at the next boot, never lost.
@@ -4134,6 +4202,7 @@ async function beginTurn(
   // compare-and-set against exactly this value, so a competing request that
   // lands first wins and this one starts no turn. A lease still recorded as
   // `running` here is a leftover the busy check found no live owner for.
+  const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
   try {
@@ -4171,6 +4240,11 @@ async function beginTurn(
   let noResumableSession = false;
   let agentDurationMs: number | undefined;
   let agentOutcome: "completed" | "stopped" | "failed" | "interrupted" | undefined;
+  if (setup.background) {
+    setup.background.unsubExit();
+    residentSessions.delete(thread.id);
+    run.session = setup.background.session;
+  }
   let sessionFingerprint: string | null = null;
   /** This turn continued on a fresh session because the old one was gone. */
   let handedOff = false;
@@ -4185,6 +4259,7 @@ async function beginTurn(
     let timedOut = false;
     let receivedResult = false;
     let commandTurn = false;
+    let preserveResidentWork = false;
     let toolsPending = 0;
     const subagents = new Map<string, string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4229,6 +4304,20 @@ async function beginTurn(
     // Tracks whether a tool call interrupted the prose, so the next text starts a
     // new paragraph instead of running into the previous remark.
     let proseInterrupted = false;
+    let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
+    let checkpointId: string | undefined;
+    const checkpoint = () => {
+      clearTimeout(checkpointTimer);
+      checkpointTimer = undefined;
+      if (!assistant.content) return;
+      try {
+        checkpointId = assistant.id;
+        store().checkpointReply(thread.id, runId, leaseEpoch, assistant);
+      } catch (error) {
+        logger.warn("Could not checkpoint the live reply", { threadId: thread.id, error });
+      }
+    };
+    run.checkpoint = checkpoint;
     const emit = async (event: ChatEvent) => {
       if (
         event.type !== "thread" &&
@@ -4245,11 +4334,16 @@ async function beginTurn(
         const text = proseInterrupted && assistant.content ? `\n\n${event.text}` : event.text;
         proseInterrupted = false;
         assistant.content += text;
+        if (checkpointId !== assistant.id) checkpoint();
+        else checkpointTimer ??= setTimeout(checkpoint, 3000);
         // The break travels with the text event so the live stream and the stored
         // message stay identical.
         event = { ...event, text };
       }
-      if (event.type === "tool_use") proseInterrupted = true;
+      if (event.type === "tool_use") {
+        if (checkpointTimer) checkpoint();
+        proseInterrupted = true;
+      }
       if (event.type === "error") failure ??= event.message;
       // Stateful updates belong to the segment that owns the entry: a seal must not
       // orphan a running tool call, plan or subagent in the prose above the interjection.
@@ -4387,8 +4481,8 @@ async function beginTurn(
               : undefined,
           resident: thread.backend === "claude",
         };
-        sessionFingerprint = residentFingerprint(thread, opts);
-        if (thread.sourceId) {
+        sessionFingerprint = setup.background?.fingerprint ?? residentFingerprint(thread, opts);
+        if (thread.sourceId && !setup.background) {
           await getHandoffService().verifyResume(thread.sourceId);
           const source = await getDb().query.gateway_sessions.findFirst({
             where: and(
@@ -4551,7 +4645,7 @@ async function beginTurn(
         const recoveryNote = !AGENT_COMMAND_PATTERN.test(turn)
           ? lostBackgroundWorkPromptNote(thread)
           : null;
-        if (recoveryNote) delete thread.lostBackgroundWork;
+        if (recoveryNote && !setup.background) delete thread.lostBackgroundWork;
         const withRecovery = recoveryNote ? `${recoveryNote}\n\n${message}` : message;
         const prefix = [setup.continuation, setup.notes].filter(Boolean).join("\n\n");
         const sent =
@@ -4571,7 +4665,7 @@ async function beginTurn(
               throw new ConflictError("Idle compaction is no longer eligible.");
             run.idleCompactionPending = false;
           }
-          await run.session?.send(promptToSend);
+          if (!setup.background) await run.session?.send(promptToSend);
           setup.onSent?.(true);
           delete setup.onSent;
           let outputBytes = 0;
@@ -4667,7 +4761,7 @@ async function beginTurn(
             if (event.type === "background_task") {
               run.backgroundTasks.set(event.data.id, event.data);
               if (thread.turn?.runId === runId && thread.turn.status === "running") {
-                const bgItems = activeBackgroundItems(run);
+                const bgItems = activeBackgroundItems(run.backgroundTasks.values());
                 thread.turn.backgroundTasks = bgItems.length ? bgItems : undefined;
                 try {
                   store().setTurnBackgroundTasks(thread.id, runId, leaseEpoch, bgItems);
@@ -4743,15 +4837,26 @@ async function beginTurn(
 
         const isEmptyTurn = () =>
           receivedResult &&
+          !setup.background &&
           !stopped &&
           !commandTurn &&
+          !compacted &&
+          agentOutcome !== "interrupted" &&
           failure === null &&
           !assistant.content.trim() &&
-          !(assistant.activity ?? []).some((item) => item.type !== "status") &&
+          !(assistant.activity ?? []).some(
+            (item) => item.type !== "status" && item.type !== "thinking",
+          ) &&
           sealedSegments.length === 0 &&
-          run.backgroundTasks.size === 0;
+          [...run.backgroundTasks.keys()].every((id) => inheritedTasks.has(id));
 
-        if (isEmptyTurn() && runtimeIdAtStart && !handedOff && !setup.idleCompaction) {
+        if (
+          isEmptyTurn() &&
+          !run.backgroundTasks.size &&
+          runtimeIdAtStart &&
+          !handedOff &&
+          !setup.idleCompaction
+        ) {
           logger.warn(
             "Resumed turn completed with empty output; retrying once via transcript handoff",
             {
@@ -4783,9 +4888,9 @@ async function beginTurn(
           await consumeSessionEvents(`${handoffPrefix}\n\n${withRecovery}`);
         }
 
-        if (isEmptyTurn() && setup.deliveries?.length) {
-          failure =
-            "The agent completed the turn with an empty response and no tool or background activity.";
+        if (isEmptyTurn() && !setup.idleCompaction) {
+          preserveResidentWork = !!run.session?.runningBackgroundTasks?.().length;
+          failure = "The agent returned an empty response. Check the session before sending again.";
           await emit({ type: "error", message: failure });
         }
         if (!receivedResult && !stopped && failure === null)
@@ -4802,7 +4907,8 @@ async function beginTurn(
         // A backend may explicitly finish with no resumable native session (Pi only
         // persists a session once its transcript has a message). That is a valid
         // completion: there is no native history to lose, so the next send starts fresh.
-        completed = receivedResult && (!!thread.runtimeId || noResumableSession) && !stopped;
+        completed =
+          receivedResult && !failure && (!!thread.runtimeId || noResumableSession) && !stopped;
         if (setup.idleCompaction && completed && !compacted) {
           await emit({ type: "error", message: "Claude did not confirm idle compaction." });
         }
@@ -4835,9 +4941,11 @@ async function beginTurn(
       run.ended = true;
       delete run.sealAssistant;
       delete run.unsealAssistant;
+      delete run.checkpoint;
       delete run.settleHeld;
       clearTimeout(timer);
       clearTimeout(stopFallback);
+      if (checkpointTimer) checkpoint();
       if (timedOut) {
         // The stop path is otherwise silent; without this the chat shows a
         // stopped turn with no explanation of why the agent went quiet. The
@@ -4951,11 +5059,13 @@ async function beginTurn(
         Boolean(run.session?.reusable) &&
         run.session?.alive() === true &&
         Boolean(sessionFingerprint) &&
-        !failure &&
+        (!failure || preserveResidentWork) &&
         !timedOut &&
         !noResumableSession &&
         !drainingChatTurns &&
-        (turnOutcome === "completed" || (stopped && run.idleCompactionPending));
+        (turnOutcome === "completed" ||
+          preserveResidentWork ||
+          (stopped && run.idleCompactionPending));
       if (canParkResident && run.session && sessionFingerprint) {
         parkResidentSession(thread.id, run.session, sessionFingerprint, turnModel ?? "");
       } else {
@@ -4993,6 +5103,10 @@ async function beginTurn(
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
+        if (canParkResident && run.session?.runningBackgroundTasks && thread.turn) {
+          const items = activeBackgroundItems(run.session.runningBackgroundTasks());
+          thread.turn.backgroundTasks = items.length ? items : undefined;
+        } else if (thread.turn) delete thread.turn.backgroundTasks;
         store().saveTurn(thread, leaseEpoch);
         if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
@@ -5047,7 +5161,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
-        if (setup.idleCompaction) changes.publish("sessions");
+        if (setup.idleCompaction || setup.background) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });
@@ -5513,7 +5627,7 @@ function flushTurnForShutdown(run: ChatRun): void {
       });
       thread.runtimeId = pinned;
     }
-    const bgItems = activeBackgroundItems(run);
+    const bgItems = activeBackgroundItems(run.backgroundTasks.values());
     thread.turn = {
       ...thread.turn,
       lastHeartbeatAt: Date.now(),
@@ -5574,8 +5688,13 @@ export function stopChat(id: string, cascade: boolean, by: string | null): strin
       if (quiet || queued) quietStops.add(target);
       run.stop();
     }
+    const parked = !run && residentSessions.has(target) && thread.turn?.backgroundTasks?.length;
+    if (parked && thread.turn) {
+      delete thread.turn.backgroundTasks;
+      store().saveTurn(thread, thread.turn.epoch ?? 0);
+    }
     void evictResidentSession(target, true);
-    if (run || queued) stopped.push(target);
+    if (run || queued || parked) stopped.push(target);
   }
   if (stopped.length) changes.publish("sessions");
   return stopped;
@@ -5648,17 +5767,18 @@ export function chatStatus(id: string): SessionStatus {
           : "The previous turn was interrupted.")
       : null;
     const now = Date.now();
-    const backgroundTasks = run
-      ? [...run.backgroundTasks.values()].map((task) => ({
-          id: task.id,
-          kind: task.kind,
-          description: task.description,
-          ...(task.command ? { command: task.command } : {}),
-          started_at: task.startedAt,
-          elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
-          status: task.status,
-        }))
-      : [];
+    const tasks = run
+      ? [...run.backgroundTasks.values()]
+      : (residentSessions.get(thread.id)?.session.runningBackgroundTasks?.() ?? []);
+    const backgroundTasks = tasks.map((task) => ({
+      id: task.id,
+      kind: task.kind,
+      description: task.description,
+      ...(task.command ? { command: task.command } : {}),
+      started_at: task.startedAt,
+      elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
+      status: task.status,
+    }));
     const lastActivityAt =
       run?.lastActivityAt ??
       thread.turn?.lastHeartbeatAt ??

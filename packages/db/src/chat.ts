@@ -306,6 +306,32 @@ export class ChatStore {
       )
       .run(JSON.stringify(runtimeId), JSON.stringify(providerRefs), id, runId, epoch);
   }
+  /** Keep in-flight prose outside messages so live replays cannot render it twice.
+   * Replacing the thread on completion, recovery or a new claim drops the checkpoint. */
+  checkpointReply(id: string, runId: string, epoch: number, reply: ChatMessage): void {
+    const { id: messageId, content, timestamp, model } = reply;
+    this.db
+      .query(
+        `UPDATE chat_threads SET data = json_set(data, '$.pendingReply', json(?))
+       WHERE id = ? AND json_valid(data) AND json_extract(data, '$.turn.runId') = ?
+       AND json_extract(data, '$.turn.epoch') = ? AND json_extract(data, '$.turn.status') = 'running'`,
+      )
+      .run(
+        JSON.stringify({ id: messageId, role: "assistant", content, timestamp, model }),
+        id,
+        runId,
+        epoch,
+      );
+  }
+  readReplyCheckpoint(id: string, runId: string): unknown {
+    const row = this.db
+      .query<{ reply: string | null }, [string, string]>(
+        `SELECT json_extract(data,'$.pendingReply') AS reply FROM chat_threads
+       WHERE id = ? AND json_extract(data, '$.turn.runId') = ? AND json_type(data,'$.pendingReply') = 'object'`,
+      )
+      .get(id, runId);
+    return row?.reply ? JSON.parse(row.reply) : null;
+  }
   /** Debounced liveness beat for a running lease; never resurrects a terminal one. */
   heartbeatTurnLease(id: string, runId: string, epoch: number, at: number): void {
     this.db
@@ -463,7 +489,15 @@ export class ChatStore {
   save(thread: ChatThread): void {
     this.db
       .query(
-        "INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, data=excluded.data",
+        // A concurrent steer or settings save serializes only the public thread.
+        // Preserve its private checkpoint while the same writer holds the lease.
+        `INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at,
+         data=CASE WHEN json_extract(excluded.data, '$.turn.status') = 'running'
+                   AND json_extract(excluded.data, '$.turn.runId') = json_extract(chat_threads.data, '$.turn.runId')
+                   AND json_type(chat_threads.data, '$.pendingReply') = 'object'
+              THEN json_set(excluded.data, '$.pendingReply', json_extract(chat_threads.data, '$.pendingReply'))
+              ELSE excluded.data END`,
       )
       .run(thread.id, thread.title, thread.updatedAt, JSON.stringify(thread));
   }

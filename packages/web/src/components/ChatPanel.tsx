@@ -531,11 +531,11 @@ export function ChatPanel({
     if (!session.data?.running) followedSession.current = null;
     if (!runElsewhere || !thread || followedSession.current === thread.id) return;
     followedSession.current = thread.id;
-    void refresh().finally(() => session.refetch());
+    void refresh(false, true).finally(() => session.refetch());
   }, [runElsewhere, refresh, thread, session.data?.running, session.refetch]);
-  const followedIdleCompaction = useRef<string | null>(null);
+  const followedAutomaticTurn = useRef<string | null>(null);
   useEffect(() => {
-    const runId = session.data?.idleCompactionRunId;
+    const runId = session.data?.backgroundRunId ?? session.data?.idleCompactionRunId;
     if (
       !thread ||
       !runId ||
@@ -543,15 +543,16 @@ export function ChatPanel({
       refreshing ||
       streaming ||
       runId === thread.turn?.runId ||
-      runId === followedIdleCompaction.current
+      runId === followedAutomaticTurn.current
     )
       return;
-    followedIdleCompaction.current = runId;
-    void refresh();
+    followedAutomaticTurn.current = runId;
+    void refresh(false, true);
   }, [
     refresh,
     refreshing,
     session.data?.idleCompactionRunId,
+    session.data?.backgroundRunId,
     session.data?.running,
     streaming,
     thread,
@@ -568,6 +569,7 @@ export function ChatPanel({
     children.data ?? [],
     subagents.data ?? [],
     streaming,
+    session.data?.backgroundTasks,
   );
   const queryClient = useQueryClient();
   const wakeSnoozedRequest = useMutation({

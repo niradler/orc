@@ -158,6 +158,7 @@ const EFFORT_LABELS: Record<string, string> = {
   xhigh: "Extra high",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 /** Effort values each adapter accepts, in increasing order. */
 const CODEX_EFFORT_KEY = "model_reasoning_effort";
