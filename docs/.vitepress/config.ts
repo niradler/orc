@@ -3,66 +3,56 @@ import { withMermaid } from "vitepress-plugin-mermaid";
 
 const sidebar = [
   {
-    text: "Start",
+    text: "Start here",
     items: [
-      { text: "What is ORC", link: "/docs/what-is-orc" },
-      { text: "Install", link: "/docs/install" },
-      { text: "Quick start", link: "/docs/quick-start" },
-      { text: "Connect your agents", link: "/docs/connect-agents" },
-      { text: "Concepts", link: "/docs/concepts" },
-    ],
-  },
-  {
-    text: "Interfaces",
-    items: [
-      { text: "Desktop and web app", link: "/docs/desktop-and-web" },
-      { text: "CLI", link: "/docs/cli" },
-      { text: "MCP", link: "/docs/mcp" },
-      { text: "REST API", link: "/docs/api" },
-      { text: "Skills", link: "/docs/skills" },
-      { text: "Pi and porc", link: "/docs/pi" },
-      { text: "OpenCode", link: "/docs/opencode" },
-    ],
-  },
-  {
-    text: "Run ORC",
-    items: [
-      { text: "Self-hosted and cloud", link: "/docs/self-hosted" },
-      { text: "Configuration", link: "/docs/configuration" },
+      { text: "Your first session", link: "/docs/quick-start" },
+      { text: "Install ORC", link: "/docs/install" },
+      { text: "Feature guide", link: "/docs/what-is-orc" },
+      { text: "Desktop and web", link: "/docs/desktop-and-web" },
+      { text: "How projects work", link: "/docs/concepts" },
     ],
   },
   {
     text: "Work with agents",
     items: [
-      { text: "Usage guide", link: "/docs/usage-guide" },
-      { text: "Task flows", link: "/docs/task-flows" },
-      { text: "ORC Assistant", link: "/docs/assistant" },
-      { text: "Live sessions", link: "/docs/live-sessions" },
-      { text: "Session handoff", link: "/docs/session-handoff" },
-      { text: "Terminal workspace", link: "/docs/terminal-workspace" },
+      { text: "Ask Assistant", link: "/docs/assistant" },
+      { text: "Resume a session", link: "/docs/live-sessions" },
+      { text: "Run a task flow", link: "/docs/task-flows" },
       { text: "Questions and approvals", link: "/docs/human-requests" },
+      { text: "Command input", link: "/docs/command-requests" },
       { text: "Notifications", link: "/docs/notifications" },
-      { text: "Commands needing input", link: "/docs/command-requests" },
-      { text: "Agent rules", link: "/docs/agent-rules" },
-      { text: "Agent packages", link: "/docs/agent-packages" },
+      { text: "Terminal workspace", link: "/docs/terminal-workspace" },
+      { text: "Project knowledge", link: "/docs/usage-guide" },
+      { text: "Hand off a session", link: "/docs/session-handoff" },
     ],
   },
   {
-    text: "Development",
+    text: "Connect and customize",
     items: [
-      { text: "Contributing", link: "/development/" },
-      { text: "Run locally", link: "/development/setup" },
-      { text: "Build and test", link: "/development/build-and-test" },
-      { text: "Releases", link: "/development/releases" },
+      { text: "Connect agents", link: "/docs/connect-agents" },
+      { text: "OpenCode", link: "/docs/opencode" },
+      { text: "Pi", link: "/docs/pi" },
+      { text: "Skills", link: "/docs/skills" },
+      { text: "Agent packages", link: "/docs/agent-packages" },
+      { text: "Agent rules", link: "/docs/agent-rules" },
     ],
   },
+  {
+    text: "Reference",
+    items: [
+      { text: "MCP tools", link: "/docs/mcp" },
+      { text: "CLI commands", link: "/docs/cli" },
+      { text: "REST API and SDK", link: "/docs/api" },
+      { text: "Settings and configuration", link: "/docs/configuration" },
+    ],
+  },
+  { text: "Run on a server", items: [{ text: "Self-hosting", link: "/docs/self-hosted" }] },
 ];
 
 export default withMermaid(
   defineConfig({
     title: "ORC",
-    description:
-      "One hub for every coding agent: tasks, sessions, memory and knowledge across Claude Code, Codex and Cursor.",
+    description: "Run coding agents side by side on your desktop and review their work.",
     base: "/orc/",
     cleanUrls: true,
     srcExclude: ["internal/**", "screenshots/**"],
@@ -83,7 +73,7 @@ export default withMermaid(
     ],
     themeConfig: {
       logo: "/logo.svg",
-      siteTitle: "orc",
+      siteTitle: "ORC",
       nav: [
         { text: "Docs", link: "/docs/what-is-orc", activeMatch: "/docs/" },
         { text: "Contributing", link: "/development/", activeMatch: "/development/" },
