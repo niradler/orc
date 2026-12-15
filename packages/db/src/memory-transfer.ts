@@ -22,7 +22,8 @@ import {
   textProfile,
 } from "@orc/core/similarity";
 import { claudeConfigDirectory, isMemoryFile, memoryName, nameOf } from "./agent-memory.js";
-import { MemoryStore, type MemoryWriter } from "./memories.js";
+import { GLOBAL_MEMORY, MemoryStore, type MemoryWriter, memoryTable } from "./memories.js";
+import { currentLesson } from "./task-audit.js";
 
 const MAX_FILES = 256;
 const MAX_FILE_BYTES = 65536;
@@ -267,11 +268,11 @@ function readNativeFiles(dir: string): NativeFile[] {
 }
 
 function orcMemories(db: Database, projectId: string): Map<string, OrcMemory> {
-  if (!db.query("SELECT 1 FROM projects WHERE id=?").get(projectId))
+  if (projectId !== GLOBAL_MEMORY && !db.query("SELECT 1 FROM projects WHERE id=?").get(projectId))
     throw new NotFoundError("Project", projectId);
   const rows = db
     .query<{ name: string; description: string; content: string }, [string]>(
-      "SELECT name,description,content FROM memories WHERE project_id=? ORDER BY name",
+      `SELECT name,description,content FROM ${memoryTable(projectId)} WHERE project_id=? ORDER BY name`,
     )
     .all(projectId);
   return new Map(
@@ -379,6 +380,7 @@ export function importNativeMemories(
   writer: MemoryWriter = {},
   store: MemoryStore = new MemoryStore(db),
 ): MemoryImportResult {
+  store.requireWriter(projectId);
   if (!items.length || items.length > MAX_FILES)
     throw new ValidationError(`Select 1-${MAX_FILES} memories`);
   const folder = absoluteDir(dir);
@@ -462,6 +464,8 @@ function buildExportPlan(
 ): { dir: string; index: boolean; items: PlannedExport[] } {
   const folder = absoluteDir(dir);
   const orc = orcMemories(db, projectId);
+  for (const name of orc.keys())
+    if (!currentLesson(db, { project: projectId, memory: name })) orc.delete(name);
   const selected = names?.length ? [...new Set(names)] : [...orc.keys()];
   for (const name of selected) if (!orc.has(name)) throw new NotFoundError("Memory", name);
   const files = readNativeFiles(folder);

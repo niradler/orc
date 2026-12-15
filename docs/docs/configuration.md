@@ -1033,3 +1033,19 @@ own login or existing secure environment configuration. Arguments are not shell
 expressions and must not contain secrets. See [Connect agents](./connect-agents.md#capabilities-and-direct-acp)
 for setup, capability negotiation and permission limitations. Existing chats retain
 their selected backend even if this configuration changes.
+
+## Global memory operator
+
+The built-in Assistant can save explicitly shared facts through authenticated ORC chat.
+For direct operator writes or to manage other writers, enable API authentication and
+configure a separate random operator secret of at least 32 and at most 256 ASCII characters.
+Keep it in a secret manager. Give the API process only the lowercase hexadecimal SHA-256
+digest of that secret in `ORC_MEMORY_OPERATOR_SHA256` at startup. Inject the original value
+as `ORC_MEMORY_OPERATOR` only into the operator's [memory CLI](./cli.md) process.
+Use a trusted local or HTTPS API endpoint. Never supply this value to the daemon,
+agent environments, chat messages, project files or command arguments.
+
+Without this digest, direct operator writes and grant management are disabled.
+The ordinary API secret alone cannot authorize either action. Rotate the operator
+secret by replacing the digest and restarting the API. Revoke existing agent grants
+separately with `orc mem revoke <instance>`.

@@ -3,6 +3,9 @@ name: orc-sdlc
 description: "Assess and execute engineering work on ORC-backed projects: choose proportional planning, implementation, debugging, validation and review. Preserve an assigned flow's role and outcomes. Excludes product setup and administration."
 ---
 
+
+Act on verified discoveries during work within the authorized project. Check memory_list and memory_read, then memory_update a changed short fact with a reason or memory_create a new one. Check open kb_comment entries. Add separate cited comments for a wrong document (kb_id and document_id) and a confirmed missing answer (kb_id only). Give the original source ID, revision and relevant passage. Never infer an answer or count a recap as new evidence. Propose a concrete skill amendment with an example. Keep private notes private.
+
 ## Software factories and verification
 
 When designing a repeatable delivery process, read the orc-platform saved flows

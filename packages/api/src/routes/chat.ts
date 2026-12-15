@@ -6,6 +6,7 @@ import {
   type AgentSession,
   type AgentUnexpectedExit,
   backendSupportsToolAllowlist,
+  beginManagerTurn,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
@@ -4302,6 +4303,7 @@ async function beginTurn(
       proseInterrupted = true;
     };
     run.settleHeld = settleHeld;
+    let endManagerTurn: ReturnType<typeof beginManagerTurn> | undefined;
     try {
       // Slim event: metadata plus the just-pushed user message only. The full
       // transcript stays on GET /chat/threads/{id}; /live replays this on every
@@ -4490,6 +4492,8 @@ async function beginTurn(
                 setup.idleCompaction?.entry,
               )
             : null;
+          if (thread.assistant)
+            endManagerTurn = beginManagerTurn(thread.id, thread.assistant.id, pooled);
           if (pooled) {
             run.session = pooled;
           } else {
@@ -4824,6 +4828,7 @@ async function beginTurn(
       failure ??= message;
       if (!stopped) await emit({ type: "error", message }).catch(() => {});
     } finally {
+      endManagerTurn?.(run.session);
       // The turn's ordering boundary closes as soon as the event stream is over:
       // a steer or answer arriving during usage capture or transport close must
       // not seal the finished reply. Late records append below the final segment.

@@ -15,7 +15,6 @@ import { type ReactNode, useState } from "react";
 import { api } from "@/api/client";
 import { BulkActionBar } from "@/components/BulkActionBar";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -60,7 +59,6 @@ export function KbHome({
   onLabel,
   onFolder,
   onOpen,
-  onNewDocument,
   onIntake,
   onLabels,
   onBulkDone,
@@ -75,7 +73,6 @@ export function KbHome({
   onLabel: (label: string | null) => void;
   onFolder: (folder: string) => void;
   onOpen: (documentId: string) => void;
-  onNewDocument: () => void;
   onIntake: () => void;
   onLabels: () => void;
   onBulkDone: () => void;
@@ -219,16 +216,6 @@ export function KbHome({
               {agentsEdit ? "agents can edit" : "agents read only"} ·{" "}
               {kb.parser ? `Parser ${kb.parser}` : "Workspace parser"}
             </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" data-testid="kb-new-document" onClick={onNewDocument}>
-              <FilePlus size={16} />
-              New document
-            </Button>
-            <Button size="sm" variant="outline" data-testid="kb-intake-open" onClick={onIntake}>
-              <Upload size={16} />
-              Add
-            </Button>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-outline">
@@ -503,16 +490,8 @@ export function KbHome({
             <Upload size={22} className="text-primary" aria-hidden />
             <span>
               This knowledge base is empty. Drop PDF, Word, PowerPoint, Excel, HTML, Markdown or
-              text files here, or
+              text files here or use Add in the toolbar.
             </span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onNewDocument}
-              data-testid="kb-overview-new-document"
-            >
-              add a document
-            </Button>
           </div>
         ) : rows.length === 0 ? (
           <p className="py-4 text-sm text-outline" data-testid="kb-documents-empty">
@@ -666,7 +645,7 @@ export function KbHome({
       <ConfirmDialog
         open={confirmDelete}
         title={`Delete ${selection.selectedIds.length} document${selection.selectedIds.length === 1 ? "" : "s"}?`}
-        description="Deleting removes the documents and their revision history. This cannot be undone."
+        description="Move the selected documents to Trash? You can restore them with their revision history."
         isPending={busy}
         confirmLabel="Delete"
         onCancel={() => setConfirmDelete(false)}

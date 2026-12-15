@@ -41,6 +41,7 @@ import {
 } from "@orc/core/human-requests";
 import { shortId, ulid } from "@orc/core/ids";
 import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
+import { JobSettingsSchema } from "@orc/core/job-settings";
 import { createLogger } from "@orc/core/logger";
 import {
   commandOptions,
@@ -109,10 +110,12 @@ import { getDb, getSqlite } from "@orc/db/client";
 import { projectKbCount } from "@orc/db/kb";
 import { KbDigestStore } from "@orc/db/kb-digest";
 import {
+  GLOBAL_MEMORY,
   MEMORY_DESCRIPTION_MAX,
   MEMORY_PRIORITY_MAX,
   type MemoryListItem,
   type MemoryListSort,
+  type MemoryPrincipal,
   MemoryStore,
 } from "@orc/db/memories";
 import {
@@ -135,7 +138,7 @@ import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import type { ElicitFn } from "./code-mode.js";
-import { callFactoryTool, factoryTools } from "./factory-tools.js";
+import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
 import { executePreviewTool, type PreviewScope, previewToolDefinitions } from "./preview-tools.js";
 import type { McpProject } from "./project-scope.js";
@@ -321,6 +324,18 @@ const sessionOptionsToolSchema = z
       ),
   })
   .strict();
+const globalMemoryParam = z
+  .boolean()
+  .optional()
+  .describe(
+    "Select only explicitly shared global facts. Omit project. Writes require Assistant or a granted agent. Otherwise propose via session_send to assistant.",
+  );
+const memoryScope = z
+  .object({ project: projectParam, global: globalMemoryParam })
+  .refine(
+    (input) => !input.global || input.project === undefined,
+    "Pass global or project, not both",
+  );
 const memoryNameParam = z.string().min(1).max(64).describe("Memory name, e.g. 'api-port'");
 const memoryPriorityParam = z
   .number()
@@ -779,9 +794,10 @@ export const toolDefinitions = [
     description:
       "List memories (name, description, priority, reads). Pass project to scope to one project; without " +
       "it, persistent agents use their private home and unscoped clients list accessible projects. Defaults to the 30 most read; " +
-      "q searches name and description. Read one with memory_read. Memories are short project facts; " +
+      "q searches name and description. Read one with memory_read. Memories are short project or shared facts; " +
       "procedures and long guidance are skills.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       q: z.string().optional().describe("Search name and description"),
       sort: z
         .enum(["reads", "recent", "priority"])
@@ -796,22 +812,25 @@ export const toolDefinitions = [
         .max(500)
         .optional()
         .describe(`Max memories to return (default ${MEMORY_LIST_LIMIT})`),
-      project: projectParam,
     }),
   },
   {
     name: "memory_read",
     description: "Read a memory by name. Counts a read, which ranks the memory higher in lists.",
-    inputSchema: z.object({ name: memoryNameParam, project: projectParam }),
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
+      name: memoryNameParam,
+    }),
   },
   {
     name: "memory_create",
     description:
-      "Save a short project fact. Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
+      "Save a short fact. Persistent agents default to private memory. Pass project for one project or global:true for all projects. Supply a name (lowercase-hyphenated, unique in " +
       "the project), a description (≤300 chars) saying when it matters, and content (≤800 chars by default). " +
       "Longer guidance or a procedure belongs in a skill (skill_create). Check memory_list first and " +
       "memory_update an existing memory instead of creating a near-duplicate.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       description: z
         .string()
@@ -820,7 +839,6 @@ export const toolDefinitions = [
         .describe("When this memory matters"),
       content: z.string().min(1).describe("The fact itself"),
       priority: memoryPriorityParam,
-      project: projectParam,
     }),
   },
   {
@@ -828,40 +846,43 @@ export const toolDefinitions = [
     description:
       "Update a memory's description, content or priority. Only the fields you pass change; " +
       "priority null clears the score. The previous state stays in memory_history.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       description: z.string().min(1).max(MEMORY_DESCRIPTION_MAX).optional(),
       content: z.string().min(1).optional(),
       priority: memoryPriorityParam,
       reason: z.string().max(2000).optional().describe("Why it changed"),
-      project: projectParam,
     }),
   },
   {
     name: "memory_delete",
     description: "Delete a memory that is wrong or no longer useful. memory_revert can restore it.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       reason: z.string().max(2000).optional(),
-      project: projectParam,
     }),
   },
   {
     name: "memory_history",
     description: "Changes to a memory, newest first, with the state before and after each change.",
-    inputSchema: z.object({ name: memoryNameParam, project: projectParam }),
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
+      name: memoryNameParam,
+    }),
   },
   {
     name: "memory_revert",
     description:
       "Restore the state from before a change (reverting a creation deletes the memory). " +
       "expected_change_id must be the latest change from memory_history.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       change_id: z.string().min(1),
       expected_change_id: z.string().min(1),
       reason: z.string().trim().min(1).max(2000),
-      project: projectParam,
     }),
   },
   {
@@ -1171,13 +1192,13 @@ export const toolDefinitions = [
   {
     name: "job_create",
     description:
-      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. Returns the job with next_run_at.",
+      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. For learning, pass the project, cron_expr, enabled and pinned action.learning for inline Assistant approval. Returns the job with next_run_at.",
     inputSchema: JobCreateFieldsSchema.omit({ project_id: true }).extend({ project: projectParam }),
   },
   {
     name: "job_update",
     description:
-      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. Only the fields given change. Returns the job with next_run_at.",
+      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. For learning approval include the complete action, enabled and cron_expr. Only the fields given change. Returns the job with next_run_at.",
     inputSchema: JobUpdateFieldsSchema.omit({ project_id: true }).extend({
       project: projectParam,
       job: z.string().min(1).describe("Job id or name"),
@@ -1688,6 +1709,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  memoryPrincipal?: () => MemoryPrincipal | undefined;
   teamAsk?: ((input: TeamRequest, signal: AbortSignal) => Promise<string>) | undefined;
   signal?: AbortSignal;
   denied?: (name: string, args: Record<string, unknown>) => boolean;
@@ -1828,7 +1850,7 @@ export function privateProjectDefault(name: string, options: ToolOptions) {
   return AgentProjectAccess.homeProject(getSqlite(), caller);
 }
 
-/** Memories belong to a project; there is no global memory. */
+/** Resolve a project-local memory without broadening access. */
 function memoryProject(project: string | undefined, options: ToolOptions): string {
   const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
   if (!resolved) {
@@ -1901,6 +1923,99 @@ async function findJob(job: string, project: string | undefined, access: AgentPr
   if (row.id !== job && rows.length > 1)
     throw new ValidationError(`Several jobs are named "${job}"; pass project or the job id`);
   return row;
+}
+
+async function reviewLearningJob(
+  name: "job_create" | "job_update",
+  args: unknown,
+  options: ToolOptions,
+  level: number,
+) {
+  const schedule = {
+    settings: JobSettingsSchema.pick({ timezone: true }).strict().optional(),
+    project: z.string().min(1),
+    trigger_type: z.literal("cron"),
+    cron_expr: z.string().min(1),
+    enabled: z.boolean(),
+  };
+  const parsed =
+    name === "job_update"
+      ? JobUpdateFieldsSchema.pick({ action: true, name: true, description: true })
+          .extend({
+            ...schedule,
+            trigger_type: schedule.trigger_type.optional(),
+            job: z.string().min(1),
+          })
+          .strict()
+          .parse(args)
+      : JobCreateFieldsSchema.pick({
+          action: true,
+          name: true,
+          description: true,
+          timeout_secs: true,
+          max_retries: true,
+          overlap: true,
+          notify_on: true,
+        })
+          .extend({
+            ...schedule,
+            enabled: schedule.enabled.default(false),
+            max_retries: z.literal(0).optional(),
+            overlap: z.literal("skip").optional(),
+          })
+          .strict()
+          .parse(args);
+  const { project, action } = parsed;
+  if (action?.type !== "flow" || !action.learning || action.event || action.correlation)
+    throw new ValidationError("Review a scheduled learning flow only");
+  const target = resolveProjectId(project);
+  const session = boundSession(options);
+  if (
+    !target ||
+    !session ||
+    (options.projectScopes && !options.projectScopes.some((p) => p.id === target.id))
+  )
+    throw new ForbiddenError("Choose an accessible project in Assistant");
+  const access = new AgentProjectAccess(getSqlite(), session);
+  access.require(target.id);
+  const existing = "job" in parsed ? await findJob(parsed.job, project, access) : undefined;
+  if (
+    existing &&
+    (existing.trigger_type !== "cron" ||
+      existing.action?.type !== "flow" ||
+      !existing.action.learning ||
+      existing.project_id !== target.id)
+  )
+    throw new ForbiddenError("Update an existing learning schedule only");
+  if (existing?.settings && Object.keys(existing.settings).some((k) => k !== "timezone"))
+    throw new ValidationError("Review custom execution settings on the Jobs page");
+  const { project: _project, ...fields } = parsed;
+  fields.settings = {
+    timezone:
+      parsed.settings?.timezone ??
+      existing?.settings?.timezone ??
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  await approveAssistantFlow(
+    name,
+    session,
+    level,
+    `/factory/flows/${encodeURIComponent(action.flow_id)}`,
+    { ...fields, project_id: target.id, revision: action.learning.revision, job_id: existing?.id },
+    options.signal,
+  );
+  if (
+    existing &&
+    JSON.stringify(await findJob(existing.id, project, access)) !== JSON.stringify(existing)
+  )
+    throw new ConflictError("Job changed during approval");
+
+  if ("job" in fields) {
+    const { job: _job, ...body } = fields;
+    if (!existing) throw new ConflictError("Job not found");
+    return orcApi("PATCH", `/jobs/${encodeURIComponent(existing.id)}`, { body });
+  }
+  return orcApi("POST", "/jobs", { body: { ...fields, project_id: target.id } });
 }
 
 function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => void): string {
@@ -2076,8 +2191,14 @@ async function runTool(
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
   const inputArgs = args as Record<string, unknown> | undefined;
-  const home = inputArgs && !inputArgs.project ? privateProjectDefault(name, options) : undefined;
-  if (home) args = { ...inputArgs, project: home.name };
+  const globalMemory = name.startsWith("memory_") && inputArgs?.global === true;
+  if (globalMemory && inputArgs?.project !== undefined)
+    throw new ValidationError("Pass global or project, not both");
+  const home =
+    inputArgs && !globalMemory && !inputArgs.project
+      ? privateProjectDefault(name, options)
+      : undefined;
+  if (home && !isKbTool(name)) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("flow_")) {
@@ -2146,6 +2267,9 @@ async function runTool(
       throw new ValidationError(`Unknown agent "${agent}". Use one of: ${agents.join(", ")}.`);
     const caller = await callerPermission(options);
     const reason = privilegedJob(args as Record<string, unknown>, caller.level);
+    const candidate = inputArgs?.action as { type?: string; learning?: unknown } | undefined;
+    if (reason && candidate?.type === "flow" && candidate.learning)
+      return jobResult(await reviewLearningJob(name, args, options, caller.level), setData);
     if (reason)
       throw new ValidationError(
         `This session runs in ${caller.mode}, so it cannot create or change a job that ${reason}. Raise the session's permission mode, or set it on the Jobs page.`,
@@ -2458,10 +2582,12 @@ async function runTool(
       name,
       input,
       projectId,
-      project
+      project || home
         ? undefined
         : options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
       access,
+      bound ?? undefined,
+      options.signal,
     );
   }
   if (name === "speak") {
@@ -2893,7 +3019,9 @@ async function runTool(
     return JSON.stringify(handoff);
   }
   const db = getDb();
-  const memoryTarget = (project?: string) => home?.id ?? memoryProject(project, options);
+  const memoryTarget = (project?: string) =>
+    globalMemory ? GLOBAL_MEMORY : (home?.id ?? memoryProject(project, options));
+  const memories = () => new MemoryStore(getSqlite(db), { principal: options.memoryPrincipal?.() });
   let policy: AgentProjectAccess | undefined;
   const projectAccess = () => (policy ??= new AgentProjectAccess(getSqlite(db), bound));
   const allowedProjects = (
@@ -3004,11 +3132,25 @@ async function runTool(
             ? options.projectScopes.map((item) => item.id)
             : undefined;
       const access = projectAccess();
-      const matched = new MemoryStore(getSqlite(db))
-        .list(projectIds ?? null, { q, sort })
-        .filter((memory) => access.allows(memory.project_id));
+      const store = memories();
+      const matched = (
+        globalMemory
+          ? store.list(GLOBAL_MEMORY, { q, sort })
+          : projectIds
+            ? store.effective(
+                projectIds.filter((id) => access.allows(id)),
+                { q, sort },
+              )
+            : store.effective(null, { q, sort })
+      ).filter((memory) => access.allows(memory.project_id));
       const shown = matched.slice(0, limit ?? MEMORY_LIST_LIMIT);
-      setData?.({ memories: shown, total: matched.length });
+      setData?.({
+        memories: shown.map((row) => ({
+          ...row,
+          scope: row.project_id === GLOBAL_MEMORY ? "global" : "project",
+        })),
+        total: matched.length,
+      });
       const projectNames = new Map(
         getSqlite(db)
           .query<{ id: string; name: string }, []>("SELECT id, name FROM projects")
@@ -3023,9 +3165,12 @@ async function runTool(
       return [
         shown
           .map((memory) => {
-            const label = groupByProject
-              ? ` [project: ${projectNames.get(memory.project_id) ?? memory.project_id}]`
-              : "";
+            const label =
+              memory.project_id === GLOBAL_MEMORY
+                ? " [global]"
+                : groupByProject
+                  ? ` [project: ${projectNames.get(memory.project_id) ?? memory.project_id}]`
+                  : " [project]";
             return `${formatMemoryLine(memory)}${label}`;
           })
           .join("\n") || "No memories found.",
@@ -3036,20 +3181,14 @@ async function runTool(
     case "memory_read": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       const access = projectAccess();
-      const ids = (
-        home ? [home.id] : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
-      ).filter((id) => access.allows(id));
+      const ids = globalMemory
+        ? [GLOBAL_MEMORY]
+        : (home
+            ? [home.id]
+            : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
+          ).filter((id) => access.allows(id));
       if (!ids.length) throw new ForbiddenError("Private agent project.");
-      const owner = ids.find((id) =>
-        getSqlite(db)
-          .query("SELECT 1 FROM memories WHERE project_id=? AND name=?")
-          .get(id, memoryName),
-      );
-      const memory = new MemoryStore(getSqlite(db)).read(
-        owner ?? (ids[0] as string),
-        memoryName,
-        "mcp",
-      );
+      const memory = memories().readEffective(ids, memoryName, "mcp");
       const priority = memory.priority === null ? "" : ` (priority ${memory.priority})`;
       setData?.({
         name: memory.name,
@@ -3057,8 +3196,9 @@ async function runTool(
         content: memory.content,
         priority: memory.priority,
         project_id: memory.project_id,
+        scope: memory.project_id === GLOBAL_MEMORY ? "global" : "project",
       });
-      return `# ${memory.name}${priority}\n${memory.description}\n\n${memory.content}`;
+      return `# ${memory.name}${priority}${memory.project_id === GLOBAL_MEMORY ? " [global]" : ""}\n${memory.description}\n\n${memory.content}`;
     }
 
     case "memory_create": {
@@ -3069,7 +3209,7 @@ async function runTool(
         priority?: number | null;
         project?: string;
       };
-      const memory = new MemoryStore(getSqlite(db)).create({
+      const memory = memories().create({
         ...input,
         project_id: memoryTarget(input.project),
         ...memoryWriter(options),
@@ -3091,7 +3231,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).update(memoryTarget(project), memoryName, fields, {
+      memories().update(memoryTarget(project), memoryName, fields, {
         ...memoryWriter(options),
         reason,
       });
@@ -3108,7 +3248,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).remove(memoryTarget(project), memoryName, {
+      memories().remove(memoryTarget(project), memoryName, {
         ...memoryWriter(options),
         reason,
       });
@@ -3118,7 +3258,7 @@ async function runTool(
     case "memory_history": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       return JSON.stringify({
-        changes: new MemoryStore(getSqlite(db)).history(memoryTarget(project), memoryName),
+        changes: memories().history(memoryTarget(project), memoryName),
       });
     }
 
@@ -3130,7 +3270,7 @@ async function runTool(
         reason: string;
         project?: string;
       };
-      const memory = new MemoryStore(getSqlite(db)).revert(
+      const memory = memories().revert(
         memoryTarget(input.project),
         input.name,
         input.change_id,
@@ -3644,6 +3784,13 @@ async function runTool(
         job: string;
       };
       const stored = await findJob(job, project, projectAccess());
+      if (
+        stored.action?.type === "flow" &&
+        stored.action.learning &&
+        options.projectScopes &&
+        !options.projectScopes.some((p) => p.id === stored.project_id)
+      )
+        throw new ForbiddenError("Learning schedule is outside selected projects");
       const { id } = stored;
       const caller = await callerPermission(options);
       const reason = privilegedJob(stored, caller.level);
@@ -3651,11 +3798,18 @@ async function runTool(
         reason &&
         Object.entries(body).some(
           ([key, value]) =>
-            !(key === "name" || key === "cron_expr" || (key === "enabled" && value === false)),
+            !(
+              key === "name" ||
+              (key === "cron_expr" &&
+                !(stored.action?.type === "flow" && stored.action.learning)) ||
+              (key === "enabled" && value === false)
+            ),
         )
       )
         throw new ValidationError(
-          `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
+          stored.action?.type === "flow" && stored.action.learning
+            ? "Submit a complete learning schedule for Assistant approval or pause it."
+            : `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
         );
       return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
     }
@@ -3803,7 +3957,12 @@ async function runTool(
       const filtered = activeTasks.filter((t) => !["done", "cancelled"].includes(t.status));
 
       const projectMemories = scopeIds
-        ? new MemoryStore(getSqlite(db)).list(scopeIds, { sort: "priority" }).slice(0, memLimit)
+        ? memories()
+            .effective(
+              scopeIds.filter((id) => projectAccess().allows(id)),
+              { sort: "priority" },
+            )
+            .slice(0, memLimit)
         : scopeId
           ? new MemoryStore(getSqlite(db)).context(scopeId, memLimit)
           : [];
@@ -3840,9 +3999,11 @@ async function runTool(
       for (const m of projectMemories) {
         const priority = m.priority === null ? "" : ` [p${m.priority}]`;
         const owner =
-          scopeIds && scopeIds.length > 1
-            ? ` [project: ${options.projectScopes?.find((p) => p.id === m.project_id)?.name}]`
-            : "";
+          m.project_id === GLOBAL_MEMORY
+            ? " [global]"
+            : scopeIds && scopeIds.length > 1
+              ? ` [project: ${options.projectScopes?.find((p) => p.id === m.project_id)?.name}]`
+              : "";
         lines.push(`  ${m.name}${priority}${owner} - ${m.description}`);
       }
 
@@ -4165,8 +4326,15 @@ async function runTool(
       }
       if (!resources || resources.includes("memories")) {
         const access = projectAccess();
-        const memResults = new MemoryStore(getSqlite(db))
-          .list(scopeIds ?? resolved?.id ?? null, { q: query })
+        const ids = scopeIds ?? (resolved?.id ? [resolved.id] : undefined);
+        const memResults = (
+          ids
+            ? memories().effective(
+                ids.filter((id) => access.allows(id)),
+                { q: query },
+              )
+            : memories().effective(null, { q: query })
+        )
           .filter((memory) => access.allows(memory.project_id))
           .slice(0, Math.ceil(lim / 2));
         if (memResults.length > 0) {
@@ -4180,7 +4348,7 @@ async function runTool(
           parts.push("## Memories");
           for (const m of memResults)
             parts.push(
-              `  [memory] ${m.name} (project: ${projectNames.get(m.project_id) ?? m.project_id}) ${m.description}`,
+              `  [memory] ${m.name} (${m.project_id === GLOBAL_MEMORY ? "global" : `project: ${projectNames.get(m.project_id) ?? m.project_id}`}) ${m.description}`,
             );
         }
       }

@@ -436,6 +436,22 @@ export type KbLabelIndex = {
   updated_at: number;
 };
 
+export const KB_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const KbPurgeSchema = z
+  .object({ confirm: z.string().min(1), deleted_at: z.number().int().positive() })
+  .strict();
+export const KbTrashItemSchema = z.object({
+  id: z.string(),
+  path: z.string(),
+  title: z.string(),
+  revision: z.number(),
+  deleted_at: z.number(),
+  deleted_by: z.string(),
+  purge_started_at: z.number().nullable(),
+  purge_after: z.number(),
+});
+export type KbTrashItem = z.infer<typeof KbTrashItemSchema>;
+
 export type KbDocumentListing = {
   documents: (KbDocument & { reads: number; reads_by_source: Record<string, number> })[];
   folders: string[];

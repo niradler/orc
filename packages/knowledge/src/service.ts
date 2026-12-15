@@ -8,6 +8,7 @@ import { ulid } from "@orc/core/ids";
 import {
   KB_DIGEST_DEFAULT_CRON,
   KB_DIGEST_TEMPLATE,
+  KB_TRASH_RETENTION_MS,
   type KbBulkAction,
   KbBulkActionSchema,
   type KbBulkResult,
@@ -44,6 +45,7 @@ import {
   type KbLabelManage,
   KbLabelManageSchema,
   type KbMaintenanceQueue,
+  KbPurgeSchema,
   type KbRevision,
   type KbScope,
   type KbSearchRequest,
@@ -51,6 +53,7 @@ import {
   type KbSource,
   type KbSourceScan,
   type KbStatus,
+  type KbTrashItem,
   type KbUpdate,
   KbUpdateSchema,
   type KbUrlAdd,
@@ -64,6 +67,7 @@ import { PathValidationError, validateCollectionPath } from "@orc/core/validate"
 import { AuditLog } from "@orc/db/audit";
 import { projectLearnings } from "@orc/db/kb";
 import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
+import { currentLesson } from "@orc/db/task-audit";
 import { deleteJob } from "@orc/db/tx";
 import { Cron } from "croner";
 import { strToU8, zipSync } from "fflate";
@@ -392,7 +396,11 @@ export class KnowledgeService {
     const rows = scopeKbs(this.engine, { scope }, ctx.project_ids ?? ctx.project_id);
     const counts = new Map(
       (
-        this.db.query("SELECT kb_id, count(*) AS n FROM kb_documents GROUP BY kb_id").all() as {
+        this.db
+          .query(
+            "SELECT kb_id, count(*) AS n FROM kb_documents WHERE deleted_at IS NULL GROUP BY kb_id",
+          )
+          .all() as {
           kb_id: string;
           n: number;
         }[]
@@ -512,11 +520,32 @@ export class KnowledgeService {
 
   // --- Documents: reads ----------------------------------------------------------------------
 
-  listDocuments(kbId: string, filter: { folder?: string; label?: string } = {}): KbDocumentListing {
+  private visible(ctx: KbCallContext | undefined, document: string, revision: number) {
+    return currentLesson(this.db, {
+      document,
+      revision,
+      agent: ctx?.source === "mcp" || !!ctx?.actor.session_id,
+      project: ctx?.project_id,
+      projects: ctx?.project_ids,
+    });
+  }
+
+  private readableRows(kbId: string, ctx?: KbCallContext) {
+    return this.db
+      .query<DocRow, [string]>(
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? ORDER BY path COLLATE NOCASE`,
+      )
+      .all(kbId)
+      .filter((d) => this.visible(ctx, d.id, d.revision));
+  }
+
+  listDocuments(
+    kbId: string,
+    filter: { folder?: string; label?: string } = {},
+    ctx?: KbCallContext,
+  ): KbDocumentListing {
     this.kbOrThrow(kbId);
-    const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
-      .all(kbId) as DocRow[];
+    const rows = this.readableRows(kbId, ctx);
     const folders = new Set<string>();
     const reads = this.usage.documentReads(kbId);
     const labels = new Map<string, KbLabelIndex>();
@@ -555,6 +584,7 @@ export class KnowledgeService {
     opts: DocumentReadOptions = {},
   ): KbDocumentWithContent {
     const doc = this.docOrThrow(id);
+    if (!this.visible(ctx, id, doc.revision)) throw new NotFoundError("Document", id);
     const text = documentText(this.engine, doc);
     let content = text?.markdown ?? "";
     const blocks = text?.blocks ?? [];
@@ -569,13 +599,13 @@ export class KnowledgeService {
     }
     const links = this.db
       .query(
-        `SELECT l.target, l.to_id AS document_id, d.title FROM kb_links l LEFT JOIN kb_documents d ON d.id = l.to_id
+        `SELECT l.target, d.id AS document_id, d.title FROM kb_links l LEFT JOIN kb_documents d ON d.id = l.to_id AND d.deleted_at IS NULL
          WHERE l.from_id = ? ORDER BY coalesce(d.title, l.target)`,
       )
       .all(id) as KbDocumentWithContent["links"];
     const backlinks = this.db
       .query(
-        `SELECT DISTINCT d.id AS document_id, d.title, d.kb_id FROM kb_links l JOIN kb_documents d ON d.id = l.from_id
+        `SELECT DISTINCT d.id AS document_id, d.title, d.kb_id FROM kb_links l JOIN kb_documents d ON d.id = l.from_id AND d.deleted_at IS NULL
          WHERE l.to_id = ? AND l.from_id != ? ORDER BY d.title`,
       )
       .all(id, id) as KbDocumentWithContent["backlinks"];
@@ -610,16 +640,26 @@ export class KnowledgeService {
     return this.getDocument(ctx, documentId, { ordinal });
   }
 
-  revisions(documentId: string): KbRevision[] {
-    this.docOrThrow(documentId);
+  revisions(documentId: string, ctx?: KbCallContext): KbRevision[] {
+    const doc = this.docOrThrow(documentId);
+    if (!this.visible(ctx, documentId, doc.revision))
+      throw new NotFoundError("Document", documentId);
     return (
       this.db
         .query("SELECT * FROM kb_document_revisions WHERE document_id = ? ORDER BY revision DESC")
         .all(documentId) as RevisionRow[]
-    ).map(toRevision);
+    )
+      .filter((r) => this.visible(ctx, documentId, r.revision))
+      .map(toRevision);
   }
 
-  revisionContent(documentId: string, revision: number): KbRevision & { content: string | null } {
+  revisionContent(
+    documentId: string,
+    revision: number,
+    ctx?: KbCallContext,
+  ): KbRevision & { content: string | null } {
+    this.docOrThrow(documentId);
+    if (!this.visible(ctx, documentId, revision)) throw new NotFoundError("Revision", documentId);
     const row = this.catalog.revision(documentId, revision);
     if (!row) throw new NotFoundError("Revision", `${documentId}@${revision}`);
     return { ...toRevision(row), content: row.content };
@@ -769,12 +809,163 @@ export class KnowledgeService {
     return toDoc(doc);
   }
 
+  previewMove(ctx: KbCallContext, from: string, to: string, ids: string[]) {
+    if (!ids.length || ids.length > 50 || new Set(ids).size !== ids.length)
+      throw new ValidationError("Select 1-50 distinct documents");
+    const endpoint = (id: string) => {
+      const kb = this.kbOrThrow(id);
+      const project =
+        kb.project_id &&
+        this.db
+          .query<{ name: string }, [string]>(
+            "SELECT name FROM projects WHERE id=? AND status='active'",
+          )
+          .get(kb.project_id);
+      if (!project || !kb.project_id) throw new ValidationError("Select two active project KBs");
+      this.requireEditable(ctx, kb);
+      return {
+        id,
+        name: kb.name,
+        project: project.name,
+        project_id: kb.project_id,
+        updated_at: kb.updated_at,
+      };
+    };
+    const source = endpoint(from);
+    const destination = endpoint(to);
+    if (source.project_id === destination.project_id)
+      throw new ValidationError("Select different projects");
+    const selected = new Set(ids);
+    const documents = ids.map((id) => {
+      const doc = this.catalog.doc(id);
+      if (!doc || doc.kb_id !== from)
+        throw new ValidationError("Selection does not belong to the source KB");
+      // A publication is bound to its project's evidence and authorization, even after an edit.
+      if (
+        this.db
+          .query("SELECT 1 FROM learning_runs WHERE document_id=? AND decision='published'")
+          .get(id)
+      )
+        throw new ValidationError(
+          "Reviewed lessons cannot cross projects. Review the evidence in the destination project.",
+        );
+      this.assertPathFree(to, doc.path);
+      if (doc.origin === "external" || doc.source_id || doc.external_path)
+        throw new ValidationError("Folder sources cannot move across projects");
+      if (
+        this.db
+          .query("SELECT 1 FROM kb_jobs WHERE document_id=? AND status IN ('queued','running')")
+          .get(id)
+      )
+        throw new ConflictError("Wait for document processing to finish");
+      if (this.db.query("SELECT 1 FROM kb_comments WHERE document_id=?").get(id))
+        throw new ValidationError("Document comments cannot cross projects");
+      for (const revision of this.db
+        .query<{ content: string | null; note: string }, [string]>(
+          "SELECT content,note FROM kb_document_revisions WHERE document_id=?",
+        )
+        .iterate(id)) {
+        const text = `${revision.content ?? ""}\n${revision.note}`;
+        if (text.includes("/kb/assets/"))
+          throw new ValidationError("KB assets cannot cross projects");
+        for (const match of text.matchAll(/kb:([A-Za-z0-9_-]+)@\d+#\d+/g)) {
+          if (!selected.has(match[1] ?? ""))
+            throw new ValidationError(
+              "Include cited documents in the selection or keep this document in its current project",
+            );
+        }
+      }
+      const dependencies = JSON.parse(doc.derived_from) as string[];
+      if (
+        dependencies.some((d) => !selected.has(d)) ||
+        this.db
+          .query(
+            "SELECT 1 FROM kb_documents d,json_each(d.derived_from) j WHERE j.value=? AND d.id NOT IN (SELECT value FROM json_each(?))",
+          )
+          .get(id, JSON.stringify(ids))
+      )
+        throw new ValidationError(
+          "Move dependent documents and their sources together. Out-of-scope dependencies cannot move.",
+        );
+      return {
+        id,
+        title: doc.title,
+        path: doc.path,
+        revision: doc.revision,
+        updated_at: doc.updated_at,
+        hash: doc.content_hash,
+      };
+    });
+    return { source, destination, documents };
+  }
+
+  moveDocuments(ctx: KbCallContext, preview: ReturnType<KnowledgeService["previewMove"]>) {
+    const { source, destination, documents } = preview;
+    const undo: Array<() => void> = [];
+    try {
+      this.db
+        .transaction(() => {
+          const ids = documents.map((d) => d.id);
+          const current = this.previewMove(ctx, source.id, destination.id, ids);
+          if (JSON.stringify(current) !== JSON.stringify(preview))
+            throw new ConflictError("Move preview changed. Review again.");
+          for (const id of ids) {
+            undo.push(this.engine.storage.relocate(source.id, destination.id, id));
+            for (const rev of this.db
+              .query<{ original_rel: string }, [string]>(
+                "SELECT original_rel FROM kb_document_revisions WHERE document_id=? AND original_rel IS NOT NULL",
+              )
+              .all(id)) {
+              const prefix = `originals/${source.id}/${id}/`;
+              if (!rev.original_rel.startsWith(prefix))
+                throw new ConflictError("Unexpected original location");
+              const rel = `originals/${destination.id}/${id}/${rev.original_rel.slice(prefix.length)}`;
+              if (!statSync(this.engine.storage.resolveRel(rel)).isFile())
+                throw new ConflictError("Missing original");
+              this.db.run(
+                "UPDATE kb_document_revisions SET original_rel=? WHERE document_id=? AND original_rel=?",
+                [rel, id, rev.original_rel],
+              );
+            }
+            this.db.run(
+              "UPDATE kb_documents SET kb_id=?,index_state='pending',updated_at=? WHERE id=?",
+              [destination.id, Date.now(), id],
+            );
+            this.db.run("UPDATE kb_jobs SET kb_id=? WHERE document_id=?", [destination.id, id]);
+            this.db.run("UPDATE kb_links SET kb_id=? WHERE from_id=?", [destination.id, id]);
+            this.db.run("UPDATE kb_usage_totals SET kb_id=? WHERE document_id=?", [
+              destination.id,
+              id,
+            ]);
+            this.catalog.enqueue(destination.id, id, this.docOrThrow(id).revision, "index", ulid());
+          }
+          resolveKbLinks(this.db, source.id);
+          resolveKbLinks(this.db, destination.id);
+          this.audit(ctx, "kb.documents.moved_out", [source.id, ...ids], source.project_id);
+          this.audit(
+            ctx,
+            "kb.documents.moved_in",
+            [destination.id, ...ids],
+            destination.project_id,
+          );
+        })
+        .immediate();
+    } catch (error) {
+      for (const restore of undo.reverse()) restore();
+      throw error;
+    }
+    this.engine.kick();
+    changes.publish("knowledge");
+  }
+
   private validDerivedFrom(ids: string[]): string[] {
     if (!ids.length) return [];
     const found = new Set(
       (
         this.db
-          .query(`SELECT id FROM kb_documents WHERE id IN (${ids.map(() => "?").join(",")})`)
+          .query(
+            `SELECT id FROM kb_documents WHERE deleted_at IS NULL AND id IN (${ids.map(() => "?").join(",")})`,
+          )
           .all(...ids) as { id: string }[]
       ).map((r) => r.id),
     );
@@ -785,6 +976,12 @@ export class KnowledgeService {
   }
 
   private afterWrite(doc: DocRow) {
+    if (this.db.inTransaction) {
+      // The index outbox survives a crash between outer commit and worker wakeup.
+      resolveKbLinks(this.db, doc.kb_id);
+      queueMicrotask(() => this.engine.kick());
+      return;
+    }
     if (doc.content !== null) this.engine.storage.putProjection(doc.kb_id, doc.id, doc.content);
     resolveKbLinks(this.db, doc.kb_id);
     this.engine.kick();
@@ -887,14 +1084,110 @@ export class KnowledgeService {
       throw new ValidationError(
         "This document is a copy from a registered folder; remove the folder from the knowledge base instead",
       );
-    this.removeDocumentRecord(doc);
-    this.audit(
-      ctx,
-      "kb.document.deleted",
-      [doc.id, doc.kb_id],
-      this.catalog.kb(doc.kb_id)?.project_id ?? null,
-      doc.path,
-    );
+    this.db
+      .transaction(() => {
+        const now = Date.now();
+        if (
+          !this.db
+            .query(
+              "UPDATE kb_documents SET deleted_at=?, deleted_by=? WHERE id=? AND revision=? AND deleted_at IS NULL",
+            )
+            .run(now, actorName(ctx), id, doc.revision).changes
+        )
+          throw new ConflictError("Document changed. Refresh before deleting.");
+        this.db.run("DELETE FROM kb_jobs WHERE document_id=?", [id]);
+        this.audit(
+          ctx,
+          "kb.document.deleted",
+          [doc.id, doc.kb_id],
+          this.catalog.kb(doc.kb_id)?.project_id ?? null,
+          doc.path,
+        );
+      })
+      .immediate();
+    this.engine.idx.hideDocument(id);
+  }
+
+  listTrash(ctx: KbCallContext, kbId: string): KbTrashItem[] {
+    this.requireEditable(ctx, this.kbOrThrow(kbId));
+    return this.db
+      .query<
+        KbTrashItem,
+        [number, string]
+      >(`SELECT id,path,title,revision,deleted_at,deleted_by,purge_started_at,
+      deleted_at + ? AS purge_after FROM kb_documents WHERE kb_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC,id`)
+      .all(KB_TRASH_RETENTION_MS, kbId);
+  }
+
+  private trashed(ctx: KbCallContext, id: string) {
+    const row = this.db
+      .query<
+        { kb_id: string; path: string; deleted_at: number; purge_started_at: number | null },
+        [string]
+      >(
+        "SELECT kb_id,path,deleted_at,purge_started_at FROM kb_documents WHERE id=? AND deleted_at IS NOT NULL",
+      )
+      .get(id);
+    if (!row) throw new NotFoundError("Trashed document", id);
+    const kb = this.kbOrThrow(row.kb_id);
+    this.requireEditable(ctx, kb);
+    return { ...row, project_id: kb.project_id };
+  }
+
+  undeleteDocument(ctx: KbCallContext, id: string) {
+    this.db
+      .transaction(() => {
+        const row = this.trashed(ctx, id);
+        if (row.purge_started_at !== null) throw new ConflictError("Purge has already started");
+        this.db.run(
+          "UPDATE kb_documents SET deleted_at=NULL, deleted_by=NULL,index_state='pending' WHERE id=?",
+          [id],
+        );
+        const doc = this.docOrThrow(id);
+        const parse =
+          doc.origin !== "authored" &&
+          (doc.parse_state === "pending" || doc.parse_state === "failed");
+        this.catalog.enqueue(doc.kb_id, id, doc.revision, parse ? "parse" : "index", ulid());
+        this.audit(ctx, "kb.document.undeleted", [id, row.kb_id], row.project_id, row.path);
+      })
+      .immediate();
+    this.engine.kick();
+    return toDoc(this.docOrThrow(id));
+  }
+
+  purgeDocument(ctx: KbCallContext, id: string, raw: unknown) {
+    if (ctx.source !== "ui" || ctx.actor.session_id || ctx.actor.backend)
+      throw new ForbiddenError("Purge requires the signed-in dashboard");
+    const input = KbPurgeSchema.parse(raw);
+    // Commit intent before touching either external store. A retry can safely
+    // finish a partial purge, while restore must never expose a partial file set.
+    const row = this.db
+      .transaction(() => {
+        const doc = this.trashed(ctx, id);
+        if (input.confirm !== doc.path || input.deleted_at !== doc.deleted_at)
+          throw new ConflictError("Confirm the current deleted path and deletion time");
+        if (Date.now() < doc.deleted_at + KB_TRASH_RETENTION_MS)
+          throw new ConflictError("Documents must remain in Trash for 30 days");
+        if (doc.purge_started_at === null) {
+          this.db.run("UPDATE kb_documents SET purge_started_at=? WHERE id=?", [Date.now(), id]);
+          this.audit(ctx, "kb.document.purge_started", [id, doc.kb_id], doc.project_id);
+        }
+        return doc;
+      })
+      .immediate();
+    this.engine.storage.removeDocument(row.kb_id, id);
+    this.engine.idx.hideDocument(id);
+    this.engine.idx.deleteDocument(id);
+    this.db
+      .transaction(() => {
+        this.db.run("DELETE FROM kb_comments WHERE document_id=?", [id]);
+        this.db.run("DELETE FROM kb_jobs WHERE document_id=?", [id]);
+        this.usage.forgetDocument(id);
+        this.db.run("DELETE FROM kb_documents WHERE id=? AND purge_started_at IS NOT NULL", [id]);
+        resolveKbLinks(this.db, row.kb_id);
+        this.audit(ctx, "kb.document.purged", [id, row.kb_id], row.project_id);
+      })
+      .immediate();
   }
 
   /** Applies one action to the displayed selection, keeping per-document revisions and errors. */
@@ -973,7 +1266,9 @@ export class KnowledgeService {
       throw new ValidationError("Rename and merge need a target label");
     const target = input.to ? normalizeLabels([input.to])[0] : undefined;
     const rows = (
-      this.db.query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ?`).all(kbId) as DocRow[]
+      this.db
+        .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ?`)
+        .all(kbId) as DocRow[]
     ).filter((row) => (JSON.parse(row.labels) as string[]).includes(input.label));
     const result = { updated: 0, failures: [] as { id: string; error: string }[] };
     for (const row of rows) {
@@ -1037,11 +1332,10 @@ export class KnowledgeService {
   }
 
   /** A conformant OKF v0.3 bundle: concepts, folder indexes, root index and log. */
-  exportOkf(kbId: string) {
+  exportOkf(kbId: string, ctx?: KbCallContext) {
     const kb = this.kbOrThrow(kbId);
-    const rows = this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? ORDER BY path COLLATE NOCASE`)
-      .all(kbId) as DocRow[];
+    const rows = this.readableRows(kbId, ctx);
+    const visibleIds = new Set(rows.map((d) => d.id));
     const docs: OkfDocument[] = rows.map((row) => ({
       path: row.path,
       title: row.title,
@@ -1052,15 +1346,23 @@ export class KnowledgeService {
     const log = (
       this.db
         .query(
-          `SELECT d.title, r.revision, r.created_at, r.actor FROM kb_document_revisions r
-           JOIN kb_documents d ON d.id = r.document_id WHERE d.kb_id = ?
+          `SELECT d.id,d.title, r.revision, r.created_at, r.actor FROM kb_document_revisions r
+           JOIN kb_documents d ON d.id = r.document_id WHERE d.kb_id = ? AND d.deleted_at IS NULL
            ORDER BY r.created_at DESC LIMIT 200`,
         )
-        .all(kbId) as { title: string; revision: number; created_at: number; actor: string }[]
-    ).map(
-      (r) =>
-        `${new Date(r.created_at).toISOString().slice(0, 10)} · ${r.title} · revision ${r.revision} · ${r.actor}`,
-    );
+        .all(kbId) as {
+        id: string;
+        title: string;
+        revision: number;
+        created_at: number;
+        actor: string;
+      }[]
+    )
+      .filter((r) => visibleIds.has(r.id))
+      .map(
+        (r) =>
+          `${new Date(r.created_at).toISOString().slice(0, 10)} · ${r.title} · revision ${r.revision} · ${r.actor}`,
+      );
     const files = buildOkfBundle(docs, log, kb.name);
     const zip = zipSync(
       Object.fromEntries(files.map((file) => [file.path, strToU8(file.content)])),
@@ -1151,7 +1453,7 @@ export class KnowledgeService {
     const row = this.db
       .query(
         `SELECT c.*, d.title AS document_title FROM kb_comments c
-         LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.id = ?`,
+         LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.id = ? AND d.deleted_at IS NULL`,
       )
       .get(id) as CommentRow | null;
     if (!row) throw new NotFoundError("Comment", id);
@@ -1199,7 +1501,7 @@ export class KnowledgeService {
     } = {},
   ): KbComment[] {
     this.kbOrThrow(kbId);
-    const where = ["c.kb_id = ?"];
+    const where = ["c.kb_id = ?", "d.deleted_at IS NULL"];
     const params: (string | number)[] = [kbId];
     if (filter.document_id) {
       where.push("c.document_id = ?");
@@ -1226,7 +1528,7 @@ export class KnowledgeService {
     const rows = this.db
       .query(
         `SELECT status, COUNT(*) AS n FROM kb_comments
-         WHERE kb_id = ?${documentId ? " AND document_id = ?" : ""} GROUP BY status`,
+         WHERE kb_id = ? AND NOT EXISTS (SELECT 1 FROM kb_documents d WHERE d.id = kb_comments.document_id AND d.deleted_at IS NOT NULL)${documentId ? " AND document_id = ?" : ""} GROUP BY status`,
       )
       .all(...(documentId ? [kbId, documentId] : [kbId])) as {
       status: KbCommentStatus;
@@ -1682,7 +1984,7 @@ export class KnowledgeService {
     const hash = sha256(bytes);
     const concurrent = findSource();
     if (concurrent) {
-      if (concurrent.content_hash === hash) return toDoc(concurrent);
+      if (concurrent.content_hash === hash) return toDoc(this.docOrThrow(concurrent.id));
       throw new ConflictError(
         "URL added concurrently with different content. Refetch to update it.",
       );
@@ -1747,6 +2049,7 @@ export class KnowledgeService {
     const { bytes, ext, name, finalUrl } = await this.fetchUrlSource(ctx, initial.kb_id, url, id);
     const cur = this.docOrThrow(id);
     this.requireEditable(ctx, this.kbOrThrow(cur.kb_id));
+    if (cur.kb_id !== initial.kb_id) throw new ConflictError("URL source moved. Reload and retry.");
     const hash = sha256(bytes);
     const now = Date.now();
     if (hash === cur.content_hash) {
@@ -1833,7 +2136,9 @@ export class KnowledgeService {
   // --- Search --------------------------------------------------------------------------------
 
   async search(ctx: KbCallContext, req: KbSearchRequest): Promise<KbSearchResult> {
-    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id);
+    const result = await this.searcher.search(req, ctx.project_ids ?? ctx.project_id, (id, rev) =>
+      this.visible(ctx, id, rev),
+    );
     this.usage.record(
       ctx,
       "search_hit",
@@ -1847,7 +2152,9 @@ export class KnowledgeService {
   }
 
   async evidence(ctx: KbCallContext, req: KbEvidenceRequest): Promise<KbEvidencePack> {
-    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id);
+    const pack = await this.searcher.evidence(req, ctx.project_ids ?? ctx.project_id, (id, rev) =>
+      this.visible(ctx, id, rev),
+    );
     const kbOf = new Map<string, string>();
     for (const i of pack.items)
       if (!kbOf.has(i.document_id))
@@ -1917,7 +2224,7 @@ export class KnowledgeService {
     return {
       root: this.engine.storage.root,
       knowledge_bases: count("SELECT count(*) AS n FROM knowledge_bases"),
-      documents: count("SELECT count(*) AS n FROM kb_documents"),
+      documents: count("SELECT count(*) AS n FROM kb_documents WHERE deleted_at IS NULL"),
       chunks: this.engine.idx.chunkCount(),
       jobs: { queued: job("queued"), running: job("running"), failed: job("failed") },
       embedding,
@@ -1997,7 +2304,7 @@ export class KnowledgeService {
     const embedder = this.engine.embedder();
     const docs = this.db
       .query(
-        "SELECT id, kb_id, revision, origin, content, index_state, parse_state FROM kb_documents",
+        "SELECT id, kb_id, revision, origin, content, index_state, parse_state FROM kb_documents WHERE deleted_at IS NULL",
       )
       .all() as Pick<
       DocRow,
@@ -2015,6 +2322,12 @@ export class KnowledgeService {
       ).map((r) => r.k),
     );
     const retained = new Set(docs.map((doc) => doc.id));
+    for (const { id } of this.db
+      .query<{ id: string }, []>("SELECT id FROM kb_documents WHERE deleted_at IS NOT NULL")
+      .all()) {
+      retained.add(id);
+      if (counts.has(id)) this.engine.idx.hideDocument(id);
+    }
     // Catalog deletion commits before the separate derived index is cleaned. Recover
     // a crash in that window so removed passages cannot occupy retrieval candidates.
     for (const id of counts.keys()) if (!retained.has(id)) this.engine.idx.deleteDocument(id);
@@ -2395,13 +2708,13 @@ export class KnowledgeService {
       (
         this.db
           .query(
-            `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id = ? AND ${where} ORDER BY updated_at DESC LIMIT 200`,
+            `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id = ? AND ${where} ORDER BY updated_at DESC LIMIT 200`,
           )
           .all(kbId) as DocRow[]
       ).map(toDoc);
     const unresolved = this.db
       .query(
-        `SELECT l.target, l.from_id AS document_id, d.title FROM kb_links l JOIN kb_documents d ON d.id = l.from_id
+        `SELECT l.target, l.from_id AS document_id, d.title FROM kb_links l JOIN kb_documents d ON d.id = l.from_id AND d.deleted_at IS NULL
          WHERE l.kb_id = ? AND l.to_id IS NULL ORDER BY l.target LIMIT 500`,
       )
       .all(kbId) as { target: string; document_id: string; title: string }[];

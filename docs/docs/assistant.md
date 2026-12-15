@@ -176,6 +176,15 @@ their existing permission requirements.
 
 ### Choose where to remember something
 
+Ask the built-in Assistant to ?Remember globally that we report ETAs in UTC? to share
+one fact across projects. A project fact with the same name wins in that project.
+Startup memory and context rank the remaining facts together. Existing private notes
+stay private and are never promoted automatically.
+
+Other agents can [propose a shared fact](./mcp.md#memory) through normal messaging.
+A human operator can also [grant and revoke](./cli.md) direct writes for a named agent.
+Access to a private project or a worker session does not confer global write access.
+
 A named agent keeps one conversation across assignments. Its short notes survive a restart.
 When a persistent agent omits the project on a memory call, ORC uses its private home even if
 another project is active. A regular session keeps its existing project defaults.

@@ -12,6 +12,7 @@ import { KbHome } from "@/components/kb/KbHome";
 import { KbLabelsPage } from "@/components/kb/KbLabelsPage";
 import { KbRail } from "@/components/kb/KbRail";
 import { KbSearchPage } from "@/components/kb/KbSearchPage";
+import { KbTrash } from "@/components/kb/KbTrash";
 import type { KbUpload } from "@/components/kb/useKbUploads";
 import { useKbUploads } from "@/components/kb/useKbUploads";
 import { Button } from "@/components/ui/button";
@@ -262,7 +263,10 @@ function KnowledgeBases({
         detailsOpen={extraWide ? contextOpen : contextSheetOpen}
         onDetailsOpenChange={(open) => (extraWide ? setContext(open) : setContextSheetOpen(open))}
         onOpen={openDocument}
-        onDeleted={() => update({ document: null })}
+        onDeleted={() => {
+          setContextSheetOpen(false);
+          update({ document: null });
+        }}
         onReplaceFile={(file) =>
           doc.data &&
           uploads.add(doc.data.kb_id, [file], {
@@ -339,7 +343,6 @@ function KnowledgeBases({
         onLabel={(next) => update({ label: next })}
         onFolder={(next) => update({ folder: next || null })}
         onOpen={openDocument}
-        onNewDocument={() => setDialog("new-document")}
         onIntake={() => setDialog("new-document")}
         onLabels={() => go("labels")}
         onBulkDone={() => void invalidate()}
@@ -429,7 +432,7 @@ function KnowledgeBases({
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
         >
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-outline-variant px-3">
+          <div className="flex h-11 shrink-0 items-center gap-1 border-b border-outline-variant px-2 sm:gap-2 sm:px-3">
             <Button
               data-testid="kb-browser-open"
               variant="ghost"
@@ -512,14 +515,18 @@ function KnowledgeBases({
                 <PanelRight size={16} />
               </Button>
             )}
+            {!documentId && kb?.editable_by.includes("ui") && <KbTrash key={kb.id} kbId={kb.id} />}
             {!documentId && kb && (
               <Button
                 size="sm"
                 variant="ghost"
+                aria-label="Add knowledge"
+                title="Add knowledge"
+                className="max-sm:size-11 max-sm:p-0"
                 data-testid="kb-top-add"
                 onClick={() => setDialog("new-document")}
               >
-                <Plus size={14} />
+                <Plus size={16} />
                 <span className="hidden sm:inline">Add</span>
               </Button>
             )}

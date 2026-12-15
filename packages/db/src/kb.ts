@@ -73,7 +73,10 @@ export function installKnowledgeBases(sqlite: Database): void {
       stale INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      updated_by TEXT NOT NULL
+      updated_by TEXT NOT NULL,
+      deleted_at INTEGER,
+      deleted_by TEXT,
+      purge_started_at INTEGER
     );
     CREATE UNIQUE INDEX IF NOT EXISTS kb_documents_path_idx ON kb_documents(kb_id, path COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS kb_documents_kb_idx ON kb_documents(kb_id, updated_at DESC);
@@ -192,6 +195,18 @@ export function installKnowledgeBases(sqlite: Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS kb_digest_inputs (
+      kb_id TEXT NOT NULL REFERENCES kb_digests(kb_id) ON DELETE CASCADE,
+      source TEXT NOT NULL, revision INTEGER NOT NULL,
+      attempts INTEGER NOT NULL, claim TEXT, completed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(kb_id,source)
+    );
+    INSERT OR IGNORE INTO kb_digest_inputs(kb_id,source,revision,attempts,completed)
+      SELECT kb_id,'baseline',coalesce(last_success_at/1000,0),0,1 FROM kb_digests;
+    CREATE TRIGGER IF NOT EXISTS kb_digest_baseline AFTER INSERT ON kb_digests BEGIN
+      INSERT INTO kb_digest_inputs(kb_id,source,revision,attempts,completed) VALUES(new.kb_id,'baseline',0,0,1);
+    END;
+    CREATE INDEX IF NOT EXISTS kb_digest_inputs_claim ON kb_digest_inputs(claim) WHERE claim IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_job_idx ON kb_digests(job_id);
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_token_idx ON kb_digests(token) WHERE token IS NOT NULL;
 
@@ -206,6 +221,18 @@ export function installKnowledgeBases(sqlite: Database): void {
   // Existing revisions keep the original segmentation, including after an index rebuild.
   sqlite
     .transaction(() => {
+      const fields = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_documents)").all();
+      for (const [name, type] of Object.entries({
+        deleted_at: "INTEGER",
+        deleted_by: "TEXT",
+        purge_started_at: "INTEGER",
+      })) {
+        if (!fields.some((field) => field.name === name))
+          sqlite.exec(`ALTER TABLE kb_documents ADD COLUMN ${name} ${type}`);
+      }
+      sqlite.exec(
+        "CREATE INDEX IF NOT EXISTS kb_documents_trash_idx ON kb_documents(kb_id, deleted_at DESC) WHERE deleted_at IS NOT NULL",
+      );
       const starters = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_starters)").all();
       if (!starters.some((c) => c.name === "opted_in_at")) {
         sqlite.exec("ALTER TABLE kb_starters ADD COLUMN opted_in_at INTEGER");
@@ -228,6 +255,28 @@ export function installKnowledgeBases(sqlite: Database): void {
       sqlite.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS kb_documents_url_idx ON kb_documents(kb_id, source_url) WHERE source_url IS NOT NULL",
       );
+    })
+    .immediate();
+}
+
+/** Offline downgrade only, after backing up the catalog and knowledge root. */
+export function downgradeKbTrash(sqlite: Database) {
+  sqlite
+    .transaction(() => {
+      if (
+        sqlite
+          .query(
+            "SELECT 1 FROM kb_documents WHERE deleted_at IS NOT NULL OR purge_started_at IS NOT NULL LIMIT 1",
+          )
+          .get()
+      )
+        throw new Error("Restore or finish purging all trashed documents before downgrade");
+      // The previous version regenerates this column-specific trigger on startup.
+      sqlite.exec(`DROP TRIGGER IF EXISTS orc_change_kb_documents_UPDATE;
+      DROP INDEX kb_documents_trash_idx;
+      ALTER TABLE kb_documents DROP COLUMN purge_started_at;
+      ALTER TABLE kb_documents DROP COLUMN deleted_by;
+      ALTER TABLE kb_documents DROP COLUMN deleted_at;`);
     })
     .immediate();
 }
@@ -307,4 +356,21 @@ export function detachLegacyKnowledgeCollections(sqlite: Database, projectId: st
   sqlite
     .query("UPDATE knowledge_collections SET project_id = NULL WHERE project_id = ?")
     .run(projectId);
+}
+
+/** Resolve IDs against current ownership, including old citations after a transfer. */
+export function kbOwner(db: Database, kind: string, id: string) {
+  const lookup =
+    kind === "documents"
+      ? "SELECT kb_id FROM kb_documents WHERE id=?"
+      : kind === "comments"
+        ? "SELECT kb_id FROM kb_comments WHERE id=?"
+        : kind === "sources"
+          ? "SELECT kb_id FROM kb_sources WHERE id=?"
+          : "SELECT ?";
+  return db
+    .query<{ project_id: string | null }, [string]>(
+      `SELECT project_id FROM knowledge_bases WHERE id=(${lookup})`,
+    )
+    .get(id)?.project_id;
 }
