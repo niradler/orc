@@ -1,18 +1,8 @@
-# Install
-
-How to install ORC as a desktop app, a standalone binary, an npm package, a Docker container or from source, and how to upgrade each.
-
-| Method | Best for | Needs |
-| --- | --- | --- |
-| [Desktop app](#desktop-app) | Your own machine | Nothing |
-| [Pre-built binary](#pre-built-binary) | Servers, CI, headless machines | Nothing |
-| [npm](#npm) | Machines that already have Bun | Bun >= 1.4.4 |
-| [Docker](#docker) | Containers, shared hosts | Docker |
-| [From source](#from-source) | Contributors | Bun >= 1.4.4, git |
+# Install ORC Desktop
 
 ## Desktop app
 
-The recommended install. Download the installer for your machine from [GitHub Releases](https://github.com/niradler/orc/releases/latest).
+Download the installer for your machine from [GitHub Releases](https://github.com/niradler/orc/releases/latest).
 
 | OS | Installer |
 | --- | --- |
@@ -34,28 +24,9 @@ chmod +x orc-*-linux-*.AppImage
 On macOS, right-click the app and choose **Open** the first time. On Windows, choose **More info**, then **Run anyway**.
 :::
 
-### What the app sets up
+Launch ORC. The app starts its local service and opens the dashboard. [Start your first session](./quick-start.md).
 
-On launch the app:
-
-| Step | Detail |
-| --- | --- |
-| Starts the daemon | Reuses a daemon already healthy on the configured port (`api.port`, default `7700`), otherwise starts the bundled `orc` binary. Only a daemon the app started is stopped when the app quits. |
-| Sets an API secret | When no secret is configured and the app starts the daemon, it generates one, saves it as `api.secret` in `~/.orc/config.json` and sends it on every dashboard request. |
-| Installs the CLI | Copies `orc` to `~/.orc/bin` (`orc.exe` on Windows). Re-copied when the app version changes. |
-| Adds the CLI to `PATH` | zsh: `~/.zshenv`. bash: `~/.bash_profile` (and `~/.bashrc` if present) on macOS, `~/.bashrc` (and `~/.profile` if present) on Linux. fish: `~/.config/fish/conf.d/orc.fish`. Windows: the user `PATH`. Open a new terminal afterwards. |
-| Starts at login | Enabled on first run, started hidden. Toggle **Start at login** from the File or tray menu. Opening the app normally shows its window, even if it is already starting or running in the tray. |
-| Adds a tray icon | **Open orc**, **Start at login**, **Quit orc**. |
-
-Daemon output goes to `~/.orc/desktop-daemon.log`.
-
-Verify the CLI from a new terminal:
-
-```bash
-orc status
-```
-
-See [Desktop app and web dashboard](./desktop-and-web.md) for the app tour.
+For a server, see [self-hosting](./self-hosted.md). For other installation methods, see [binary](#pre-built-binary), [npm](#npm) or [Docker](#docker).
 
 ## Pre-built binary
 

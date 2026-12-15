@@ -13,58 +13,9 @@ schema-validated settings API. Runtime environment variables still take preceden
 
 ## Temporary dev-port proxy
 
-Open **Settings → Port proxy**. Set **Dashboard URL** to the address you use to open ORC and save it. Agents use this address for scratchpad, project and chat links even when forwarding is off.
+Open **Settings → Port proxy**. Save the dashboard URL agents should use for links. To preview a local service, enable forwarding, enter each allowed port and press **Space**. Set the lifetime and active-forward limits, then save. Authentication is required.
 
-To forward ports, enable forwarding and enter each allowed local port followed by **Space**. You can also paste a list such as `3000 5173`. Use the × on a port to remove it, then save. Set maximum
-lifetime and active-forward limits in the same form. ORC authentication is required.
-Changes apply immediately without restarting ORC. Saving changed settings stops
-all existing forwards and revokes their preview access; saving unchanged values
-leaves them running.
-
-**Hostname routing** starts collapsed. Set an optional preview hostname such as
-`https://orc-p-{id}.example.com` after configuring wildcard ingress. Leave it
-blank for URL path routing only.
-
-Automation uses authenticated `GET` and `PUT /api/settings/port-proxy`. The shared
-`PortProxySettingsSchema` validates the full replacement body: `enabled`,
-`dashboard_origin`, optional `hostname_template`, `allowed_ports`,
-`max_ttl_minutes` and `max_forwards`. Omit the optional hostname to clear it.
-Unknown fields, runtime options and credentials are rejected. The API's OpenAPI
-schema and SDK expose the same contract.
-
-`hostname_template` is optional; without wildcard ingress, only URL path mode is
-available. Public origins must use HTTPS; HTTP is accepted only for local
-loopback development. Origins contain no path, query, credentials or fragment.
-The hostname template contains exactly one `{id}` placeholder in an ASCII DNS
-hostname. Use punycode for internationalized domain names; paths and credentials
-are not accepted in a template.
-
-The session inspector's **Ports** disclosure lets you choose a port, routing mode
-and TTL. TTL defaults to 60 minutes (or the smaller operator maximum in the UI).
-There are at most eight forwards per session and `max_forwards` per daemon;
-ports must be explicitly allowlisted, between 1024 and 65535, and cannot target
-ORC's own API, MCP or known dashboard listeners. `max_ttl_minutes` is bounded to
-1–1440. Creating the same session/port/mode again returns the existing lease
-without extending its expiry. To change mode or TTL, stop it and create a new lease.
-
-Forwarding supports HTTP, streamed responses and WebSocket hot reload in the
-daemon's network namespace. It does not discover ports, start/stop dev servers,
-reach SSH hosts, or forward arbitrary TCP. Stop or expiry closes active proxy
-connections; restarting ORC discards all in-memory forwards.
-
-- **Hostname:** the authenticated `/proxy/{id}/` launch link opens a generated
-  hostname, preserving the app's normal root routes and asset paths. See
-  [ingress requirements](./self-hosted.md#private-dev-previews).
-- **URL path:** the browser stays under `/proxy/{id}/`, and that prefix is
-  preserved upstream. Configure the app for that base path. For Vite, set `base`
-  to the returned path; for React Router, set `basename` to the same path.
-  Vite's React app can use `basename={import.meta.env.BASE_URL}`. Hardcoded
-  localhost URLs or a separate HMR port require the app's public-origin/HMR setup.
-
-URL path previews run on ORC's origin: use them only for trusted apps. They are
-not a sandbox and their JavaScript has the browser's same-origin authority.
-Hostname previews isolate browser origins, but sibling subdomains remain
-same-site. Neither a forward ID nor a preview hostname grants anonymous access.
+Use the session inspector to open or stop a preview. Changing proxy settings stops active forwards. For hostname routing, review the [ingress requirements](./self-hosted.md#private-dev-previews).
 
 ## Coding providers
 
@@ -74,52 +25,7 @@ You can create several providers using the same adapter. Claude Code and Codex
 use native integrations; Pi uses its native RPC interface, OpenCode and Cursor use direct ACP, and other coding agents use acpx.
 Field guidance and examples live behind info icons: hover, focus or tap to read them.
 
-Choose an enabled **Default provider** for new chats. Each provider has a default
-model; leave it blank to use the adapter's default. The chat picker selects named
-providers and can override the model and launch options for that conversation.
-An explicit choice in this browser is remembered across reloads; saving provider
-settings clears that browser override so the saved defaults take effect. Unsent
-model and option edits are retained separately for each provider while switching.
-Switching to another provider of the **same** agent keeps the conversation: ORC
-rebuilds the native session for the new account on the next turn and replays a
-bounded transcript of the chat so you can continue where you left off. Switching
-to a different agent starts a new conversation. Existing conversations retain
-their provider ID and model when the default changes. Disabling a provider hides
-it from new launches while allowing its existing conversations to resume.
-Conversations saved before profiles existed remain pinned to their original native provider.
-
-![Named coding providers with demo data](/screens/settings-providers-desktop.png)
-
-[Phone layout](/screens/settings-providers-phone.png) ·
-[Compact context action](/screens/provider-compaction-phone.png)
-
-For Claude, Codex, OpenCode, Cursor and Pi, **Executable path** overrides the local binary for native
-chat, model discovery and provider terminal launches. Enter a path without
-arguments, or leave it blank for the default installation. Paths with spaces and
-`~/` work. SSH uses the remote installation. Changes apply at the next launch;
-ORC does not restart running processes.
-
-**Advanced configuration** starts collapsed:
-
-- **Environment overrides** apply to launches and native model discovery, including
-  SSH. Values override the execution environment; an empty value clears an
-  inherited value. Use variables such as `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for a
-  separate CLI configuration, or set **Config directory** as described below. An
-  explicit environment row wins over that directory. ORC does not create login
-  credentials or copy an existing login into a new directory.
-- Mark sensitive values **Secret**. Credential names such as `ANTHROPIC_AUTH_TOKEN`
-  require this automatically. Secrets are encrypted on the API host and are
-  write-only in the UI. An untouched saved placeholder preserves its value;
-  entering a replacement changes it. Remove a row to stop overriding that variable.
-  Transport and ORC connection variables are managed by ORC.
-- **Chat launch options (JSON)** accept validated adapter options: Claude SDK
-  options such as `{"effort":"high","maxTurns":20}`, or supported Codex/acpx
-  argument arrays. OpenCode and Cursor do not take that JSON: OpenCode is
-  configured on the host, and Cursor encodes effort, context window and fast
-  mode in the exact model id. ORC owns session, transport and working-folder arguments.
-  Explicit session options take precedence over provider defaults. Native terminal
-  launches use provider environment and, for Claude/Codex, model; chat JSON options
-  are for the chat adapter. Package setups keep their own launch configuration.
+Choose a **Default provider** for new chats. Leave the model blank for the adapter default or select one in Chat. Existing chats keep their model when you change the default. Switching accounts on the same agent carries over limited conversation history. Switching agents starts a new conversation.
 
 ### Separate Claude, Codex, Cursor and Pi accounts
 
@@ -441,111 +347,7 @@ cache window is missed.
 
 ## Usage in Settings
 
-Open **Settings → Usage** for request-level token usage and account quotas. ORC
-indexes each assistant request recorded by the local Claude, Codex, Pi, OpenCode,
-Gemini and Cursor importers: model, request time, input, output, cache-read,
-cache-write, reasoning and unsplit totals. The page groups that ledger by agent,
-model and UTC day or hour, so the selected period reflects tokens consumed during
-the period rather than lifetime totals of sessions that started in it.
-
-Filters narrow the page by period (24 hours, 7, 30 or 90 days, or all time), time
-bucket, agent and model. The distribution table shows model shares and expands a
-model to its token split and request, session and estimate counts. Clicking an
-agent filters the page to that agent. The default view keeps long lists compact;
-secondary quota details open on demand. Entering Usage loads account quotas and
-session activity once. Changing a filter loads the matching activity report.
-Click **Refresh** to update both while the page is open.
-
-Gemini records only a per-message total, and Cursor exposes a context estimate
-rather than per-request usage, so those requests are marked estimated. Codex
-rollouts larger than the import cap keep their lifetime total as an estimated
-remainder, and model names are unknown for that remainder. Codex also rotates
-closed rollouts to `<rollout>.jsonl.zst`; ORC reads those compressed rollouts,
-so periods that include older sessions stay exact. A session whose transcript
-is gone entirely retains previously indexed model/day breakdowns. If its lifetime
-total grows, only the positive difference is added as an estimated, unknown-model
-remainder; repeated or zero/missing fallback totals do not erase existing history.
-A lower fallback total also preserves the recorded history; correcting that
-breakdown requires the original transcript.
-A readable transcript with no usable request records also keeps the saved history.
-A session with no prior indexed usage keeps its known lifetime total as one
-estimated request and is settled once instead of staying pending forever. Claude output
-splits thinking tokens out of output, and cached input is counted once. Repeated
-assistant snapshots are merged by message and request identity, retaining the
-largest value in each token channel. Local synthetic messages are excluded.
-Codex uses identified request records when available and otherwise ignores repeated
-cumulative notifications; cache read, cache write and reasoning are counted once.
-The model breakdown shows request/session counts, tokens per request and cache-hit
-rates when expanded. Alibaba models recorded by OpenCode retain their provider/model
-identity in this breakdown; subscription quotas cannot supply a model token split.
-**Partial usage** indicates that sessions started in the selected period are
-still awaiting indexing. Those sessions contribute once their usage is available.
-The report marks estimates when the selected data includes them. Pi backfills
-previously registered local transcripts, including those outside configured Pi
-session roots. Sessions without any readable usage do not contribute tokens.
-The global usage report
-does not show billed cost, while per-session analytics estimate USD cost and
-cache savings from built-in model rates plus optional custom overrides configured
-under **Settings → Usage → Model pricing** (`preferences.model_pricing` in
-`config.json`, in USD per million tokens for input, output, cache read and cache
-write). Models without a configured price show `-` rather than `$0`.
-
-Raw requests are kept for 95 days, just past the 90-day window, so every normal
-period stays exact. Older usage rolls up per session, UTC day and model: totals,
-model/agent shares, request counts and session counts survive for **All time**
-without keeping every request. A single session that exceeds 5,000 rows inside the
-window also compacts its oldest rows by model. Retention runs on the normal
-session-sync path, not on a timer or a page poll.
-
-![Usage in Settings with demo data](/screens/settings-usage.png)
-[Phone layout](/screens/settings-usage-phone.png)
-
-Account quotas show percentage used and reset times for local Codex and Claude
-accounts on the API host, one card per configured provider. ORC reads the existing
-CLI login from each provider's config directory and requests quota data over
-HTTPS. Codex uses `CODEX_HOME/auth.json` (default `~/.codex/auth.json`). Claude
-uses `CLAUDE_CONFIG_DIR/.credentials.json` (default `~/.claude/.credentials.json`)
-or its matching macOS Keychain entry. Credentials stay on the server. API-key
-and SSH-host logins are unsupported. Missing or expired logins show **Sign in required**, while denied
-access, service failures and unsupported responses show **Unavailable**.
-Codex model allowances and Claude model-specific weekly limits are shown separately
-from shared account windows. Enabled Claude extra usage appears as its own monthly
-allowance when a percentage or finite positive budget is reported. Explicit zero
-or uncapped spend budgets have no percentage meter. Sign in again using the provider CLI
-when access expires; ORC does not refresh or modify provider credentials.
-
-When the Bailian CLI (`bl`) is on the API host's `PATH`, Usage also shows an
-Alibaba Cloud card. ORC runs `bl usage token-plan --output json` with an 8-second
-timeout and displays all reported token-plan windows, including hour, day, week and
-month allowances, with their percentages and reset times.
-Only the percentage and reset timestamp are returned to the browser; the CLI's
-stored credentials are not read by ORC. An account without an active token plan,
-an unreadable response and an unreachable CLI display an unavailable state; an
-authentication failure shows **Sign in required**. Alibaba
-Cloud coding-plan quotas are not shown.
-
-The authenticated read-only routes `GET /api/usage/report`, `GET
-/api/usage/history` and `GET /api/usage/quotas` expose the same data. Report
-accepts `days=1|7|30|90|0`, `granularity=day|hour`, and optional `agent` and
-`model` filters; model `__unknown__` selects requests without a model. History
-remains available for clients that need lifetime totals by session start date.
-Quota requests share a 60-second server cache and an 8-second provider timeout.
-The Usage panel updates session analytics from the shared SSE change stream when newly
-indexed requests arrive. Account quotas refresh every minute while the page is open.
-**Refresh** re-reads both views on demand and bypasses the quota cache through
-`GET /api/usage/quotas?refresh=true`. Concurrent refreshes share the same provider calls.
-The account overview always shows each provider's primary allowance meters,
-percentage used, remaining capacity and reset countdowns. No expansion is needed
-to see current quota usage. Model-specific and extra-spend allowances are available
-under each account's secondary details. A reset that has passed is marked due
-until a fresh reading arrives. API/network refresh failures keep the last readings
-with an explicit stale status; a provider that reports unavailable or signed out
-shows that status instead of quota meters. These point-in-time quota percentages stay separate from
-the session activity chart's token counts and period filters.
-Provider quota interfaces can change; unavailable
-quota data does not prevent usage from loading.
-
-Where ORC keeps its config and data, every config key and environment variable you are likely to set, logs, running as a background service, and authentication.
+Open **Settings → Usage** to compare tokens by agent, model or date. Select a time period to count requests made during it. Use provider quotas to check remaining capacity. A missing quota means ORC could not obtain that value. Provider billing records are the source for actual charges.
 
 ## Notification, audit and history retention
 
@@ -633,22 +435,6 @@ Move existing workspace settings to the user config file or supply their environ
 or CLI flags. For an explicit remote API origin, set `ORC_API_BASE` in the environment.
 
 An invalid config file stops ORC with `Invalid orc config` and the failing key.
-
-## Legacy config example (deprecated)
-
-```json
-{
-  "api": { "port": 7700, "host": "127.0.0.1", "secret": "change-me" },
-  "activeProject": "my-app",
-  "agent_loop": {
-    "enabled": true,
-    "default_backend": "claude",
-    "max_workers": 2
-  },
-  "runner": { "default_timeout_secs": 300, "max_concurrent_jobs": 5 },
-  "rules": { "enabled": true, "retention_days": 30, "max_decision_rows": 200000 }
-}
-```
 
 ## Config keys
 
@@ -790,7 +576,7 @@ token) and posts as the bot. `slack-user` runs on your own Slack session
 (`xoxc` token + `d` cookie, via [earshot](https://github.com/niradler/earshot))
 and posts as you — for workspaces where installing an app is not possible.
 The session cookie is a full-access secret; treat it like a password. See
-[Notifications → Slack user session](./notifications.md#slack-user-session).
+[Notifications → Slack user session](./assistant.md#channel-replies).
 
 ### `speech`, `tts`
 
@@ -922,7 +708,7 @@ Desktop automatically chooses an available loopback port if another application
 occupies this port and no daemon is already running. It saves the selected port
 and loopback host in global config after a successful start, so default CLI and
 stdio MCP connections follow it. Explicit overrides still win. See
-[Desktop app](./desktop-and-web.md#desktop-app-only) for reuse and recovery behavior.
+[Desktop app](./desktop-and-web.md#phone-and-desktop-behavior) for reuse and recovery behavior.
 
 The daemon writes `daemon.json` next to `daemon.pid` once its API is listening.
 The record contains its PID, bound port, instance ID, version, database/config
@@ -1030,7 +816,7 @@ resuming there. ORC-managed OpenCode sessions also receive the session-scoped
 plugin and permission baseline described in [Agent rules](./agent-rules.md#opencode-session-permissions);
 no global `opencode.json` edit is needed. Commands run on the chosen execution host; authenticate using that agent's
 own login or existing secure environment configuration. Arguments are not shell
-expressions and must not contain secrets. See [Connect agents](./connect-agents.md#capabilities-and-direct-acp)
+expressions and must not contain secrets. See [Connect agents](./connect-agents.md#client-setup)
 for setup, capability negotiation and permission limitations. Existing chats retain
 their selected backend even if this configuration changes.
 

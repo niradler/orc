@@ -1,57 +1,5 @@
 # REST API
 
-## Saved flows
-
-All endpoints use the authenticated `/api/factory` prefix. See
-[saved flows](./task-flows.md#saved-flows-in-assistant) for behavior.
-
-| Method and path | Operation |
-| --- | --- |
-| `GET /flows`, `GET /flows/{id}` | Browse by optional `project_id` or read a revision. |
-| `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors. |
-| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs. |
-| `POST /drafts/{id}/save` | Save the reviewed draft. Preview again after a revision conflict. |
-| `POST /runs` | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
-| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. |
-| `POST /runs/{id}/answer` | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`. |
-| `POST /runs/{id}/cancel` | Cancel an active run and its children. |
-| `POST /events` | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`. |
-
-## Proxy settings
-
-Authenticated `GET /api/settings/port-proxy` reads proxy settings;
-`PUT /api/settings/port-proxy` replaces them using the shared
-`PortProxySettingsSchema`. This is the API behind **Settings → Port proxy**.
-Unknown fields and runtime/credential writes are rejected. Changed saves stop
-all active forwards immediately, with no daemon restart. See
-[proxy settings](./configuration.md#temporary-dev-port-proxy) for fields and limits.
-
-## Dev-port forwards
-
-These authenticated routes share the inspector and MCP lease manager:
-
-| Method | Route | Behavior |
-| --- | --- | --- |
-| GET | `/api/sessions/{sessionId}/port-forwards` | List forwards and operator capabilities |
-| POST | `/api/sessions/{sessionId}/port-forwards` | Create with `port`, `mode` (`hostname` or `path`), and optional `ttl_minutes` (default 60) |
-| DELETE | `/api/sessions/{sessionId}/port-forwards/{id}` | Revoke access and active connections; keep dev server running |
-
-A forward returns `id`, canonical `session_id`, `port`, `mode`, authenticated
-`launch_url`, `preview_url`, and `expires_at` in Unix seconds. Open or share the
-launch URL, not a preview hostname as an access credential. Listing includes
-`capabilities.enabled`, a setup `reason`, `hostname_available`, `allowed_ports`
-and `max_ttl_minutes`. The optional `project_ids` query limits session access to
-those projects; a scoped MCP connection always supplies its project restriction.
-Only sessions on the API execution host are supported.
-
-Proxy traffic goes through `/proxy/{id}/` or a configured generated hostname.
-Preview hosts are dispatched before ORC's own API/static/terminal routes, so an
-app's `/api/*` belongs to that app. Hostname bootstrap uses the reserved
-`/_orc_proxy/launch` POST path. See [configuration](./configuration.md#temporary-dev-port-proxy)
-for enablement and compatibility requirements.
-
-The ORC HTTP API: base URL, auth, the OpenAPI spec, the TypeScript SDK and the route groups.
-
 ## Base URL
 
 | Item | Value |
@@ -206,6 +154,58 @@ const { data, error } = await orc.tasks.list({ status: "doing" });
 | `source` | Call source for knowledge edit rights (`api` by default) |
 
 Every method returns `{ data, error }`; `error` is `{ error, code }` and never throws. Types generated from the OpenAPI spec live in `packages/sdk/src/openapi.gen.ts` (regenerate with `bun run generate` in `packages/sdk`).
+
+## Saved flows
+
+All endpoints use the authenticated `/api/factory` prefix. See
+[saved flows](./task-flows.md#saved-flows-in-assistant) for behavior.
+
+| Method and path | Operation |
+| --- | --- |
+| `GET /flows`, `GET /flows/{id}` | Browse by optional `project_id` or read a revision. |
+| `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors. |
+| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs. |
+| `POST /drafts/{id}/save` | Save the reviewed draft. Preview again after a revision conflict. |
+| `POST /runs` | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
+| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. |
+| `POST /runs/{id}/answer` | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`. |
+| `POST /runs/{id}/cancel` | Cancel an active run and its children. |
+| `POST /events` | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`. |
+
+## Proxy settings
+
+Authenticated `GET /api/settings/port-proxy` reads proxy settings;
+`PUT /api/settings/port-proxy` replaces them using the shared
+`PortProxySettingsSchema`. This is the API behind **Settings → Port proxy**.
+Unknown fields and runtime/credential writes are rejected. Changed saves stop
+all active forwards immediately, with no daemon restart. See
+[proxy settings](./configuration.md#temporary-dev-port-proxy) for fields and limits.
+
+## Dev-port forwards
+
+These authenticated routes share the inspector and MCP lease manager:
+
+| Method | Route | Behavior |
+| --- | --- | --- |
+| GET | `/api/sessions/{sessionId}/port-forwards` | List forwards and operator capabilities |
+| POST | `/api/sessions/{sessionId}/port-forwards` | Create with `port`, `mode` (`hostname` or `path`), and optional `ttl_minutes` (default 60) |
+| DELETE | `/api/sessions/{sessionId}/port-forwards/{id}` | Revoke access and active connections; keep dev server running |
+
+A forward returns `id`, canonical `session_id`, `port`, `mode`, authenticated
+`launch_url`, `preview_url`, and `expires_at` in Unix seconds. Open or share the
+launch URL, not a preview hostname as an access credential. Listing includes
+`capabilities.enabled`, a setup `reason`, `hostname_available`, `allowed_ports`
+and `max_ttl_minutes`. The optional `project_ids` query limits session access to
+those projects; a scoped MCP connection always supplies its project restriction.
+Only sessions on the API execution host are supported.
+
+Proxy traffic goes through `/proxy/{id}/` or a configured generated hostname.
+Preview hosts are dispatched before ORC's own API/static/terminal routes, so an
+app's `/api/*` belongs to that app. Hostname bootstrap uses the reserved
+`/_orc_proxy/launch` POST path. See [configuration](./configuration.md#temporary-dev-port-proxy)
+for enablement and compatibility requirements.
+
+The ORC HTTP API: base URL, auth, the OpenAPI spec, the TypeScript SDK and the route groups.
 
 ## Route groups
 
@@ -378,7 +378,7 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 
 Use `trigger_type: "task"` with a Flow action for a project's default automatic
 work pickup. Each project can have one such Job. Set `enabled: true` to use it
-when [automatic pickup](./configuration.md#agent_loop) is enabled. The Job
+when [automatic pickup](./configuration.md#agent-loop) is enabled. The Job
 receives its task from the scheduler. Use the system Job for a manual pickup
 check. Disable the project Job to pause pickup without reverting to a different flow.
 

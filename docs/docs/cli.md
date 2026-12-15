@@ -133,7 +133,7 @@ orc mem grant reviewer
 orc mem revoke reviewer
 ```
 
-The easiest way to share a fact is to [ask the Assistant](./assistant.md#choose-where-to-remember-something).
+The easiest way to share a fact is to [ask the Assistant](./assistant.md).
 Direct global changes, including grants and revocations, require [operator verification](./configuration.md#global-memory-operator).
 Use the persistent agent instance ID for grants. Revoking access takes effect on the next write, including in an open session.
 

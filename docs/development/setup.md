@@ -23,7 +23,7 @@ cp .env.example .env
 
 The dev ports in `.env` keep source servers away from an installed ORC on `7700`:
 
-```env
+```text
 ORC_API_PORT=7701
 ORC_WEB_PORT=3077
 ```

@@ -141,6 +141,144 @@
   border: 1px solid var(--vp-c-divider);
 }
 
-.VPButton {
-  border-radius: 6px !important;
+.VPButton.VPButton {
+  border-radius: 6px;
+}
+
+.tour {
+  max-width: 1120px;
+  margin: auto;
+  padding: clamp(30px, 3vw, 46px) 24px 52px;
+  text-align: center;
+  --accent: #3453aa;
+}
+.dark .tour {
+  --accent: #a8bfff;
+}
+.tour header span,
+.tour small {
+  font: 12px / 1.6 var(--vp-font-family-mono);
+  letter-spacing: 0.08em;
+  color: var(--vp-c-text-2);
+}
+.tour header span {
+  color: var(--accent);
+}
+.tour h1 {
+  font-size: clamp(40px, 5.5vw, 74px);
+  line-height: 1.01;
+  font-weight: 600;
+  letter-spacing: -0.06em;
+  margin: 16px 0 20px;
+}
+.tour p {
+  max-width: 54ch;
+  margin: auto;
+  font-size: clamp(16px, 1.6vw, 20px);
+  line-height: 1.48;
+  color: var(--vp-c-text-2);
+}
+.tour header div,
+.tour footer,
+.tour nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin: 24px 0 10px;
+  font-weight: 600;
+}
+.tour .get {
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
+  padding: 13px 22px;
+  border-radius: 9px;
+}
+.tour nav {
+  margin: 40px 0 14px;
+  gap: 4px;
+}
+.tour button {
+  font-size: 14px;
+  padding: 10px 16px;
+  border-radius: 24px;
+  color: var(--vp-c-text-2);
+  min-height: 44px;
+}
+.tour button[aria-pressed="true"] {
+  background: var(--vp-c-text-1);
+  color: var(--vp-c-bg);
+}
+.tour button:hover,
+.tour a:not(.get):hover {
+  text-decoration: underline;
+}
+.tour .stage {
+  background:
+    radial-gradient(ellipse at 18% 0%, #acc3ff, transparent 60%),
+    linear-gradient(120deg, #6a7fce, #302969 60%, #bd7d68);
+  border-radius: 20px;
+  padding: clamp(12px, 3vw, 40px);
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 1px 0 #ffffff44;
+}
+.tour .stage button {
+  background: #10101a;
+  color: white;
+}
+.tour img {
+  width: 100%;
+  border-radius: 10px;
+  box-shadow: 0 12px 36px #06032460;
+}
+.tour .phone img {
+  max-width: 320px;
+  border-radius: 20px;
+}
+.tour figcaption {
+  margin: 28px auto;
+}
+.tour h2 {
+  font-size: clamp(24px, 3vw, 36px);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.tour figcaption p {
+  font-size: 17px;
+  margin: 12px auto;
+}
+.tour figcaption a {
+  color: var(--accent);
+  font-weight: 600;
+}
+.tour footer {
+  border-top: 1px solid var(--vp-c-divider);
+  padding-top: 24px;
+  font-size: 14px;
+}
+@media (max-width: 600px) {
+  .tour {
+    padding-inline: 14px;
+  }
+  .tour nav {
+    gap: 0;
+    margin-top: 24px;
+  }
+  .tour nav button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  .tour header div {
+    gap: 14px;
+    font-size: 14px;
+  }
+  .tour .stage {
+    border-radius: 12px;
+  }
+  .tour h1 {
+    font-size: clamp(32px, 9vw, 48px);
+  }
 }

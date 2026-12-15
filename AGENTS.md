@@ -118,14 +118,20 @@ records) is kept in the repo but not published.
 - A change to user-visible behavior, a CLI command or flag, an MCP tool, a REST
   route, a config key or env var, or install and deploy steps updates the matching
   `docs/docs/` page in the same PR. Verify every name against the code.
+- Before adding a paragraph ask "What will the reader do differently or understand better?"
+  Lead with a desktop action and its visible result. Keep the README text-only. Keep the
+  feature index and `docs/public/llms.txt` aligned with the sidebar. Keep internals,
+  timings and test evidence in PRs or internal docs. Put contracts in the reference.
 - Customer docs explain how to use ORC. Update them for changes to supported
   usage or to correct inaccurate instructions. A bug fix that restores intended
   behavior belongs in the PR and regression tests.
 - A new page is added to the sidebar in `docs/.vitepress/config.ts`. Link pages
   relatively (`./cli.md`); `bun run docs:build` fails on dead links.
 - Screenshots live in `docs/public/screens/` and are captured from a dev server
-  with demo data, never from a real workspace. Recapture the ones a UI change makes
-  stale.
+  with demo data, never from a real workspace. When changing chat, Inspector, task graphs, approvals, knowledge search or
+  terminal panes, run `bun docs/refresh-tour.ts` automatically as part of the change.
+  Inspect every affected still and GIF frame at page size, fix demo errors and include
+  changed visuals in the PR. Ask before expanding the approved set of five.
 
 For task flows, node outcomes and managed status, see
 [docs/docs/task-flows.md](docs/docs/task-flows.md). For API and SDK changes, inspect the

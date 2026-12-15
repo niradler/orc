@@ -5,61 +5,7 @@ HTTP (`/mcp`) and stdio support protocol revision `2026-07-28`. Start with
 `initialize` can still use the 2025 protocol. Discovery uses the same HTTP
 authentication and project scope as tool calls.
 
-## Saved flow tools
-
-Use `flow_catalog` with `templates: true` to discover starters and example inputs.
-Search with `flow_list` using `source: "template"` and `q`.
-Clone with `flow_preview`, passing a project name, `copy_from: "template:wiki-curator"`
-and `definition: {"name":"release-wiki"}`. Overrides replace whole top-level fields.
-See [Library and flow templates](./task-flows.md#library-and-flow-templates).
-
-Use `flow_catalog` to find saved definitions. Supply the project name and
-definition to `flow_preview`. Reopen a draft with `flow_draft`, explore visit
-outcomes with `flow_simulate`, then commit the reviewed ID with `flow_save`.
-Show a draft with `FlowPreview {draftId}` and an Assistant factory run with
-`FlowPreview {runId}`. For the task flow shown by `flow_status`, pass that task's ID
-as `FlowPreview {taskId}`. See [saved flows](./task-flows.md#saved-flows-in-assistant).
-
-Use `flow_run` with a stable key, `flow_runs` for history, `flow_inspect` for
-live evidence, `flow_signal` for correlated events and `flow_cancel` to stop.
-Agent sessions use `flow_report` with their own `run_id`, `node_run_id` and
-declared `outcome`. Include a concise `summary`, `evidence` references and
-output `vars`. Human decisions stay in the authenticated UI or API.
-
-## Dev-port proxy tools
-
-| Tool | Inputs | Result |
-| --- | --- | --- |
-| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
-| `proxy_list` | Optional `session_id` | Session forwards and available operator capabilities |
-| `proxy_stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
-
-`session_id` defaults to the bound calling session. Unbound/coordinator
-connections must supply the target session. Project-scoped connections cannot
-manage forwards for sessions outside their selected projects. `proxy_list` is a
-scriptable read; create and stop are serialized scriptable writes.
-
-First start an HTTP dev server on loopback in the ORC daemon's network namespace.
-Use `proxy_list` to inspect allowed ports, modes and TTL limits, then create a
-forward. For path mode, create the forward first and configure the app's base
-path from the returned URL before opening it. Tools do not rewrite app code or
-start dev servers. The recipient of a shared launch link must sign into ORC.
-See [port-proxy configuration](./configuration.md#temporary-dev-port-proxy).
-
-The `github_sync` tool synchronizes a project's GitHub issues into ordinary ORC
-tasks. Pass `project` (name), optional `config: { enabled, status_labels }`, and
-`run` (default `true`). Set `run: false` to inspect or save configuration only.
-Omitting `status_labels` uses the defaults; custom maps must contain every status
-with distinct labels. The tool defaults to the connection's project and
-requires the running API for configuration writes and sync. The result's `error`
-is non-null for incomplete sync.
-
-Imported issues use existing `task_list`, `task_get` and `task_update`; list/detail
-output identifies GitHub issues and sync errors. Titles/descriptions stay managed
-in GitHub. Status changes reconcile both ways on the next API sync cycle. See
-[GitHub task synchronization](./task-flows.md#github-issues-as-tasks).
-
-How agents connect to ORC's MCP server, how tool discovery works, and every tool it serves.
+Start with [client setup](./connect-agents.md). Call `context` with the project name and confirm the result before making changes. Jump to [authentication](#auth), [client configuration](#client-config) or the [tool catalog](#tools).
 
 ## Transports
 
@@ -132,6 +78,62 @@ child, so one connection can drive projects dynamically.
 Coordinators are not garbage-collected: each distinct client name permanently
 leaves one root session and one audit entry, and unnamed connections share the
 single `mcp` coordinator — including its ten-spawns-per-hour budget.
+
+## Saved flow tools
+
+Use `flow_catalog` with `templates: true` to discover starters and example inputs.
+Search with `flow_list` using `source: "template"` and `q`.
+Clone with `flow_preview`, passing a project name, `copy_from: "template:wiki-curator"`
+and `definition: {"name":"release-wiki"}`. Overrides replace whole top-level fields.
+See [Library and flow templates](./task-flows.md#saved-flows-in-assistant).
+
+Use `flow_catalog` to find saved definitions. Supply the project name and
+definition to `flow_preview`. Reopen a draft with `flow_draft`, explore visit
+outcomes with `flow_simulate`, then commit the reviewed ID with `flow_save`.
+Show a draft with `FlowPreview {draftId}` and an Assistant factory run with
+`FlowPreview {runId}`. For the task flow shown by `flow_status`, pass that task's ID
+as `FlowPreview {taskId}`. See [saved flows](./task-flows.md#saved-flows-in-assistant).
+
+Use `flow_run` with a stable key, `flow_runs` for history, `flow_inspect` for
+live evidence, `flow_signal` for correlated events and `flow_cancel` to stop.
+Agent sessions use `flow_report` with their own `run_id`, `node_run_id` and
+declared `outcome`. Include a concise `summary`, `evidence` references and
+output `vars`. Human decisions stay in the authenticated UI or API.
+
+## Dev-port proxy tools
+
+| Tool | Inputs | Result |
+| --- | --- | --- |
+| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
+| `proxy_list` | Optional `session_id` | Session forwards and available operator capabilities |
+| `proxy_stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
+
+`session_id` defaults to the bound calling session. Unbound/coordinator
+connections must supply the target session. Project-scoped connections cannot
+manage forwards for sessions outside their selected projects. `proxy_list` is a
+scriptable read; create and stop are serialized scriptable writes.
+
+First start an HTTP dev server on loopback in the ORC daemon's network namespace.
+Use `proxy_list` to inspect allowed ports, modes and TTL limits, then create a
+forward. For path mode, create the forward first and configure the app's base
+path from the returned URL before opening it. Tools do not rewrite app code or
+start dev servers. The recipient of a shared launch link must sign into ORC.
+See [port-proxy configuration](./configuration.md#temporary-dev-port-proxy).
+
+The `github_sync` tool synchronizes a project's GitHub issues into ordinary ORC
+tasks. Pass `project` (name), optional `config: { enabled, status_labels }`, and
+`run` (default `true`). Set `run: false` to inspect or save configuration only.
+Omitting `status_labels` uses the defaults; custom maps must contain every status
+with distinct labels. The tool defaults to the connection's project and
+requires the running API for configuration writes and sync. The result's `error`
+is non-null for incomplete sync.
+
+Imported issues use existing `task_list`, `task_get` and `task_update`; list/detail
+output identifies GitHub issues and sync errors. Titles/descriptions stay managed
+in GitHub. Status changes reconcile both ways on the next API sync cycle. See
+[GitHub task synchronization](./task-flows.md#github-issues-as-tasks).
+
+How agents connect to ORC's MCP server, how tool discovery works, and every tool it serves.
 
 ## Desktop preview tools
 
@@ -509,7 +511,7 @@ See [Task flows](./task-flows.md).
 
 ### Goals
 
-See [Task flows → Goals](./task-flows.md#goals--loops-with-an-external-check).
+See [Task flows → Goals](./task-flows.md#goals).
 
 | Tool          | Description                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------ |
@@ -695,7 +697,7 @@ For a retry of the same `session_send`, reuse its `request_id`. ORC returns
 the original receipt without steering or interrupting the recipient again.
 Give each new message a fresh ID. Use `reply_to` to answer a session request.
 For a new assignment after a status card, send directly to the child's
-`session_id`. See [Choosing a reporting pattern](./live-sessions.md#choosing-a-reporting-pattern).
+`session_id`. See [Choosing a reporting pattern](./live-sessions.md#continue-or-message).
 
 On a coordinator connection, `session_start` and `session_list` also return
 `coordinator_session_id`, and `session_start` adds the effective Settings
