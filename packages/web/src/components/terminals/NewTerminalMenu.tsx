@@ -1,5 +1,5 @@
-import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orc/core/chat-options";
-import { agentLabel } from "@orc/core/coding-agents";
+import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orcai/core/chat-options";
+import { agentLabel } from "@orcai/core/coding-agents";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import {

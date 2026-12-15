@@ -113,9 +113,11 @@ them per release:
 
 ## Finish and lessons
 
-Get version bookkeeping onto master through a PR, record verification and remaining
-issues in the local handoff, and respect the user's cleanup and shutdown instructions.
-Do not delete recovery material without the required authorization.
+Get version bookkeeping onto master through a PR and merge it as soon as the release
+is published and verified; Nir gave standing approval for release-bookkeeping merges
+on 2026-12-15. Every other PR still needs explicit per-PR approval. Record verification
+and remaining issues in the local handoff, and respect the user's cleanup and shutdown
+instructions. Do not delete recovery material without the required authorization.
 
 Keep reusable, machine-independent lessons here; put installation details only in
 `LOCAL.md`:
@@ -127,6 +129,11 @@ Keep reusable, machine-independent lessons here; put installation details only i
   environment, command, network and security settings strictly.
 - Align the browser suite deadline with the outer runner budget, retaining per-test
   timeouts and allowing time for cleanup.
+- Version bumps go through `bun scripts/bump-version.ts <version>` (the same code the
+  release tool's bump stage runs); never edit manifest versions one by one. When master
+  has moved under a bookkeeping branch (for example a scope rename), merge origin/master
+  in, take master's side wholesale for conflicted manifests and the lockfile, then re-run
+  the bump script instead of hand-fixing versions.
 - npm publication can fail with EOTP even when `npm whoami` passes: account-level
   2FA then requires an OTP for every publish. A bypass-2FA granular token avoids
   this until npm ends bypass publishing (announced for Feb 2027); plan trusted

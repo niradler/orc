@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { IntegrationConnectionSource } from "@orc/sdk/types";
+import type { IntegrationConnectionSource } from "@orcai/sdk/types";
 import {
   authModesFor,
   connectionTypeLabel,

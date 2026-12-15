@@ -1,5 +1,5 @@
-import { type ExecHost, hostSpawn } from "@orc/core/exec-host";
-import { createLogger } from "@orc/core/logger";
+import { type ExecHost, hostSpawn } from "@orcai/core/exec-host";
+import { createLogger } from "@orcai/core/logger";
 
 const logger = createLogger("api:process-watch");
 const WAIT_PROCESS = `

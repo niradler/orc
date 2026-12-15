@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { z } from "zod";
 import { createApp } from "../server.js";
 

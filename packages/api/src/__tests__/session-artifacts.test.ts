@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, projects, tasks } from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, projects, tasks } from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -129,7 +129,13 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     const body = await res.json();
     expect(body.chat_thread_id).toBe(chat.id);
     expect(body.flow_runs).toEqual([
-      { id: flow_run_id, task_id: taskId, name: "discount-review", status: "running" },
+      {
+        id: flow_run_id,
+        task_id: taskId,
+        name: "discount-review",
+        status: "running",
+        started_at: expect.any(Number),
+      },
     ]);
     expect(body.scratchpads.map((pad: { title: string }) => pad.title).sort()).toEqual([
       "Agent pad",
@@ -140,6 +146,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     expect(body.scratchpads[0]).not.toHaveProperty("content");
     expect(body.tasks).toHaveLength(3);
     expect(body.tasks).toContainEqual({
+      updated_at: expect.any(Number),
       id: "created-cart",
       title: "Verify rounding",
       github_issue: issue,
@@ -148,6 +155,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
       attached: false,
     });
     expect(body.tasks).toContainEqual({
+      updated_at: expect.any(Number),
       id: "linked-cart",
       title: "Cart issue",
       github_issue: issue,
@@ -156,6 +164,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
       attached: false,
     });
     expect(body.tasks).toContainEqual({
+      updated_at: expect.any(Number),
       id: taskId,
       title: "Check discounts",
       github_issue: null,
@@ -232,6 +241,7 @@ test("sessions and tasks can be attached and detached independently in both dire
   expect((await artifacts()).tasks).toEqual([
     {
       id: "review-taxes",
+      updated_at: expect.any(Number),
       title: "Review taxes",
       source: "orc",
       github_issue: null,
@@ -384,7 +394,15 @@ test("resumed factory runs remain visible to earlier and current worker sessions
     expect((await response.json()).flow_runs ?? []).toEqual(
       id === "worker-unrelated"
         ? []
-        : [{ id: "review-run", task_id: null, name: "Review", status: "running" }],
+        : [
+            {
+              id: "review-run",
+              task_id: null,
+              name: "Review",
+              status: "running",
+              started_at: 1000,
+            },
+          ],
     );
   }
 });

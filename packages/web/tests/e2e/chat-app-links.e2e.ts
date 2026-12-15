@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { apiDelete, apiPost, tid } from "./_helpers";
 import { mockPreviewBridge } from "./_preview-demo";

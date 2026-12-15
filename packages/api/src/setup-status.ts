@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { agentForSessionBackend } from "@orc/core/coding-agents";
-import { localAgentBinary } from "@orc/core/config";
-import { hostExec, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import type { ProviderProfile } from "@orc/core/providers";
-import { getSqlite } from "@orc/db/client";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
+import { localAgentBinary } from "@orcai/core/config";
+import { hostExec, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import type { ProviderProfile } from "@orcai/core/providers";
+import { getSqlite } from "@orcai/db/client";
 import { readClaudeIdentity, readCodexIdentity } from "./provider-accounts.js";
 import { LIVE_CHAT_ID, repoRootFor } from "./sessions/common.js";
 

@@ -33,15 +33,15 @@
     "README.md"
   ],
   "devDependencies": {
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/api": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/knowledge": "workspace:*",
-    "@orc/mcp": "workspace:*",
-    "@orc/runner": "workspace:*",
-    "@orc/sdk": "workspace:*",
-    "@orc/web": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/api": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/knowledge": "workspace:*",
+    "@orcai/mcp": "workspace:*",
+    "@orcai/runner": "workspace:*",
+    "@orcai/sdk": "workspace:*",
+    "@orcai/web": "workspace:*",
     "commander": "^15.0.0"
   },
   "dependencies": {

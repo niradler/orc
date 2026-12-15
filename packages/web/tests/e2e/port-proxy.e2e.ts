@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { PortForward } from "@orc/core/port-proxy";
+import type { PortForward } from "@orcai/core/port-proxy";
 import { expect, type Page, request as playwrightRequest, test } from "@playwright/test";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
@@ -111,7 +111,7 @@ async function inspector(page: Page): Promise<void> {
   await expect(page.getByTestId("proxy-enabled")).toBeChecked();
   await expect(chips).toHaveText(expected);
   await page.goto(`${fixture.origin}/chat?chatThread=${fixture.sessionId}&inspector=overview`);
-  await page.getByTestId("inspector-ports-toggle").click();
+  await page.getByTestId("inventory-ports").click();
   await expect(page.getByTestId("inspector-ports-add")).toBeEnabled();
 }
 
@@ -235,7 +235,7 @@ for (const mode of ["hostname", "path"] as const) {
     browser,
   }) => {
     await inspector(page);
-    await page.getByTestId("inspector-ports-toggle").click();
+    await expect(page.getByTestId("inventory-ports")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("inspector-ports-add")).toBeVisible();
     const created = await forward(page, mode);
     if (mode === "path") {

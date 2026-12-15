@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { createTestDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { ProjectSecretStore } from "@orc/db/project-secrets";
+import { resetConfig } from "@orcai/core/config";
+import { createTestDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { ProjectSecretStore } from "@orcai/db/project-secrets";
 import { executeTool } from "../tools.js";
 
 const saved = {

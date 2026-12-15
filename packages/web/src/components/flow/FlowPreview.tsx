@@ -1,4 +1,4 @@
-import type { FactoryDraft } from "@orc/core/factory";
+import type { FactoryDraft } from "@orcai/core/factory";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/api/client";

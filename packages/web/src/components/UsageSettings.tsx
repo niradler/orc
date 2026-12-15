@@ -6,7 +6,7 @@ import {
   type UsageModelBreakdown,
   type UsageReport,
   type UsageTokenTotals,
-} from "@orc/core/usage";
+} from "@orcai/core/usage";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";

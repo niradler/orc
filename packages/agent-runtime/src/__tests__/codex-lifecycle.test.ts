@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostSpawn } from "@orc/core/exec-host";
+import { hostSpawn } from "@orcai/core/exec-host";
 import { CodexAppSession } from "../codex-app.js";
 import { type AgentEvent, NativeSessionUnavailableError } from "../types.js";
 

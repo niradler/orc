@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
-import { userHome } from "@orc/core/home";
-import { createOrcClient } from "@orc/sdk/client";
-import type { ApiResult, Memory, MemoryListSort, UpdateMemoryInput } from "@orc/sdk/types";
+import { userHome } from "@orcai/core/home";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { ApiResult, Memory, MemoryListSort, UpdateMemoryInput } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";

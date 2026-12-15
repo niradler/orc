@@ -1,5 +1,5 @@
-import { ChatModelSchema } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
+import { ChatModelSchema } from "@orcai/core/chat";
+import { agentLabel } from "@orcai/core/coding-agents";
 import { Check, ChevronDown, Settings, Star } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { AgentIcon } from "@/components/AgentIcon";

@@ -1,5 +1,5 @@
 import { extname } from "node:path";
-import { ValidationError } from "@orc/core/errors";
+import { ValidationError } from "@orcai/core/errors";
 
 export type UrlFetch = {
   bytes: Uint8Array;

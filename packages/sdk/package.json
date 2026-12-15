@@ -1,5 +1,5 @@
 {
-  "name": "@orc/sdk",
+  "name": "@orcai/sdk",
   "version": "0.1.81",
   "type": "module",
   "main": "./src/index.ts",
@@ -16,7 +16,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/core": "workspace:*"
+    "@orcai/core": "workspace:*"
   },
   "devDependencies": {
     "openapi-typescript": "^7.13.0",

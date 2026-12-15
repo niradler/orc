@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentEvent, type AgentSession, registerBackend } from "@orc/agent-runtime";
-import { getDb } from "@orc/db/client";
-import { projects } from "@orc/db/schema";
+import { type AgentEvent, type AgentSession, registerBackend } from "@orcai/agent-runtime";
+import { getDb } from "@orcai/db/client";
+import { projects } from "@orcai/db/schema";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

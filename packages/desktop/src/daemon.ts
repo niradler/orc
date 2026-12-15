@@ -4,16 +4,16 @@ import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { globalConfigPath, loadConfig } from "@orc/core/config";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
 import {
   activeDaemonPid,
   canonicalPath,
   type DaemonRuntime,
   daemonHome,
   readDaemonRuntime,
-} from "@orc/core/daemon-runtime";
-import { rotateIfNeeded } from "@orc/core/logger";
-import { ORC_VERSION } from "@orc/core/version";
+} from "@orcai/core/daemon-runtime";
+import { rotateIfNeeded } from "@orcai/core/logger";
+import { ORC_VERSION } from "@orcai/core/version";
 
 export type Daemon = {
   url: string;

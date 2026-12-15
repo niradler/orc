@@ -1,4 +1,4 @@
-import { SCRATCHPAD_FILES, type Scratchpad } from "@orc/core/scratchpad";
+import { SCRATCHPAD_FILES, type Scratchpad } from "@orcai/core/scratchpad";
 import { ChevronDown, Download, FileText, ImageDown } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";

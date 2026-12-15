@@ -1,15 +1,15 @@
-import { changes } from "@orc/core/changes";
-import { createLogger } from "@orc/core/logger";
+import { changes } from "@orcai/core/changes";
+import { createLogger } from "@orcai/core/logger";
 import {
   type SessionMessage,
   sessionDeliveryFromMessage,
   sessionMessageBackend,
   sessionMessageContext,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { gateway_sessions } from "@orc/db/schema";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { gateway_sessions } from "@orcai/db/schema";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { eq } from "drizzle-orm";
 import { getHandoffService } from "./handoffs/service.js";
 import {

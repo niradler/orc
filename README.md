@@ -88,7 +88,7 @@ The same data sits behind every interface.
 | **Web dashboard** | Board, sessions, terminals, knowledge, jobs, settings, from any browser or phone | [Desktop and web](https://niradler.github.io/orc/docs/desktop-and-web) |
 | **CLI** | `orc task`, `orc mem`, `orc kb`, `orc job`, `orc flow`, `orc session` and more | [CLI](https://niradler.github.io/orc/docs/cli) |
 | **MCP** | Agents read and write tasks, memory, knowledge and sessions at `/mcp` | [MCP](https://niradler.github.io/orc/docs/mcp) |
-| **REST API + SDK** | Scripts and integrations, OpenAPI at `/openapi.json`, typed `@orc/sdk` client | [REST API](https://niradler.github.io/orc/docs/api) |
+| **REST API + SDK** | Scripts and integrations, OpenAPI at `/openapi.json`, typed `@orcai/sdk` client | [REST API](https://niradler.github.io/orc/docs/api) |
 
 <table>
   <tr>

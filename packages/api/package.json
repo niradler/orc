@@ -1,5 +1,5 @@
 {
-  "name": "@orc/api",
+  "name": "@orcai/api",
   "version": "0.1.81",
   "type": "module",
   "main": "./src/index.ts",
@@ -22,15 +22,15 @@
     "@hono/zod-openapi": "^1.6.3",
     "@modelcontextprotocol/server": "2.5.0",
     "@niradler55/earshot": "^0.0.4",
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/channels": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/gateway": "workspace:*",
-    "@orc/knowledge": "workspace:*",
-    "@orc/mcp": "workspace:*",
-    "@orc/runner": "workspace:*",
-    "@orc/task-service": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/channels": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/gateway": "workspace:*",
+    "@orcai/knowledge": "workspace:*",
+    "@orcai/mcp": "workspace:*",
+    "@orcai/runner": "workspace:*",
+    "@orcai/task-service": "workspace:*",
     "api-spec-cli": "^0.6.2",
     "croner": "^11.0.0",
     "drizzle-orm": "^0.45.4",
@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@orc/sdk": "workspace:*",
+    "@orcai/sdk": "workspace:*",
     "@types/web-push": "^3.6.4"
   }
 }

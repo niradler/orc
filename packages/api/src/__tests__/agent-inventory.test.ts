@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type AgentDefinition, AgentInventorySchema } from "@orc/core/agent-instances";
-import { orcHome } from "@orc/core/home";
-import { installationIdentity } from "@orc/core/installation";
-import { SessionSpawnSchema } from "@orc/core/session-messages";
+import { type AgentDefinition, AgentInventorySchema } from "@orcai/core/agent-instances";
+import { orcHome } from "@orcai/core/home";
+import { installationIdentity } from "@orcai/core/installation";
+import { SessionSpawnSchema } from "@orcai/core/session-messages";
 import { provisionAgents } from "../routes/agent-instances.js";
 import { drainChatTurns } from "../routes/chat.js";
 import { agentProfileInstructions } from "../sessions/agent-definitions.js";

@@ -712,8 +712,16 @@ configured execution `host`, `session_start` infers it automatically unless
 | `pad_list`   | List scratchpads: Markdown docs, Excalidraw diagrams, HTML pages |
 | `pad_get`    | Read a scratchpad's header and raw file                          |
 | `pad_create` | Create a scratchpad                                              |
-| `pad_update` | Update a scratchpad                                              |
+| `pad_update` | Update a scratchpad or patch top-level fields of a JSON doc tagged `chat-data` |
 | `pad_delete` | Delete a scratchpad; archives first, purges after `ttl_days` (default 30), `restore: true` cancels |
+
+For a [live chat visual](./desktop-and-web.md#live-chat-visuals), create a `doc`
+with `tags: ["chat-data"]` and a JSON object serialized into `content`. Call
+`pad_update` with `{"id":"<pad-id>","if_revision":1,"patch":{"activeStage":"Test"}}`
+to change a single field. Use the current revision from `pad_get` and reread on a
+conflict. Omitted fields stay unchanged. Values replace whole fields, including
+arrays and nested objects. A null value stores null. Supply a nonempty patch
+without `content` or `via: "url"`. A full content update still replaces the file.
 
 Deleting a scratchpad follows the same recoverable-delete rule as projects: the pad
 stays readable and listed with its deadline until the purge. `ttl_days: 0` removes it

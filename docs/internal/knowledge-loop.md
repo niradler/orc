@@ -28,7 +28,7 @@ rows and vectors. A restore schedules indexing for the unchanged revision.
 
 For offline downgrade, first restore all Trash entries or finish already-authorized purges.
 Stop ORC and back up both the database and knowledge root together. Run
-`downgradeKbTrash(sqlite)` from `@orc/db/kb` against the offline database before starting
+`downgradeKbTrash(sqlite)` from `@orcai/db/kb` against the offline database before starting
 the earlier release. It refuses outstanding deletions, removes the column-specific update
 trigger, index and columns in one transaction. The previous release reinstalls change
 tracking on startup. Rebuild the derived search index from the active catalog and verify

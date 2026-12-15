@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, type Locator, test } from "@playwright/test";
 import { chooseChatAgent, openChatModel, showPickerTab } from "./_chat-ui";
 import { revealFormField } from "./_form-ui";

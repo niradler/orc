@@ -15,7 +15,7 @@ mkdirSync("dist", { recursive: true });
 // 1. Build the web dashboard
 console.log("Building web dashboard...");
 {
-  const proc = Bun.spawnSync(["bun", "run", "--filter", "@orc/web", "build"], {
+  const proc = Bun.spawnSync(["bun", "run", "--filter", "@orcai/web", "build"], {
     stderr: "inherit",
     stdout: "inherit",
     windowsHide: true,

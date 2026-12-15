@@ -4,13 +4,13 @@ import {
   KB_DIGEST_TEMPLATE,
   LEARNINGS_DESCRIPTION,
   learningsName,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import { kbDigestCommand, kbDigestJobName } from "./kb-digest.js";
 
 /**
  * Knowledge base catalog in orc.db - authoritative for KBs, documents, revisions, labels, links,
  * registered folders, processing jobs (the outbox) and read accounting.
- * Chunks/FTS/vectors live in the rebuildable knowledge/index.db owned by @orc/knowledge.
+ * Chunks/FTS/vectors live in the rebuildable knowledge/index.db owned by @orcai/knowledge.
  *
  * project_id has no ON DELETE action on purpose: nulling it would silently make a project's KB
  * global. Project deletion must refuse while KBs exist.

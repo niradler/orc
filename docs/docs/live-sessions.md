@@ -57,7 +57,7 @@ Pi session leaves it when its transcript file is gone, including a session that
 ended before any prompt was sent, and returns when the file comes back. A Pi session
 file that exists but holds no message — the file Pi creates when it launches — is
 not listed either, so a Pi started without a prompt leaves no empty row once it ends.
-While an older `@orc/pi` still has such a Pi open, that row stays in the list as idle or
+While an older `@orcai/pi` still has such a Pi open, that row stays in the list as idle or
 running: the live registration, not the transcript, carries its status, and it leaves
 when Pi exits. A task's session list keeps its linked sessions either way. A Codex
 rollout compressed in place (`.jsonl.zst`) stays listed and opens as before. Codex's
@@ -146,7 +146,7 @@ Cursor IDE history, Cursor CLI (`agent` / `cursor-agent`) history and Gemini con
 
 OpenCode sessions are read from its SQLite store (`$XDG_DATA_HOME/opencode/opencode.db`, default `~/.local/share/opencode/opencode.db`) on the local machine or the selected SSH host. Top-level sessions appear with their folder, title and token count; the conversation viewer shows messages, reasoning and tool calls with their output. OpenCode has no lifecycle hooks, so its sessions are listed as ended. **Continue in chat** imports its transcript and continues the same session in chat; **Copy resume command** offers `opencode --session <id>` for a terminal.
 
-Pi 1.5.2+ sessions are discovered from the native `~/.pi/agent/sessions` JSONL store on the selected execution host. Absolute `PI_CODING_AGENT_DIR` paths in Pi provider environment settings (and the local server environment) are also scanned under their `sessions` directory. The viewer follows the active branch and context edits and shows text, reasoning, tool calls/results and image placeholders. Native names and recorded token totals are retained. A Pi session open with the `@orc/pi` package shows as running or idle with its process id, ORC refuses session messages for it until Pi exits, and chat turns while it runs a turn. Without the package, Pi sessions appear as ended; close the native Pi conversation before resuming it in ORC to avoid concurrent writers.
+Pi 1.5.2+ sessions are discovered from the native `~/.pi/agent/sessions` JSONL store on the selected execution host. Absolute `PI_CODING_AGENT_DIR` paths in Pi provider environment settings (and the local server environment) are also scanned under their `sessions` directory. The viewer follows the active branch and context edits and shows text, reasoning, tool calls/results and image placeholders. Native names and recorded token totals are retained. A Pi session open with the `@orcai/pi` package shows as running or idle with its process id, ORC refuses session messages for it until Pi exits, and chat turns while it runs a turn. Without the package, Pi sessions appear as ended; close the native Pi conversation before resuming it in ORC to avoid concurrent writers.
 
 Resume in chat imports the visible history and continues the original Pi UUID in its original folder and execution host. It uses the enabled default Pi provider, the enabled built-in Pi provider, or the sole enabled Pi provider, in that order. If several named Pi providers are enabled, choose the intended one as the default first. Native history is not replayed as a new prompt. The viewer's copied resume command uses `pi --session <uuid>`. Custom `--session-dir` stores outside these directories, older session formats, cross-host handoff and embedding/archive ingestion are not supported for Pi.
 
@@ -175,7 +175,7 @@ or inject prompts. Native agent transcripts remain read-only. Full prompt/tool c
 belongs to the local conversation history and is not sent to external services by these
 hooks.
 
-Other local agents can use `LiveRegistration`, `readRegistrations` and `writeRegistration` from `@orc/core/live-session` to participate in the same PID-backed lifecycle. Native discovery/resume commands still require a supported adapter; the dashboard automatically includes registered backend names in its filter.
+Other local agents can use `LiveRegistration`, `readRegistrations` and `writeRegistration` from `@orcai/core/live-session` to participate in the same PID-backed lifecycle. Native discovery/resume commands still require a supported adapter; the dashboard automatically includes registered backend names in its filter.
 
 ## Sending a message to a session
 

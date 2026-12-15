@@ -1,4 +1,4 @@
-import type { ChatModels } from "@orc/core/chat";
+import type { ChatModels } from "@orcai/core/chat";
 
 export const modelCatalogQuery = {
   retry: false,

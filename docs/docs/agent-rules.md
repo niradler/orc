@@ -251,14 +251,14 @@ timeouts, crashes and actual edit payloads must be qualified before relying on t
 [Codex hook reference](https://learn.chatgpt.com/docs/hooks). Codex requires host trust;
 its native hooks do not intercept every hosted tool or execution path.
 
-Pi and OpenCode embed the same adapter instead of installed settings hooks: `@orc/pi`
-(porc) forwards Pi `tool_call`, `tool_result` and `input` events, and the `@orc/opencode`
+Pi and OpenCode embed the same adapter instead of installed settings hooks: `@orcai/pi`
+(porc) forwards Pi `tool_call`, `tool_result` and `input` events, and the `@orcai/opencode`
 plugin forwards OpenCode `execute.before`, `execute.after`, `prompt` and `compaction`
 hooks. Both run `orc rules hook <backend> <event>` per event and fail closed on blocking
 events when the hook cannot produce a decision. OpenCode tool denials surface as tool
 errors the model sees; prompt denials reject admission as a session error (qualified on
 OpenCode 2.3.0), with the reason recorded in the audit trail. ORC injects the
-`@orc/opencode` plugin into its own OpenCode sessions, so no manual install is needed
+`@orcai/opencode` plugin into its own OpenCode sessions, so no manual install is needed
 for a chat or worker started by ORC; the install section of [OpenCode](./opencode.md)
 covers OpenCode sessions started outside ORC. When Pi cannot load the rules plan (ORC
 offline or the fetch failed), blocking events still run the hook against the local DB, and
@@ -279,7 +279,7 @@ An ORC-managed OpenCode session receives a session-scoped `OPENCODE_CONFIG_CONTE
 document at spawn. It appends ORC's entries after the user's global and project
 configuration, and ORC never edits the global `opencode.json`:
 
-- `plugins` gets the bundled `@orc/opencode` package, so OpenCode's `execute.before`
+- `plugins` gets the bundled `@orcai/opencode` package, so OpenCode's `execute.before`
   hook runs the workspace policy before the tool executes.
 - `permissions` gets the dangerous-command baseline: `daemon stop`/`restart`, process
   kills, `sudo`, destructive `rm`/`rd`/`del`/`format`/`mkfs`, forced pushes, hard resets,

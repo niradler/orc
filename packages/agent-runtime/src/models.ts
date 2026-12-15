@@ -1,10 +1,10 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import { supportsModelDiscovery } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
+import { type ChatAgentCommand, ChatModelSchema } from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import { supportsModelDiscovery } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
 import {
   type ExecHost,
   hostBinary,
@@ -12,14 +12,14 @@ import {
   hostMakeDirectory,
   hostSpawn,
   remoteTempPath,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
 import {
   providerExecutable,
   providerForAgent,
   providerProcessEnvironment,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { z } from "zod";
 import {
   type AcpEffortChoice,

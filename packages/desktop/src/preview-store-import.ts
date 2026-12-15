@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import type { PreviewImportResult, PreviewImportSource } from "@orc/core/desktop-preview";
-import { userHome } from "@orc/core/home";
+import type { PreviewImportResult, PreviewImportSource } from "@orcai/core/desktop-preview";
+import { userHome } from "@orcai/core/home";
 import type { CookiesSetDetails, Session } from "electron";
 import { z } from "zod";
 

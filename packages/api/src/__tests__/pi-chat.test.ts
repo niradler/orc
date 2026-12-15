@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import { loadConfig, resetConfig } from "@orc/core/config";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { loadConfig, resetConfig } from "@orcai/core/config";
 import { runSync } from "../session-watcher.js";
 import { piAdapter } from "../sessions/pi.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -92,7 +92,7 @@ for (const retry of [false, true])
           executable: fileURLToPath(
             new URL(
               "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
-              import.meta.resolve("@orc/agent-runtime"),
+              import.meta.resolve("@orcai/agent-runtime"),
             ),
           ),
           model: "orc-fixture/fixture",

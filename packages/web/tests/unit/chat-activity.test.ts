@@ -4,7 +4,7 @@ import {
   type ChatActivity,
   type ChatItem,
   type ChatProviderActivity,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import {
   ACTIVITY_PREFS_KEY,
   type ActivityPrefs,

@@ -2,11 +2,11 @@ import type { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { ValidationError } from "@orc/core/errors";
-import { userHome } from "@orc/core/home";
-import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
-import type { RuleEvent } from "@orc/core/rule-types";
-import { withinWorkspace } from "@orc/core/rules";
+import { ValidationError } from "@orcai/core/errors";
+import { userHome } from "@orcai/core/home";
+import { parseMarkdownFrontmatter } from "@orcai/core/markdown-frontmatter";
+import type { RuleEvent } from "@orcai/core/rule-types";
+import { withinWorkspace } from "@orcai/core/rules";
 import { MemoryStore } from "./memories.js";
 
 export function claudeConfigDirectory(): string {

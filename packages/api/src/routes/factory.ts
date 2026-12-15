@@ -6,21 +6,21 @@ import {
   factorySimulation,
   factoryStart,
   simulateFactory,
-} from "@orc/core/factory";
+} from "@orcai/core/factory";
 import {
   answerFactoryRun,
   cancelFactoryRun,
   signalFactoryEvent,
   startFactoryRun,
-} from "@orc/runner/factory";
+} from "@orcai/runner/factory";
 import {
   getFactoryDraft,
   getFactoryFlow,
   listFactoryFlows,
   previewFactory,
   saveFactory,
-} from "@orc/runner/factory-catalog";
-import { listFactoryRuns, viewRun } from "@orc/runner/factory-ledger";
+} from "@orcai/runner/factory-catalog";
+import { listFactoryRuns, viewRun } from "@orcai/runner/factory-ledger";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 

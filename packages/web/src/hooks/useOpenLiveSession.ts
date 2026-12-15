@@ -1,4 +1,4 @@
-import { nativeChatAgent } from "@orc/core/chat";
+import { nativeChatAgent } from "@orcai/core/chat";
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "@/api/client";

@@ -1,6 +1,6 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { ConflictError, ValidationError } from "@orc/core/errors";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
 import {
   type ExecHost,
   hostExec,
@@ -8,7 +8,7 @@ import {
   removeHostFile,
   type SshExecHost,
   writeHostFile,
-} from "@orc/core/exec-host";
+} from "@orcai/core/exec-host";
 import { gitStatus } from "./panel.js";
 
 const LIMIT = 200_000;

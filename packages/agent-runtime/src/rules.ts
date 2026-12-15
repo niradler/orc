@@ -1,5 +1,5 @@
-import { configuredApiSecret, loadConfig, resolveApiBase } from "@orc/core/config";
-import type { RuleDecision, RuleEvent } from "@orc/core/rules";
+import { configuredApiSecret, loadConfig, resolveApiBase } from "@orcai/core/config";
+import type { RuleDecision, RuleEvent } from "@orcai/core/rules";
 import { sessionExecHost } from "./execution-host.js";
 import { openCodeSessionEnv, resolveOpenCodePluginDir } from "./opencode-config.js";
 import type { SessionOpts } from "./types.js";
@@ -34,8 +34,8 @@ export async function sessionRules(backend: string, opts: SessionOpts): Promise<
   const config = loadConfig();
   if (!config.rules.enabled) return opts;
   const [{ getSqlite }, { RuleStore }] = await Promise.all([
-    import("@orc/db/client"),
-    import("@orc/db/rules"),
+    import("@orcai/db/client"),
+    import("@orcai/db/rules"),
   ]);
   const store = new RuleStore(getSqlite());
   const agent =

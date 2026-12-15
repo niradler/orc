@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { readProviderSettings } from "@orc/core/provider-service";
+import { readProviderSettings } from "@orcai/core/provider-service";
 import { createRouter } from "../lib/router.js";
 import { readSetupAgents, setupAgentIds, suggestSetupProjects } from "../setup-status.js";
 

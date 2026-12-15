@@ -1,4 +1,4 @@
-import type { SessionLineage as Lineage } from "@orc/core/session-messages";
+import type { SessionLineage as Lineage } from "@orcai/core/session-messages";
 import { GitBranch } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/api/client";

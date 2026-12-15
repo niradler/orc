@@ -1,4 +1,4 @@
-import { githubIssueReference } from "@orc/core/github-sync";
+import { githubIssueReference } from "@orcai/core/github-sync";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { MessageSquare, MessagesSquare, Settings2 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";

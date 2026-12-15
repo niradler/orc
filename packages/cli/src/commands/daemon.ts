@@ -16,14 +16,14 @@ import {
   isDraining,
   registerAgentPathDiscovery,
   registerShutdownHook,
-} from "@orc/api/lifecycle";
+} from "@orcai/api/lifecycle";
 import {
   configuredApiSecret,
   dialableHost,
   globalConfigPath,
   loadConfig,
   resolveApiBase,
-} from "@orc/core/config";
+} from "@orcai/core/config";
 import {
   canonicalPath,
   clearDaemonRuntime,
@@ -31,18 +31,18 @@ import {
   isProcessAlive,
   readDaemonRuntime,
   writeDaemonRuntime,
-} from "@orc/core/daemon-runtime";
-import { userHome } from "@orc/core/home";
+} from "@orcai/core/daemon-runtime";
+import { userHome } from "@orcai/core/home";
 import {
   type LogLevel,
   type LogSource,
   type ReadLogsResult,
   readRecentLogs,
-} from "@orc/core/logger";
-import { superviseServer } from "@orc/core/process-supervisor";
-import { ORC_VERSION } from "@orc/core/version";
-import { startScheduler, startWatchers, stopScheduler, stopWatchers } from "@orc/runner";
-import { createOrcClient } from "@orc/sdk/client";
+} from "@orcai/core/logger";
+import { superviseServer } from "@orcai/core/process-supervisor";
+import { ORC_VERSION } from "@orcai/core/version";
+import { startScheduler, startWatchers, stopScheduler, stopWatchers } from "@orcai/runner";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command, InvalidArgumentError } from "commander";
 import { discoverAgentPath } from "../login-path.js";
 import { commandError, isJson, jsonOut } from "../output.js";
@@ -479,7 +479,7 @@ export function daemonCommand() {
         }
         process.stdout.write("[orc] Stopped.\n");
       });
-      await import("@orc/api");
+      await import("@orcai/api");
       writeDaemonRuntime(
         {
           pid: process.pid,

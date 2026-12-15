@@ -11,7 +11,7 @@ import {
   PreviewPreferencesSchema,
   PreviewProfileChoiceSchema,
   previewWebUrl,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import { app, type BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import { z } from "zod";
 import { webOrigin } from "./connection-settings.js";

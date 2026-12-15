@@ -1,22 +1,22 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { skillVisibility, updateGlobalConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ScopeQuerySchema } from "@orc/core/scope";
-import { MAX_SKILL_DOWNLOAD_TOKEN_CHARS, SkillDownloadSchema } from "@orc/core/skill-download";
-import { exportSkills, planSkillExport } from "@orc/core/skill-export";
+import { skillVisibility, updateGlobalConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ScopeQuerySchema } from "@orcai/core/scope";
+import { MAX_SKILL_DOWNLOAD_TOKEN_CHARS, SkillDownloadSchema } from "@orcai/core/skill-download";
+import { exportSkills, planSkillExport } from "@orcai/core/skill-export";
 import {
   discoverRepositorySkills,
   getSkillImportOrigin,
   importRepositorySkills,
   removeSkillImportRecord,
-} from "@orc/core/skill-import";
+} from "@orcai/core/skill-import";
 import {
   defaultLocalSkillAgents,
   folderSkillSource,
   importLocalAgentSkills,
   listLocalAgentSkills,
   type SkillEntryReader,
-} from "@orc/core/skill-local-import";
+} from "@orcai/core/skill-local-import";
 import {
   createSkill,
   deleteSkill,
@@ -26,12 +26,12 @@ import {
   type SkillSource,
   skillValidationIssues,
   skillWarnings,
-} from "@orc/core/skill-service";
-import { syncImportedSkill } from "@orc/core/skill-sync";
-import { SkillUpdateSchema } from "@orc/core/skill-update";
-import { getSqlite } from "@orc/db/client";
-import { readSourceFromHeader } from "@orc/db/read-usage";
-import { SkillHistory } from "@orc/db/skill-history";
+} from "@orcai/core/skill-service";
+import { syncImportedSkill } from "@orcai/core/skill-sync";
+import { SkillUpdateSchema } from "@orcai/core/skill-update";
+import { getSqlite } from "@orcai/db/client";
+import { readSourceFromHeader } from "@orcai/db/read-usage";
+import { SkillHistory } from "@orcai/db/skill-history";
 import { listProjectRoots } from "../lib/project-folders.js";
 import { createRouter } from "../lib/router.js";
 import { resolveScopeProject } from "../lib/scope.js";

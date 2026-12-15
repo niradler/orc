@@ -1,5 +1,5 @@
 {
-  "name": "@orc/runner",
+  "name": "@orcai/runner",
   "version": "0.1.81",
   "type": "module",
   "main": "./src/index.ts",
@@ -28,11 +28,11 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/channels": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/task-service": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/channels": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/task-service": "workspace:*",
     "chokidar": "^6.0.0",
     "croner": "^11.0.0",
     "drizzle-orm": "^0.45.4"

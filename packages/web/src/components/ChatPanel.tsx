@@ -1,12 +1,12 @@
 import { MessagePrimitive, ThreadPrimitive } from "@assistant-ui/react";
-import { ChatTurnSchema } from "@orc/core/chat";
-import { agentLabel, supportsManualCompaction } from "@orc/core/coding-agents";
+import { ChatTurnSchema } from "@orcai/core/chat";
+import { agentLabel, supportsManualCompaction } from "@orcai/core/coding-agents";
 import {
   parseSessionDeliveryEnvelope,
   type SessionDelivery,
   type SessionMessage,
   sessionMessageHookSupported,
-} from "@orc/core/session-messages";
+} from "@orcai/core/session-messages";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -114,6 +114,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM, useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
+import { useInventoryJump } from "@/hooks/useInventoryJump";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
@@ -348,6 +349,7 @@ export function ChatPanel({
   const {
     surface,
     messages,
+    streamingId,
     streaming,
     reconnecting,
     refreshing,
@@ -857,6 +859,14 @@ export function ChatPanel({
     resetKey: `${activeKey}:${thread?.id ?? ""}`,
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
+  });
+  useInventoryJump(scroll.element, {
+    thread,
+    messages,
+    loadingHistory,
+    loadOlder,
+    historyBefore,
+    error,
   });
   const sendLabel = agentInbox
     ? "Queue for its next safe point"
@@ -1668,7 +1678,7 @@ export function ChatPanel({
                                 !!stored?.model ||
                                 !!usage?.input_tokens) && (
                                 <ChatMessageActions
-                                  threadId={thread?.id}
+                                  threadId={message.id === streamingId ? undefined : thread?.id}
                                   messageId={message.id}
                                   role={message.role === "user" ? "user" : "assistant"}
                                   content={content}

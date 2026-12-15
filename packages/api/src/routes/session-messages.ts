@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { changes } from "@orc/core/changes";
-import { ChatQuestionSchema } from "@orc/core/chat";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import { ChatQuestionSchema } from "@orcai/core/chat";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   SessionLineageSchema,
   SessionMessageCreateSchema,
@@ -15,10 +15,10 @@ import {
   SessionSubagentsSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { AgentProjectAccess, SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import {

@@ -1,11 +1,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { PortForwardIdSchema } from "@orc/core/port-proxy";
-import { ChatStore } from "@orc/db/chat";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { PortForwardIdSchema } from "@orcai/core/port-proxy";
+import { ChatStore } from "@orcai/db/chat";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import react from "@vitejs/plugin-react";
 import { createServer, type ViteDevServer } from "vite";
 import { portProxy } from "../../../api/src/port-proxy/manager.js";

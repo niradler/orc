@@ -103,7 +103,7 @@ for (const width of [1440, 390])
       await expect(page).toHaveURL(/inspector=overview/);
       const inspector = page.getByTestId("session-inspector");
       await expect(inspector).toBeVisible();
-      await expect(inspector.getByTestId("session-inspector-host")).toContainText("local");
+      await expect(inspector.getByTestId("session-inspector-host")).toHaveCount(0);
       await expect(inspector.getByTestId("session-inspector-folder")).toContainText(
         "/home/demo/acme-shop",
       );
@@ -575,6 +575,7 @@ for (const width of [1440, 390])
       );
       await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.getByTestId("inventory-grouped").click();
       const links = page.getByTestId("session-inspector-artifacts");
       await expect(links).toBeVisible();
       const issues = links.getByTestId("session-inspector-github-issues");
@@ -947,6 +948,7 @@ for (const width of [1440, 390]) {
     );
     await viewer.getByRole("button", { name: "Close viewer" }).click();
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    await page.getByTestId("inventory-grouped").click();
     const gallery = page.getByTestId("session-inspector-images");
     await expect(gallery).toBeVisible();
     await expect(gallery.getByTestId("session-image-thumbnail").first()).toBeHidden();

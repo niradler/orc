@@ -8,7 +8,7 @@ import {
   type PreviewBrowserState,
   previewWebUrl,
   typedWebUrl,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import {
   app,
   type BrowserWindow,

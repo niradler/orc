@@ -13,7 +13,7 @@ import {
   type PreviewPreferences,
   type PreviewProfile,
   type PreviewProfileChoice,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from "electron";
 import { NOTIFY_CHANNEL, type NotifyRequest, OPEN_CHANNEL } from "./notify.js";
 import {

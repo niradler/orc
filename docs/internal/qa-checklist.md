@@ -359,13 +359,13 @@ React SPA replacing the removed TUI - all TUI views plus Dashboard, Settings, Ka
 **Two ways to run it:**
 
 1. **Production**: `orc daemon start` (or `orc api`) - the API server hosts the prebuilt SPA at `/`. Endpoints exposed at both `/api/*` (used by the dashboard) and root `/*` (legacy SDK/CLI/MCP). The CLI build copies `packages/web/dist/` → `packages/cli/dist/web/` so the published `orc-ai` package ships with the dashboard included.
-2. **Frontend dev**: `bun run --filter @orc/web dev` - Vite hot-reload on `ORC_WEB_PORT` (default 3077), proxying `/api/*` → `ORC_API_PORT`.
+2. **Frontend dev**: `bun run --filter @orcai/web dev` - Vite hot-reload on `ORC_WEB_PORT` (default 3077), proxying `/api/*` → `ORC_API_PORT`.
 
 ### 14.1 Build & Dev
 
-- [x] `bun run --filter @orc/web dev` - starts Vite with hot reload
-- [x] `bun run --filter @orc/web build` - `tsc -b` + `vite build` produces `dist/`
-- [x] `bun run --filter @orc/web typecheck` - no errors
+- [x] `bun run --filter @orcai/web dev` - starts Vite with hot reload
+- [x] `bun run --filter @orcai/web build` - `tsc -b` + `vite build` produces `dist/`
+- [x] `bun run --filter @orcai/web typecheck` - no errors
 - [x] `bun run --filter orc-ai build` - bundles CLI **and** copies web dist into `packages/cli/dist/web/`
 - [x] `bun run packages/cli/dist/index.js api` then `curl http://localhost:7700/` returns `index.html`
 - [x] Same bundled server: `curl /api/health` → 200 (web prefix), `curl /health` → 200 (legacy prefix)

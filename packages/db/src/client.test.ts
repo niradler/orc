@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KB_DIGEST_TEMPLATE, LEARNINGS_DESCRIPTION } from "@orc/core/kb";
+import { KB_DIGEST_TEMPLATE, LEARNINGS_DESCRIPTION } from "@orcai/core/kb";
 import { stopChangeTracking } from "./changes.js";
 import { createDb, getSqlite } from "./client.js";
 import { projectLearnings } from "./kb.js";

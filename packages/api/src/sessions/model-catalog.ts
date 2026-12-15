@@ -1,4 +1,4 @@
-import type { ChatModels } from "@orc/core/chat";
+import type { ChatModels } from "@orcai/core/chat";
 
 const freshFor = 120_000;
 const keepFor = 30 * 60_000;

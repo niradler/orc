@@ -1,7 +1,7 @@
-import type { ChannelService } from "@orc/channels";
-import { changes } from "@orc/core/changes";
-import { createLogger } from "@orc/core/logger";
-import { getSqlite } from "@orc/db/client";
+import type { ChannelService } from "@orcai/channels";
+import { changes } from "@orcai/core/changes";
+import { createLogger } from "@orcai/core/logger";
+import { getSqlite } from "@orcai/db/client";
 import { executeJob } from "./executor.js";
 import { abortFactoryWorkers, drainFactory } from "./factory-dispatch.js";
 import {

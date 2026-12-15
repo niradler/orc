@@ -1,13 +1,13 @@
-import { discoverAgentModels, listRegisteredBackends } from "@orc/agent-runtime";
-import type { ChannelConnection } from "@orc/core/channels";
-import { ChannelBuiltinCommands, channelCommand, channelCommands } from "@orc/core/channels";
-import { enabledAgents } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
-import { sessionMessageBackend } from "@orc/core/session-messages";
-import type { GatewayMode } from "@orc/core/types";
-import { getSqlite } from "@orc/db/client";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { discoverAgentModels, listRegisteredBackends } from "@orcai/agent-runtime";
+import type { ChannelConnection } from "@orcai/core/channels";
+import { ChannelBuiltinCommands, channelCommand, channelCommands } from "@orcai/core/channels";
+import { enabledAgents } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { sessionMessageBackend } from "@orcai/core/session-messages";
+import type { GatewayMode } from "@orcai/core/types";
+import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import {
   createGatewaySession,
   getActiveGatewaySession,

@@ -1,4 +1,4 @@
-import type { KbTrashItem } from "@orc/core/kb";
+import type { KbTrashItem } from "@orcai/core/kb";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";

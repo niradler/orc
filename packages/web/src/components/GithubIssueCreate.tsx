@@ -1,4 +1,4 @@
-import type { GithubIssueCreated, GithubIssueEdit, GithubIssueOptions } from "@orc/sdk/types";
+import type { GithubIssueCreated, GithubIssueEdit, GithubIssueOptions } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bold, ChevronDown, Code2, Italic, Link2, List, ListTodo } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";

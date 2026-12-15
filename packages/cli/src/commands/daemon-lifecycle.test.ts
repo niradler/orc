@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalPath, isProcessAlive, readDaemonRuntime } from "@orc/core/daemon-runtime";
+import { canonicalPath, isProcessAlive, readDaemonRuntime } from "@orcai/core/daemon-runtime";
 
 const CLI = join(import.meta.dir, "..", "index.ts");
 const SECRET = "daemon-lifecycle-secret";

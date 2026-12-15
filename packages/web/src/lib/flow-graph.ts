@@ -2,8 +2,8 @@
 //
 // The API hands us a flow definition as opaque JSON (`Record<string, unknown>`):
 // it is the *frozen* snapshot a run started with, already validated by
-// `@orc/core/flow` server-side. The web bundle cannot import that Zod schema
-// (@orc/core is a Node package: config, fs, sqlite), so this module narrows the
+// `@orcai/core/flow` server-side. The web bundle cannot import that Zod schema
+// (@orcai/core is a Node package: config, fs, sqlite), so this module narrows the
 // shape defensively instead - anything missing or of the wrong type is dropped
 // rather than trusted, because a definition frozen by an older orc may not have
 // every field this UI knows about.
@@ -237,7 +237,7 @@ function collectOutcomes(when: Record<string, unknown>, into: Set<string>): void
 
 /**
  * Outcomes the graph can route from a node - a mirror of `declaredOutcomes()` in
- * @orc/core/flow, which is what the API validates a resume against. Deriving it
+ * @orcai/core/flow, which is what the API validates a resume against. Deriving it
  * from the definition rather than hardcoding a list is the point: the offered
  * verdicts are the ones this node's own edges can act on.
  *

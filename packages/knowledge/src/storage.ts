@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type ParsedDocument, ParsedDocumentSchema } from "@orc/core/kb";
+import { type ParsedDocument, ParsedDocumentSchema } from "@orcai/core/kb";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const EXT = /^[a-z0-9]{1,10}$/;

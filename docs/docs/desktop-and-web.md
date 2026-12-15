@@ -90,7 +90,9 @@ the side chat's current conversation into the Chat page.
   - Collapse the list to a rail of icons with its state marks; expand it again from the rail.
   - **Projects**, the default view, groups sessions under their project (unassigned sessions get their own group); the project of the session you are viewing opens and marks that session, expand any other project to see its sessions, and use a project's **+** button to start a chat in the project's folder. **Recents** lists every session by last activity, newest first. A session's working folder decides its project: the most specific project folder wins, a worktree resolves to its shared checkout, and a session without a recorded project is matched to a project whose folder contains its working folder. Both views follow the project selected in the workspace header; pick **All projects** to browse every project, and sessions in archived or paused projects stay listed under their project. Opening a session from the list adopts its project when the header is on **All projects** or **Unassigned**, so the list and notification inbox follow the work you opened.
   - Opening a session keeps its place in the list; sending a message is what moves it to the top. State filters still move rows as their status changes. While you hover or keyboard-focus the list, its order freezes and a pill offers to apply the new order. The header's refresh button re-imports agent sessions, then refreshes threads, live sessions and archive.
-- **Inspector**: the panel button in the header opens one panel with **Overview**, **Changes** and **Files** on desktop and phone. Overview shows the host, folder, branch, changed files, linked task and the branch's pull request with its state, CI state and GitHub link; a checkout on a detached HEAD says so instead of reporting missing GitHub authentication. When a terminal is running in that folder, **Changes** combines the working-tree review (staging and commit) with the branch's PR review (diff, comments and an **Open on GitHub** link) behind Local / PR modes, and **Files** browses and edits the checkout. In the Electron desktop app the same panel adds a desktop-only **Browser** tab. On a phone the inspector is a full page. Expand **Scratchpads** or **Tasks** in Overview to open records associated with the session. Expand **GitHub issues** and paste an issue URL to attach it to the session. Select the issue to see its current title and state, open its ORC task when available, or detach it. **Pull requests** accepts multiple GitHub PR URLs, including PRs in other repositories. Linked PRs show state (including draft), branch, head, checks and review decision. Open and draft PRs refresh every five seconds while their rows are visible in the inspector. Closing the inspector or the PR section, switching sessions, or hiding the app tab stops refreshes. Use **Review pull request** to read the diff and discussion or post a comment from ORC, even when the session has no checkout. The external link opens the PR on GitHub. Use **Refresh status** to retry and **Detach pull request** to remove the session link. Links survive reloads and restarts. ORC uses GitHub CLI authentication from the session's execution host first, then the configured GitHub token. If GitHub access is unavailable, ORC keeps the link visible and labels any cached status as last known. **Images** collects previews and image attachments from the loaded conversation. Select an image to open the shared viewer for a larger view, download, navigation, or **Copy image path** when a file path is available. The viewer displays the filename and supplied path. Use **Zoom in/out** (25-400%), **Actual size**, or **Fit to window**; scroll to inspect a zoomed image. Keyboard shortcuts are `+`/`-` for zoom, `0` for fit, left/right arrows to navigate while fitted, and Escape to close. Images supplied only as bytes show **No file path supplied**.
+- **Inspector**: the panel button in the header opens one panel with **Overview**, **Changes** and **Files** on desktop and phone. **Recents** shows the latest mention of each shared link, visual, image and other session resource. Repeated references move the item up. Background refreshes leave its position alone. Select the return arrow to jump to the latest message, or expand the reference count to find an earlier one. Scroll down to load older items. **By type** groups the same resources and checks older transcript pages in the background. The last choice is remembered in this browser. **Ports** opens port forwarding. Use the composer to check the host.
+- **Open an item** by selecting its title or thumbnail. Visuals and scratchpads open in the Inspector with a fullscreen option. A live visual reads its original scratchpad. External links open in another tab. Session resources without a corresponding message have no jump arrow. To keep a message, open **Selection actions** on that message and choose **Pin to Inspector**. Pins are local to this browser and store message IDs only. Use **Unpin message** in the same menu to undo.
+- **Checkout and associations** show the folder, branch, changed files, linked task and the branch's pull request with its state, CI state and GitHub link. A checkout on a detached HEAD says so instead of reporting missing GitHub authentication. When a terminal is running in that folder, **Changes** combines the working-tree review (staging and commit) with the branch's PR review (diff, comments and an **Open on GitHub** link) behind Local / PR modes, and **Files** browses and edits the checkout. In the Electron desktop app the same panel adds a desktop-only **Browser** tab. On a phone the inspector is a full page. In **By type**, expand **Scratchpads** or **Tasks** to open records associated with the session. Expand **GitHub issues** and paste an issue URL to attach it to the session. Select the issue to see its current title and state, open its ORC task when available, or detach it. **Pull requests** accepts multiple GitHub PR URLs, including PRs in other repositories. Linked PRs show state (including draft), branch, head, checks and review decision. Open and draft PRs refresh every five seconds while their rows are visible in the inspector. Closing the inspector or the PR section, switching sessions, or hiding the app tab stops refreshes. Use **Review pull request** to read the diff and discussion or post a comment from ORC, even when the session has no checkout. The external link opens the PR on GitHub. Use **Refresh status** to retry and **Detach pull request** to remove the session link. Links survive reloads and restarts. ORC uses GitHub CLI authentication from the session's execution host first, then the configured GitHub token. If GitHub access is unavailable, ORC keeps the link visible and labels any cached status as last known. **Images** collects previews and image attachments from the loaded conversation. Select an image to open the shared viewer for a larger view, download, navigation, or **Copy image path** when a file path is available. The viewer displays the filename and supplied path. Use **Zoom in/out** (25-400%), **Actual size**, or **Fit to window**; scroll to inspect a zoomed image. Keyboard shortcuts are `+`/`-` for zoom, `0` for fit, left/right arrows to navigate while fitted, and Escape to close. Images supplied only as bytes show **No file path supplied**.
 - **Terminal drawer**: the terminal button in the header opens a shell in the session's folder below the conversation. Its header names the terminal, its live state and the folder/host. **Expand** gives the terminal the conversation's space and **Close** hides it, leaving the shell running. On a touch screen, swipe inside the terminal to scroll; a tap still opens the keyboard, and a swipe does not.
 - **Continue in terminal**: when the response has finished and the session is idle, **Continue in terminal** in the session actions menu resumes that origin session in its native agent. This works for every native chat agent (Claude Code, Codex, Gemini CLI, OpenCode and Pi), including sessions you have hidden from the session list. The terminal opens as the chat view's main pane, leaving the conversation mounted behind it; the back arrow returns to the chat without losing the terminal or your draft. An already running terminal for that session is reused instead of started twice; if it has exited, a new one resumes the session. A link to an exited or deleted terminal says it is no longer running and the back arrow still returns to the chat.
 - **Monitors** in Inspector → Overview shows active work and recent stops or interruptions. Expand it to see delivery and status. **Stop monitor** terminates an owned command and its children. For linked PRs and existing jobs, it only stops updates. After restart, verify the status before asking the agent to run a new command.
@@ -213,10 +215,16 @@ has:
 - `KeyValue` — a compact definition list for up to eight labelled values.
 - `Callout` — an info, warn, error or done note. A small icon carries the tone
   and the text stays readable.
-- `Html` — a short inline HTML snippet inside a sandboxed frame. It follows the
+- `Html` — a short inline HTML snippet inside a sandboxed frame. Prefer native
+  components for charts and structured data, and Mermaid for ordinary diagrams.
+  Use HTML for custom interactions or layouts that these cannot express.
+  Reuse the ORC HTML kit and design for a narrow chat column. The frame fits
+  its contents up to 15rem (`short`) or 26rem (`tall`), then scrolls. It follows the
   active webchat theme, including text in SVGs without an explicit fill. Use
-  `--orc-bg`, `--orc-fg`, `--orc-muted` and `--orc-border` in custom styles so
-  the snippet stays readable in both themes. The frame runs
+  `--orc-bg`, `--orc-fg`, `--orc-muted`, `--orc-border` and `--orc-accent` in
+  custom styles. Pair text and background colors. ORC adjusts low-contrast HTML
+  text on solid RGB backgrounds. Check images, gradients and SVGs in both themes.
+  The frame runs
   on an opaque origin with no ORC storage, credentials, API or parent access, and
   the injected CSP blocks scripted requests (fetch, network images, fonts and
   forms), so it can run its own inline scripts and styles and show `data:` or
@@ -225,6 +233,9 @@ has:
   page's main thread, so a runaway loop freezes the chat tab. Use a scratchpad
   for HTML you want to save or edit; inline chat HTML is not saved as a
   scratchpad.
+
+**Live chat visuals** can follow a scratchpad as the agent edits it.
+See [Live chat visuals](#live-chat-visuals) for the binding format.
 
 `SessionUsage` shows the same figure as the header strip for a session the answer
 talks about: the latest request's input tokens and the share served from the
@@ -235,6 +246,36 @@ In the Sessions list, **Done** counts finished activity that this browser has
 yet to see. A native process observed before its transcript is available can
 appear in the list and show live activity. It contributes to **Done** after the
 transcript is indexed or matched to a saved conversation or archive.
+
+### Live chat visuals
+
+Ask the agent to keep one visual updated as work progresses. For tasks and
+flows, prefer the built-in task and flow views. For custom data, the agent
+can create a document scratchpad tagged `chat-data` and use its ID in a chat
+block. Only tag data intended for display. **Any generated HTML bound to the
+pad can read the entire JSON object.** Keep secrets and private notes out.
+
+For a doc containing `{"activeStage":"Build","progress":25}`, a webchat reply
+can display a progress bar with this block, substituting the real ID.
+
+```orc-ui
+{"root":"bar","source":{"padId":"<id>"},"elements":{"bar":{"type":"Progress","props":{"label":{"$state":"/activeStage"},"value":{"$state":"/progress"}}}}}
+```
+
+Use `$state` with a field name such as `progress` or a JSON pointer such as
+`/build/progress` for whole display properties on Metric, Progress, Table,
+KeyValue, Sparkline, Chart and Callout. Stack groups them. Keep buttons,
+entity references and inline state in separate blocks. For custom Html, use
+`addEventListener("orc-data", ({detail}) => { document.querySelector("output").textContent = detail.activeStage })`.
+The event carries the initial object and subsequent snapshots. Read the latest
+from `window.orcData` after delivery. This gives the frame no API access.
+
+The agent can [patch individual fields](./mcp.md) at milestones. Existing
+views follow revisions, including when you reopen chat. Expand for more
+space or open fullscreen. Layouts should wrap to the available width.
+Opening fullscreen or switching themes may restart an HTML frame.
+If the pad expires, is untagged or contains invalid data, the view reports
+the problem. Restore the same pad or correct its contents to resume.
 
 ### Review a flow in chat
 

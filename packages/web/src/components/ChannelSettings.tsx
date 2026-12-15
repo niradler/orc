@@ -1,4 +1,4 @@
-import type { AgentDefinition } from "@orc/core/agent-instances";
+import type { AgentDefinition } from "@orcai/core/agent-instances";
 import {
   CHANNEL_ANY,
   ChannelCommandsSchema,
@@ -15,7 +15,7 @@ import {
   channelCommands,
   isChannelCatchAll,
   validChannelCondition,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, LoaderCircle, Pencil } from "lucide-react";
 import { cloneElement, type ReactElement, useId, useState } from "react";

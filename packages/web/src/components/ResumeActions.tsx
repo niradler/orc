@@ -1,4 +1,4 @@
-import { nativeChatResumeUnavailableReason } from "@orc/core/chat";
+import { nativeChatResumeUnavailableReason } from "@orcai/core/chat";
 import {
   Check,
   ChevronDown,

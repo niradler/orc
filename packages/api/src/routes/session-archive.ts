@@ -1,17 +1,17 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { changes } from "@orc/core/changes";
-import { codingAgent } from "@orc/core/coding-agents";
-import { ValidationError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import { codingAgent } from "@orcai/core/coding-agents";
+import { ValidationError } from "@orcai/core/errors";
 import {
   ARCHIVE_MAX_BYTES,
   ArchiveIdentitySchema,
   ArchiveSearchSchema,
   ArchiveUploadSchema,
   SessionSyncInputSchema,
-} from "@orc/core/session-archive";
-import { SessionHandoffInputSchema } from "@orc/core/session-handoff";
-import { getSqlite } from "@orc/db/client";
-import { AgentProjectAccess } from "@orc/db/session-messages";
+} from "@orcai/core/session-archive";
+import { SessionHandoffInputSchema } from "@orcai/core/session-handoff";
+import { getSqlite } from "@orcai/db/client";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import type { MiddlewareHandler } from "hono";
 import { getHandoffService, handoffDto } from "../handoffs/service.js";
 import { clientOrigin } from "../lib/client-origin.js";

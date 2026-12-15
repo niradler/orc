@@ -1,4 +1,4 @@
-import type { ChannelView } from "@orc/core/channels";
+import type { ChannelView } from "@orcai/core/channels";
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import {

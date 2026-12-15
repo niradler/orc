@@ -188,10 +188,10 @@ curl -s -H "$H" -H "Content-Type: application/json" -X POST http://127.0.0.1:770
 
 ## TypeScript SDK
 
-`@orc/sdk` (`packages/sdk`) wraps the API. It reads `ORC_API_BASE` (or the configured host and port) and `api.secret` unless you pass them.
+`@orcai/sdk` (`packages/sdk`) wraps the API. It reads `ORC_API_BASE` (or the configured host and port) and `api.secret` unless you pass them.
 
 ```ts
-import { createOrcClient } from "@orc/sdk";
+import { createOrcClient } from "@orcai/sdk";
 
 const orc = createOrcClient({ baseUrl: "http://127.0.0.1:7700", secret: process.env.ORC_API_SECRET });
 const { data, error } = await orc.tasks.list({ status: "doing" });
@@ -468,7 +468,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `PATCH` | `/sessions/live/{id}` | Attach or detach a task, GitHub issue or pull request, rename (`display_title`), hide (`hidden`), or update an ORC chat's `notify`, `send_while_running`, model, effort or permission mode |
 | `GET` | `/sessions/live/{id}/transcript` | Paged transcript |
 | `GET` | `/sessions/live/{id}/analytics` | Analytics for the chat that owns this session |
-| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub links and up to 20 recent associated flow runs (`flow_runs`) |
+| `GET` | `/sessions/live/{id}/artifacts` | Scratchpads, tasks, GitHub links and up to 20 recent associated flow runs (`flow_runs`). Optional `updated_at` for tasks and scratchpads and `started_at` for runs are Unix milliseconds |
 | `GET` | `/sessions/live/{id}/pull-status?url=PR_URL` | Linked PR state, branch, head, checks and review decision |
 | `GET` | `/sessions/live/{id}/pull-review?url=PR_URL` | Linked PR diff, reviews and discussion |
 | `POST` | `/sessions/live/{id}/pull-review/comments?url=PR_URL` | Post a discussion comment, inline comment or reply to a linked PR at the supplied head |
@@ -486,6 +486,7 @@ or waiting. A completed chat or archived transcript still counts as history.
 | `GET` | `/sessions/archive` | Search archived session passages |
 | `POST` | `/session-handoffs` | Start a session handoff |
 | `GET` `POST` | `/chat/threads` | Chat threads; each carries `workingChildren` / `waitingChildren` (child work rollup) and `stopping` (a Stop was requested and the turn has not ended yet) |
+| `GET` | `/chat/threads/{id}/history?before=…` | Read an older native transcript page. Pass `view=inventory` to return only candidate messages containing links, UI blocks or image output. Follow the returned `before` cursor until null, even for empty filtered pages. |
 | `GET` | `/chat/threads/{id}/session` | Native session state for a thread: `changed`, `running`, `workingChildren`, `waitingChildren`, `stopping`, the settled `live` status and queued human answers. Optional `backgroundRunId` identifies the latest turn when it was started by the system and has finished, so a returning client can reload a missed reply. When idle, Claude reports active background work in `backgroundTasks`. An empty list means all work has finished |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |

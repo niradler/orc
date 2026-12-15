@@ -1,8 +1,8 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { NotFoundError } from "@orc/core/errors";
-import { GithubIssueUrlSchema, GithubSyncStateSchema } from "@orc/core/github-sync";
-import { getDb } from "@orc/db/client";
-import { projects } from "@orc/db/schema";
+import { NotFoundError } from "@orcai/core/errors";
+import { GithubIssueUrlSchema, GithubSyncStateSchema } from "@orcai/core/github-sync";
+import { getDb } from "@orcai/db/client";
+import { projects } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { githubFeed, readGithubIssue } from "../git/github.js";

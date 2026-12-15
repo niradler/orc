@@ -2,30 +2,30 @@ import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { permissionModeRank } from "@orc/core/agent-run";
-import { changes } from "@orc/core/changes";
-import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime, resolveExecHost } from "@orc/core/exec-host";
+import { permissionModeRank } from "@orcai/core/agent-run";
+import { changes } from "@orcai/core/changes";
+import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime, resolveExecHost } from "@orcai/core/exec-host";
 import {
   GithubPullUrlSchema,
   githubIssueReference,
   githubIssueWebUrl,
   githubPullReference,
-} from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
+} from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
 import {
   type SessionListItem,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionUpdateSchema,
   sessionMessageBackend,
-} from "@orc/core/session-messages";
-import { SessionCacheUsageSchema } from "@orc/core/usage";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/session-messages";
+import { SessionCacheUsageSchema } from "@orcai/core/usage";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { NotificationStore } from "@orcai/db/notifications";
 import {
   gateway_sessions,
   projects,
@@ -33,9 +33,9 @@ import {
   session_meta,
   sessions,
   tasks,
-} from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { AgentProjectAccess } from "@orc/db/session-messages";
+} from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import {
   and,
   asc,
@@ -1236,7 +1236,11 @@ app.openapi(
   },
 );
 
-const SessionArtifactLink = z.object({ id: z.string(), title: z.string() });
+const SessionArtifactLink = z.object({
+  id: z.string(),
+  title: z.string(),
+  updated_at: z.number().optional(),
+});
 
 app.openapi(
   createRoute({
@@ -1259,6 +1263,7 @@ app.openapi(
                       id: z.string(),
                       task_id: z.string().nullable(),
                       name: z.string(),
+                      started_at: z.number().optional(),
                       status: z.string(),
                     }),
                   )
@@ -1301,7 +1306,7 @@ app.openapi(
       .flatMap((session_id) => store.list({ session_id }))
       .filter((pad) => !pad.archived_at)
       .sort((a, b) => b.updated_at - a.updated_at)
-      .map(({ id, title }) => ({ id, title }));
+      .map(({ id, title, updated_at }) => ({ id, title, updated_at: updated_at * 1000 }));
     const linkedTaskId =
       session.gateway?.task_id ??
       (session.nativeId
@@ -1318,6 +1323,7 @@ app.openapi(
       .select({
         id: tasks.id,
         title: tasks.title,
+        updated_at: tasks.updated_at,
         status: tasks.status,
         github_issue: tasks.github_issue,
         github_issue_id: tasks.github_issue_id,
@@ -1334,12 +1340,12 @@ app.openapi(
       .all();
     const flowRuns = getSqlite()
       .query<
-        { id: string; task_id: string | null; name: string; status: string },
+        { id: string; task_id: string | null; name: string; status: string; started_at: number },
         [string, string]
       >(`
       WITH linked_tasks AS (SELECT value FROM json_each(?)),
            session_ids AS (SELECT value FROM json_each(?))
-      SELECT id, task_id, name, status FROM (
+      SELECT id, task_id, name, status, started_at FROM (
         SELECT id, task_id, flow_name AS name, status, started_at FROM flow_runs
         WHERE task_id IN linked_tasks OR id IN (
           SELECT flow_run_id FROM flow_node_runs WHERE gateway_session_id IN session_ids
@@ -1388,7 +1394,9 @@ app.openapi(
     return c.json(
       {
         chat_thread_id: session.chatId,
-        ...(flowRuns.length ? { flow_runs: flowRuns } : {}),
+        ...(flowRuns.length
+          ? { flow_runs: flowRuns.map((run) => ({ ...run, started_at: run.started_at * 1000 })) }
+          : {}),
         scratchpads,
         github_pulls: associations
           .filter(({ kind }) => kind === "github_pr")
@@ -1399,15 +1407,18 @@ app.openapi(
           task_id: tasksByIssue.get(reference)?.id ?? null,
           title: tasksByIssue.get(reference)?.title ?? null,
         })),
-        tasks: sessionTasks.map(({ id, title, status, github_issue, github_issue_id }) => ({
-          source: github_issue_id ? ("github" as const) : ("orc" as const),
-          id,
-          title,
-          status,
-          attached: attached.has(id),
-          github_issue:
-            github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
-        })),
+        tasks: sessionTasks.map(
+          ({ id, title, status, github_issue, github_issue_id, updated_at }) => ({
+            updated_at: updated_at.getTime(),
+            source: github_issue_id ? ("github" as const) : ("orc" as const),
+            id,
+            title,
+            status,
+            attached: attached.has(id),
+            github_issue:
+              github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
+          }),
+        ),
       },
       200,
     );

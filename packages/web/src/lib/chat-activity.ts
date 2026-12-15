@@ -1,4 +1,9 @@
-import { CHAT_ITEM_WINDOW, type ChatActivity, type ChatItem, type ChatTurn } from "@orc/core/chat";
+import {
+  CHAT_ITEM_WINDOW,
+  type ChatActivity,
+  type ChatItem,
+  type ChatTurn,
+} from "@orcai/core/chat";
 import { type ChatTool, type ToolView, toolView } from "./chat-tools";
 
 export type TurnTiming = Partial<ChatTurn>;

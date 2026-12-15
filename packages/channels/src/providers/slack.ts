@@ -1,6 +1,6 @@
-import type { ChannelInbound } from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES } from "@orc/core/session-file-types";
+import type { ChannelInbound } from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES } from "@orcai/core/session-file-types";
 import {
   type ChannelAttachment,
   type ChannelProvider,

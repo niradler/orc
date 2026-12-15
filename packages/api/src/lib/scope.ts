@@ -1,6 +1,6 @@
-import { NotFoundError } from "@orc/core/errors";
-import type { ScopeQuery } from "@orc/core/scope";
-import { getSqlite } from "@orc/db/client";
+import { NotFoundError } from "@orcai/core/errors";
+import type { ScopeQuery } from "@orcai/core/scope";
+import { getSqlite } from "@orcai/db/client";
 
 /** The project a scope query names, or null for global (scope "global" or no project). */
 export function resolveScopeProject(input: ScopeQuery): string | null {

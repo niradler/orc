@@ -1,5 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs";
-import type { HostRuntime } from "@orc/core/exec-host";
+import type { HostRuntime } from "@orcai/core/exec-host";
 
 const LOCAL_CHUNK_BYTES = 256 * 1024;
 const REMOTE_CHUNK_BYTES = 8 * 1024 * 1024;

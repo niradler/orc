@@ -5,9 +5,9 @@ import type {
   ChatQuestion,
   ChatSubagentPayload,
   CompactionContext,
-} from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import type { AgentCapabilities } from "@orc/core/types";
+} from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import type { AgentCapabilities } from "@orcai/core/types";
 import type { OrcMcpMode } from "./orc-mcp.js";
 import type { RuleGap, SessionRuleGuard } from "./rules.js";
 

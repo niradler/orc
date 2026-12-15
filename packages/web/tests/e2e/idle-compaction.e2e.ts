@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, type Route, test } from "@playwright/test";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 

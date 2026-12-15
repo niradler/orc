@@ -25,7 +25,7 @@ Four kinds of problem stand out:
    - MCP has a switch with 60+ cases, and `task_create` duplicates the API handler (R-18).
 4. **The #111 hazard is still in the bundled CLI.**
    - Two `import.meta.main` blocks that use top-level await make 18 bundled module initialisers async.
-   - In the bundle, the `@orc/mcp` barrel still calls its child initialisers without awaiting them. It only works today because of import order (R-6).
+   - In the bundle, the `@orcai/mcp` barrel still calls its child initialisers without awaiting them. It only works today because of import order (R-6).
    - CLI startup is about 290 ms, against about 80 ms for a CLI that loads only the task command, because every command eagerly loads api, runner, gateway, knowledge and claude-agent-sdk (R-10).
 
 **Quick wins** (S effort, High or Med impact): R-1, R-2, R-3, R-5, R-6, R-8, R-9, R-12, R-13, R-17, R-19, R-21, R-22, R-26.
@@ -114,7 +114,7 @@ Related, in the same file: `triggerTaskCheck` (`:236-247`) drops triggers that a
 - `cli/src/commands/daemon.ts:291`: `process.kill(pid,"SIGTERM")` is an immediate terminate on Windows, so the shutdown hooks (`stopGateway`, `stopWatchers`, `removePid`) never run.
 - A correct implementation already exists: `api/src/terminals/spawn.ts:22` `killProcessTree` (`taskkill /F /T` on Windows, process group on POSIX).
 
-**Fix:** move it to `@orc/core/process` as one shared helper:
+**Fix:** move it to `@orcai/core/process` as one shared helper:
 
 ```ts
 export async function killTree(proc: Subprocess, graceMs = 5000): Promise<void>
@@ -140,15 +140,15 @@ export async function killTree(proc: Subprocess, graceMs = 5000): Promise<void>
 **Evidence**
 - `mcp/src/index.ts:5-8` and `knowledge/src/parsers/worker.ts:47` both have `if (import.meta.main) … await …`.
 - In the bundle, Bun turns `import.meta.main` into `if (false)` but still marks those modules (and everything that imports them) as async `__esm` initialisers. A test build of the CLI with the package's own build flags shows 18 async initialisers: knowledge, kb-tools, tools, the mcp server and barrel, and the api `mcp`, `mcp-tool`, `rules`, `server` and `runtime` modules.
-- The bundled `@orc/mcp` barrel initialiser still runs `init_server3(); init_tools();` **without await**, which is exactly the #111 bug.
+- The bundled `@orcai/mcp` barrel initialiser still runs `init_server3(); init_tools();` **without await**, which is exactly the #111 bug.
 - `api/src/routes/mcp.ts:5` still imports that barrel. It only works because `mcp-tool.ts` happens to await `init_tools()` earlier in the same `Promise.all`.
 - Related fragile patterns:
-  - `cli/src/index.ts:90` and `daemon.ts:275` start the server as a side effect of `await import("@orc/api")`, whose entry is itself a top-level await (`api/src/index.ts:3`).
-  - `kb.ts:15` imports the `@orc/knowledge` barrel, which puts a top-level `await init_src6()` into the CLI entry.
+  - `cli/src/index.ts:90` and `daemon.ts:275` start the server as a side effect of `await import("@orcai/api")`, whose entry is itself a top-level await (`api/src/index.ts:3`).
+  - `kb.ts:15` imports the `@orcai/knowledge` barrel, which puts a top-level `await init_src6()` into the CLI entry.
 
 **Fix**
 - Move both `import.meta.main` blocks into dedicated entry files (`mcp/src/main.ts`, `knowledge/src/parsers/worker-main.ts`) and point `registry.ts:93` at the new one.
-- Import `@orc/mcp/server` and `@orc/mcp/meta-tools` directly. AGENTS.md already says "no barrel re-exports", and `index.ts` re-exports with `export *`.
+- Import `@orcai/mcp/server` and `@orcai/mcp/meta-tools` directly. AGENTS.md already says "no barrel re-exports", and `index.ts` re-exports with `export *`.
 - Replace side-effect imports with an explicit `startApi()` export.
 - Add a `validate:package` assertion that fails when the bundle contains `__esm(async`.
 
@@ -193,10 +193,10 @@ export async function killTree(proc: Subprocess, graceMs = 5000): Promise<void>
 
 **Evidence**
 - `cli/src/index.ts:6-21` statically imports every command module, and those pull in the heavy packages:
-  - `daemon.ts:12-23` imports `@orc/api/lifecycle`, `@orc/gateway` and `@orc/runner`.
-  - `doctor.ts:1` imports `@orc/agent-runtime`. `agent-runtime/src/claude-sdk.ts:2` statically imports `@anthropic-ai/claude-agent-sdk` (an external), so the bundle cannot even start without it.
-  - `kb.ts:15` imports the `@orc/knowledge` barrel for two symbols.
-  - `rules.ts:10-12` imports `@orc/db`.
+  - `daemon.ts:12-23` imports `@orcai/api/lifecycle`, `@orcai/gateway` and `@orcai/runner`.
+  - `doctor.ts:1` imports `@orcai/agent-runtime`. `agent-runtime/src/claude-sdk.ts:2` statically imports `@anthropic-ai/claude-agent-sdk` (an external), so the bundle cannot even start without it.
+  - `kb.ts:15` imports the `@orcai/knowledge` barrel for two symbols.
+  - `rules.ts:10-12` imports `@orcai/db`.
 - Measured: the bundle is 7.94 MB and `orc --help` takes about 290 ms. A bundle with only commander and the task command is 0.32 MB and takes about 80 ms. Bare `bun` takes 44 ms.
 - Knock-on cost: in the bundled build, each KB parse spawns the full CLI (`knowledge/src/parsers/registry.ts:102`, `[execPath, Bun.main, PARSER_WORKER_COMMAND, …]`), so ingest pays the startup cost per file.
 
@@ -207,9 +207,9 @@ const lazy = (load: () => Promise<{ register(cmd: Command): void }>) => …
 program.command("daemon").description(...).action(async (...a) => (await import("./commands/daemon.js")).run(...a));
 ```
 
-- Keep thin SDK-only commands (task, mem, job, project) static, and dynamic-import `@orc/api`, `@orc/runner`, `@orc/gateway`, `@orc/knowledge` and `@orc/agent-runtime` inside their actions.
+- Keep thin SDK-only commands (task, mem, job, project) static, and dynamic-import `@orcai/api`, `@orcai/runner`, `@orcai/gateway`, `@orcai/knowledge` and `@orcai/agent-runtime` inside their actions.
 - In `claude-sdk.ts`, make `query`/`HOOK_EVENTS` lazy (`:624` already dynamic-imports the SDK).
-- Import `@orc/knowledge/worker` (already exported) for the parser worker.
+- Import `@orcai/knowledge/worker` (already exported) for the parser worker.
 - Give the parser worker its own small entry (see R-6) so it doesn't boot the CLI.
 
 ## R-11 CLI exits 0 on API errors, `--json` errors print `[object Object]`, 4 helper variants
@@ -336,7 +336,7 @@ They disagree on three things:
 - **Bind-address mapping:** the SDK does not map `0.0.0.0`/`::` to loopback (`mcp/src/api-client.ts:7` and `exec-host.ts:168` do), so `host: "::"` gives `http://:::7700`.
 - **Secret trimming:** `configuredApiSecret` is used in only some of them.
 
-**Fix:** `@orc/core/api-endpoint.ts` exporting `resolveApiBase(config = loadConfig())`, which handles `ORC_API_BASE`, maps the bind address to loopback and brackets IPv6, plus `resolveApiAuthHeaders()`. Make every site above call it.
+**Fix:** `@orcai/core/api-endpoint.ts` exporting `resolveApiBase(config = loadConfig())`, which handles `ORC_API_BASE`, maps the bind address to loopback and brackets IPv6, plus `resolveApiAuthHeaders()`. Make every site above call it.
 
 ## R-18 MCP: switch with 60+ cases, unvalidated `args as` casts, `task_create` drifted from API
 
@@ -347,13 +347,13 @@ They disagree on three things:
 - `api/src/rule-builtins.ts:124-138` calls `executeTool("context"|"session_snapshot"|…)` directly and skips that validation.
 - `task_create` (`tools.ts:1207-1257`) runs its own `db.insert(tasks)` and `triggerTaskCheck`, a copy of `api/src/routes/tasks.ts:452-491`. It has already drifted: the API uses `title: z.string().min(1).max(500)` (`tasks.ts:82`), MCP uses `title: z.string()` (`tools.ts:306`).
 - 11 direct `getDb`/`getSqlite` uses in `tools.ts`.
-- 8 dynamic imports of static modules (`tools.ts:2006-2168`, for example `await import("@orc/core/flow-service")`). They hide the dependency graph (R-24) and add bundle-ordering risk (R-6).
+- 8 dynamic imports of static modules (`tools.ts:2006-2168`, for example `await import("@orcai/core/flow-service")`). They hide the dependency graph (R-24) and add bundle-ordering risk (R-6).
 - The input schemas are already Zod (`server.ts:33`, `meta-tools.ts:67`). The duplication is in validation and handlers, not JSON schema.
 
 **Fix**
 - A registry, `defineTool({ name, description, input: z.object(...), run(input: z.infer<…>, ctx) })`, one file per domain (`tools/task.ts`, `tools/memory.ts`, `tools/flow.ts`, `tools/session.ts`, `tools/kb.ts`).
 - `executeTool` becomes lookup → `input.parse(args)` → `run`, so validation lives in one place for every transport.
-- Move `CreateTaskSchema` and `createTask()` into `@orc/task-service` and derive the MCP input with `.omit({project_id}).extend({project})`.
+- Move `CreateTaskSchema` and `createTask()` into `@orcai/task-service` and derive the MCP input with `.omit({project_id}).extend({project})`.
 
 ## R-19 Rule poller re-runs DDL + PRAGMA every 2 s; rule actions run strictly one at a time ⚡
 
@@ -450,12 +450,12 @@ They disagree on three things:
 ## R-24 Package dependency cycles hidden behind dynamic imports
 
 **Evidence** (from `package.json` workspace dependencies and the source imports):
-- **`@orc/runner` ↔ `@orc/task-service`.**
+- **`@orcai/runner` ↔ `@orcai/task-service`.**
   - runner imports task-service statically (`flow-runner.ts:20`, `orc-task-provider.ts:9`).
-  - task-service declares `@orc/runner` and reaches back with `await import("@orc/runner/flow-runner")` and `import("@orc/runner/task-loop")` (`task-service/src/transitions.ts:236,244`).
+  - task-service declares `@orcai/runner` and reaches back with `await import("@orcai/runner/flow-runner")` and `import("@orcai/runner/task-loop")` (`task-service/src/transitions.ts:236,244`).
   - So the status-transition service needs the flow engine and the flow engine needs the transition service. The dynamic import only hides the cycle from the bundler; it is still an async edge of the kind behind R-6.
-- **`@orc/api` ↔ `@orc/mcp`.** api depends on mcp. `mcp/package.json:31` lists `@orc/api` as a devDependency, and only `mcp.test.ts` uses it. That is harmless at runtime but makes workspace builds order-sensitive.
-- **Dynamic imports of modules that could be static:** `api/src/routes/flows.ts:352,403,417,433` and `tasks.ts:567` dynamic-import `@orc/runner/flow-runner`, which api already depends on statically. The same applies to `mcp/src/tools.ts:2006-2168` (R-18).
+- **`@orcai/api` ↔ `@orcai/mcp`.** api depends on mcp. `mcp/package.json:31` lists `@orcai/api` as a devDependency, and only `mcp.test.ts` uses it. That is harmless at runtime but makes workspace builds order-sensitive.
+- **Dynamic imports of modules that could be static:** `api/src/routes/flows.ts:352,403,417,433` and `tasks.ts:567` dynamic-import `@orcai/runner/flow-runner`, which api already depends on statically. The same applies to `mcp/src/tools.ts:2006-2168` (R-18).
 
 **Fix:** invert the task-service → runner edge with an injected hook.
 
@@ -466,7 +466,7 @@ export const transitionHooks = { onExternalStatus: async (_id, _s, _a) => {}, on
 transitionHooks.onExternalStatus = onTaskStatusChangedExternally; transitionHooks.onTaskFreed = triggerTaskCheck;
 ```
 
-Then remove `@orc/runner` from task-service's dependencies and turn the api/mcp dynamic imports into static ones. Move the mcp test that needs `@orc/api` into `packages/api`.
+Then remove `@orcai/runner` from task-service's dependencies and turn the api/mcp dynamic imports into static ones. Move the mcp test that needs `@orcai/api` into `packages/api`.
 
 ## R-25 Errors swallowed silently, plus floating promises
 
@@ -481,7 +481,7 @@ Then remove `@orc/runner` from task-service's dependencies and turn the api/mcp 
 | `claude.ts:191-194`, `codex.ts:184-187` | `catch {}` around `JSON.parse` *and* the handler, so handler bugs vanish. |
 | `gateway/manager.ts:145,160`, `human-requests.ts:55`, `slack.ts:140`, `preview-manager.ts:123`; `watcher.ts:31,54`; `flow-runner.ts:62,1434,1481`; `mcp/tools.ts:1612`; `cli daemon.ts:139,192,205,234`; `core/logger.ts:66,79` | Bare `catch {}` / `.catch(() => {})`. Close paths should at least log at debug level. Errors in the attention scan and in adapter stop should log at warn. |
 
-**Fix:** add `ignoreError(ns, label)` (logs at debug level) and `logRejection(ns, label)` helpers in `@orc/core/logger`. They make intentional swallowing explicit and searchable, and a Biome `noEmptyBlockStatements` rule then catches regressions.
+**Fix:** add `ignoreError(ns, label)` (logs at debug level) and `logRejection(ns, label)` helpers in `@orcai/core/logger`. They make intentional swallowing explicit and searchable, and a Biome `noEmptyBlockStatements` rule then catches regressions.
 
 ## R-26 Desktop overwrites the user's whole `config.json` on a parse error ⚡
 

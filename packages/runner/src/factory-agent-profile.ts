@@ -1,19 +1,19 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { backendSupportsToolAllowlist, chatBackendFor, hasBackend } from "@orc/agent-runtime";
-import { agentDefinition } from "@orc/core/agent-instance-files";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { selectedAssistantProvider } from "@orc/core/assistant-runtime";
-import { AssistantSettingsSchema } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import type { FlowNode } from "@orc/core/flow";
-import { orcHome } from "@orc/core/home";
-import { packageRevision, readPackage } from "@orc/core/package-service";
-import { providerForAgent, readProviderSettings } from "@orc/core/provider-service";
-import { renderSkillInstructions } from "@orc/core/skill-service";
-import { getSqlite } from "@orc/db/client";
-import { SkillHistory } from "@orc/db/skill-history";
+import { backendSupportsToolAllowlist, chatBackendFor, hasBackend } from "@orcai/agent-runtime";
+import { agentDefinition } from "@orcai/core/agent-instance-files";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { selectedAssistantProvider } from "@orcai/core/assistant-runtime";
+import { AssistantSettingsSchema } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import type { FlowNode } from "@orcai/core/flow";
+import { orcHome } from "@orcai/core/home";
+import { packageRevision, readPackage } from "@orcai/core/package-service";
+import { providerForAgent, readProviderSettings } from "@orcai/core/provider-service";
+import { renderSkillInstructions } from "@orcai/core/skill-service";
+import { getSqlite } from "@orcai/db/client";
+import { SkillHistory } from "@orcai/db/skill-history";
 
 export function resolveFactoryAgent(node: FlowNode, projectId: string, workspace?: string) {
   const db = getSqlite();

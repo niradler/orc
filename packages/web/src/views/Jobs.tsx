@@ -1,4 +1,4 @@
-import { PICKUP_COMMAND } from "@orc/core/job-actions";
+import { PICKUP_COMMAND } from "@orcai/core/job-actions";
 import { Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { Job, JobTriggerType } from "@/api/client";

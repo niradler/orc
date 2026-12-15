@@ -1,23 +1,23 @@
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { readPeerResponse } from "@orc/agent-runtime";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
+import { readPeerResponse } from "@orcai/agent-runtime";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
 import {
   ConflictError,
   ForbiddenError,
   UnauthorizedError,
   ValidationError,
-} from "@orc/core/errors";
-import { installationIdentity } from "@orc/core/installation";
-import { decryptSecret, encryptSecret } from "@orc/core/secrets";
+} from "@orcai/core/errors";
+import { installationIdentity } from "@orcai/core/installation";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
 import {
   type TeamChange,
   type TeamGrant,
   TeamKeySchema,
   TeamSettingsSchema,
   type TeamToken,
-} from "@orc/core/team";
-import { AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/team";
+import { AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
 import { sign, verify } from "hono/jwt";
 import { z } from "zod";
 import { secretMatches } from "../lib/access-tokens.js";

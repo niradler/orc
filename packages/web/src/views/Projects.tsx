@@ -1,11 +1,11 @@
-import { DEFAULT_GITHUB_STATUS_LABELS } from "@orc/core/github-sync";
-import { ttlDaysLeft } from "@orc/core/ttl";
+import { DEFAULT_GITHUB_STATUS_LABELS } from "@orcai/core/github-sync";
+import { ttlDaysLeft } from "@orcai/core/ttl";
 import {
   defaultWorkspaceEnvironment,
   parseWorkspaceEnvironment,
   type WorkspaceEnvironment,
   WorkspaceEnvironmentSchema,
-} from "@orc/core/workspace-settings";
+} from "@orcai/core/workspace-settings";
 import { Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";

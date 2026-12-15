@@ -1,8 +1,8 @@
-import { changes } from "@orc/core/changes";
-import type { ExecHost } from "@orc/core/exec-host";
-import { createJobOutputRedactor } from "@orc/core/job-environment";
-import { createLogger } from "@orc/core/logger";
-import { getRegisteredSecrets, redactRegisteredSecrets } from "@orc/core/secret-redactor";
+import { changes } from "@orcai/core/changes";
+import type { ExecHost } from "@orcai/core/exec-host";
+import { createJobOutputRedactor } from "@orcai/core/job-environment";
+import { createLogger } from "@orcai/core/logger";
+import { getRegisteredSecrets, redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import {
   ensureWorkspaceEnvironment,
   parseWorkspaceEnvironment,
@@ -13,16 +13,16 @@ import {
   workspacePortEnv,
   worktreeDir,
   worktreeRoot,
-} from "@orc/core/workspace-environment";
-import { getSqlite } from "@orc/db/client";
-import { resolveProjectSecretEnv } from "@orc/db/project-secrets";
-import type { projects } from "@orc/db/schema";
+} from "@orcai/core/workspace-environment";
+import { getSqlite } from "@orcai/db/client";
+import { resolveProjectSecretEnv } from "@orcai/db/project-secrets";
+import type { projects } from "@orcai/db/schema";
 import {
   clearWorkspacePreview,
   setWorkspacePreview,
   workspaceEnvironmentByPath,
   workspaceEnvironmentStore,
-} from "@orc/db/workspaces";
+} from "@orcai/db/workspaces";
 import type { TerminalInfo } from "../terminals/manager.js";
 
 const logger = createLogger("api:workspaces");

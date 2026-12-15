@@ -1,12 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync } from "node:fs";
-import { globalConfigPath, updateGlobalConfig } from "@orc/core/config";
+import { globalConfigPath, updateGlobalConfig } from "@orcai/core/config";
 import {
   DEFAULT_MCP_PROMPTS,
   type McpPrompt,
   McpPromptListSchema,
   McpPromptSchema,
-} from "@orc/core/mcp-prompts";
+} from "@orcai/core/mcp-prompts";
 
 /** Built-ins are seeded only when the table is first created, so deleting one sticks. */
 export function installMcpPrompts(sqlite: Database): void {

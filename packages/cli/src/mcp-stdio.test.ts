@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
 
 // Regression for the bundled-barrel race (#111): `orc mcp` started serving
 // before the tool registry was initialized, so every tools/call failed with

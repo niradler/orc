@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import type { AgentCapabilities } from "@orc/core/types";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import type { AgentCapabilities } from "@orcai/core/types";
 import {
   agentEffort,
   agentEffortChoices,

@@ -3,7 +3,7 @@
  * every file via `import ... with { type: "file" }`.  The generated module
  * exports a `WEB_ASSETS` map of { urlPath → embeddedBunfsPath }.
  *
- * Run AFTER the web dashboard has been built (`bun run --filter @orc/web build`).
+ * Run AFTER the web dashboard has been built (`bun run --filter @orcai/web build`).
  * Output: packages/cli/src/_web-manifest.generated.ts
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";

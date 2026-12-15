@@ -1,4 +1,4 @@
-import { nativeChatAgent, nativeChatResumeUnavailableReason } from "@orc/core/chat";
+import { nativeChatAgent, nativeChatResumeUnavailableReason } from "@orcai/core/chat";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, Check, ChevronLeft, ChevronRight, Copy, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

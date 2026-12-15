@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { AgentDefinition } from "@orc/core/agent-instances";
+import type { AgentDefinition } from "@orcai/core/agent-instances";
 import { expect, type Page, test } from "@playwright/test";
 import { apiPost, gotoView, tid, toggleThemeInPlace } from "./_helpers";
 

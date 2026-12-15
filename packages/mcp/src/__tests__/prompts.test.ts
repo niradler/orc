@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { DEFAULT_MCP_PROMPTS } from "@orc/core/mcp-prompts";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { DEFAULT_MCP_PROMPTS } from "@orcai/core/mcp-prompts";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { z } from "zod";
 import { createMcpServer } from "../server.js";
 import { toolDefinitions } from "../tools.js";

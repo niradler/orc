@@ -1,5 +1,5 @@
-import type { ChatMessage, ChatThread } from "@orc/core/chat";
-import { parseSessionDeliveryEnvelope } from "@orc/core/session-messages";
+import type { ChatMessage, ChatThread } from "@orcai/core/chat";
+import { parseSessionDeliveryEnvelope } from "@orcai/core/session-messages";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import {

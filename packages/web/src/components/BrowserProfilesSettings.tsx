@@ -1,4 +1,4 @@
-import type { PreviewImportSource, PreviewProfile } from "@orc/core/desktop-preview";
+import type { PreviewImportSource, PreviewProfile } from "@orcai/core/desktop-preview";
 import { useEffect, useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";

@@ -5,17 +5,17 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { resetConfig, skillVisibility, updateGlobalConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
+import { resetConfig, skillVisibility, updateGlobalConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
 import {
   createSkill,
   getUserSkillsDir,
   readSkill,
   reloadCache,
   type SkillRefContent,
-} from "@orc/core/skill-service";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { SkillHistory } from "@orc/db/skill-history";
+} from "@orcai/core/skill-service";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { SkillHistory } from "@orcai/db/skill-history";
 import { createMcpServer } from "../server.js";
 import { SKILLS_EXTENSION_ID } from "../skill-resources.js";
 

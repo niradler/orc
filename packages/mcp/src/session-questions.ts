@@ -1,4 +1,4 @@
-import type { ChatQuestion } from "@orc/core/chat";
+import type { ChatQuestion } from "@orcai/core/chat";
 import type { ElicitFn } from "./code-mode.js";
 
 export type PendingQuestion = { session_id: string; run_id: string; question: ChatQuestion };

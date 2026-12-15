@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { withTaskAudit } from "@orc/db/task-audit";
+import { withTaskAudit } from "@orcai/db/task-audit";
 
 type BlockerInfo = { id: string; title: string; status: string };
 

@@ -1,4 +1,4 @@
-import type { UsageQuota } from "@orc/core/usage";
+import type { UsageQuota } from "@orcai/core/usage";
 import { ChevronDown } from "lucide-react";
 import { HelpPopover } from "@/components/HelpPopover";
 import { cn } from "@/lib/utils";

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { scheduleOneShotJob, unscheduleJob } from "../scheduler.js";
 
 beforeAll(() => {

@@ -1,4 +1,4 @@
-import type { AgentDefinition, AgentInventory } from "@orc/core/agent-instances";
+import type { AgentDefinition, AgentInventory } from "@orcai/core/agent-instances";
 import type {
   ChannelConnection,
   ChannelPairingView,
@@ -6,16 +6,16 @@ import type {
   ChannelReceipt,
   ChannelSend,
   ChannelView,
-} from "@orc/core/channels";
-import { loadConfig, resolveApiBase } from "@orc/core/config";
-import type { GithubSyncState } from "@orc/core/github-sync";
+} from "@orcai/core/channels";
+import { loadConfig, resolveApiBase } from "@orcai/core/config";
+import type { GithubSyncState } from "@orcai/core/github-sync";
 import type {
   HumanRequest,
   HumanRequestInput,
   HumanRequestSnoozeInput,
   HumanRespondPayload,
   SecretClaimResult,
-} from "@orc/core/human-requests";
+} from "@orcai/core/human-requests";
 import type {
   KbCallSource,
   KbComment,
@@ -51,7 +51,7 @@ import type {
   KbUrlAdd,
   KbUsageStats,
   KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import type {
   NotificationDelivery,
   NotificationFilter,
@@ -59,38 +59,38 @@ import type {
   NotificationPage,
   NotificationUpdate,
   OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import type {
   PortForward,
   PortForwardInput,
   PortForwardPage,
   PortProxySettings,
-} from "@orc/core/port-proxy";
-import type { PackageDiscovery } from "@orc/core/primitive-types";
+} from "@orcai/core/port-proxy";
+import type { PackageDiscovery } from "@orcai/core/primitive-types";
 import type {
   ProjectSecretCheck,
   ProjectSecretCheckResult,
   ProjectSecretMetadata,
   ProjectSecretRotate,
   ProjectSecretUpsert,
-} from "@orc/core/project-secrets";
-import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orc/core/push";
-import type { RuleTemplate } from "@orc/core/rule-catalog";
-import type { RuleEventCapability, RuleHookBackend } from "@orc/core/rule-events";
-import type { RuleDecision, RuleEvent, RulePolicy, RuleRevision } from "@orc/core/rule-types";
+} from "@orcai/core/project-secrets";
+import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orcai/core/push";
+import type { RuleTemplate } from "@orcai/core/rule-catalog";
+import type { RuleEventCapability, RuleHookBackend } from "@orcai/core/rule-events";
+import type { RuleDecision, RuleEvent, RulePolicy, RuleRevision } from "@orcai/core/rule-types";
 import type {
   ArchiveSearchResult,
   ArchiveSession,
   ArchiveUploadInput,
-} from "@orc/core/session-archive";
+} from "@orcai/core/session-archive";
 import type {
   SessionHandoff,
   SessionHandoffInput,
   SessionHandoffUpload,
-} from "@orc/core/session-handoff";
-import type { SessionAssociation } from "@orc/core/session-messages";
-import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
-import type { SkillDownload } from "@orc/core/skill-download";
+} from "@orcai/core/session-handoff";
+import type { SessionAssociation } from "@orcai/core/session-messages";
+import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orcai/core/session-send";
+import type { SkillDownload } from "@orcai/core/skill-download";
 import type {
   LocalSkillAgentListing,
   LocalSkillImportItem,
@@ -103,8 +103,8 @@ import type {
   SkillImportOrigin,
   SkillSyncInput,
   SkillSyncResult,
-} from "@orc/core/skill-import-types";
-import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
+} from "@orcai/core/skill-import-types";
+import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orcai/core/usage";
 import type {
   AgentBackendInfo,
   AgentFull,
@@ -884,7 +884,7 @@ export function createOrcClient(options?: OrcClientOptions) {
           previous,
         }),
       thread: (id: string) =>
-        c<import("@orc/core/chat").ChatThread>(
+        c<import("@orcai/core/chat").ChatThread>(
           "POST",
           `/agent-instances/${encodeURIComponent(id)}/thread`,
         ),
@@ -944,12 +944,12 @@ export function createOrcClient(options?: OrcClientOptions) {
 
     chat: {
       capabilities: (agent: string, threadId?: string) =>
-        c<{ backend: string; capabilities: import("@orc/core/types").AgentCapabilities }>(
+        c<{ backend: string; capabilities: import("@orcai/core/types").AgentCapabilities }>(
           "GET",
           `/chat/capabilities?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`,
         ),
       steer: (runId: string, input: string, requestId: string = crypto.randomUUID()) =>
-        c<import("@orc/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
+        c<import("@orcai/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
           input,
           requestId,
         }),

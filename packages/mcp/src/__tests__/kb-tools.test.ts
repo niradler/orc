@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import { executeTool } from "../tools.js";
 
 const human = { source: "ui" as const, actor: {} };

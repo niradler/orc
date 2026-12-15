@@ -1,5 +1,9 @@
-import type { ChatQuestion, ChatThread } from "@orc/core/chat";
-import type { SessionDelivery, SessionTurnOrigin, SessionUpdate } from "@orc/core/session-messages";
+import type { ChatQuestion, ChatThread } from "@orcai/core/chat";
+import type {
+  SessionDelivery,
+  SessionTurnOrigin,
+  SessionUpdate,
+} from "@orcai/core/session-messages";
 
 export const activeTurns = new Set<string>();
 

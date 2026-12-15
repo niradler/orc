@@ -1,4 +1,4 @@
-import type { AssistantSelection } from "@orc/core/chat";
+import type { AssistantSelection } from "@orcai/core/chat";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createContext } from "react";
 import { api } from "@/api/client";

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { displayPath } from "@orc/core/display-path";
+import { displayPath } from "@orcai/core/display-path";
 import { expect } from "@playwright/test";
 import {
   API_SECRET,

@@ -1,5 +1,5 @@
 {
-  "name": "@orc/channels",
+  "name": "@orcai/channels",
   "version": "0.1.81",
   "type": "module",
   "exports": {
@@ -20,8 +20,8 @@
   },
   "dependencies": {
     "@niradler55/earshot": "^0.0.4",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
     "marked": "^18.0.11"
   }
 }

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeRegistration } from "@orc/core/live-session";
+import { writeRegistration } from "@orcai/core/live-session";
 import { expect, test } from "@playwright/test";
 import { showSessionSection } from "./_chat-ui";
 import { apiGet, apiPost, gotoView } from "./_helpers";

@@ -1,11 +1,17 @@
-import { appendChatActivity, type ChatMessage } from "@orc/core/chat";
+import { createHash } from "node:crypto";
+import { appendChatActivity, type ChatMessage } from "@orcai/core/chat";
 import type { TranscriptTurn } from "./transcript.js";
 
 /** Display the imported transcript without replaying it as a new prompt. */
-export function chatHistory(turns: TranscriptTurn[], agent: string, model?: string): ChatMessage[] {
+export function chatHistory(
+  turns: TranscriptTurn[],
+  agent: string,
+  model?: string,
+  origin?: { threadId: string; offset: number },
+): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const timed = new Set<ChatMessage>();
-  for (const turn of turns) {
+  for (const [index, turn] of turns.entries()) {
     if (turn.role === "system") continue;
     const content = turn.blocks
       .filter((block) => block.type === "text")
@@ -14,7 +20,12 @@ export function chatHistory(turns: TranscriptTurn[], agent: string, model?: stri
     const timestamp = turn.time ? Date.parse(turn.time) : Number.NaN;
     const turnModel = turn.model ?? model;
     const message: ChatMessage = {
-      id: crypto.randomUUID(),
+      // A transcript page can be read first for the Inspector, then for chat at another offset.
+      id: origin
+        ? createHash("sha256")
+            .update(JSON.stringify([origin.threadId, origin.offset + index, turn.role, content]))
+            .digest("hex")
+        : crypto.randomUUID(),
       role: turn.role === "user" ? "user" : "assistant",
       content,
       timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),

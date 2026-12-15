@@ -2,20 +2,20 @@ import {
   TERMINAL_LAUNCH_SUPPORT,
   type TerminalLaunchOptions,
   terminalLaunchArgs,
-} from "@orc/core/chat-options";
+} from "@orcai/core/chat-options";
 import {
   agentForSessionBackend,
   CODING_AGENTS,
   type CodingAgent,
   codingAgent,
   enabledAgents,
-} from "@orc/core/coding-agents";
-import { ValidationError } from "@orc/core/errors";
+} from "@orcai/core/coding-agents";
+import { ValidationError } from "@orcai/core/errors";
 import {
   providerExecutable,
   providerForAgent,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 
 export const LAUNCH_KINDS: readonly string[] = ["shell", ...CODING_AGENTS.map((agent) => agent.id)];
 

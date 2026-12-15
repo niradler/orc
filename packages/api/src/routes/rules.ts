@@ -1,24 +1,24 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError } from "@orc/core/errors";
-import { resolveExecHost } from "@orc/core/exec-host";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import { RULE_CATALOG } from "@orc/core/rule-catalog";
-import { RULE_EVENT_ADAPTERS } from "@orc/core/rule-events";
-import { nativeHookQuestions } from "@orc/core/rule-hooks";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError } from "@orcai/core/errors";
+import { resolveExecHost } from "@orcai/core/exec-host";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import { RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import { nativeHookQuestions } from "@orcai/core/rule-hooks";
 import {
   EventRuleSchema,
   RuleAskUserSchema,
   RuleCommandProcessorSchema,
   RuleOrcActionSchema,
   RuleScriptSchema,
-} from "@orc/core/rule-types";
-import { RuleEventSchema, RulePolicySchema } from "@orc/core/rules";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RULE_HISTORY_LIMIT, RuleStore } from "@orc/db/rules";
+} from "@orcai/core/rule-types";
+import { RuleEventSchema, RulePolicySchema } from "@orcai/core/rules";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RULE_HISTORY_LIMIT, RuleStore } from "@orcai/db/rules";
 import { bodyLimit } from "hono/body-limit";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";

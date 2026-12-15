@@ -9,17 +9,17 @@ import {
   NativeSessionUnavailableError,
   registerBackend,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { ChannelService } from "@orc/channels";
-import type { ChannelTransport } from "@orc/channels/providers/base";
-import { githubTransport } from "@orc/channels/providers/github";
-import { resetConfig, updateGlobalConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { getLogDir } from "@orc/core/logger";
-import { ChannelStore } from "@orc/db/channels";
-import { createTestDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { AgentProjectAccess } from "@orc/db/session-messages";
+} from "@orcai/agent-runtime";
+import { ChannelService } from "@orcai/channels";
+import type { ChannelTransport } from "@orcai/channels/providers/base";
+import { githubTransport } from "@orcai/channels/providers/github";
+import { resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { getLogDir } from "@orcai/core/logger";
+import { ChannelStore } from "@orcai/db/channels";
+import { createTestDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import { type ChannelAgentLaunch, startChannelRuntime } from "../channel-runtime.js";
 import {
   appendMessage,

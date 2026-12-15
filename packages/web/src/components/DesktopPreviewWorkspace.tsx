@@ -6,7 +6,7 @@ import {
   type PreviewProfileChoice,
   type PreviewRequest,
   previewLink,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import {
   type ReactNode,
   useCallback,

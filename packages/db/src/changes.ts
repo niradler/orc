@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { watch } from "node:fs";
 import { basename, dirname } from "node:path";
-import { type ChangeResource, changes } from "@orc/core/changes";
-import { createLogger } from "@orc/core/logger";
+import { type ChangeResource, changes } from "@orcai/core/changes";
+import { createLogger } from "@orcai/core/logger";
 
 const logger = createLogger("db:changes");
 const TABLE_RESOURCES: Record<string, ChangeResource> = {
