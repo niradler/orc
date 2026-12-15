@@ -1236,7 +1236,11 @@ app.openapi(
   },
 );
 
-const SessionArtifactLink = z.object({ id: z.string(), title: z.string() });
+const SessionArtifactLink = z.object({
+  id: z.string(),
+  title: z.string(),
+  updated_at: z.number().optional(),
+});
 
 app.openapi(
   createRoute({
@@ -1259,6 +1263,7 @@ app.openapi(
                       id: z.string(),
                       task_id: z.string().nullable(),
                       name: z.string(),
+                      started_at: z.number().optional(),
                       status: z.string(),
                     }),
                   )
@@ -1301,7 +1306,7 @@ app.openapi(
       .flatMap((session_id) => store.list({ session_id }))
       .filter((pad) => !pad.archived_at)
       .sort((a, b) => b.updated_at - a.updated_at)
-      .map(({ id, title }) => ({ id, title }));
+      .map(({ id, title, updated_at }) => ({ id, title, updated_at: updated_at * 1000 }));
     const linkedTaskId =
       session.gateway?.task_id ??
       (session.nativeId
@@ -1318,6 +1323,7 @@ app.openapi(
       .select({
         id: tasks.id,
         title: tasks.title,
+        updated_at: tasks.updated_at,
         status: tasks.status,
         github_issue: tasks.github_issue,
         github_issue_id: tasks.github_issue_id,
@@ -1334,12 +1340,12 @@ app.openapi(
       .all();
     const flowRuns = getSqlite()
       .query<
-        { id: string; task_id: string | null; name: string; status: string },
+        { id: string; task_id: string | null; name: string; status: string; started_at: number },
         [string, string]
       >(`
       WITH linked_tasks AS (SELECT value FROM json_each(?)),
            session_ids AS (SELECT value FROM json_each(?))
-      SELECT id, task_id, name, status FROM (
+      SELECT id, task_id, name, status, started_at FROM (
         SELECT id, task_id, flow_name AS name, status, started_at FROM flow_runs
         WHERE task_id IN linked_tasks OR id IN (
           SELECT flow_run_id FROM flow_node_runs WHERE gateway_session_id IN session_ids
@@ -1388,7 +1394,9 @@ app.openapi(
     return c.json(
       {
         chat_thread_id: session.chatId,
-        ...(flowRuns.length ? { flow_runs: flowRuns } : {}),
+        ...(flowRuns.length
+          ? { flow_runs: flowRuns.map((run) => ({ ...run, started_at: run.started_at * 1000 })) }
+          : {}),
         scratchpads,
         github_pulls: associations
           .filter(({ kind }) => kind === "github_pr")
@@ -1399,15 +1407,18 @@ app.openapi(
           task_id: tasksByIssue.get(reference)?.id ?? null,
           title: tasksByIssue.get(reference)?.title ?? null,
         })),
-        tasks: sessionTasks.map(({ id, title, status, github_issue, github_issue_id }) => ({
-          source: github_issue_id ? ("github" as const) : ("orc" as const),
-          id,
-          title,
-          status,
-          attached: attached.has(id),
-          github_issue:
-            github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
-        })),
+        tasks: sessionTasks.map(
+          ({ id, title, status, github_issue, github_issue_id, updated_at }) => ({
+            updated_at: updated_at.getTime(),
+            source: github_issue_id ? ("github" as const) : ("orc" as const),
+            id,
+            title,
+            status,
+            attached: attached.has(id),
+            github_issue:
+              github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
+          }),
+        ),
       },
       200,
     );

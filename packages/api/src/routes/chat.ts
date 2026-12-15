@@ -2072,7 +2072,12 @@ async function importTranscript(thread: ChatThread, source: NativeSource): Promi
     .reverse()
     .find((turn) => turn.role === "assistant" && turn.model)?.model;
   if (observedFromTranscript) thread.runtimeModel = observedFromTranscript;
-  thread.messages = chatHistory(recent, source.backend, thread.runtimeModel ?? thread.config.model);
+  thread.messages = chatHistory(
+    recent,
+    source.backend,
+    thread.runtimeModel ?? thread.config.model,
+    { threadId: thread.id, offset: turns.length - recent.length },
+  );
   thread.importedMessages = thread.messages.length;
   thread.historyBefore = turns.length > recent.length ? turns.length - recent.length : null;
   if (mark) thread.transcriptMark = mark;
@@ -2859,7 +2864,10 @@ app.openapi(
     tags: ["Chat"],
     request: {
       params,
-      query: z.object({ before: z.coerce.number().int().positive().max(2147483647) }),
+      query: z.object({
+        before: z.coerce.number().int().positive().max(2147483647),
+        view: z.literal("inventory").optional(),
+      }),
     },
     responses: {
       200: {
@@ -2870,7 +2878,7 @@ app.openapi(
   }),
   async (c) => {
     const thread = requireThread(c.req.valid("param").id);
-    const { before } = c.req.valid("query");
+    const { before, view } = c.req.valid("query");
     if (before > (thread.historyBefore ?? 0))
       throw new ValidationError("No older history is available at this position.");
     const source = await nativeSource(thread);
@@ -2906,8 +2914,23 @@ app.openapi(
       throw new ConflictError(
         "The native transcript changed. Reopen the session to load its history.",
       );
+    const messages = chatHistory(
+      page.turns,
+      source.backend,
+      thread.runtimeModel ?? thread.config.model,
+      { threadId: thread.id, offset },
+    );
     return c.json({
-      messages: chatHistory(page.turns, source.backend, thread.runtimeModel ?? thread.config.model),
+      messages:
+        view === "inventory"
+          ? messages.filter(
+              (message) =>
+                /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
+                message.activity?.some(
+                  (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
+                ),
+            )
+          : messages,
       before: offset > 0 ? offset : null,
     });
   },

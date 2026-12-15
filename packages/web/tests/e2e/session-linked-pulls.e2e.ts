@@ -192,6 +192,7 @@ for (const [width, theme] of [
     const inspector = page.getByTestId("session-inspector");
     if (width === 390)
       await expect(inspector.getByTestId("session-inspector-tab-files")).toBeDisabled();
+    await page.getByTestId("inventory-grouped").click();
     const prs = inspector.getByTestId("session-inspector-linked-prs");
     const prToggle = prs.getByTestId("session-inspector-linked-prs-toggle");
     await expect(prToggle).toHaveText("Pull requests1");

@@ -111,7 +111,7 @@ async function inspector(page: Page): Promise<void> {
   await expect(page.getByTestId("proxy-enabled")).toBeChecked();
   await expect(chips).toHaveText(expected);
   await page.goto(`${fixture.origin}/chat?chatThread=${fixture.sessionId}&inspector=overview`);
-  await page.getByTestId("inspector-ports-toggle").click();
+  await page.getByTestId("inventory-ports").click();
   await expect(page.getByTestId("inspector-ports-add")).toBeEnabled();
 }
 
@@ -235,7 +235,7 @@ for (const mode of ["hostname", "path"] as const) {
     browser,
   }) => {
     await inspector(page);
-    await page.getByTestId("inspector-ports-toggle").click();
+    await expect(page.getByTestId("inventory-ports")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("inspector-ports-add")).toBeVisible();
     const created = await forward(page, mode);
     if (mode === "path") {

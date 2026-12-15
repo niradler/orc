@@ -11,7 +11,7 @@ const HTML_TAGS = new Set(
   ),
 );
 
-function maskCode(text: string): string {
+export function maskCode(text: string): string {
   let fence: { char: string; size: number } | null = null;
   const masked = text
     .split("\n")
@@ -63,7 +63,10 @@ export type UiMessagePart =
   | { kind: "ui"; source: string; complete: boolean; offset: number };
 
 /** Splits out ```orc-ui fences; an unclosed fence is a spec still streaming. */
-export function splitUiBlocks(text: string): UiMessagePart[] {
+export function splitUiBlocks(
+  text: string,
+  language: "orc-ui" | "mermaid" = "orc-ui",
+): UiMessagePart[] {
   const parts: UiMessagePart[] = [];
   let start = 0;
   let fence: { char: string; size: number; ui: boolean; offset: number; body: number } | null =
@@ -87,7 +90,7 @@ export function splitUiBlocks(text: string): UiMessagePart[] {
       fence = null;
     } else {
       if (marker[1][0] === "`" && marker[2].includes("`")) continue;
-      const ui = marker[2].trim() === "orc-ui";
+      const ui = marker[2].trim() === language;
       if (ui && line.index > start)
         parts.push({ kind: "text", text: text.slice(start, line.index), offset: start });
       fence = {

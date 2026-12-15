@@ -114,6 +114,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM, useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
+import { useInventoryJump } from "@/hooks/useInventoryJump";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
@@ -348,6 +349,7 @@ export function ChatPanel({
   const {
     surface,
     messages,
+    streamingId,
     streaming,
     reconnecting,
     refreshing,
@@ -857,6 +859,14 @@ export function ChatPanel({
     resetKey: `${activeKey}:${thread?.id ?? ""}`,
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
+  });
+  useInventoryJump(scroll.viewport, {
+    thread,
+    messages,
+    loadingHistory,
+    loadOlder,
+    historyBefore,
+    error,
   });
   const sendLabel = agentInbox
     ? "Queue for its next safe point"
@@ -1661,6 +1671,7 @@ export function ChatPanel({
                               </div>
                             </div>
                             {!live &&
+                              message.id !== streamingId &&
                               !isDelivery &&
                               (message.role === "user" ||
                                 !!content.trim() ||

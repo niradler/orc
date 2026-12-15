@@ -14,7 +14,7 @@ const actionClass =
 export function InspectorPorts({ sessionId }: { sessionId: string }) {
   const formId = useId();
   const client = useQueryClient();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [editing, setEditing] = useState(false);
   const [port, setPort] = useState("");
   const [ttl, setTtl] = useState("60");

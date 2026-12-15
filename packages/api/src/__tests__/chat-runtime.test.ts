@@ -1499,7 +1499,7 @@ describe("native chat runtime", () => {
             content: [
               {
                 type: index % 2 ? "output_text" : "input_text",
-                text: `history-${index}: ${index >= 605 ? "x".repeat(11000) : "earlier"}`,
+                text: `history-${index}: ${index >= 605 ? "x".repeat(11000) : index === 127 ? "https://example.org/notes" : "earlier"}`,
               },
             ],
           },
@@ -1536,6 +1536,13 @@ describe("native chat runtime", () => {
       await (await request(`${historyUrl}?before=605`)).json(),
     );
     expect(older.messages).toHaveLength(500);
+    const inventory = ChatHistoryPageSchema.parse(
+      await (await request(`${historyUrl}?before=605&view=inventory`)).json(),
+    );
+    expect(inventory.before).toBe(older.before);
+    expect(inventory.messages).toHaveLength(1);
+    expect(inventory.messages[0]?.id).toBe(older.messages[22]?.id);
+    expect((await request(`${historyUrl}?before=605&view=invalid`)).status).toBe(400);
     expect(older.messages[0]?.content).toStartWith("history-105:");
     expect(older.messages.at(-1)?.content).toStartWith("history-604:");
     expect(older.before).toBe(105);
