@@ -133,6 +133,9 @@ describe("session message helpers", () => {
       reply: "All 14 tests pass now.",
     });
 
+    expect(parseChildNotice(notice.replace("; reply with session_send", ""))).toEqual(
+      parseChildNotice(notice),
+    );
     const waiting = [
       "[orc child-session id=child-2 outcome=approval]",
       'Child session "Deploy worker" is waiting for a human approval; you cannot answer it, a human must.',
@@ -273,8 +276,7 @@ describe("notify policy and directional contract (#767)", () => {
     expect(preamble).toContain("You were spawned by session `parent-1` (Architect)");
     expect(preamble).toContain("Messages typed in this chat are from a human");
     expect(preamble).toContain("Never send your answers to the human to the parent");
-    expect(preamble).toContain("Messages in an ORC envelope are from other sessions");
-    expect(preamble).toContain('session_send {"session_id": "<sender>","reply_to":"<message id>"}');
+    expect(preamble).toContain('session_send {"reply_to":"<message id>","prompt":"<answer>"}');
     expect(preamble).toContain("ORC forwards this turn's final answer");
     expect(preamble).toContain("Only if asked for a separate report");
     for (const notify of ["none", "final"] as const) {
@@ -289,7 +291,7 @@ describe("notify policy and directional contract (#767)", () => {
       requestId: "spawn-7",
     });
     expect(correlated).toContain(
-      'session_send {"session_id": "parent-1","reply_to":"spawn-7","prompt":"<summary>"}',
+      'session_send {"session_id":"parent-1","reply_to":"spawn-7","prompt":"<summary>"}',
     );
 
     const quiet = spawnDirectionalPreamble({
@@ -310,7 +312,7 @@ describe("notify policy and directional contract (#767)", () => {
       "From session session-a (claude) (message 01J00000000000000000000000, hop 1; your parent):",
     );
     expect(context).toContain(
-      'To answer, use session_send {"session_id":"session-a","reply_to":"01J00000000000000000000000"}.',
+      'To answer, use session_send {"reply_to":"01J00000000000000000000000","prompt":"<answer>"}.',
     );
     expect(context).toContain("This turn was started by session `session-a`, not by the human.");
     expect(context).toContain("You were woken by this message. Do not poll; end your turn");
@@ -319,6 +321,14 @@ describe("notify policy and directional contract (#767)", () => {
     const parsed = parseSessionDeliveryEnvelope(context);
     expect(parsed).toHaveLength(1);
     expect(parsed?.[0]).toMatchObject({ id: "01J00000000000000000000000", hop: 1 });
+  });
+
+  test("system outcomes and human relays never suggest an invalid reply_to", () => {
+    for (const sender_kind of ["system", "human"] as const) {
+      const context = sessionMessageContext([message({ sender_kind, sender_session_id: "child" })]);
+      expect(context).not.toContain("reply_to");
+      expect(parseSessionDeliveryEnvelope(context)).toHaveLength(1);
+    }
   });
 
   test("describes peer and child relationships without a turn-start claim", () => {

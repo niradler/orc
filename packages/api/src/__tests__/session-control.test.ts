@@ -674,20 +674,30 @@ describe("agent session control", () => {
       )
     ).json<SessionStatus>();
     await turnFor("child: long refactor");
-    const sent = await (
-      await req(
+    const interrupt = () =>
+      req(
         app,
         "POST",
         "/session-messages",
-        { session_id: child.session_id, body: "stop and fix the build first", mode: "interrupt" },
+        {
+          session_id: child.session_id,
+          body: "stop and fix the build first",
+          mode: "interrupt",
+          request_id: "interrupt-once",
+        },
         as(parent.id),
-      )
-    ).json<SessionMessageResult>();
+      );
+    const sent = await (await interrupt()).json<SessionMessageResult>();
     expect(sent.message.state).toBe("queued");
     await until(() => !chatControl().running(child.session_id), "child turn stopped");
     const delivering = deliverIdleSessionMessages();
-    (await turnFor("stop and fix the build first")).release();
+    const replacement = await turnFor("stop and fix the build first");
+    const retry = await (await interrupt()).json<SessionMessageResult>();
+    expect(retry.message.id).toBe(sent.message.id);
+    expect((await status(child.session_id)).stopping).toBe(false);
+    replacement.release();
     await delivering;
+    expect((await status(child.session_id)).status).toBe("idle");
     expect((await inbox(child.session_id))[0]).toMatchObject({
       state: "delivered",
       delivered_via: "chat",
@@ -2418,6 +2428,10 @@ describe("session notify policy (#767)", () => {
     const parentTurn = await turnFor("final parent: dispatch");
     const child = await spawnChild(parent.id, "final child: work", { notify: "final" });
     const spawnTurn = await turnFor("final child: work");
+    expect(spawnTurn.prompt).toContain(
+      "When the assigned task is complete, send one shareable result",
+    );
+    expect(spawnTurn.prompt).toContain('"prompt":"<summary>"');
     spawnTurn.release();
     await until(async () => (await status(child.session_id)).status === "idle", "final spawn idle");
 

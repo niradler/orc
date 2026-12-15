@@ -764,11 +764,16 @@ describe("MCP coordinator identity", () => {
       expect(nativeRead.text).toContain("Native transcript reply ok");
 
       // session_send targeting chat via its linked live_session_id resolves to the chat thread.
-      const viaLive = await call(scoped, "session_send", {
-        session_id: "live-linked-child",
-        prompt: "Message via live id",
-      });
+      const send = () =>
+        call(scoped, "session_send", {
+          session_id: "live-linked-child",
+          prompt: "Message via live id",
+          request_id: "linked-retry",
+        });
+      const viaLive = await send();
       expect(viaLive.isError).toBe(false);
+      const retry = await send();
+      expect(retry.data.message).toMatchObject({ id: (viaLive.data.message as { id: string }).id });
       expect(viaLive.data.target).toMatchObject({ session_id: childId, delivery: "chat" });
 
       // session_send targeting a stopped native session auto-adopts it into an ORC chat thread.

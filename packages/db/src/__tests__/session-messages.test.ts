@@ -229,6 +229,9 @@ test("returns the same row for a retried request id", () => {
       store.create({ session_id: "s1", body: "only once", request_id: "retry-1" }, agent("s2")).id,
     ).toBe(first.id);
     expect(() =>
+      store.create({ session_id: "s1", body: "different", request_id: "retry-1" }, agent("s2")),
+    ).toThrow(/different message/);
+    expect(() =>
       store.create({ session_id: "s2", body: "other", request_id: "retry-1" }, agent("s2")),
     ).toThrow(/different session/);
   } finally {

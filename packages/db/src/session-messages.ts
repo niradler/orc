@@ -486,6 +486,17 @@ export class SessionMessageStore {
     fallbackRequests?: readonly string[],
     triggerHop = 0,
   ): SessionMessage {
+    return this.enqueue(input, sender, delivery, fallbackRequests, triggerHop).message;
+  }
+
+  /** Decide inside the insertion transaction whether the caller owns the wake-up. */
+  enqueue(
+    input: SessionMessageCreate,
+    sender: SessionMessageSender,
+    delivery?: SessionDelivery | null,
+    fallbackRequests?: readonly string[],
+    triggerHop = 0,
+  ): { message: SessionMessage; created: boolean } {
     const normalizedSender = {
       ...sender,
       backend: sender.backend ? sessionMessageBackend(sender.backend) : sender.backend,
@@ -522,13 +533,20 @@ export class SessionMessageStore {
             const message = toMessage(existing);
             if (message.target_session_id !== target.id)
               throw new ConflictError("Request id was already used for a different session");
+            if (
+              normalizedSender.kind !== "system" &&
+              (message.body !== input.body ||
+                message.reply_to !== (input.reply_to ?? null) ||
+                (message.delivery?.kind === "notify") !== (delivery?.kind === "notify"))
+            )
+              throw new ConflictError("Request id was already used for a different message");
             if (fallbackRequests?.length)
               this.reserveResult(
                 message.id,
                 { requestIds: fallbackRequests, kind: "fallback" },
                 this.now(),
               );
-            return message;
+            return { message, created: false };
           }
         }
         const now = this.now();
@@ -552,7 +570,7 @@ export class SessionMessageStore {
             receipt.target_session_id !== target.id
           )
             throw new ConflictError("The reserved result belongs to another session");
-          return receipt;
+          return { message: receipt, created: false };
         }
         this.prune();
         this.checkRate(normalizedSender, target.id);
@@ -629,7 +647,7 @@ export class SessionMessageStore {
           this.reserveResult(message.id, { requestIds: [message.reply_to], kind: "reply" }, now);
         if (fallbackRequests?.length)
           this.reserveResult(message.id, { requestIds: fallbackRequests, kind: "fallback" }, now);
-        return message;
+        return { message, created: true };
       })
       .immediate();
   }

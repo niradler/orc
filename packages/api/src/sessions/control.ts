@@ -251,7 +251,7 @@ export async function sendToSession(
       );
     }
   }
-  const message = mails.create(
+  const { message, created } = mails.enqueue(
     effectiveInput,
     sender,
     notify
@@ -274,11 +274,11 @@ export async function sendToSession(
       : sessionMessageHookSupported(target.backend)
         ? "hook"
         : "unsupported";
-  if (chat && mode === "steer" && message.state === "queued") {
+  if (created && chat && mode === "steer" && message.state === "queued") {
     const outcome = await steerQueuedMessage(mails, message);
     if (outcome.status === "steered") delivery = "steer";
   }
-  if (chat && mode === "interrupt") chatControl().stop(target.id);
+  if (created && chat && mode === "interrupt") chatControl().stop(target.id);
   changes.publish("session-messages", "sessions");
   const saved = mails.get(message.id);
   if (saved.delivered_via === "steer") delivery = "steer";
@@ -595,7 +595,7 @@ function childOutcomeCard(input: {
   const { childId, outcome, reply } = input;
   const waiting = outcome === "question" || outcome === "approval";
   const head = `[orc child-session id=${childId} outcome=${outcome}]\nChild session "${input.title}" ${outcomeText(outcome)}.`;
-  const tail = `Read more with session_status {"session_id":"${childId}"}; reply with session_send.`;
+  const tail = `Read more with session_status {"session_id":"${childId}"}.`;
   const room = SESSION_MESSAGE_MAX_BODY - head.length - tail.length - 40;
   const trimmedReply = reply
     ? reply.length > room

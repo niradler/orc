@@ -215,6 +215,9 @@ const sessionSendToolSchema = z
     reply_to: SessionMessageCreateSchema.shape.reply_to.describe(
       "Reply to an incoming request message id; the destination is the request's verified sender, so session_id is not needed.",
     ),
+    request_id: SessionMessageCreateSchema.shape.request_id.describe(
+      "Reuse this ID only to retry the same message. A retry returns its receipt without interrupting or steering again.",
+    ),
     prompt: z
       .string()
       .trim()

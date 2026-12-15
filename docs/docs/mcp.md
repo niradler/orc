@@ -691,6 +691,12 @@ The `enabled` flag reflects configuration, not CLI installation or login health.
 | `session_read`    | Read a cited archived-session passage or a page of turns; unarchived ORC chats and discovered native sessions fall back to their live transcript                                                                                              |
 | `session_sync`    | Request a one-hour upload capability for local session sync                                                                                                                                                                                   |
 
+For a retry of the same `session_send`, reuse its `request_id`. ORC returns
+the original receipt without steering or interrupting the recipient again.
+Give each new message a fresh ID. Use `reply_to` to answer a session request.
+For a new assignment after a status card, send directly to the child's
+`session_id`. See [Choosing a reporting pattern](./live-sessions.md#choosing-a-reporting-pattern).
+
 On a coordinator connection, `session_start` and `session_list` also return
 `coordinator_session_id`, and `session_start` adds the effective Settings
 `defaults` (`agent`, `model`, `provider_id`) on both success and preflight/start

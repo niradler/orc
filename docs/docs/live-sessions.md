@@ -353,6 +353,7 @@ turn counts as human.
 | What you want | How to ask the Assistant |
 | --- | --- |
 | One review | “Start a reviewer with `notify: auto`. Give me its verdict and the most important finding.” ORC forwards the first answer automatically. No extra send is needed. |
+| A longer assignment | “Use `notify: final` and `report_to_parent: true`. Report one verdict when the assignment is complete.” The worker must send the result. The automatic termination card only reports status. |
 | Private interview | “Start an interviewer with `notify: none` and `report_to_parent: false`. Ask me one question at a time in that chat.” |
 | An approved summary | “Start an interviewer with `notify: none` and `report_to_parent: true`. Show me a draft. Only after I approve it, send that summary to the parent as a reply to the original request.” This keeps the greeting from using the result slot. |
 | Peer review | “Have the architect ask the reviewer directly. Give it the reviewer's session ID. Have the reviewer reply to that message. Return one recommendation.” Use `reply_to` for each question that needs its own answer. |

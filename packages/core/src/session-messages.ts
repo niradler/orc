@@ -234,17 +234,25 @@ export function spawnDirectionalPreamble(input: {
 }): string {
   const parent = input.parentSessionId;
   const title = input.parentTitle?.trim();
-  const replyTo = input.requestId ? `,"reply_to":"${input.requestId}"` : "";
+  const report = JSON.stringify({
+    session_id: parent,
+    reply_to: input.requestId,
+    prompt: "<summary>",
+  });
   const automatic = input.notify !== "none" && input.notify !== "final";
+  const reporting =
+    input.reportToParent === false
+      ? "Do not report back to the spawning session; answer the human only."
+      : input.notify === "final"
+        ? `When the assigned task is complete, send one shareable result via session_send ${report}. Do not report greetings, intermediate turns or private chat text.`
+        : `Only if asked for a separate report, send just the requested, shareable summary via session_send ${report}. Never include private chat text.`;
   return [
     `You were spawned by session \`${parent}\`${title ? ` (${title})` : ""}. Messages typed in this chat are from a human — answer them here, in this chat. Never send your answers to the human to the parent or any other session.`,
-    `Messages in an ORC envelope are from other sessions. When a reply is needed, reply with session_send {"session_id": "<sender>","reply_to":"<message id>"}; do not answer them in this chat — the human here is not the sender.`,
+    'Messages in an ORC envelope identify their sender. Answer a session request with session_send {"reply_to":"<message id>","prompt":"<answer>"}. Status cards need no reply.',
     automatic
       ? "ORC forwards this turn's final answer to the parent automatically. Give the result here once."
       : "ORC does not forward this turn's final answer to the parent.",
-    input.reportToParent === false
-      ? "Do not report back to the spawning session; answer the human only."
-      : `Only if asked for a separate report, send just the requested, shareable summary via session_send {"session_id": "${parent}"${replyTo},"prompt":"<summary>"}. Never include private chat text.`,
+    reporting,
   ].join("\n");
 }
 
@@ -307,9 +315,9 @@ export function sessionMessageContext(
         `From ${message.sender_label} (message ${message.id}${message.hop ? `, hop ${message.hop}` : ""}${scope}):`,
         fence(message.body),
         ...(links.length ? ["Links:", ...links] : []),
-        ...(message.sender_session_id
+        ...(message.sender_kind === "session" && message.sender_session_id
           ? [
-              `To answer, use session_send {"session_id":"${message.sender_session_id}","reply_to":"${message.id}"}.`,
+              `To answer, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<answer>" })}.`,
             ]
           : []),
       ].join("\n"),
@@ -368,7 +376,7 @@ export function parseChildNotice(body: string): ParsedChildNotice | null {
   const titleMatch = CHILD_NOTICE_TITLE.exec(firstLine);
   const title = titleMatch?.[1];
   const tailPattern = new RegExp(
-    `\\r?\\n\\r?\\nRead more with session_status \\{"session_id":"${sessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\}; reply with session_send\\.$`,
+    `\\r?\\n\\r?\\nRead more with session_status \\{"session_id":"${sessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\}(?:; reply with session_send)?\\.$`,
   );
   rest = rest.replace(tailPattern, "");
   const replyMatch = /\r?\n\r?\nLast reply:\r?\n/.exec(rest);
