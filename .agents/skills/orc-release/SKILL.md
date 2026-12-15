@@ -88,6 +88,29 @@ If the control connection runs in the service being replaced, launch the operati
 through a detached host worker and confirm recovery through an independent connection.
 Do not expose private recovery metadata in public release notes.
 
+## Post-release resource cleanup
+
+After verification completes, retire the build intermediates; do not accumulate
+them per release:
+
+- Delete this run's verification containers and the local release-candidate
+  images once the published artifacts are verified. The registry image, tag and
+  checksummed archives are the durable release record; local candidate images
+  are rebuildable intermediates, not evidence.
+- Retire the previous version's candidate images and verification containers at
+  the same time. Keep at most the latest verified local image, and only when the
+  private profile needs an offline rollback; record any such retention in the
+  handoff.
+- Prune the release builder's build cache after every release
+  (`docker buildx prune --builder <name> -f`). It regenerates on the next build,
+  grows tens of GB per release, and is invisible to `docker system df`.
+- Reclaim dangling `<none>` layers left by repeated release builds with
+  `docker image prune -f`, and unused release volumes with `docker volume prune -f`.
+- Deleting data inside a WSL2/Docker virtual disk does not return host space by
+  itself. After a large purge, compact the VHDX: trim or bounded zero-fill the
+  guest free space, stop the VM (`wsl --shutdown`), then `Optimize-VHD -Mode Full`.
+  Bound any zero-fill file to the recently freed size so the disk cannot balloon.
+
 ## Finish and lessons
 
 Get version bookkeeping onto master through a PR, record verification and remaining
