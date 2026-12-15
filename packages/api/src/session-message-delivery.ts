@@ -36,10 +36,12 @@ const SWEEP_MS = 5 * 60 * 1000;
 /** Pending targets are retried this often so an idle parent wakes without waiting for the sweep. */
 const RETRY_MS = 3000;
 
+type DeliveryTarget = PushTarget & { managedNative?: boolean };
+
 type DeliveryDeps = {
   store: SessionMessageStore;
   authorize?(message: SessionMessage): void;
-  target(sessionId: string): Promise<PushTarget | null>;
+  target(sessionId: string): Promise<DeliveryTarget | null>;
   idle(target: PushTarget): Promise<boolean>;
   resumed(target: PushTarget): Promise<void>;
   backend: ReturnType<typeof defaultDeliveryBackend>;
@@ -80,7 +82,7 @@ async function managedNativeIdle(target: PushTarget): Promise<boolean | null> {
   return row.status === "idle";
 }
 
-async function exitedTarget(sessionId: string): Promise<PushTarget | null> {
+async function deliveryTarget(sessionId: string): Promise<DeliveryTarget | null> {
   const chat = chatTarget(sessionId);
   if (chat) return chat;
   const row = await getDb().query.gateway_sessions.findFirst({
@@ -90,8 +92,10 @@ async function exitedTarget(sessionId: string): Promise<PushTarget | null> {
   // processes and idle ORC-managed natives are woken here, so no running turn is duplicated.
   if (!row) return null;
   if (row.status === "stopped") return pushTargetForSession(sessionId);
-  if (row.status === "idle" && getTerminalManager().findByLiveSession(row.id))
-    return pushTargetForSession(sessionId);
+  if (row.status === "idle" && getTerminalManager().findByLiveSession(row.id)) {
+    const target = await pushTargetForSession(sessionId);
+    return target && { ...target, managedNative: true };
+  }
   return null;
 }
 
@@ -108,7 +112,7 @@ function defaultDeps(): DeliveryDeps {
           label: message.sender_label,
         });
     },
-    target: exitedTarget,
+    target: deliveryTarget,
     idle: async (target) =>
       target.threadId
         ? !chatControl().running(target.threadId) && !chatControl().full()
@@ -127,7 +131,7 @@ export async function deliverIdleSessionMessages(
   deps: DeliveryDeps = defaultDeps(),
   busy = new Map<string, string>(),
 ): Promise<void> {
-  const targets = new Map<string, PushTarget>();
+  const targets = new Map<string, DeliveryTarget>();
   for (const sessionId of deps.store.pendingTargets()) {
     const target = await deps.target(sessionId).catch(() => null);
     if (!target) continue;
@@ -135,7 +139,11 @@ export async function deliverIdleSessionMessages(
   }
   await Promise.all(
     [...targets]
-      .filter(([key, target]) => !activeTurns.has(key) && busy.get(key) !== target.fingerprint)
+      // A live registry can change without a new gateway fingerprint.
+      .filter(
+        ([key, target]) =>
+          !activeTurns.has(key) && (target.managedNative || busy.get(key) !== target.fingerprint),
+      )
       .map(([key, target]) => deliver(deps, key, target, busy)),
   );
 }

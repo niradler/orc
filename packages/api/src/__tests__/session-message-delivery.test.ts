@@ -58,6 +58,50 @@ function fixture(sessionBackend = "claude", runtimeBackend = sessionBackend) {
 
 const human = { kind: "human" as const, label: "human relay (test)" };
 
+test("rechecks a managed terminal when its live registry changes before gateway sync", async () => {
+  const { db, store, deps, prompts } = fixture();
+  const dir = mkdtempSync(join(tmpdir(), "orc-registry-idle-"));
+  const write = (status: string, waitingFor?: string) =>
+    writeFileSync(
+      join(dir, "worker.json"),
+      JSON.stringify({
+        pid: process.pid,
+        sessionId: "native-a",
+        cwd: process.cwd(),
+        status,
+        ...(waitingFor ? { waitingFor } : {}),
+      }),
+    );
+  try {
+    const message = store.create({ session_id: "session-a", body: "resume after busy" }, human);
+    const busy = new Map<string, string>();
+    const managed = {
+      ...deps,
+      target: async () => ({ ...target, managedNative: true, fingerprint: "idle:123:1" }),
+      idle: async () => registryIdle("native-a", dir) === true,
+    };
+    write("busy");
+    expect(registryIdle("native-a", dir)).toBe(false);
+    await deliverIdleSessionMessages(managed, busy);
+    expect(store.get(message.id).state).toBe("queued");
+    write("waiting", "input needed");
+    expect(registryIdle("native-a", dir)).toBe(false);
+    await deliverIdleSessionMessages(managed, busy);
+    expect(store.get(message.id).state).toBe("queued");
+    write("idle");
+    expect(registryIdle("native-a", dir)).toBe(true);
+    await deliverIdleSessionMessages(managed, busy);
+    expect(store.get(message.id).state).toBe("delivered");
+    expect(prompts).toHaveLength(1);
+    write("shell");
+    expect(registryIdle("native-a", dir)).toBe(true);
+    expect(registryIdle("missing", dir)).toBeNull();
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("delivers queued messages to an exited session through a chat turn", async () => {
   const { db, store, deps, prompts } = fixture();
   try {
@@ -142,34 +186,6 @@ test("keeps a session-started batch attributed to its session", async () => {
     expect(options[0]).toMatchObject({ origin: "session", originSessionId: "parent-1" });
   } finally {
     db.close();
-  }
-});
-
-test("reads the live Claude registry instead of a synced idle status", () => {
-  const dir = mkdtempSync(join(tmpdir(), "orc-registry-idle-"));
-  const write = (status: string, waitingFor?: string) =>
-    writeFileSync(
-      join(dir, "native-a.json"),
-      JSON.stringify({
-        pid: process.pid,
-        sessionId: "native-a",
-        cwd: process.cwd(),
-        status,
-        ...(waitingFor ? { waitingFor } : {}),
-      }),
-    );
-  try {
-    write("idle");
-    expect(registryIdle("native-a", dir)).toBe(true);
-    write("busy");
-    expect(registryIdle("native-a", dir)).toBe(false);
-    write("waiting", "input needed");
-    expect(registryIdle("native-a", dir)).toBe(false);
-    write("shell");
-    expect(registryIdle("native-a", dir)).toBe(true);
-    expect(registryIdle("missing", dir)).toBeNull();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 

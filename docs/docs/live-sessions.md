@@ -399,10 +399,10 @@ workers:
   woken by the message, so the agent ends its turn instead of polling.
 - **Queued or nested chat child** — starts when a worker frees; its notice
   waits meanwhile.
-- **ORC-managed native terminal that is idle** — ORC wakes it because it owns
-  the process; for Claude it reads the live registry file rather than the last
-  synced status, so a busy or waiting agent is never woken into a duplicate
-  turn (a missing registry entry falls back to the synced status).
+- **Idle ORC-managed native terminal** - ORC checks Claude's live registry
+  on each retry. Messages stay queued while Claude is busy or waiting for
+  input. If the registry entry is missing, ORC checks process ownership
+  before attempting to resume the session.
 - **External terminal** (a session ORC did not launch) — ORC never injects
   into a running turn. The message waits for the agent's next hook safe point;
   the human sees the waiting state, and a running agent must finish or emit a
