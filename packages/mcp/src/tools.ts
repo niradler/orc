@@ -62,9 +62,11 @@ import { PortForwardIdSchema, PortForwardInputSchema } from "@orcai/core/port-pr
 import { providerChatDefaults } from "@orcai/core/provider-service";
 import type { ProviderSettings } from "@orcai/core/providers";
 import {
+  ChatDataSchema,
   HTML_PAD_GUIDANCE,
   HTML_PAD_STARTER,
   MAX_EXPIRES_AT,
+  readChatData,
   SCRATCHPAD_KINDS,
   SCRATCHPAD_TAGS_MAX,
   SCRATCHPAD_TITLE_MAX,
@@ -976,34 +978,48 @@ export const toolDefinitions = [
     name: "pad_update",
     description:
       "Edit a scratchpad (use the ORC HTML kit for light/dark pages by default). " +
-      "Read its current content, preserve human edits, then pass if_revision from pad_get to guard against concurrent changes. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision. " +
+      "For a JSON doc tagged chat-data send patch with changed top-level fields only. Nested values replace whole fields. Read current content, preserve human edits and pass if_revision from pad_get. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision. " +
       `For HTML, preserve existing kit pins and intentional custom designs. ${HTML_PAD_GUIDANCE}`,
-    inputSchema: z.object({
-      id: z.string().min(1).max(64),
-      title: z.string().trim().min(1).max(SCRATCHPAD_TITLE_MAX).optional(),
-      content: z.string().optional(),
-      project: z.string().min(1).nullable().optional().describe("Project name, or null to unlink"),
-      tags: z.array(z.string().min(1).max(64)).max(SCRATCHPAD_TAGS_MAX).optional(),
-      ttl: z
-        .string()
-        .trim()
-        .min(1)
-        .max(16)
-        .nullable()
-        .optional()
-        .describe("Expire after a duration such as 1h or 7d; null clears the expiry"),
-      expires_at: z
-        .number()
-        .int()
-        .positive()
-        .nullable()
-        .optional()
-        .describe("Epoch-seconds deadline; null clears the expiry"),
-      pinned: z.boolean().optional().describe("Never auto-expire this pad"),
-      keep_alive: z.boolean().optional().describe("Extend the expiry on each edit"),
-      if_revision: z.number().int().min(1).optional(),
-      via: z.enum(["inline", "url"]).optional().describe("url: return an upload_url instead"),
-    }),
+    inputSchema: z
+      .object({
+        id: z.string().min(1).max(64),
+        title: z.string().trim().min(1).max(SCRATCHPAD_TITLE_MAX).optional(),
+        content: z.string().optional(),
+        project: z
+          .string()
+          .min(1)
+          .nullable()
+          .optional()
+          .describe("Project name, or null to unlink"),
+        tags: z.array(z.string().min(1).max(64)).max(SCRATCHPAD_TAGS_MAX).optional(),
+        ttl: z
+          .string()
+          .trim()
+          .min(1)
+          .max(16)
+          .nullable()
+          .optional()
+          .describe("Expire after a duration such as 1h or 7d; null clears the expiry"),
+        expires_at: z
+          .number()
+          .int()
+          .positive()
+          .nullable()
+          .optional()
+          .describe("Epoch-seconds deadline; null clears the expiry"),
+        pinned: z.boolean().optional().describe("Never auto-expire this pad"),
+        keep_alive: z.boolean().optional().describe("Extend the expiry on each edit"),
+        if_revision: z.number().int().min(1).optional(),
+        patch: ChatDataSchema.refine(
+          (value) => Object.keys(value).length > 0,
+          "Supply at least one field",
+        ).optional(),
+        via: z.enum(["inline", "url"]).optional().describe("url: return an upload_url instead"),
+      })
+      .refine(
+        (input) => !input.patch || (input.content === undefined && input.via !== "url"),
+        "Use patch without content or via:url",
+      ),
   },
   {
     name: "pad_delete",
@@ -3363,7 +3379,8 @@ async function runTool(
     }
 
     case "pad_update": {
-      const { id, via, project, ...fields } = args as {
+      const { id, via, project, patch, ...fields } = args as {
+        patch?: Record<string, unknown>;
         id: string;
         title?: string;
         content?: string;
@@ -3377,7 +3394,11 @@ async function runTool(
         via?: "inline" | "url";
       };
       const store = new ScratchpadStore(getSqlite(db));
-      padById(store, id);
+      const current = padById(store, id);
+      if (patch) {
+        fields.content = JSON.stringify({ ...readChatData(current), ...patch });
+        fields.if_revision ??= current.revision;
+      }
       if (via === "url") {
         if (
           fields.content !== undefined ||

@@ -30,6 +30,29 @@ async function tool(name: string, args: Record<string, unknown>) {
 }
 
 describe("scratchpad MCP tools", () => {
+  test("patch changes only supplied chat data fields and respects revision checks", async () => {
+    const doc = {
+      kind: "doc",
+      title: "Release",
+      content: '{"activeStage":"build","checks":[1,2]}',
+    };
+    const id = idOf(await executeTool("pad_create", { ...doc, tags: ["chat-data"] }, options));
+    const patch = { activeStage: "test" };
+    expect((await tool("pad_update", { id, patch, if_revision: 1 })).status).toBe(200);
+    expect(await executeTool("pad_get", { id }, options)).toContain(
+      '{"activeStage":"test","checks":[1,2]}',
+    );
+    expect((await tool("pad_update", { id, patch, if_revision: 1 })).status).not.toBe(200);
+    for (const invalid of [
+      { patch: {} },
+      { patch, content: "{}" },
+      { patch, via: "url" },
+      { patch: { nested: { constructor: "bad" } } },
+    ])
+      expect((await tool("pad_update", { id, ...invalid })).status).toBe(400);
+    const plain = idOf(await executeTool("pad_create", doc, options));
+    expect((await tool("pad_update", { id: plain, patch })).status).toBe(400);
+  });
   test("human links use the dashboard URL even when forwarding is disabled", async () => {
     const path = "/settings/port-proxy";
     const before = await (await req(app, "GET", path)).json();

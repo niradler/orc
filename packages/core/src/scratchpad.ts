@@ -9,9 +9,42 @@ export const SCRATCHPAD_KINDS = ["doc", "diagram", "html"] as const;
 export const ScratchpadKindSchema = z.enum(SCRATCHPAD_KINDS);
 export type ScratchpadKind = z.infer<typeof ScratchpadKindSchema>;
 
+// Only explicitly shared JSON is eligible for display in generated chat visuals.
+export const ChatDataSchema = z.record(z.string(), z.unknown()).refine((value) => {
+  function valid(item: unknown, depth: number): boolean {
+    if (depth > 24) return false;
+    if (typeof item === "number") return Number.isFinite(item);
+    if (!item || typeof item !== "object") return true;
+    return Object.entries(item).every(
+      ([key, child]) =>
+        !["__proto__", "prototype", "constructor"].includes(key) && valid(child, depth + 1),
+    );
+  }
+  return valid(value, 0);
+}, "Invalid chat data keys, numbers or nesting");
+
+export function readChatData(
+  pad: Pick<Scratchpad, "kind" | "tags" | "content">,
+): Record<string, unknown> {
+  if (pad.kind !== "doc" || !pad.tags.includes("chat-data"))
+    throw new ValidationError("Use a doc scratchpad tagged chat-data");
+  try {
+    const parsed: unknown = JSON.parse(pad.content);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      Object.prototype.propertyIsEnumerable.call(parsed, "__proto__")
+    )
+      throw new Error();
+    return ChatDataSchema.parse(parsed);
+  } catch {
+    throw new ValidationError("Chat data must be a valid JSON object with safe keys and nesting");
+  }
+}
+
 export const HTML_PAD_GUIDANCE =
   "ORC injects the HTML kit and follows the app's light/dark theme. Prefer native tags without a stylesheet. " +
-  "For custom layouts use tokens like rgb(var(--foreground)) and rgb(var(--background)). " +
+  "Use var(--orc-fg) (rgb(var(--foreground))), var(--orc-bg) and var(--orc-progress). " +
   "Avoid fixed page, card and text colors or prefers-color-scheme unless explicitly requested. " +
   "For templates, tables, tabs and charts use skill_read with name orc-platform and ref references/html-kit.md.";
 

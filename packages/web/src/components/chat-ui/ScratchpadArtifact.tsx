@@ -1,10 +1,7 @@
 import type { Scratchpad } from "@orcai/core/scratchpad";
 import { lazy, Suspense } from "react";
 import { Markdown } from "@/components/Markdown";
-import { withOrcKit } from "@/lib/orc-kit";
-import { useAppearance, useTheme } from "@/lib/theme";
-import { cn } from "@/lib/utils";
-import { isolatedHtml } from "./sandboxed-html";
+import { HtmlBlock, VisualContext } from "./HtmlBlock";
 
 const DiagramPreview = lazy(() => import("./ScratchpadDiagramPreview"));
 
@@ -17,21 +14,11 @@ export function ScratchpadArtifact({
   expanded: boolean;
   fullscreen?: boolean;
 }) {
-  const { theme } = useTheme();
-  const { darkBackground } = useAppearance();
   if (pad.kind === "html") {
     return (
-      <iframe
-        data-testid="chat-ui-scratchpad-html"
-        title={`${pad.title} preview`}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        srcDoc={isolatedHtml(withOrcKit(pad.content, theme, darkBackground))}
-        className={cn(
-          "w-full border border-outline-variant bg-white",
-          fullscreen ? "h-full min-h-0" : expanded ? "h-[70vh] min-h-80" : "h-72",
-        )}
-      />
+      <VisualContext.Provider value={{ expanded, fullscreen }}>
+        <HtmlBlock html={pad.content} title={`${pad.title} preview`} artifact />
+      </VisualContext.Provider>
     );
   }
   if (pad.kind === "diagram") {
