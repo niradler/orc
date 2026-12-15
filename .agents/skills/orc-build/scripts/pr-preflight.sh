@@ -84,6 +84,8 @@ WEB_UI_CHANGED=0
 NEW_DOC_SCREENS=""
 APPROVAL_SCREEN_PATTERN='(^|/)qa-screenshot|screenshot.*\.(png|jpg|jpeg|webp)$'
 while IFS= read -r file; do
+  # A retired screenshot cannot be an upload or an unreferenced asset.
+  if [[ "$file" =~ \.(png|jpg|jpeg|webp|gif|svg)$ && ! -f "$ROOT/$file" ]]; then continue; fi
   case "$file" in
     packages/api/src/routes/*) API_ROUTES_CHANGED=1 ;;
     packages/sdk/src/openapi.gen.ts) SDK_TYPES_CHANGED=1 ;;

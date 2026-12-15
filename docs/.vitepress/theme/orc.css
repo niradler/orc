@@ -141,7 +141,7 @@
   border: 1px solid var(--vp-c-divider);
 }
 
-.VPButton.VPButton {
+.VPContent .VPButton {
   border-radius: 6px;
 }
 
