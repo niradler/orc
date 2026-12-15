@@ -7,7 +7,7 @@ import { OrcConfigSchema } from "@orc/core/config";
 import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
 import { KB_DIGEST_TEMPLATE, type KbCallContext, LEARNINGS_DESCRIPTION } from "@orc/core/kb";
 import { createTestDb, getSqlite } from "@orc/db";
-import { migrateStarterDigests } from "@orc/db/kb";
+import { downgradeKbTrash, installKnowledgeBases, migrateStarterDigests } from "@orc/db/kb";
 import { KbDigestStore, kbDigestCommand } from "@orc/db/kb-digest";
 import type { KnowledgeConfig } from "../engine.js";
 import { digestBackendWarning, KnowledgeService } from "../service.js";
@@ -113,7 +113,7 @@ describe("partial document edits", () => {
 });
 
 describe("comments", () => {
-  test("anyone comments; closing follows editable_by; deleted documents hand comments to the KB", () => {
+  test("anyone comments; closing follows editable_by; Trash hides document comments until restoration", () => {
     const kb = svc.createKb(human, { name: "KB", project_id: null, editable_by: ["ui"] });
     const doc = svc.createDocument(human, kb.id, { title: "Page", content: "x" });
     const onDoc = svc.addComment(agent, kb.id, { document_id: doc.id, body: "Page is wrong" });
@@ -136,9 +136,17 @@ describe("comments", () => {
     expect(svc.reopenComment(human, onKb.id).status).toBe("open");
 
     svc.deleteDocument(human, doc.id);
-    const moved = svc.comment(onDoc.id);
-    expect(moved.document_id).toBeNull();
-    expect(moved.body).toContain('deleted document "Page"');
+    expect(() => svc.comment(onDoc.id)).toThrow();
+    expect(svc.commentCounts(kb.id).open).toBe(1);
+    expect(svc.listComments(kb.id).map((c) => c.id)).toEqual([onKb.id]);
+    expect(() => downgradeKbTrash(db)).toThrow("Restore");
+    svc.undeleteDocument(human, doc.id);
+    expect(svc.comment(onDoc.id)).toEqual(onDoc);
+    downgradeKbTrash(db);
+    installKnowledgeBases(db);
+    installKnowledgeBases(db);
+    expect(svc.listTrash(human, kb.id)).toEqual([]);
+    expect(svc.getDocument(human, doc.id).id).toBe(doc.id);
   });
 });
 
@@ -224,9 +232,34 @@ describe("digests", () => {
     ]);
   });
 
+  test("scheduled input receipts survive restart, preserve deferred work and cap attempts", () => {
+    const kb = svc.createKb(human, { name: "Queue", project_id: null });
+    svc.setDigest(human, kb.id, {});
+    const store = new KbDigestStore(db);
+    expect(store.claim(kb.id, 600, true)).toBeNull();
+    for (let i = 0; i < 31; i++) svc.addComment(human, kb.id, { body: `Question ${i}` });
+    const first = store.claim(kb.id, 600, true);
+    if (!first) throw new Error("Missing batch");
+    expect(first.comments.length).toBe(30);
+    store.complete(first.token, "no_change", "open questions", "codex");
+    for (let i = 0; i < 3; i++) {
+      const retry = new KbDigestStore(db).claim(kb.id, 600, true);
+      if (!retry) throw new Error("Missing deferred comment");
+      expect(retry.comments.map((c) => c.body)).toEqual(["Question 30"]);
+      store.fail(retry.token, "timeout");
+    }
+    expect(store.openCommentCount(kb.id)).toBe(31);
+    expect(store.claim(kb.id, 600, true)).toBeNull();
+    svc.addComment(human, kb.id, { body: "New evidence" });
+    expect(store.claim(kb.id, 600, true)?.comments.map((c) => c.body)).toEqual(["New evidence"]);
+  });
+
   test("claim, complete and fail move the watermark only on completion", () => {
     const kb = svc.createKb(human, { name: "K", project_id: null });
     svc.setDigest(human, kb.id, {});
+    const hidden = svc.createDocument(human, kb.id, { title: "Hidden", content: "Old" });
+    svc.addComment(human, kb.id, { document_id: hidden.id, body: "Private comment" });
+    svc.deleteDocument(human, hidden.id);
     svc.addComment(human, kb.id, { body: "Add the deploy steps" });
     const store = new KbDigestStore(db);
     expect(store.hasNewInput(kb.id)).toBe(true);

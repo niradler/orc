@@ -1113,7 +1113,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1816,7 +1816,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2333,7 +2333,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2783,7 +2783,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3236,7 +3236,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3748,7 +3748,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -4207,7 +4207,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -4948,7 +4948,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5472,7 +5472,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -6119,7 +6119,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -6627,7 +6627,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -13660,7 +13660,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -13826,7 +13826,7 @@ export interface paths {
                                 agent: string;
                                 id: string;
                             }[];
-                            /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                            /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                             system?: string;
                             /** @default false */
                             autoApprove?: boolean;
@@ -13982,7 +13982,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -20832,7 +20832,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -21322,7 +21322,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -24727,6 +24727,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory-writers/{instance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Grant or revoke global memory writes for a named agent */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Current grant */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            instance: string;
+                            enabled: boolean;
+                        };
+                    };
+                };
+                /** @description Operator required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory-limits": {
         parameters: {
             query?: never;
@@ -26842,7 +26896,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a document and its stored files */
+        /** Move a document to Trash */
         delete: {
             parameters: {
                 query?: never;
@@ -26901,6 +26955,134 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/kb/bases/{id}/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List deleted document metadata for editors */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Trash */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            path: string;
+                            title: string;
+                            revision: number;
+                            deleted_at: number;
+                            deleted_by: string;
+                            purge_started_at: number | null;
+                            purge_after: number;
+                        }[];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/documents/{id}/undelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a deleted document and its history */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Restored document */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/documents/{id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently purge a retained document from the signed-in dashboard */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        confirm: string;
+                        deleted_at: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Purged */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/kb/documents/{id}/edit": {
@@ -36410,6 +36592,39 @@ export interface components {
             } | {
                 /** @enum {string} */
                 type: "flow";
+                learning?: {
+                    revision: number;
+                    /**
+                     * @default suggest
+                     * @enum {string}
+                     */
+                    mode: "suggest" | "approve" | "automatic";
+                    /**
+                     * @default economical
+                     * @enum {string}
+                     */
+                    effort: "economical" | "thorough";
+                    /** @default false */
+                    reuse_session: boolean;
+                    target?: {
+                        /** @enum {string} */
+                        kind: "kb";
+                        document_id?: string;
+                        kb_id: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "memory";
+                        name?: string;
+                    };
+                    /** @default 3 */
+                    min_items: number;
+                    /** @default 60 */
+                    interval_minutes: number;
+                    /** @default 1440 */
+                    max_age_minutes: number;
+                    /** @default false */
+                    on_completion: boolean;
+                };
                 flow_id: string;
                 /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
                 event?: string;
@@ -36558,6 +36773,39 @@ export interface components {
             } | {
                 /** @enum {string} */
                 type: "flow";
+                learning?: {
+                    revision: number;
+                    /**
+                     * @default suggest
+                     * @enum {string}
+                     */
+                    mode: "suggest" | "approve" | "automatic";
+                    /**
+                     * @default economical
+                     * @enum {string}
+                     */
+                    effort: "economical" | "thorough";
+                    /** @default false */
+                    reuse_session: boolean;
+                    target?: {
+                        /** @enum {string} */
+                        kind: "kb";
+                        document_id?: string;
+                        kb_id: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "memory";
+                        name?: string;
+                    };
+                    /** @default 3 */
+                    min_items: number;
+                    /** @default 60 */
+                    interval_minutes: number;
+                    /** @default 1440 */
+                    max_age_minutes: number;
+                    /** @default false */
+                    on_completion: boolean;
+                };
                 flow_id: string;
                 /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
                 event?: string;
@@ -36710,6 +36958,39 @@ export interface components {
             } | {
                 /** @enum {string} */
                 type: "flow";
+                learning?: {
+                    revision: number;
+                    /**
+                     * @default suggest
+                     * @enum {string}
+                     */
+                    mode: "suggest" | "approve" | "automatic";
+                    /**
+                     * @default economical
+                     * @enum {string}
+                     */
+                    effort: "economical" | "thorough";
+                    /** @default false */
+                    reuse_session: boolean;
+                    target?: {
+                        /** @enum {string} */
+                        kind: "kb";
+                        document_id?: string;
+                        kb_id: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "memory";
+                        name?: string;
+                    };
+                    /** @default 3 */
+                    min_items: number;
+                    /** @default 60 */
+                    interval_minutes: number;
+                    /** @default 1440 */
+                    max_age_minutes: number;
+                    /** @default false */
+                    on_completion: boolean;
+                };
                 flow_id: string;
                 /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
                 event?: string;

@@ -456,11 +456,28 @@ Deletion always archives first, so a mistake stays recoverable. `project_delete(
 
 ### Memory
 
+Use `global: true` without `project` on any memory tool to target only explicitly shared
+facts. Ordinary project reads, lists and context include global facts unless the project
+has the same name locally. The local value wins even when the shared priority is higher.
+List results identify the scope. Changes, history and revert always target one scope.
+
+```js
+memory_list({ global: true })
+memory_read({ project: "my-app", name: "eta-zone" })
+memory_create({ global: true, name: "eta-zone", description: "Estimate timezone", content: "UTC" })
+```
+
+Only a verified built-in Assistant turn or an explicitly granted persistent agent can
+write globally through MCP. Use authenticated ORC chat. An external session ID alone
+does not establish identity. Other agents can propose a change without publishing it
+through `session_send({ session_id: "agent:assistant", mode: "notify", prompt: "Propose a shared convention to report ETAs in UTC." })`
+where existing messaging permissions allow. Leave private notes out of proposals.
+
 | Tool             | Description                                                      |
 | ---------------- | ---------------------------------------------------------------- |
 | `memory_list`    | List memories; without `project`, lists every accessible project grouped by project |
 | `memory_read`    | Read a memory by name                                            |
-| `memory_create`  | Save a short project fact worth knowing next session             |
+| `memory_create`  | Save a short project or explicitly shared fact             |
 | `memory_update`  | Update a memory's description, content or priority               |
 | `memory_delete`  | Delete a memory that is wrong or no longer useful                |
 | `memory_history` | Changes to a memory, newest first, with before/after state       |
@@ -507,21 +524,39 @@ A default project applies when `project` is omitted; pass any project to work el
 
 ### Knowledge bases
 
+Ask Assistant to move selected documents, for example “Move Tide schedule from Alpha’s Reference KB to Beta’s Reference KB, keeping its history.” Assistant can find the two IDs with `kb_list` using `scope: "all"` and select documents with `kb_documents`. Check the source, destination, paths, IDs and revisions in the approval request. Approve within two minutes or decline to leave everything in place.
+
+`kb_move` requires an active built-in Assistant chat and edit access to both project KBs. It moves 1–50 documents together, including revision history, uploaded originals and stable citations. Search in the destination becomes available as indexing completes. A changed selection or occupied path requires a fresh review. Wait for processing to finish first. Include cited documents, originals and derived documents together. Folder sources, KB assets and document comments cannot transfer across projects.
+
 | Tool              | Description                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------- |
-| `kb_list`         | Knowledge bases visible from the project, with document counts and edit rights     |
+| `kb_list`         | Owning project or global scope, document counts and edit rights     |
 | `kb_search`       | Search documents (exact title/path, full-text and vectors, fused)                  |
 | `kb_evidence`     | Budgeted evidence pack of cited passages for a question                            |
 | `kb_read`         | Read a document (whole, one section, a line range) or a passage by citation handle |
 | `kb_documents`    | List documents in a knowledge base                                                 |
+| `kb_move` | Request approval with `source_kb_id`, `destination_kb_id` and `document_ids` |
 | `kb_write`        | Create a Markdown document or fully replace one                                    |
 | `kb_add_url`      | Fetch a web page into a KB as a cited source (URL, fetch date, content hash); a known URL is refetched. Failed fetches leave a KB comment |
-| `kb_document`     | Change one document (`refetch` checks a URL source for changes)                    |
+| `kb_document`     | Edit a document, refresh a URL source with `refetch`, move it to Trash with `delete`, or recover it with `undelete`                                                                |
 | `kb_manage`       | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest.                                          |
 | `kb_comment`      | Comments on a KB or document: requests, corrections, sources to digest             |
 | `kb_digest`       | Manage the digest agent. New schedules default to paused unless you pass `enabled: true`                                    |
 | `kb_maintenance`  | Upkeep queue: stale derived documents, failed files, broken links                  |
 | `digest_complete` | Finish an assigned digest run                                                      |
+
+Deleting a document hides it from reads, search, lists and digests. Keep its ID and call
+`kb_document` with `action: "undelete"` and `document_id` to recover the original ID, revisions,
+comments and links. Its path stays reserved. Search resumes after reindexing.
+The `restore` action still copies an earlier revision into a new revision.
+
+Editors can also open **Trash** on the knowledge base overview. Deleted documents stay there
+until restored or purged. After 30 days a signed-in dashboard editor can choose **Purge** and
+type the exact path to permanently erase the document, revisions, comments and stored files.
+Purge requires browser sign-in with API authentication configured. An interrupted purge can
+be retried from Trash and cannot be undone. MCP cannot purge documents.
+Deleting the entire knowledge base permanently removes its Trash too. Registered folder
+copies continue to follow their folder's lifecycle.
 
 ### Skills
 

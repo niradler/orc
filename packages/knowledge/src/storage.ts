@@ -133,6 +133,29 @@ export class KnowledgeStorage {
     this.writeAtomic(this.projectionPath(kbId, docId), markdown);
   }
 
+  relocate(from: string, to: string, id: string) {
+    const moved: [string, string][] = [];
+    const undo = () => {
+      for (const [src, dst] of moved.reverse()) renameSync(dst, src);
+    };
+    try {
+      for (const [src, dst] of [
+        [this.projectionPath(from, id), this.projectionPath(to, id)],
+        [this.inside("originals", from, id), this.inside("originals", to, id)],
+      ] as const) {
+        if (existsSync(dst)) throw new Error("Destination storage conflict");
+        if (!existsSync(src)) continue;
+        mkdirSync(dirname(dst), { recursive: true });
+        renameSync(src, dst);
+        moved.push([src, dst]);
+      }
+      return undo;
+    } catch (error) {
+      undo();
+      throw error;
+    }
+  }
+
   hasProjection(kbId: string, docId: string) {
     return existsSync(this.projectionPath(kbId, docId));
   }

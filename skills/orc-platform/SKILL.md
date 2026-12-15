@@ -5,6 +5,24 @@ description: "Operate ORC: CLI/API/MCP, auth/settings, projects, tasks/flows, me
 
 # Operate ORC
 
+Act on verified discoveries during work within the authorized project. Check memory_list and memory_read, then memory_update a changed short fact with a reason or memory_create a new one. Check open kb_comment entries. Add separate cited comments for a wrong document (kb_id and document_id) and a confirmed missing answer (kb_id only). Give the original source ID, revision and relevant passage. Never infer an answer or count a recap as new evidence. Propose a concrete skill amendment with an example. Keep private notes private.
+
+## One home per discovery
+
+| Information | Home |
+|---|---|
+| Follow-up and progress | Task and task comments |
+| Gated multi-step process | Flow |
+| Short project fact | Memory, one subject without run numbers |
+| Decisions, lessons, useful links | Update the cited KB document in place. For a relied-on link record URL, access date, findings and relevance when authorized. |
+| Reusable procedure | Skill proposal |
+| Draft plan or diagram | Scratchpad |
+| Session history | Session log |
+| Recurring work | Job |
+
+Link to the original elsewhere. Claude and Codex native notes are separate. Only transfer explicitly shared project facts after verifying scope and changes against the original. A directory name grants no permission.
+In meta mode discover tools with tool_search and tool_describe, then use tool_invoke or tool_execute. MCP prompts are available on demand.
+
 Select the intended installation and readable project name; do not assume the
 configured active project matches the current repository. Check the installed `spec`
 CLI and registered specs first; it bridges MCP without configuring each coding agent.

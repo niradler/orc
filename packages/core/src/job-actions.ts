@@ -4,11 +4,55 @@ import { agentEffortValues } from "./chat-options.js";
 
 export const PICKUP_COMMAND = "__internal:flow-pickup__";
 
+export const LearningChangeSchema = z.strictObject({
+  source: z.string().min(1).max(250),
+  passage: z.string().trim().min(3).max(900),
+  title: z.string().trim().min(1).max(180),
+  before: z.string().max(2000),
+  replacement: z.string().trim().min(1).max(2000),
+  reason: z.string().trim().min(1).max(400),
+});
+
 export const JobActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("command"), command: z.string().trim().min(1) }).strict(),
   z
     .strictObject({
       type: z.literal("flow"),
+      learning: z
+        .strictObject({
+          revision: z.number().int().positive(),
+          mode: z.enum(["suggest", "approve", "automatic"]).default("suggest"),
+          effort: z.enum(["economical", "thorough"]).default("economical"),
+          reuse_session: z.boolean().default(false),
+          target: z
+            .discriminatedUnion("kind", [
+              z.strictObject({
+                kind: z.literal("kb"),
+                document_id: z.string().trim().min(1).max(128).optional(),
+                kb_id: z.string().trim().min(1).max(128),
+              }),
+              z.strictObject({
+                kind: z.literal("memory"),
+                name: z.string().trim().min(1).max(128).optional(),
+              }),
+            ])
+            .optional(),
+          min_items: z.number().int().min(1).max(8).default(3),
+          interval_minutes: z.number().int().min(1).max(1440).default(60),
+          max_age_minutes: z.number().int().min(1).max(10080).default(1440),
+          on_completion: z.boolean().default(false),
+        })
+        .refine(
+          (l) => (l.mode === "suggest" ? !l.target : !!l.target),
+          "Specify a destination only for application",
+        )
+        .refine(
+          (l) =>
+            l.mode !== "automatic" ||
+            !(l.target?.kind === "memory" ? l.target.name : l.target?.document_id),
+          "Editing an existing record requires approval",
+        )
+        .optional(),
       flow_id: z.string().trim().min(1).max(128),
       event: z
         .string()

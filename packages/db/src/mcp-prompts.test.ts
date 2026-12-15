@@ -35,6 +35,28 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
+test("upgrade replaces only untouched built-ins", () => {
+  const db = freshDb();
+  const store = new McpPromptStore(db);
+  const prompts = store.list().filter((p) => p.name !== "skill");
+  for (const row of prompts) {
+    if (row.name === "memory")
+      row.content = row.content.replace(
+        "otherwise clarify project scope before sharing and keep private notes private",
+        "otherwise the active project applies",
+      );
+    if (row.name === "kb") row.title = "Custom title";
+  }
+  store.replace(prompts);
+  installMcpPrompts(db);
+  const expected = DEFAULT_MCP_PROMPTS.find((p) => p.name === "memory");
+  if (!expected) throw new Error("Missing memory prompt");
+  expect(store.get("memory")).toEqual(expected);
+  expect(store.get("kb")?.title).toBe("Custom title");
+  expect(store.get("skill")).toBeNull();
+  db.close();
+});
+
 function freshDb() {
   const sqlite = new Database(":memory:");
   installMcpPrompts(sqlite);

@@ -131,7 +131,7 @@ test.describe("@sanity critical flows", () => {
       await page.getByTestId("kb-name-input").fill(name);
       await page.getByTestId("kb-create-submit").click();
       await expect(page.getByTestId("kb-overview-name")).toHaveText(name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-title-input").fill("Sanity note");
       await page.getByTestId("kb-doc-content-input").fill(`Look for ${needle} in this note.`);
       await page.getByTestId("kb-doc-create-submit").click();

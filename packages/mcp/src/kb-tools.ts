@@ -1,4 +1,5 @@
-import { ValidationError } from "@orc/core/errors";
+import { ASSISTANT_ID } from "@orc/core/chat";
+import { ForbiddenError, ValidationError } from "@orc/core/errors";
 import {
   KB_COMMENT_STATUSES,
   KB_SCOPES,
@@ -19,11 +20,15 @@ import {
   KbDocumentUpdateSchema,
   KbUpdateSchema,
 } from "@orc/core/kb";
+import { ChatStore } from "@orc/db/chat";
 import { getSqlite } from "@orc/db/client";
-import type { AgentProjectAccess } from "@orc/db/session-messages";
+import { HumanRequestStore } from "@orc/db/human-requests";
+import { kbOwner } from "@orc/db/kb";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
+import { waitForInlineResponse } from "./elicit.js";
 
 const projectParam = z
   .string()
@@ -47,7 +52,26 @@ const filterParams = {
   session_id: sessionParam,
 };
 
+const moveSchema = z
+  .object({
+    source_kb_id: z.string().trim().min(1),
+    destination_kb_id: z.string().trim().min(1),
+    document_ids: z
+      .array(z.string().trim().min(1))
+      .min(1)
+      .max(50)
+      .refine((ids) => new Set(ids).size === ids.length, "Duplicate document"),
+  })
+  .strict();
+
 export const kbToolDefinitions = [
+  {
+    name: "kb_move",
+    projectDefault: false,
+    inputSchema: moveSchema,
+    description:
+      "In Assistant chat, request a move of selected documents between two project KBs. Use kb_list scope all and kb_documents for exact IDs. Shows a human approval preview and waits. Only approval commits the batch, including revision history. Never copy as a fallback.",
+  },
   {
     name: "kb_list",
     description:
@@ -187,11 +211,10 @@ export const kbToolDefinitions = [
       "text or {start_line, end_line, new} for whole lines (end_line = start_line - 1 inserts); all edits refer to " +
       "expected_revision as read (kb_read with start_line/end_line shows numbered lines), so later edits never " +
       "shift. update: title, path (move), description or labels. history: revisions. restore: bring back a past " +
-      "revision. refetch: fetch a URL source again (a changed page becomes a new revision). delete: remove the " +
-      "document. Pass document_id (or its legacy alias id).",
+      "revision. refetch: refresh a URL source. delete: move to Trash. undelete: restore from Trash with all revisions. Pass document_id (or its legacy alias id).",
     inputSchema: z.object({
       project: projectParam,
-      action: z.enum(["edit", "update", "history", "restore", "refetch", "delete"]),
+      action: z.enum(["edit", "update", "history", "restore", "refetch", "delete", "undelete"]),
       document_id: z
         .string()
         .min(1)
@@ -277,7 +300,13 @@ function context(projectId: string | null, sessionId?: string): KbCallContext {
   };
 }
 
-const scopeOf = (kb: { project_id: string | null }) => (kb.project_id ? "project" : "global");
+function scopeOf(kb: { project_id: string | null }) {
+  if (!kb.project_id) return "global";
+  const project = getSqlite()
+    .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=?")
+    .get(kb.project_id);
+  return `project: ${project?.name ?? kb.project_id}`;
+}
 
 type Args = Record<string, unknown>;
 
@@ -310,40 +339,26 @@ export async function kbSearchLines(
 
 // Resolve ownership from the stored object. The optional session_id in a KB
 // request is usage attribution, never the authority for a private agent home.
-function checkPrivateKnowledge(args: Args, access: AgentProjectAccess) {
+function checkKnowledgeTargets(
+  args: Args,
+  access: AgentProjectAccess | undefined,
+  selectedProject: string | null,
+) {
   const db = getSqlite();
-  const requireKb = (id: unknown) => {
+  const check = (kind: string, id: unknown, match = true) => {
     if (typeof id !== "string") return;
-    const row = db
-      .query<{ project_id: string | null }, [string]>(
-        "SELECT project_id FROM knowledge_bases WHERE id=?",
-      )
-      .get(id);
-    access.require(row?.project_id);
+    const owner = kbOwner(db, kind, id);
+    access?.require(owner);
+    if (match && owner && selectedProject && selectedProject !== owner)
+      throw new ForbiddenError("Target does not belong to the selected project");
   };
-  requireKb(args.kb_id);
-  for (const id of (args.kb_ids as string[] | undefined) ?? []) requireKb(id);
+  check("bases", args.kb_id);
+  for (const id of (args.kb_ids as string[] | undefined) ?? [])
+    check("bases", id, args.scope !== "all");
   const citation = typeof args.citation === "string" ? parseCitation(args.citation) : null;
-  for (const id of [
-    args.id,
-    args.document_id,
-    citation?.document_id,
-    ...((args.derived_from as string[] | undefined) ?? []),
-  ]) {
-    if (typeof id === "string") {
-      requireKb(
-        db.query<{ kb_id: string }, [string]>("SELECT kb_id FROM kb_documents WHERE id=?").get(id)
-          ?.kb_id,
-      );
-    }
-  }
-  if (typeof args.comment_id === "string") {
-    requireKb(
-      db
-        .query<{ kb_id: string }, [string]>("SELECT kb_id FROM kb_comments WHERE id=?")
-        .get(args.comment_id)?.kb_id,
-    );
-  }
+  for (const id of [args.id, args.document_id, citation?.document_id]) check("documents", id);
+  for (const id of (args.derived_from as string[] | undefined) ?? []) check("documents", id, false);
+  check("comments", args.comment_id);
 }
 
 export async function executeKbTool(
@@ -352,10 +367,85 @@ export async function executeKbTool(
   projectId: string | null,
   projectIds?: readonly string[],
   access?: AgentProjectAccess,
+  caller?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const svc = await getKnowledgeService();
+  if (name === "kb_move") {
+    const input = moveSchema.parse(args);
+    const db = getSqlite();
+    const chats = new ChatStore(db);
+    const thread = caller ? chats.get(caller) : null;
+    const turn = thread?.turn;
+    if (!thread || thread.assistant?.id !== ASSISTANT_ID || turn?.status !== "running")
+      throw new ForbiddenError("Request a move from an active Assistant chat");
+    const authorize = () => {
+      const current = new AgentProjectAccess(db, thread.id);
+      for (const id of [input.source_kb_id, input.destination_kb_id]) {
+        const owner = kbOwner(db, "bases", id);
+        if (!owner || !current.allows(owner))
+          throw new ForbiddenError("Both project KBs must be accessible");
+      }
+    };
+    authorize();
+    const ctx = context(null, thread.id);
+    const preview = svc.previewMove(
+      ctx,
+      input.source_kb_id,
+      input.destination_kb_id,
+      input.document_ids,
+    );
+    const { source, destination, documents } = preview;
+    const label = (kb: typeof source) =>
+      `${JSON.stringify(kb.project)} / ${JSON.stringify(kb.name)} (${kb.id})`;
+    const count = `${documents.length} document${documents.length === 1 ? "" : "s"}`;
+    const prompt = [
+      `Move ${count} with all revisions and originals?\nFrom ${label(source)}\nTo ${label(destination)}\nThe selection will leave the source KB.`,
+      ...documents.map(
+        (d) => `• ${JSON.stringify(d.title)} · ${JSON.stringify(d.path)} (${d.id}, r${d.revision})`,
+      ),
+    ].join("\n");
+    if (prompt.length > 16000)
+      throw new ValidationError("Preview too long. Select fewer documents.");
+    signal?.throwIfAborted();
+    const store = new HumanRequestStore(db);
+    const request = store.create({
+      origin: {
+        session_id: thread.id,
+        chat_thread_id: thread.id,
+        backend: thread.backend,
+        request_id: crypto.randomUUID(),
+      },
+      project_id: source.project_id,
+      kind: "approval",
+      title: "Move knowledge documents?",
+      prompt,
+      action: { tool: name, input, cwd: thread.cwd, host: "local" },
+      deliver_to_session: false,
+      expires_in_seconds: 120,
+      notify: [],
+      choices: [],
+      multi_select: false,
+    });
+    const answer = await waitForInlineResponse(store, request.id, 120000, signal);
+    const current = chats.get(thread.id);
+    if (
+      answer?.kind !== "approval" ||
+      !answer.approved ||
+      signal?.aborted ||
+      current?.assistant?.id !== ASSISTANT_ID ||
+      current.turn?.runId !== turn.runId ||
+      current.turn.status !== "running" ||
+      current.config.permissionMode !== thread.config.permissionMode
+    )
+      throw new ForbiddenError("Move denied, expired or no longer current");
+    authorize();
+    svc.moveDocuments(ctx, preview);
+    return `The user approved the preview in chat. Moved ${count} into ${label(destination)}.`;
+  }
+  // Multi-project list defaults do not restrict direct IDs. An explicit target must match.
+  checkKnowledgeTargets(args, access, args.project ? projectId : null);
   if (access?.excludedProjectIds.length) {
-    checkPrivateKnowledge(args, access);
     // Narrow candidate KBs before ranking, evidence construction and usage recording.
     if (
       args.scope === "all" &&
@@ -484,10 +574,14 @@ export async function executeKbTool(
       return `${head.join("\n")}\n\n${d.content}`;
     }
     case "kb_documents": {
-      const list = svc.listDocuments(args.kb_id as string, {
-        ...(args.folder ? { folder: args.folder as string } : {}),
-        ...(args.label ? { label: args.label as string } : {}),
-      });
+      const list = svc.listDocuments(
+        args.kb_id as string,
+        {
+          ...(args.folder ? { folder: args.folder as string } : {}),
+          ...(args.label ? { label: args.label as string } : {}),
+        },
+        ctx,
+      );
       if (!list.documents.length) return "No documents.";
       return list.documents
         .map(
@@ -600,7 +694,9 @@ export async function executeKbTool(
       if (args.document_id !== undefined && args.id !== undefined && args.document_id !== args.id)
         throw new ValidationError("document_id and id must match when both are supplied");
       const id = need({ document_id: args.document_id ?? args.id }, "document_id", "kb_document");
-      switch (args.action as "edit" | "update" | "history" | "restore" | "refetch" | "delete") {
+      switch (
+        args.action as "edit" | "update" | "history" | "restore" | "refetch" | "delete" | "undelete"
+      ) {
         case "edit": {
           const { document: d, changed } = svc.editDocument(ctx, id, {
             expected_revision: needRevision(args),
@@ -625,8 +721,12 @@ export async function executeKbTool(
           });
           return `Updated ${d.id} "${d.title}" at ${d.path} (revision ${d.revision}).`;
         }
+        case "undelete": {
+          const d = svc.undeleteDocument(ctx, id);
+          return `Restored ${id} from Trash at revision ${d.revision}.`;
+        }
         case "history": {
-          const revs = svc.revisions(id);
+          const revs = svc.revisions(id, ctx);
           return revs
             .map(
               (r) =>
@@ -653,7 +753,7 @@ export async function executeKbTool(
         case "delete": {
           const d = svc.getDocument(ctx, id, { record: false });
           svc.deleteDocument(ctx, id);
-          return `Deleted ${id} "${d.title}".`;
+          return `Deleted ${id} "${d.title}" to Trash. Use kb_document action undelete to restore.`;
         }
       }
       break;

@@ -5,6 +5,33 @@ APM profiles, script Jobs and permitted channel targets. Confirm the trigger,
 success signal, failure routes and budget. Keep specialization in the agent
 package. A personal report might need just two Jobs and a notification.
 
+## Learning from work
+
+Offer two independent choices before enabling a learning Job. Default to economical
+and suggest. Keep the five existing starters and clone the chosen one. Never
+replace project copies. Use Dreaming for memory and Wiki Curator for KB.
+Skill Improvement and Project Report stay suggestion-only.
+
+- Use a cron Job with action {type:"flow",flow_id,learning:{revision,effort,mode}}.
+  For Assistant approval use job_create or job_update with project, cron_expr, enabled and the complete pinned action. Review the schedule in chat. Pausing needs only enabled:false.
+  Confirm the trigger separately. Check existing Jobs and pause a conflicting
+  Learnings or destination digest only with permission. No second schedule.
+- effort economical (four references) can opt into reuse_session:true for
+  compatible intake to synthesis. Thorough uses eight and fresh sessions.
+  Set min_items (default 3), interval_minutes (60), max_age_minutes (1440)
+  and on_completion (false). Completion wakes this Job, never a pickup trigger.
+- mode suggest needs no target or edits. For approve or automatic add a target
+  {kind:"kb",kb_id} or {kind:"memory"}. Only approve can edit an existing
+  record, by adding document_id or name respectively. Verify project and scope.
+- Preserve the verifier check. Route proposed through an apply gate to
+  proposal_ready. In approve mode insert a human approval node before apply,
+  routing approve to apply and reject and one_off to no_change. Keep review,
+  empty and unchanged paths away from apply. Simulate each before saving.
+  The verifier must follow vars.verification_contract for approved amendments.
+- Automatic requires human authorization of that Job policy and a reviewed
+  single Lesson line. Never interpret model output as consent. Inspect the apply
+  receipt and read back the revision before reporting publication.
+
 ## Author
 
 Discover bundled templates via `flow_catalog({templates:true})` or

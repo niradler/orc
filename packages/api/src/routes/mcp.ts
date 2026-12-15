@@ -1,4 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
+import { verifiedManager } from "@orc/agent-runtime";
 import { configuredApiSecret, loadConfig } from "@orc/core/config";
 import { ValidationError } from "@orc/core/errors";
 import { getSqlite } from "@orc/db/client";
@@ -85,6 +86,7 @@ app.all("/mcp", async (c) => {
   const handler = createMcpHandler(() =>
     createMcpServer({
       publicApiBaseUrl: origin,
+      memoryPrincipal: () => verifiedManager(agentSessionId, c.req.header("X-ORC-Turn")),
       projectsChanged: reassignSessions,
       mode,
       selection: selection.data,

@@ -92,7 +92,7 @@ export const factoryTools = [
 
 // Only the built-in Assistant's active chat may request a single exception.
 // Never derive authority from a worker's lineage or a model-supplied session ID.
-async function approveAssistantFlow(
+export async function approveAssistantFlow(
   name: string,
   caller: string | null | undefined,
   level: number,
@@ -100,6 +100,7 @@ async function approveAssistantFlow(
   data: Record<string, unknown>,
   signal?: AbortSignal,
 ) {
+  const scheduling = name === "job_create" || name === "job_update";
   const db = getSqlite();
   const chats = new ChatStore(db);
   const thread = caller ? chats.get(caller) : null;
@@ -109,7 +110,7 @@ async function approveAssistantFlow(
     thread.assistant?.id !== ASSISTANT_ID ||
     turn?.status !== "running" ||
     level < 1 ||
-    (name !== "flow_save" && name !== "flow_run")
+    (!scheduling && name !== "flow_save" && name !== "flow_run")
   )
     throw new ForbiddenError(
       "This session cannot control executable flows. Use the authenticated review action or a session allowed to execute commands.",
@@ -138,8 +139,14 @@ async function approveAssistantFlow(
     },
     project_id: flow.project_id,
     kind: "approval",
-    title: saving ? "Save this Flow?" : "Run this Flow?",
-    prompt: `${saving ? "Save" : "Run"} "${flow.definition.name}" in ${project.name} (${flow.project_id}). ${saving ? "This updates the catalog used by future runs." : `This executes revision ${flow.revision} with the configured project permissions.`}`,
+    title: scheduling
+      ? "Approve this learning schedule?"
+      : saving
+        ? "Save this Flow?"
+        : "Run this Flow?",
+    prompt: scheduling
+      ? `${name === "job_create" ? "Create" : "Update"} recurring learning for ${JSON.stringify(project.name)} (${flow.project_id}), flow ${JSON.stringify(flow.definition.name)} revision ${flow.revision}. This may spend model tokens. Publication requires separate authority.\n${JSON.stringify(data)}`
+      : `${saving ? "Save" : "Run"} "${flow.definition.name}" in ${project.name} (${flow.project_id}). ${saving ? "This updates the catalog used by future runs." : `This executes revision ${flow.revision} with the configured project permissions.`}`,
     action: {
       tool: name,
       input: { ...data, review: flow },

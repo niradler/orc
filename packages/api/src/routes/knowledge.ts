@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
+import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orc/core/config";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import {
   KB_CALL_SOURCES,
@@ -17,15 +17,21 @@ import {
   KbDocumentUpdateSchema,
   KbEvidenceSchema,
   KbLabelManageSchema,
+  KbPurgeSchema,
   KbSearchSchema,
+  KbTrashItemSchema,
   KbUpdateSchema,
   KbUrlAddSchema,
 } from "@orc/core/kb";
 import { encryptSecret } from "@orc/core/secrets";
+import { getSqlite } from "@orc/db/client";
+import { kbOwner } from "@orc/db/kb";
+import { AgentProjectAccess } from "@orc/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orc/knowledge";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { withKbJobHooks } from "../kb-jobs.js";
+import { browserSessionExpiry, cookieWriteAllowed } from "../lib/access-tokens.js";
 import { createRouter } from "../lib/router.js";
 import { getSessionArchive } from "../sessions/archive.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
@@ -53,17 +59,25 @@ app.use("/kb/bases/:id/assets", (c, next) =>
 /**
  * Transport context. The source comes from the caller's transport header (the web UI sends `ui`,
  * the CLI `cli`); everything else is `api`. The source decides what the call may edit; the actor
- * name and session are attribution only.
+ * name is attribution only. Session-bound reads also enforce private project ownership.
  */
 export function kbContext(c: Context): KbCallContext {
   const header = c.req.header("x-orc-source")?.toLowerCase();
   const source: KbCallSource = (KB_CALL_SOURCES as readonly string[]).includes(header ?? "")
     ? (header as KbCallSource)
     : "api";
-  const sessionId = c.req.header("x-orc-session-id")?.slice(0, 200);
+  const bound = c.req.header("x-orc-session");
+  const actor = c.req.header("x-orc-session-id");
+  if (bound !== undefined && actor !== undefined && bound !== actor)
+    throw new ForbiddenError("Conflicting KB session identities.");
+  const sessionId = bound ?? actor;
+  if (sessionId !== undefined && (!sessionId.trim() || sessionId.length > 200))
+    throw new ForbiddenError("Invalid KB session identity.");
   const name = c.req.header("x-orc-actor-name")?.slice(0, 80);
   const backend = c.req.header("x-orc-actor-backend")?.slice(0, 64);
   const project = c.req.header("x-orc-project-id") ?? c.req.query("project_id");
+  if (project && (sessionId || source === "mcp"))
+    new AgentProjectAccess(getSqlite(), sessionId ?? "unbound-mcp").require(project);
   return {
     source,
     actor: {
@@ -74,6 +88,56 @@ export function kbContext(c: Context): KbCallContext {
     ...(project ? { project_id: project } : {}),
   };
 }
+
+// Filter before search ranks matches or builds evidence, including explicit KB IDs.
+function collectionContext(c: Context, scope?: string): KbCallContext {
+  const ctx = kbContext(c);
+  if (scope !== "all" || (!ctx.actor.session_id && ctx.source !== "mcp")) return ctx;
+  const db = getSqlite();
+  const access = new AgentProjectAccess(db, ctx.actor.session_id ?? "unbound-mcp");
+  const project_ids = db
+    .query<{ project_id: string }, []>(
+      "SELECT DISTINCT project_id FROM knowledge_bases WHERE project_id IS NOT NULL",
+    )
+    .all()
+    .map((row) => row.project_id)
+    .filter((id) => access.allows(id));
+  return { ...ctx, project_ids };
+}
+
+// The CLI carries its selected owner through direct IDs, which bypass list filtering.
+app.use("/kb/:kind/:target/*", async (c, next) => {
+  const { kind, target } = c.req.param();
+  const expected = c.req.header("x-orc-kb-owner");
+  const ctx = kbContext(c);
+  if (
+    (expected !== undefined ||
+      (ctx.source === "cli" && ctx.project_id) ||
+      ctx.actor.session_id ||
+      ctx.source === "mcp") &&
+    ["bases", "documents", "comments", "sources", "citations"].includes(kind)
+  ) {
+    const citation = kind === "citations" ? parseCitation(target) : null;
+    const owner = kbOwner(
+      getSqlite(),
+      citation ? "documents" : kind,
+      citation?.document_id ?? target,
+    );
+    if (ctx.actor.session_id || ctx.source === "mcp")
+      new AgentProjectAccess(getSqlite(), ctx.actor.session_id ?? "unbound-mcp").require(owner);
+    if (
+      expected !== undefined
+        ? owner !== (expected === "global" ? null : expected)
+        : (ctx.source === "cli" || ctx.actor.session_id || ctx.source === "mcp") &&
+          !!ctx.project_id &&
+          owner !== null &&
+          owner !== undefined &&
+          owner !== ctx.project_id
+    )
+      throw new ForbiddenError("Target does not belong to the selected project");
+  }
+  return next();
+});
 
 const Json = z.any().openapi({ type: "object" });
 const ok = (description: string) => ({
@@ -105,7 +169,10 @@ app.openapi(
   }),
   async (c) =>
     c.json({
-      knowledge_bases: (await svc()).listKbs(kbContext(c), c.req.valid("query").scope),
+      knowledge_bases: (await svc()).listKbs(
+        collectionContext(c, c.req.valid("query").scope),
+        c.req.valid("query").scope,
+      ),
     }),
 );
 
@@ -176,10 +243,14 @@ app.openapi(
   async (c) => {
     const q = c.req.valid("query");
     return c.json(
-      (await svc()).listDocuments(c.req.valid("param").id, {
-        ...(q.folder ? { folder: q.folder } : {}),
-        ...(q.label ? { label: q.label } : {}),
-      }),
+      (await svc()).listDocuments(
+        c.req.valid("param").id,
+        {
+          ...(q.folder ? { folder: q.folder } : {}),
+          ...(q.label ? { label: q.label } : {}),
+        },
+        kbContext(c),
+      ),
     );
   },
 );
@@ -370,7 +441,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    const bundle = (await svc()).exportOkf(c.req.valid("param").id);
+    const bundle = (await svc()).exportOkf(c.req.valid("param").id, kbContext(c));
     return new Response(bundle.bytes, {
       headers: {
         "Content-Type": "application/zip",
@@ -527,12 +598,59 @@ app.openapi(
     method: "delete",
     path: "/kb/documents/{id}",
     tags,
-    summary: "Delete a document and its stored files",
+    summary: "Move a document to Trash",
     request: { params: idParam },
     responses: { 204: { description: "Deleted" } },
   }),
   async (c) => {
     (await svc()).deleteDocument(kbContext(c), c.req.valid("param").id);
+    return c.body(null, 204);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/kb/bases/{id}/trash",
+    tags,
+    summary: "List deleted document metadata for editors",
+    request: { params: idParam },
+    responses: {
+      200: {
+        description: "Trash",
+        content: { "application/json": { schema: z.array(KbTrashItemSchema) } },
+      },
+    },
+  }),
+  async (c) => c.json((await svc()).listTrash(kbContext(c), c.req.valid("param").id)),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/documents/{id}/undelete",
+    tags,
+    summary: "Restore a deleted document and its history",
+    request: { params: idParam },
+    responses: ok("Restored document"),
+  }),
+  async (c) => c.json((await svc()).undeleteDocument(kbContext(c), c.req.valid("param").id)),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/kb/documents/{id}/purge",
+    tags,
+    summary: "Permanently purge a retained document from the signed-in dashboard",
+    request: { params: idParam, ...json(KbPurgeSchema) },
+    responses: { 204: { description: "Purged" } },
+  }),
+  async (c) => {
+    const secret = configuredApiSecret(loadConfig().api.secret);
+    if (!secret || !(await browserSessionExpiry(c, secret)) || !cookieWriteAllowed(c))
+      throw new ForbiddenError("Sign in to the dashboard to purge documents");
+    (await svc()).purgeDocument(kbContext(c), c.req.valid("param").id, c.req.valid("json"));
     return c.body(null, 204);
   },
 );
@@ -768,7 +886,8 @@ app.openapi(
     request: { params: idParam },
     responses: ok("Revisions"),
   }),
-  async (c) => c.json({ revisions: (await svc()).revisions(c.req.valid("param").id) }),
+  async (c) =>
+    c.json({ revisions: (await svc()).revisions(c.req.valid("param").id, kbContext(c)) }),
 );
 
 app.openapi(
@@ -784,7 +903,7 @@ app.openapi(
   }),
   async (c) => {
     const p = c.req.valid("param");
-    return c.json((await svc()).revisionContent(p.id, p.revision));
+    return c.json((await svc()).revisionContent(p.id, p.revision, kbContext(c)));
   },
 );
 
@@ -892,7 +1011,13 @@ app.openapi(
     request: json(KbSearchSchema),
     responses: ok("Results"),
   }),
-  async (c) => c.json(await (await svc()).search(kbContext(c), c.req.valid("json"))),
+  async (c) =>
+    c.json(
+      await (await svc()).search(
+        collectionContext(c, c.req.valid("json").scope),
+        c.req.valid("json"),
+      ),
+    ),
 );
 
 app.openapi(
@@ -904,7 +1029,13 @@ app.openapi(
     request: json(KbEvidenceSchema),
     responses: ok("Evidence"),
   }),
-  async (c) => c.json(await (await svc()).evidence(kbContext(c), c.req.valid("json"))),
+  async (c) =>
+    c.json(
+      await (await svc()).evidence(
+        collectionContext(c, c.req.valid("json").scope),
+        c.req.valid("json"),
+      ),
+    ),
 );
 
 // --- Status and settings ---------------------------------------------------------------------

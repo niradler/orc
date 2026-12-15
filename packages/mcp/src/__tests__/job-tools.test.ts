@@ -4,9 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetConfig } from "@orc/core/config";
+import { ASSISTANT_ID, ChatSettingsSchema } from "@orc/core/chat";
+import { loadConfig, resetConfig } from "@orc/core/config";
+import { ChatStore } from "@orc/db/chat";
 import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { HumanRequestStore } from "@orc/db/human-requests";
 import { createMcpServer } from "../server.js";
+import { executeTool } from "../tools.js";
 
 const saved = Object.fromEntries(
   ["ORC_HOME", "ORC_API_BASE", "ORC_API_SECRET", "ORC_DB_PATH", "ORC_ACTIVE_PROJECT"].map((k) => [
@@ -541,4 +545,123 @@ test("a bypass session creates, changes and deletes privileged jobs over MCP", a
       .query<{ action: string }, []>("SELECT action FROM jobs WHERE name = 'restricted'")
       .get()?.action,
   ).toContain('"mcp":"restricted"');
+});
+
+test("Assistant reviews a pinned learning schedule separately from the flow", async () => {
+  const db = getSqlite();
+  const id = crypto.randomUUID();
+  const chats = new ChatStore(db);
+  db.run("INSERT INTO projects(id,name) VALUES ('schedule-home','ScheduleHome')");
+  const config = loadConfig();
+  db.query("UPDATE projects SET scope=? WHERE id='p1'").run(home);
+  const previous = config.assistant_state;
+  config.assistant_state = { project_id: "schedule-home", seeded_jobs: [] };
+  try {
+    chats.saveAssistant(
+      {
+        id,
+        title: "Assistant",
+        assistant: { id: ASSISTANT_ID },
+        config: ChatSettingsSchema.parse({ agent: "codex" }),
+        backend: "codex",
+        runtimeId: null,
+        cwd: home,
+        host: null,
+        sourceId: null,
+        messages: [],
+        updatedAt: Date.now(),
+        projectId: "schedule-home",
+        turn: { status: "running", runId: crypto.randomUUID(), startedAt: Date.now() },
+      },
+      null,
+    );
+    const preview = await bypass("flow_preview", {
+      project: "jobs-one",
+      copy_from: "template:dreaming",
+      definition: { name: "new-dream" },
+    });
+    const flow = JSON.parse(
+      (await bypass("flow_save", { draft_id: JSON.parse(preview.text).id })).text,
+    );
+    const action = {
+      type: "flow",
+      flow_id: flow.id,
+      learning: { mode: "suggest", revision: flow.revision },
+    };
+    const fields = {
+      project: "jobs-one",
+      trigger_type: "cron",
+      cron_expr: "0 9 * * 5",
+      enabled: false,
+      settings: { timezone: "Europe/Paris" },
+      action,
+    };
+    const data = { ...fields, name: "Friday" };
+    const opts = { agentSessionId: id, signal: AbortSignal.timeout(5500) };
+    const store = new HumanRequestStore(db);
+    async function answer(tool: string, approved: boolean, before?: () => void) {
+      for (let i = 0; i < 70; i++) {
+        const req = store
+          .list()
+          .find((r) => r.status === "pending" && r.input.action?.tool === tool);
+        if (req) {
+          expect(req.input.prompt).toContain("Europe/Paris");
+          expect(req.input.prompt).toContain("new-dream");
+          before?.();
+          store.respond(req.id, req.version, { kind: "approval", approved });
+          return;
+        }
+        await Bun.sleep(10);
+      }
+      throw Error("Schedule approval missing");
+    }
+    expect((await ask("job_create", data)).isError).toBe(true);
+    await expect(
+      executeTool("job_create", { ...data, settings: { host: "remote" } }, opts),
+    ).rejects.toThrow();
+    await expect(
+      executeTool("job_create", { ...data, command: "echo bad" }, opts),
+    ).rejects.toThrow();
+    const denied = executeTool("job_create", data, opts);
+    await answer("job_create", false);
+    await expect(denied).rejects.toThrow("denied");
+    expect(db.query("select 1 from jobs where name='Friday'").get()).toBeNull();
+    const create = executeTool("job_create", data, opts);
+    await answer("job_create", true);
+    await create;
+    const job = db.query<{ id: string }, []>("select id from jobs where name='Friday'").get()?.id;
+    if (!job) throw Error("Job not created");
+    expect(jobRow(job)?.enabled).toBe(0);
+    const change = { ...fields, settings: undefined, job, enabled: true, cron_expr: "0 10 * * 5" };
+    const stale = executeTool("job_update", change, opts);
+    await answer("job_update", true, () =>
+      db.query("UPDATE jobs SET name='Changed' WHERE id=?").run(job),
+    );
+    expect(await stale.catch((e) => e.message)).toContain("changed during approval");
+    expect(jobRow(job)?.enabled).toBe(0);
+    const update = executeTool("job_update", change, opts);
+    await answer("job_update", true);
+    await update;
+    expect(jobRow(job)).toMatchObject({ enabled: 1, cron_expr: change.cron_expr });
+    expect(
+      await executeTool("job_update", { job, cron_expr: "* * * * *" }, opts).catch(
+        (e) => e.message,
+      ),
+    ).toContain("complete learning schedule");
+    expect(
+      await executeTool(
+        "job_update",
+        { job, enabled: false },
+        { ...opts, projectScopes: [{ id: "p2", name: "jobs-two" }] },
+      ).catch((e) => e.message),
+    ).toContain("outside selected projects");
+    expect(jobRow(job)?.enabled).toBe(1);
+    expect(
+      db.query("SELECT json_extract(settings,'$.timezone') as zone FROM jobs WHERE id=?").get(job),
+    ).toEqual({ zone: "Europe/Paris" });
+    await executeTool("job_update", { project: "jobs-one", job, enabled: false }, opts);
+    expect(jobRow(job)?.enabled).toBe(0);
+  } finally {
+    config.assistant_state = previous;
+  }
 });

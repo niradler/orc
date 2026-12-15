@@ -518,7 +518,20 @@ available, and autosave plus revision-conflict protection keep drafts safe.
 
 ![One live-preview editor with toolbar and rendered tables](/screens/knowledge-editor.png)
 
-**Intake** is one surface with **Write**, **Upload** and **Folder** tabs. Uploads move
+Choose **Add** in the knowledge base toolbar to open **Write**, **Upload** or
+**Folder**. On a phone, tap **+**. If you can edit the knowledge base, the
+adjacent **Trash** icon opens deleted documents. Choose **Restore** to bring
+a document back with its revision history.
+
+::: details Find Add and Trash on desktop and phone
+
+![Desktop Knowledge toolbar with Trash next to Add](/screens/knowledge-toolbar-desktop.png)
+
+![Phone Knowledge toolbar with Trash next to the plus icon](/screens/knowledge-toolbar-phone.png)
+
+:::
+
+Uploads move
 through parse, index and ready/failed states with retry. Labels are search facets:
 rename, merge or delete them from the label index without changing paths, links or
 citations. Search exposes Auto/Keyword/Semantic mode, scope and label facets, groups

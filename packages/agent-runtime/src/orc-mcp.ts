@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,33 @@ export type OrcHttpMcpServer = {
   alwaysLoad?: boolean;
 };
 
+// Only a running manager turn can issue a proof. Child sessions and caller
+// supplied session IDs never inherit it. A restarted process has no live proofs.
+type ManagerTurn = { thread: string; instance: string; proof: string };
+const turns = new Map<string, ManagerTurn>();
+const parked = new WeakMap<object, ManagerTurn>();
+
+export function beginManagerTurn(thread: string, instance: string, resident?: object | null) {
+  const previous = resident && parked.get(resident);
+  const entry =
+    previous && previous.thread === thread && previous.instance === instance
+      ? previous
+      : { thread, instance, proof: randomBytes(32).toString("base64url") };
+  turns.set(thread, entry);
+  return (session?: object | null) => {
+    if (turns.get(thread) !== entry) return;
+    turns.delete(thread);
+    if (session) parked.set(session, entry);
+  };
+}
+
+export function verifiedManager(thread?: string, proof?: string) {
+  if (!thread || !proof) return;
+  const live = turns.get(thread);
+  if (live && live.proof === proof)
+    return { kind: "agent" as const, instance: live.instance, thread };
+}
+
 export function buildOrcMcpServer(
   host: ExecHost = resolveExecHost(),
   alwaysLoad = false,
@@ -56,7 +84,11 @@ export function buildOrcMcpServer(
   }
   const headers: Record<string, string> = {};
   if (secret) headers.Authorization = `Bearer ${secret}`;
-  if (previewSession) headers["X-ORC-Session"] = previewSession;
+  if (previewSession) {
+    headers["X-ORC-Session"] = previewSession;
+    const turn = turns.get(previewSession);
+    if (turn && secret) headers["X-ORC-Turn"] = turn.proof;
+  }
   return {
     type: "http",
     ...(alwaysLoad ? { alwaysLoad: true } : {}),

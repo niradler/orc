@@ -5,6 +5,8 @@ import {
   type AgentBackend,
   type AgentEvent,
   type AgentSession,
+  beginManagerTurn,
+  buildOrcMcpServer,
   createBackend,
   registerBackend,
   type SessionOpts,
@@ -23,7 +25,7 @@ import { SessionSpawnSchema } from "@orc/core/session-messages";
 import { ChatStore } from "@orc/db/chat";
 import { closeDb, getSqlite } from "@orc/db/client";
 import { HumanRequestStore } from "@orc/db/human-requests";
-import { MemoryStore } from "@orc/db/memories";
+import { GLOBAL_MEMORY, MemoryStore } from "@orc/db/memories";
 import { RuleStore } from "@orc/db/rules";
 import { SessionMessageStore } from "@orc/db/session-messages";
 import { provisionAgents } from "../routes/agent-instances";
@@ -170,6 +172,7 @@ async function mcp(
   method: string,
   params?: Record<string, unknown>,
   query = `mode=meta&session=${session}`,
+  proof?: string,
 ) {
   const raw = await app.request(`/mcp?${query}`, {
     method: "POST",
@@ -177,6 +180,7 @@ async function mcp(
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       Authorization: "Bearer test-secret",
+      ...(proof ? { "X-ORC-Turn": proof } : {}),
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
@@ -853,12 +857,57 @@ test("Assistant and Reviewer can use ordinary MCP in both directions with a queu
     await drainChatTurns();
     expect(prompts.at(-1)).toContain("review migration plan 271");
     const before = prompts.length;
-    await send(reviewer.id, "agent:assistant", "Check schema version 271", "notify");
+    const memory = new MemoryStore(getSqlite(), { principal: { kind: "operator" } });
+    const proposal = "Propose shared convention: Check schema version 271";
+    const input = {
+      global: true,
+      name: "schema-version",
+      description: "Expected schema",
+      content: "271",
+    };
+    const invoke = async (
+      session: string,
+      proof?: string,
+      name = "memory_create",
+      args: Record<string, unknown> = input,
+    ) =>
+      (
+        await mcp(
+          session,
+          "tools/call",
+          { name: "tool_invoke", arguments: { name, arguments: args } },
+          undefined,
+          proof,
+        )
+      ).result;
+    const refused = await invoke(reviewer.id);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("session_send");
+    await send(reviewer.id, "agent:assistant", proposal, "notify");
+    expect(memory.list(GLOBAL_MEMORY)).toEqual([]);
     await deliverIdleSessionMessages();
     await drainChatTurns();
     expect(prompts.length).toBe(before);
     await turn(origin.id, "What did Reviewer say?");
-    expect(prompts.at(-1)).toContain("Check schema version 271");
+    expect(prompts.at(-1)).toContain(proposal);
+    const end = beginManagerTurn(reviewer.id, "reviewpartner");
+    try {
+      const proof = buildOrcMcpServer(undefined, false, "meta", undefined, reviewer.id).headers?.[
+        "X-ORC-Turn"
+      ];
+      expect((await invoke(reviewer.id, proof)).isError).toBe(true);
+      memory.setGlobalWriter("reviewpartner", true);
+      expect((await invoke(origin.id, proof)).isError).toBe(true);
+      expect((await invoke(reviewer.id, proof)).isError ?? false).toBe(false);
+      expect(memory.get(GLOBAL_MEMORY, input.name).author).toBe("agent:reviewpartner");
+      memory.setGlobalWriter("reviewpartner", false);
+      expect(
+        (await invoke(reviewer.id, proof, "memory_update", { ...input, content: "272" })).isError,
+      ).toBe(true);
+      expect(memory.get(GLOBAL_MEMORY, input.name).content).toBe("271");
+    } finally {
+      end();
+    }
   } finally {
     server.stop(true);
     if (prior === undefined) delete process.env.ORC_API_BASE;

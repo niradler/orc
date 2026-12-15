@@ -43,7 +43,7 @@ export function installFactory(db: Database) {
  report TEXT, diagnostic TEXT);
  CREATE TABLE IF NOT EXISTS factory_usage (
  session_id TEXT PRIMARY KEY REFERENCES factory_agent_turns(session_id) ON DELETE CASCADE,
- tokens INTEGER NOT NULL);
+ tokens INTEGER NOT NULL,cache_read INTEGER,cache_write INTEGER);
  CREATE INDEX IF NOT EXISTS factory_agent_visits ON factory_agent_turns(step_id);
  CREATE UNIQUE INDEX IF NOT EXISTS factory_agent_verdict ON factory_agent_turns(step_id) WHERE report IS NOT NULL;
  CREATE TABLE IF NOT EXISTS factory_links (
@@ -51,10 +51,29 @@ export function installFactory(db: Database) {
  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
  PRIMARY KEY(run_id,task_id));
  CREATE INDEX IF NOT EXISTS factory_task ON factory_links(task_id,run_id);
+ CREATE TABLE IF NOT EXISTS learning_reviews (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ review_id TEXT NOT NULL, source_hash TEXT, completed_at INTEGER);
+ CREATE TABLE IF NOT EXISTS learning_inputs (
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ flow_id TEXT NOT NULL,source TEXT NOT NULL, version TEXT NOT NULL, run_id TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1,
+ PRIMARY KEY(project_id,flow_id,source,version));
+ CREATE TABLE IF NOT EXISTS learning_runs (
+ run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ job_id TEXT NOT NULL, policy TEXT NOT NULL, task_id TEXT, review_id TEXT, source_hash TEXT,
+ review_request TEXT,baseline TEXT, evidence_hash TEXT, proposal TEXT, digest TEXT, decision TEXT, reason TEXT, document_id TEXT,
+ memory_name TEXT, target_revision TEXT, created_at INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS learning_doc ON learning_runs(document_id);
+ CREATE INDEX IF NOT EXISTS learning_recent ON learning_runs(project_id,created_at);
+ CREATE INDEX IF NOT EXISTS learning_memory ON learning_runs(project_id,memory_name);
  CREATE TABLE IF NOT EXISTS factory_events (
  id TEXT PRIMARY KEY, flow_id TEXT NOT NULL REFERENCES factory_flows(id) ON DELETE CASCADE,
  event TEXT NOT NULL, correlation TEXT NOT NULL, delivery TEXT NOT NULL, payload TEXT NOT NULL,
  received INTEGER NOT NULL, run_id TEXT REFERENCES factory_runs(id), consumed TEXT, UNIQUE(flow_id,delivery));
  CREATE INDEX IF NOT EXISTS factory_incoming ON factory_events(flow_id,event,correlation,received) WHERE consumed IS NULL;
  `);
+  const columns = db.query<{ name: string }, []>("PRAGMA table_info(factory_usage)").all();
+  for (const key of ["cache_read", "cache_write"])
+    if (!columns.some((c) => c.name === key))
+      db.exec(`ALTER TABLE factory_usage ADD COLUMN ${key} INTEGER`);
 }
