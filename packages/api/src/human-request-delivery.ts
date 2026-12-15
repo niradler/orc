@@ -322,6 +322,8 @@ export type DeliveryBatch<T> = {
   claim(): T[];
   prompt(items: T[]): string;
   deliveries?(items: T[]): SessionDelivery[];
+  /** Extra turn options (origin) for deliveries that start a new turn. */
+  turnOptions?(items: T[]): Omit<ChatTurnOptions, "deliveries"> | undefined;
   delivered(items: T[], via: "chat" | "resume"): void;
   failed(items: T[], error: string): void;
   changed(): void;
@@ -349,7 +351,11 @@ export async function deliverWhenIdle<T>(
     batch.changed();
     const prompt = batch.prompt(claimed);
     const deliveries = batch.deliveries?.(claimed);
-    const inChat = deps.chatTurn(target, prompt, deliveries?.length ? { deliveries } : undefined);
+    const options: ChatTurnOptions = {
+      ...(deliveries?.length ? { deliveries } : {}),
+      ...(batch.turnOptions?.(claimed) ?? {}),
+    };
+    const inChat = deps.chatTurn(target, prompt, Object.keys(options).length ? options : undefined);
     if (inChat) await inChat;
     else {
       await runTurn(deps, target, prompt);

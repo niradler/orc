@@ -59,8 +59,8 @@ const storedStatus = (sessionId: string) =>
     )
     .get(sessionId)?.status;
 
-async function live(opts: { active?: boolean; agent?: string } = {}) {
-  const q = `active=${opts.active ?? true}${opts.agent ? `&agent=${opts.agent}` : ""}&limit=1000`;
+async function live(opts: { active?: boolean; agent?: string; children?: boolean } = {}) {
+  const q = `active=${opts.active ?? true}${opts.agent ? `&agent=${opts.agent}` : ""}${opts.children ? "&include_children=true" : ""}&limit=1000`;
   const res = await req(app, "GET", `/sessions/live?${q}`);
   expect(res.status).toBe(200);
   return (await res.json()).sessions as Row[];
@@ -237,16 +237,19 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
       { force: true },
     );
 
-    const all = await live({ active: false });
+    const all = await live({ active: false, children: true });
     const idOf = (cliId: string) => all.find((r) => r.session_id === cliId)?.id;
+    const nativeParent = (cliId: string) => all.find((r) => r.session_id === cliId)?.parent_id;
     const spawnedFrom = (cliId: string) => all.find((r) => r.session_id === cliId)?.spawned_from_id;
     expect(idOf("spawn-root")).toBeDefined();
-    expect(spawnedFrom("spawn-root")).toBeNull();
-    expect(spawnedFrom("spawn-child")).toBe(idOf("spawn-root"));
-    expect(spawnedFrom("spawn-grand")).toBe(idOf("spawn-child"));
-    expect(spawnedFrom("spawn-orphan")).toBeNull();
-    expect(spawnedFrom("spawn-bad")).toBeNull();
-    expect(all.find((r) => r.session_id === "spawn-child")?.parent_id).toBeNull();
+    // Claude desktop spawn links are native parentage, never the ORC spawn marker.
+    expect(nativeParent("spawn-root")).toBeNull();
+    expect(nativeParent("spawn-child")).toBe(idOf("spawn-root"));
+    expect(nativeParent("spawn-grand")).toBe(idOf("spawn-child"));
+    expect(nativeParent("spawn-orphan")).toBeNull();
+    expect(nativeParent("spawn-bad")).toBeNull();
+    expect(spawnedFrom("spawn-child")).toBeNull();
+    expect(spawnedFrom("spawn-grand")).toBeNull();
   });
 
   test("desktop metadata becomes an ended session with summary and de-duplicated tokens", async () => {

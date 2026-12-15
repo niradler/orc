@@ -27,7 +27,11 @@ import { SessionMessageStore } from "@orc/db/session-messages";
 import { deliverIdleAnswers } from "../human-request-delivery";
 import { checkMonitors } from "../monitors";
 import type { createApp } from "../server";
-import { deliverIdleSessionMessages } from "../session-message-delivery";
+import {
+  deliverIdleSessionMessages,
+  startSessionMessageDelivery,
+} from "../session-message-delivery";
+import { notifyNativeParent } from "../sessions/control";
 import { chatControl } from "../sessions/turns";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -68,7 +72,18 @@ function fakeSession(cwd: string, runtimeId: string): AgentSession {
     async *events(): AsyncIterable<AgentEvent> {
       yield { type: "text", data: "working" };
       await gate;
-      yield { type: "text", data: ` done: ${turn?.prompt.slice(0, 40)}` };
+      const prompt = turn?.prompt ?? "";
+      if (prompt.includes("AC9-FAIL")) {
+        yield { type: "error", data: "AC9 simulated failure" };
+        return;
+      }
+      const marker = prompt.match(/AC9-MARKER-[A-Za-z0-9-]+/)?.[0];
+      const shown = (
+        prompt.startsWith("You were spawned by session ")
+          ? prompt.split("\n\n").slice(1).join("\n\n")
+          : prompt
+      ).slice(0, 40);
+      yield { type: "text", data: marker ? ` ${marker}-reply` : ` done: ${shown}` };
       yield { type: "result", data: { runtimeSessionId: runtimeId } };
     },
   };
@@ -88,6 +103,20 @@ async function until<T>(
 
 function turnFor(prompt: string): Promise<Turn> {
   return until(() => turns.find((turn) => turn.prompt.includes(prompt)), prompt);
+}
+
+/**
+ * Poll the delivery loop until the expected turn appears. A single pass can race the
+ * previous turn's lease release, so retry instead of relying on one wake.
+ */
+async function wakeUntil<T>(read: () => T | undefined | false, label: string): Promise<T> {
+  for (let i = 0; i < 300; i++) {
+    void deliverIdleSessionMessages();
+    const value = read();
+    if (value) return value;
+    await Bun.sleep(10);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
 }
 
 async function startParent(
@@ -127,6 +156,56 @@ async function startParent(
 }
 
 const as = (sessionId: string) => ({ "X-ORC-Session": sessionId });
+
+/** Send a message from the human into an existing chat and stop reading at its thread event. */
+async function humanSend(threadId: string, content: string): Promise<ChatThread> {
+  const response = await app.request("/api/chat/stream", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-secret", "Content-Type": "application/json" },
+    body: JSON.stringify({ threadId, messages: [{ role: "user", content }] }),
+  });
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("No chat stream");
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value);
+    const event = text
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => JSON.parse(line.slice(5)) as ChatEvent)
+      .find((entry) => entry.type === "thread");
+    if (event?.type === "thread") {
+      void reader.cancel().catch(() => {});
+      return event.thread;
+    }
+  }
+  throw new Error("Chat stream ended without a thread");
+}
+
+/**
+ * Release every gated turn and sweep queued messages until a pass starts nothing.
+ * A leftover queued notification would otherwise start a gated turn in the next test
+ * and hold one of the four chat workers, so every describe gets this cleanup.
+ */
+async function drainSessionTurns(): Promise<void> {
+  for (const turn of turns) turn.release();
+  for (let pass = 0; pass < 10; pass++) {
+    const before = turns.length;
+    const swept = deliverIdleSessionMessages();
+    const releaser = setInterval(() => {
+      for (const turn of turns.slice(before)) turn.release();
+    }, 10);
+    await swept;
+    clearInterval(releaser);
+    for (const turn of turns.slice(before)) turn.release();
+    if (turns.length === before) break;
+  }
+}
+
+afterEach(drainSessionTurns);
 
 async function status(id: string): Promise<SessionStatus> {
   return (await req(app, "GET", `/sessions/live/${id}/status`)).json<SessionStatus>();
@@ -187,22 +266,6 @@ afterAll(() => {
 });
 
 describe("agent session control", () => {
-  afterEach(async () => {
-    for (const turn of turns) turn.release();
-    // An outcome notification whose steer target was already ending is refused and
-    // queues behind the finalizer, then arrives as its own turn. Sweep until a pass
-    // starts nothing, releasing every turn, so no gated turn leaks into the next test.
-    for (let pass = 0; pass < 10; pass++) {
-      const before = turns.length;
-      const swept = deliverIdleSessionMessages();
-      const releaser = setInterval(() => {
-        for (const turn of turns.slice(before)) turn.release();
-      }, 10);
-      await swept;
-      clearInterval(releaser);
-      if (turns.length === before) break;
-    }
-  });
   test("should launch an inventory specialist as a temporary child without rebinding its parent", async () => {
     const parent = await startParent("inventory-parent: check patch", repo);
     const directory = join(repo, ".apm", "agents");
@@ -262,12 +325,16 @@ describe("agent session control", () => {
     expect(result.status).toBe(201);
     const { monitor } = await result.json();
     const job = { id: monitor.source.job_id };
-    await until(
-      async () =>
-        (await (await req(app, "GET", `/monitors/${monitor.id}`)).json()).command.status ===
-        "completed",
-      "detached build completed",
-    );
+    const command = await until(async () => {
+      const response = await req(app, "GET", `/monitors/${monitor.id}`);
+      expect(response.status).toBe(200);
+      const { command } = await response.json();
+      return command.status === "running" ? false : command;
+    }, "detached build to exit");
+    expect({ status: command.status, exit: command.exit_code }).toEqual({
+      status: "completed",
+      exit: 0,
+    });
     await checkMonitors();
     await deliverIdleSessionMessages();
     const marker = `Monitor ${monitor.id} reported`;
@@ -611,20 +678,30 @@ describe("agent session control", () => {
       )
     ).json<SessionStatus>();
     await turnFor("child: long refactor");
-    const sent = await (
-      await req(
+    const interrupt = () =>
+      req(
         app,
         "POST",
         "/session-messages",
-        { session_id: child.session_id, body: "stop and fix the build first", mode: "interrupt" },
+        {
+          session_id: child.session_id,
+          body: "stop and fix the build first",
+          mode: "interrupt",
+          request_id: "interrupt-once",
+        },
         as(parent.id),
-      )
-    ).json<SessionMessageResult>();
+      );
+    const sent = await (await interrupt()).json<SessionMessageResult>();
     expect(sent.message.state).toBe("queued");
     await until(() => !chatControl().running(child.session_id), "child turn stopped");
     const delivering = deliverIdleSessionMessages();
-    (await turnFor("stop and fix the build first")).release();
+    const replacement = await turnFor("stop and fix the build first");
+    const retry = await (await interrupt()).json<SessionMessageResult>();
+    expect(retry.message.id).toBe(sent.message.id);
+    expect((await status(child.session_id)).stopping).toBe(false);
+    replacement.release();
     await delivering;
+    expect((await status(child.session_id)).status).toBe("idle");
     expect((await inbox(child.session_id))[0]).toMatchObject({
       state: "delivered",
       delivered_via: "chat",
@@ -1736,5 +1813,973 @@ describe("observable worker sessions (#533)", () => {
         .query("DELETE FROM gateway_sessions WHERE id IN (?, ?)")
         .run(wrongHostId, wrongBackendId);
     }
+  });
+});
+
+describe("session notify policy (#767)", () => {
+  test("a fresh human assignment starts a new chain after three autonomous hops", async () => {
+    const a = await startParent("first assignment", repo);
+    const b = await startParent("stand by", repo);
+    const finish = async (session: ChatThread, turn: Turn) => {
+      turn.release();
+      await until(async () => (await status(session.id)).status === "idle", "turn finished");
+    };
+    const send = (from: ChatThread, to: ChatThread, body: string, reply_to?: string) =>
+      req(app, "POST", "/session-messages", { session_id: to.id, body, reply_to }, as(from.id));
+    const wake = (text: string) =>
+      wakeUntil(() => turns.find((turn) => turn.prompt.includes(text)), text);
+
+    await finish(b, await turnFor("stand by"));
+    const one = await (await send(a, b, "request-1")).json<SessionMessageResult>();
+    expect(one.message.hop).toBe(1);
+    await finish(a, await turnFor("first assignment"));
+    const secondTurn = await wake("request-1");
+    const two = await (await send(b, a, "answer-2", one.message.id)).json<SessionMessageResult>();
+    expect(two.message.hop).toBe(2);
+    await finish(b, secondTurn);
+    const thirdTurn = await wake("answer-2");
+    const three = await (await send(a, b, "followup-3")).json<SessionMessageResult>();
+    expect(three.message.hop).toBe(3);
+    await finish(a, thirdTurn);
+    const fourthTurn = await wake("followup-3");
+    expect((await send(b, a, "autonomous fourth hop")).status).toBe(409);
+    await finish(b, fourthTurn);
+
+    await humanSend(b.id, "fresh assignment");
+    expect((await send(b, a, "late reply", three.message.id)).status).toBe(409);
+    const fresh = await send(b, a, "unrelated request");
+    expect(fresh.status).toBe(200);
+    expect((await fresh.json<SessionMessageResult>()).message.hop).toBe(1);
+    await finish(b, await turnFor("fresh assignment"));
+    await finish(a, await wake("unrelated request"));
+  });
+
+  test("a hook delivery continues the chain inside an already running human turn", async () => {
+    const a = await startParent("hook requester", repo);
+    const b = await startParent("hook recipient", repo);
+    const store = new SessionMessageStore(getSqlite());
+    const send = async (from: string, to: string) => {
+      const response = await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: to, body: "hook request", mode: "queue" },
+        as(from),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json<SessionMessageResult>()).message;
+    };
+    const first = await send(a.id, b.id);
+    expect(store.claimTarget(b.id).map((item) => item.id)).toEqual([first.id]);
+    store.deliver([first.id], "hook");
+    expect((await send(b.id, a.id)).hop).toBe(2);
+  });
+
+  async function spawnChild(
+    parentId: string,
+    prompt: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<SessionStatus> {
+    const response = await req(
+      app,
+      "POST",
+      "/sessions/live/spawn",
+      { prompt, ...extra },
+      as(parentId),
+    );
+    expect(response.status).toBe(200);
+    return response.json<SessionStatus>();
+  }
+
+  test("auto forwards parent-started turns only, keeps human turns private, and wakes on a parent send", async () => {
+    const parent = await startParent("notify parent: dispatch", repo);
+    const parentTurn = await turnFor("notify parent: dispatch");
+    const child = await spawnChild(parent.id, "notify child: audit");
+    const spawnTurn = await turnFor("notify child: audit");
+
+    // The wrapper tells the child who spawned it, that this chat is the human's, and where to report.
+    expect(spawnTurn.prompt).toContain(`You were spawned by session \`${parent.id}\``);
+    expect(spawnTurn.prompt).toContain("Messages typed in this chat are from a human");
+    expect(spawnTurn.prompt).toContain("Never send your answers to the human to the parent");
+    expect(spawnTurn.prompt).toContain("ORC forwards this turn's final answer");
+    expect(new ChatStore(getSqlite()).get(child.session_id)?.spawnedBy?.notify).toBe("auto");
+
+    // A spawn-origin turn forwards one outcome with its reply.
+    spawnTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle");
+    const spawnNote = await until(
+      async () =>
+        (await inbox(parent.id)).find((message) => message.sender_session_id === child.session_id),
+      "spawn outcome forwarded",
+    );
+    expect(spawnNote.body).toContain("outcome=finished");
+    expect(spawnNote.body).toContain("Last reply:");
+    expect(
+      (await inbox(parent.id)).filter((message) => message.sender_session_id === child.session_id),
+    ).toHaveLength(1);
+
+    // A human turn in the child's own chat is never forwarded under auto.
+    await humanSend(child.session_id, "notify child: human question");
+    const humanTurn = await turnFor("notify child: human question");
+    humanTurn.release();
+    await until(
+      async () => (await status(child.session_id)).status === "idle",
+      "child idle after human turn",
+    );
+    await Bun.sleep(50);
+    expect(
+      (await inbox(parent.id)).filter((message) => message.sender_session_id === child.session_id),
+    ).toHaveLength(1);
+
+    // A parent session_send turn is forwarded once, and the envelope says a session started it.
+    const sent = await (
+      await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: child.session_id, body: "notify parent: summarize" },
+        as(parent.id),
+      )
+    ).json<SessionMessageResult>();
+    expect(sent.target.delivery).toBe("chat");
+    const wake = await wakeUntil(
+      () => turns.find((turn) => turn.prompt.includes("notify parent: summarize")),
+      "parent send wake",
+    );
+    expect(wake.prompt).toContain(`This turn was started by session \`${parent.id}\``);
+    expect(wake.prompt).toContain("; your parent");
+    wake.release();
+    await until(
+      async () =>
+        (await inbox(parent.id)).filter((message) => message.sender_session_id === child.session_id)
+          .length === 2,
+      "session turn forwarded",
+    );
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("session_update changes an in-flight child's forwarding before its turn ends", async () => {
+    const parent = await startParent("update parent: dispatch", repo);
+    const parentTurn = await turnFor("update parent: dispatch");
+    const child = await spawnChild(parent.id, "update child: work");
+    const childTurn = await turnFor("update child: work");
+
+    const patched = await req(
+      app,
+      "PATCH",
+      `/sessions/live/${child.session_id}`,
+      { notify: "none" },
+      as(parent.id),
+    );
+    expect(patched.status).toBe(200);
+    expect(new ChatStore(getSqlite()).get(child.session_id)?.spawnedBy?.notify).toBe("none");
+    childTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle");
+    await Bun.sleep(50);
+    expect(
+      (await inbox(parent.id)).filter((message) => message.sender_session_id === child.session_id),
+    ).toHaveLength(0);
+
+    // Switching back to "all" applies from the next turn end, including a human turn.
+    expect(
+      (
+        await req(
+          app,
+          "PATCH",
+          `/sessions/live/${child.session_id}`,
+          { notify: "all" },
+          as(parent.id),
+        )
+      ).status,
+    ).toBe(200);
+    await humanSend(child.session_id, "update child: human again");
+    const humanTurn = await turnFor("update child: human again");
+    humanTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle again");
+    const forwarded = await until(
+      async () =>
+        (await inbox(parent.id)).find(
+          (message) =>
+            message.sender_session_id === child.session_id && message.body.includes("Last reply:"),
+        ),
+      "all policy forwarded the human turn",
+    );
+    expect(forwarded.body).toContain("outcome=finished");
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("an omitted send mode honors the target chat's send_while_running setting", async () => {
+    const parent = await startParent("mode parent: dispatch", repo);
+    const parentTurn = await turnFor("mode parent: dispatch");
+    const child = await spawnChild(parent.id, "mode child: work");
+    const childTurn = await turnFor("mode child: work");
+    expect(
+      (
+        await req(
+          app,
+          "PATCH",
+          `/sessions/live/${child.session_id}`,
+          { send_while_running: "queue" },
+          as(parent.id),
+        )
+      ).status,
+    ).toBe(200);
+
+    const queued = await (
+      await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: child.session_id, body: "mode: queued note" },
+        as(parent.id),
+      )
+    ).json<SessionMessageResult>();
+    expect(queued.message.state).toBe("queued");
+    expect(queued.receipt?.status).toBe("queued");
+    expect(childTurn.steers).toEqual([]);
+
+    // An explicit steer still wins over the target setting.
+    const steered = await (
+      await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: child.session_id, body: "mode: steer note", mode: "steer" },
+        as(parent.id),
+      )
+    ).json<SessionMessageResult>();
+    expect(steered.target.delivery).toBe("steer");
+    expect(childTurn.steers.join("\n")).toContain("mode: steer note");
+
+    childTurn.release();
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("notify never wakes a child and never enters its turn", async () => {
+    const parent = await startParent("notify-card parent: dispatch", repo);
+    const parentTurn = await turnFor("notify-card parent: dispatch");
+    const child = await spawnChild(parent.id, "notify-card child: work");
+    const childTurn = await turnFor("notify-card child: work");
+    childTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle");
+    const before = turns.length;
+
+    const card = await (
+      await req(
+        app,
+        "POST",
+        `/sessions/live/${child.session_id}/messages`,
+        { body: "FYI only", mode: "notify" },
+        as(parent.id),
+      )
+    ).json<SessionMessageResult>();
+    expect(card.message.state).toBe("queued");
+    expect(card.receipt?.note).toContain("never starts a turn");
+    await deliverIdleSessionMessages();
+    await Bun.sleep(150);
+    expect(turns.length).toBe(before);
+    expect((await inbox(child.session_id)).find((m) => m.id === card.message.id)?.state).toBe(
+      "queued",
+    );
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("reply_to routes out-of-order answers to the requester and suppresses the duplicate forward", async () => {
+    const parent = await startParent("reply parent: dispatch", repo);
+    const parentTurn = await turnFor("reply parent: dispatch");
+    const child = await spawnChild(parent.id, "reply child: audit");
+    const spawnTurn = await turnFor("reply child: audit");
+
+    // Let the parent settle so the spawn outcome can be delivered before the requests.
+    parentTurn.release();
+    await until(async () => (await status(parent.id)).status === "idle", "parent idle");
+    spawnTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle");
+    const spawnWake = await wakeUntil(
+      () =>
+        turns.find((turn) =>
+          turn.prompt.includes(`[orc child-session id=${child.session_id} outcome=finished]`),
+        ),
+      "spawn outcome wake",
+    );
+    spawnWake.release();
+    await until(async () => (await status(parent.id)).status === "idle", "parent idle again");
+
+    const request = async (body: string) =>
+      (
+        await req(
+          app,
+          "POST",
+          "/session-messages",
+          { session_id: child.session_id, body },
+          as(parent.id),
+        )
+      ).json<SessionMessageResult>();
+    const first = await request("request one");
+    const second = await request("request two");
+    expect([first.message.state, second.message.state]).toEqual(["queued", "queued"]);
+
+    const requestTurn = await wakeUntil(
+      () => turns.find((turn) => turn.prompt.includes("request one")),
+      "requests wake the child",
+    );
+    expect(requestTurn.prompt).toContain("request two");
+    expect(requestTurn.prompt).toContain("; your parent");
+
+    // Answer out of order: request two first, then request one.
+    const reply = async (replyTo: string, body: string) => {
+      const result = await (
+        await req(
+          app,
+          "POST",
+          "/session-messages",
+          { reply_to: replyTo, body },
+          as(child.session_id),
+        )
+      ).json<SessionMessageResult>();
+      expect(result.target.session_id).toBe(parent.id);
+      expect(result.message.reply_to).toBe(replyTo);
+      expect(result.message.state).toBe("queued");
+      return result;
+    };
+    await reply(second.message.id, "answer two");
+    await reply(first.message.id, "answer one");
+
+    // The reviewer's race: the child finishes while both replies are still queued,
+    // before the parent is woken to consume them.
+    requestTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child turn ended");
+
+    const store = new SessionMessageStore(getSqlite());
+    // Queued replies are not delivered yet, so they are not answers...
+    for (const id of [first.message.id, second.message.id])
+      expect(
+        store.hasReplyForRequest({
+          senderSessionId: child.session_id,
+          targetSessionId: parent.id,
+          requestIds: [id],
+        }),
+      ).toBe(false);
+    // ...but they durably reserve both requests, so no duplicate forward is queued.
+    expect(
+      store.openRequestIds({
+        senderSessionId: child.session_id,
+        targetSessionId: parent.id,
+        requestIds: [first.message.id, second.message.id],
+      }),
+    ).toEqual([]);
+
+    const answerTurn = await wakeUntil(
+      () => turns.find((turn) => turn.prompt.includes("answer two")),
+      "answers wake the parent",
+    );
+    expect(answerTurn.prompt).toContain("answer one");
+    // No automatic finished card rode along with the two explicit replies.
+    expect(answerTurn.prompt).not.toContain("[orc child-session");
+    answerTurn.release();
+    await until(async () => (await status(parent.id)).status === "idle", "answers delivered");
+
+    await Bun.sleep(100);
+    const parentInbox = await inbox(parent.id);
+    const replies = parentInbox.filter(
+      (message) => message.sender_session_id === child.session_id && message.reply_to,
+    );
+    expect(replies.map((message) => message.body).sort()).toEqual(["answer one", "answer two"]);
+    expect(replies.map((message) => message.reply_to).sort()).toEqual(
+      [first.message.id, second.message.id].sort(),
+    );
+    expect(
+      parentInbox.filter(
+        (message) =>
+          message.sender_session_id === child.session_id &&
+          message.body.startsWith("[orc child-session"),
+      ),
+    ).toHaveLength(1);
+
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("a mixed human relay and parent request stay human in either order (AC9)", async () => {
+    for (const humanFirst of [true, false]) {
+      const tag = humanFirst ? "mixed-human-first" : "mixed-request-first";
+      const parent = await startParent(`${tag} parent: dispatch`, repo);
+      const parentTurn = await turnFor(`${tag} parent: dispatch`);
+      const child = await spawnChild(parent.id, `${tag} child: work`);
+      const spawnTurn = await turnFor(`${tag} child: work`);
+      spawnTurn.release();
+      await until(
+        async () => (await status(child.session_id)).status === "idle",
+        `${tag} spawn idle`,
+      );
+
+      const marker = `AC9-MARKER-${tag}`;
+      const send = async (body: string, sessionId?: string) =>
+        (
+          await req(
+            app,
+            "POST",
+            "/session-messages",
+            { session_id: child.session_id, body, mode: "queue" },
+            sessionId ? as(sessionId) : {},
+          )
+        ).json<SessionMessageResult>();
+      const before = (await inbox(parent.id)).length;
+      if (humanFirst) {
+        await send(`${marker} human relay note`);
+        await send(`${marker} parent request`, parent.id);
+      } else {
+        await send(`${marker} parent request`, parent.id);
+        await send(`${marker} human relay note`);
+      }
+
+      const batch = await wakeUntil(
+        () => turns.find((turn) => turn.prompt.includes(marker)),
+        `${tag} batch wake`,
+      );
+      expect(batch.prompt).toContain("human relay note");
+      expect(batch.prompt).toContain("parent request");
+      // A batch with human input is never attributed to the session.
+      expect(batch.prompt).not.toContain("This turn was started by session");
+      expect(new ChatStore(getSqlite()).get(child.session_id)?.turn).toMatchObject({
+        origin: "human",
+        originRequestIds: [expect.any(String)],
+      });
+      batch.release();
+      await until(
+        async () => (await status(child.session_id)).status === "idle",
+        `${tag} batch idle`,
+      );
+
+      await Bun.sleep(100);
+      const after = await inbox(parent.id);
+      // A mixed turn belongs to the human: no forward and no private text anywhere.
+      expect(after).toHaveLength(before);
+      expect(JSON.stringify(after)).not.toContain(marker);
+      parentTurn.release();
+      for (const turn of turns) turn.release();
+      await until(() => !chatControl().running(parent.id), `${tag} parent idle`);
+    }
+  });
+
+  test("a mixed turn reports failure and stop as status only, never the private reply (AC9)", async () => {
+    const parent = await startParent("mixed-status parent: dispatch", repo);
+    const parentTurn = await turnFor("mixed-status parent: dispatch");
+    const child = await spawnChild(parent.id, "mixed-status child: work");
+    const spawnTurn = await turnFor("mixed-status child: work");
+    spawnTurn.release();
+    await until(
+      async () => (await status(child.session_id)).status === "idle",
+      "mixed-status spawn idle",
+    );
+
+    const send = async (body: string, sessionId?: string) =>
+      (
+        await req(
+          app,
+          "POST",
+          "/session-messages",
+          { session_id: child.session_id, body, mode: "queue" },
+          sessionId ? as(sessionId) : {},
+        )
+      ).json<SessionMessageResult>();
+    const mixedBatch = async (marker: string) => {
+      await send(`${marker} human relay note`);
+      await send(`${marker} parent request`, parent.id);
+      const turn = await wakeUntil(
+        () => turns.find((entry) => entry.prompt.includes(marker)),
+        `${marker} wake`,
+      );
+      expect(turn.prompt).not.toContain("This turn was started by session");
+      return turn;
+    };
+
+    const failMarker = "AC9-MARKER-fail";
+    const failTurn = await mixedBatch(`${failMarker} AC9-FAIL`);
+    failTurn.release();
+    await until(
+      async () => (await status(child.session_id)).status !== "running",
+      "child idle after failure",
+    );
+    const failedCard = await until(
+      async () =>
+        (await inbox(parent.id)).find(
+          (message) =>
+            message.sender_session_id === child.session_id &&
+            message.body.includes("outcome=failed"),
+        ),
+      "failed card forwarded",
+    );
+    expect(failedCard.body).not.toContain("Last reply:");
+    expect(failedCard.body).not.toContain(failMarker);
+    expect(JSON.stringify(failedCard.delivery ?? {})).not.toContain(failMarker);
+
+    const stopMarker = "AC9-MARKER-stop";
+    const stopTurn = await mixedBatch(stopMarker);
+    expect((await req(app, "POST", `/sessions/live/${child.session_id}/stop`)).status).toBe(200);
+    await until(async () => (await status(child.session_id)).status === "stopped", "child stopped");
+    stopTurn.release();
+    const stoppedCard = await until(
+      async () =>
+        (await inbox(parent.id)).find(
+          (message) =>
+            message.sender_session_id === child.session_id &&
+            message.body.includes("outcome=stopped"),
+        ),
+      "stopped card forwarded",
+    );
+    expect(stoppedCard.body).not.toContain("Last reply:");
+    expect(stoppedCard.body).not.toContain(stopMarker);
+    expect(JSON.stringify(stoppedCard.delivery ?? {})).not.toContain(stopMarker);
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "mixed-status parent idle");
+  });
+
+  test("one answered request in a multi-request batch does not suppress the forward (AC10)", async () => {
+    const parent = await startParent("partial parent: dispatch", repo);
+    const parentTurn = await turnFor("partial parent: dispatch");
+    const child = await spawnChild(parent.id, "partial child: work");
+    const spawnTurn = await turnFor("partial child: work");
+    spawnTurn.release();
+    await until(
+      async () => (await status(child.session_id)).status === "idle",
+      "partial spawn idle",
+    );
+
+    const request = async (body: string) =>
+      (
+        await req(
+          app,
+          "POST",
+          "/session-messages",
+          { session_id: child.session_id, body, mode: "queue" },
+          as(parent.id),
+        )
+      ).json<SessionMessageResult>();
+    const first = await request("partial request one");
+    const second = await request("partial request two");
+    const requestTurn = await wakeUntil(
+      () => turns.find((turn) => turn.prompt.includes("partial request one")),
+      "partial batch wake",
+    );
+
+    const answer = await (
+      await req(
+        app,
+        "POST",
+        "/session-messages",
+        { reply_to: first.message.id, body: "partial answer one" },
+        as(child.session_id),
+      )
+    ).json<SessionMessageResult>();
+    expect(answer.message.reply_to).toBe(first.message.id);
+
+    const store = new SessionMessageStore(getSqlite());
+    // The queued reply reserved the first request; the second is still open.
+    expect(
+      store.openRequestIds({
+        senderSessionId: child.session_id,
+        targetSessionId: parent.id,
+        requestIds: [first.message.id, second.message.id],
+      }),
+    ).toEqual([second.message.id]);
+
+    requestTurn.release();
+    await until(
+      async () => (await status(child.session_id)).status === "idle",
+      "partial turn ended",
+    );
+
+    // The unanswered request keeps the automatic forward visible.
+    const card = await until(
+      async () =>
+        (await inbox(parent.id)).find(
+          (message) =>
+            message.sender_session_id === child.session_id &&
+            message.body.includes("outcome=finished") &&
+            message.body.includes("Last reply:"),
+        ),
+      "partial auto card",
+    );
+    expect(card.body).toContain("Last reply:");
+
+    await Bun.sleep(100);
+    const inboxNow = await inbox(parent.id);
+    expect(inboxNow.filter((message) => message.reply_to === first.message.id)).toHaveLength(1);
+    // The unanswered request stays open: no reply ever names it.
+    expect(inboxNow.filter((message) => message.reply_to === second.message.id)).toHaveLength(0);
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "partial parent idle");
+  });
+
+  test("final reports once at termination, not on ordinary turns", async () => {
+    const parent = await startParent("final parent: dispatch", repo);
+    const parentTurn = await turnFor("final parent: dispatch");
+    const child = await spawnChild(parent.id, "final child: work", { notify: "final" });
+    const spawnTurn = await turnFor("final child: work");
+    expect(spawnTurn.prompt).toContain(
+      "When the assigned task is complete, send one shareable result",
+    );
+    expect(spawnTurn.prompt).toContain('"prompt":"<summary>"');
+    spawnTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "final spawn idle");
+
+    const cards = async () =>
+      (await inbox(parent.id)).filter(
+        (message) =>
+          message.sender_session_id === child.session_id &&
+          message.body.startsWith("[orc child-session"),
+      );
+    // Completing an ordinary turn is not termination: nothing is reported yet.
+    await Bun.sleep(200);
+    expect(await cards()).toHaveLength(0);
+
+    await humanSend(child.session_id, "final child: second turn");
+    const secondTurn = await turnFor("final child: second turn");
+    secondTurn.release();
+    await until(
+      async () => (await status(child.session_id)).status === "idle",
+      "final second idle",
+    );
+    await Bun.sleep(200);
+    expect(await cards()).toHaveLength(0);
+
+    // Session termination (stopping a running turn) produces exactly one report.
+    await humanSend(child.session_id, "final child: terminating turn");
+    const finalTurn = await turnFor("final child: terminating turn");
+    expect((await req(app, "POST", `/sessions/live/${child.session_id}/stop`)).status).toBe(200);
+    await until(async () => (await status(child.session_id)).status === "stopped", "final stopped");
+    finalTurn.release();
+    const report = await until(
+      async () => (await cards()).find((card) => card.body.includes("outcome=stopped")),
+      "final stop report",
+    );
+    expect(report.body).not.toContain("Last reply:");
+    expect(JSON.stringify(report.delivery ?? {})).not.toContain("Last reply:");
+    await Bun.sleep(200);
+    expect(await cards()).toHaveLength(1);
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "final parent idle");
+  });
+
+  test("native session depth is tracked even without a parent to notify", async () => {
+    const parent = await startParent("native request", repo);
+    const row = {
+      id: "independent-native",
+      backend: "claude",
+      runtime_session_id: "independent-runtime",
+      title: "Independent native session",
+    };
+    const db = getSqlite();
+    db.query(
+      `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title)
+       VALUES (?, '__live-sessions__', 'claude', 'direct', ?, 'idle', ?)`,
+    ).run(row.id, row.runtime_session_id, row.title);
+    const observation = { waiting: false, wasWaiting: false };
+    notifyNativeParent(row, { ...observation, previous: null, status: "idle" });
+    const mails = new SessionMessageStore(db);
+    const request = mails.create(
+      { session_id: row.id, body: "review" },
+      { kind: "session", session_id: parent.id, label: "requester" },
+    );
+    expect(mails.claim("claude", row.runtime_session_id).map((m) => m.id)).toEqual([request.id]);
+    mails.deliver([request.id], "hook");
+    notifyNativeParent(row, { ...observation, previous: "idle", status: "running" });
+    const result = await req(
+      app,
+      "POST",
+      "/session-messages",
+      { session_id: parent.id, body: "review response", mode: "queue" },
+      as(row.id),
+    );
+    expect(result.status).toBe(200);
+    expect((await result.json<SessionMessageResult>()).message.hop).toBe(2);
+    notifyNativeParent(row, { ...observation, previous: "running", status: "stopped" });
+  });
+
+  test("native turn attribution fails closed until this process observes a boundary", async () => {
+    const db = getSqlite();
+    const insert = (id: string, runtime: string, spawnedFrom: string | null) =>
+      db
+        .query(
+          `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title, spawned_from_session_id)
+           VALUES (?, '__live-sessions__', 'claude', 'direct', ?, 'idle', ?, ?)`,
+        )
+        .run(id, runtime, id, spawnedFrom);
+    const parentId = "native-attr-parent";
+    const childId = "native-attr-child";
+    const childNative = "native-attr-child-runtime";
+    insert(parentId, "native-attr-parent-runtime", null);
+    insert(childId, childNative, parentId);
+    const row = {
+      id: childId,
+      backend: "claude",
+      runtime_session_id: childNative,
+      title: "native child",
+      spawned_from_session_id: parentId,
+      notify: "auto",
+    };
+    const mails = new SessionMessageStore(db);
+    const deliverRequest = (body: string) => {
+      mails.create(
+        { session_id: childId, body, mode: "queue" },
+        { kind: "session", session_id: parentId, label: "parent session" },
+      );
+      mails.deliver(
+        mails.claim("claude", childNative).map((entry) => entry.id),
+        "hook",
+      );
+    };
+    const cards = () =>
+      mails
+        .list(parentId)
+        .filter(
+          (message) =>
+            message.sender_session_id === childId && message.body.startsWith("[orc child-session"),
+        );
+
+    // First sight (e.g. after a restart): the running boundary was never seen,
+    // so the request inside this turn must not make it parent-started.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliverRequest("private request one");
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    expect(cards()).toHaveLength(0);
+
+    // Once this process observes the boundary, the next finished turn attributes.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliverRequest("request two");
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    await until(
+      () => cards().some((message) => message.body.includes("outcome=finished")),
+      "native card",
+    );
+    expect(cards()).toHaveLength(1);
+  });
+
+  test("native attribution covers input delivered before the running observation", async () => {
+    const db = getSqlite();
+    const insert = (id: string, runtime: string, spawnedFrom: string | null) =>
+      db
+        .query(
+          `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title, spawned_from_session_id)
+           VALUES (?, '__live-sessions__', 'claude', 'direct', ?, 'idle', ?, ?)`,
+        )
+        .run(id, runtime, id, spawnedFrom);
+    const parentId = "native-window-parent";
+    const childId = "native-window-child";
+    const childNative = "native-window-child-runtime";
+    insert(parentId, "native-window-parent-runtime", null);
+    insert(childId, childNative, parentId);
+    const row = {
+      id: childId,
+      backend: "claude",
+      runtime_session_id: childNative,
+      title: "native child",
+      spawned_from_session_id: parentId,
+      notify: "auto",
+    };
+    const mails = new SessionMessageStore(db);
+    const deliver = (body: string, sender: { kind: "human" | "session"; session_id?: string }) => {
+      mails.create(
+        { session_id: childId, body, mode: "queue" },
+        sender.kind === "session"
+          ? { kind: "session", session_id: sender.session_id, label: "parent session" }
+          : { kind: "human", label: "human relay" },
+      );
+      mails.deliver(
+        mails.claim("claude", childNative).map((entry) => entry.id),
+        "hook",
+      );
+    };
+    const cards = () =>
+      mails
+        .list(parentId)
+        .filter(
+          (message) =>
+            message.sender_session_id === childId && message.body.startsWith("[orc child-session"),
+        );
+
+    // Observe the idle boundary, then a human relay wakes the turn. The watcher
+    // only notices it running afterwards, so attributing from the observation
+    // time would drop the human input from the window and leak the answer.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliver("private human answer", { kind: "human" });
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    deliver("parent request", { kind: "session", session_id: parentId });
+    // Separate the idle boundary from the turn's deliveries so the next turn's
+    // window starts after them (the real watcher observes seconds apart).
+    await Bun.sleep(5);
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    // The human input delivered before the running observation makes it mixed.
+    expect(cards()).toHaveLength(0);
+
+    // A pure parent-started turn still forwards exactly one card.
+    notifyNativeParent(row, {
+      previous: "idle",
+      status: "running",
+      waiting: false,
+      wasWaiting: false,
+    });
+    await Bun.sleep(5);
+    deliver("parent request two", { kind: "session", session_id: parentId });
+    notifyNativeParent(row, {
+      previous: "running",
+      status: "idle",
+      waiting: false,
+      wasWaiting: false,
+    });
+    await until(
+      () => cards().some((message) => message.body.includes("outcome=finished")),
+      "native card",
+    );
+    expect(cards()).toHaveLength(1);
+  });
+
+  test("only the starter or an ancestor can change a child's report policy", async () => {
+    const root = await startParent("authz root: dispatch", repo);
+    const rootTurn = await turnFor("authz root: dispatch");
+    const middle = await spawnChild(root.id, "authz middle: work");
+    const middleTurn = await turnFor("authz middle: work");
+    const child = await spawnChild(middle.session_id, "authz child: work");
+
+    const patch = async (asId: string) =>
+      (await req(app, "PATCH", `/sessions/live/${child.session_id}`, { notify: "none" }, as(asId)))
+        .status;
+
+    expect(await patch(child.session_id)).toBe(403);
+    expect(await patch(middle.session_id)).toBe(200);
+    // A grandparent is an ancestor too.
+    expect(await patch(root.id)).toBe(200);
+    expect(new ChatStore(getSqlite()).get(child.session_id)?.spawnedBy?.notify).toBe("none");
+
+    const stranger = await startParent("authz stranger: dispatch", repo);
+    const strangerTurn = await turnFor("authz stranger: dispatch");
+    expect(await patch(stranger.id)).toBe(403);
+
+    rootTurn.release();
+    middleTurn.release();
+    strangerTurn.release();
+    for (const turn of turns) turn.release();
+    await until(
+      () => !chatControl().running(root.id) && !chatControl().running(stranger.id),
+      "authz idle",
+    );
+  });
+
+  test("a stopped human turn forwards status only, never the private reply text", async () => {
+    const parent = await startParent("quiet parent: dispatch", repo);
+    const parentTurn = await turnFor("quiet parent: dispatch");
+    const child = await spawnChild(parent.id, "quiet child: audit");
+    const spawnTurn = await turnFor("quiet child: audit");
+    spawnTurn.release();
+    await until(async () => (await status(child.session_id)).status === "idle", "child idle");
+
+    await humanSend(child.session_id, "quiet child: AC9-private-plan");
+    await turnFor("quiet child: AC9-private-plan");
+    expect((await req(app, "POST", `/sessions/live/${child.session_id}/stop`)).status).toBe(200);
+    await until(async () => (await status(child.session_id)).status === "stopped", "child stopped");
+
+    const stoppedCard = await until(
+      async () =>
+        (await inbox(parent.id)).find(
+          (message) =>
+            message.sender_session_id === child.session_id &&
+            message.body.includes("outcome=stopped"),
+        ),
+      "stopped outcome forwarded",
+    );
+    expect(stoppedCard.body).not.toContain("AC9-private-plan");
+    expect(stoppedCard.body).not.toContain("Last reply:");
+    expect(JSON.stringify(stoppedCard.delivery ?? {})).not.toContain("AC9-private-plan");
+
+    parentTurn.release();
+    for (const turn of turns) turn.release();
+    await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("an idle parent wakes from the delivery loop without a user message", async () => {
+    const parent = await startParent("wake parent: dispatch", repo);
+    const parentTurn = await turnFor("wake parent: dispatch");
+    const child = await spawnChild(parent.id, "wake child: audit");
+    const childTurn = await turnFor("wake child: audit");
+    parentTurn.release();
+    await until(async () => (await status(parent.id)).status === "idle", "parent idle");
+
+    const startedAt = Date.now();
+    const before = turns.length;
+    const stop = startSessionMessageDelivery();
+    try {
+      childTurn.release();
+      let wake: Turn | undefined;
+      while (!wake && Date.now() - startedAt < 15_000) {
+        wake = turns
+          .slice(before)
+          .find((turn) =>
+            turn.prompt.includes(`[orc child-session id=${child.session_id} outcome=finished]`),
+          );
+        if (!wake) await Bun.sleep(50);
+      }
+      if (!wake) throw new Error("Timed out waiting for the delivery loop to wake the parent");
+      const latency = Date.now() - startedAt;
+      expect(latency).toBeLessThan(60_000);
+      console.log(`session wake latency: ${latency}ms`);
+      wake.release();
+    } finally {
+      stop();
+    }
+    await until(() => !chatControl().running(parent.id), "parent settled");
+    for (const turn of turns) turn.release();
   });
 });

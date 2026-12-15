@@ -1190,6 +1190,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -1463,6 +1464,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -1499,8 +1504,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -1893,6 +1900,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -2166,6 +2174,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2202,8 +2214,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -2410,6 +2424,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -2683,6 +2698,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2719,8 +2738,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -2860,6 +2881,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -3133,6 +3155,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3169,8 +3195,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -3313,6 +3341,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -3586,6 +3615,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3622,8 +3655,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -3825,6 +3860,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -4098,6 +4134,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4134,8 +4174,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -4284,6 +4326,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -4557,6 +4600,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4593,8 +4640,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -5025,6 +5074,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -5298,6 +5348,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5334,8 +5388,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -5549,6 +5605,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -5822,6 +5879,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5858,8 +5919,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -6196,6 +6259,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -6469,6 +6533,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -6505,8 +6573,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -6704,6 +6774,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -6977,6 +7048,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7013,8 +7088,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -13737,6 +13814,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             idle_compaction?: {
                                 /** @enum {string} */
@@ -13903,6 +13981,7 @@ export interface paths {
                              * @enum {string}
                              */
                             mcp?: "orc" | "native";
+                            spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                         };
                         idle_compaction?: {
                             /** @enum {string} */
@@ -14059,6 +14138,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             idle_compaction?: {
                                 /** @enum {string} */
@@ -20909,6 +20989,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -21182,6 +21263,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -21218,8 +21303,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -21399,6 +21486,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             assistant?: {
                                 id: string;
@@ -21672,6 +21760,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -21708,8 +21800,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -29114,6 +29208,7 @@ export interface paths {
                         permission_mode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                         /** @enum {string} */
                         send_while_running?: "steer" | "queue";
+                        notify?: boolean | ("auto" | "all" | "final" | "none");
                     };
                 };
             };
@@ -30453,6 +30548,8 @@ export interface paths {
                                 delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                                 delivery_error: string | null;
                                 request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
                                 created_at: number;
                                 updated_at: number;
                                 delivered_at: number | null;
@@ -30485,6 +30582,7 @@ export interface paths {
                     "application/json": {
                         body: string;
                         request_id?: string;
+                        reply_to?: string;
                         /** @enum {string} */
                         mode?: "queue" | "steer" | "interrupt" | "notify";
                         title?: string;
@@ -30584,6 +30682,8 @@ export interface paths {
                                 delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                                 delivery_error: string | null;
                                 request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
                                 created_at: number;
                                 updated_at: number;
                                 delivered_at: number | null;
@@ -30652,9 +30752,10 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        session_id: string;
+                        session_id?: string;
                         body: string;
                         request_id?: string;
+                        reply_to?: string;
                         /** @enum {string} */
                         mode?: "queue" | "steer" | "interrupt" | "notify";
                         title?: string;
@@ -30754,6 +30855,8 @@ export interface paths {
                                 delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                                 delivery_error: string | null;
                                 request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
                                 created_at: number;
                                 updated_at: number;
                                 delivered_at: number | null;
@@ -30890,6 +30993,8 @@ export interface paths {
                             delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                             delivery_error: string | null;
                             request_id: string | null;
+                            /** @default null */
+                            reply_to: string | null;
                             created_at: number;
                             updated_at: number;
                             delivered_at: number | null;
@@ -31013,6 +31118,8 @@ export interface paths {
                             delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                             delivery_error: string | null;
                             request_id: string | null;
+                            /** @default null */
+                            reply_to: string | null;
                             created_at: number;
                             updated_at: number;
                             delivered_at: number | null;
@@ -31129,6 +31236,8 @@ export interface paths {
                             delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                             delivery_error: string | null;
                             request_id: string | null;
+                            /** @default null */
+                            reply_to: string | null;
                             created_at: number;
                             updated_at: number;
                             delivered_at: number | null;
@@ -31211,8 +31320,12 @@ export interface paths {
                         /** @description Branch the new worktree branches from, local (main) or remote-tracking (origin/main); omitted uses the checkout's current HEAD. */
                         base?: string;
                         title?: string;
-                        /** @default true */
-                        notify?: boolean;
+                        notify?: boolean | ("auto" | "all" | "final" | "none");
+                        /**
+                         * @description Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.
+                         * @default true
+                         */
+                        report_to_parent?: boolean;
                         request_id?: string;
                     };
                 };

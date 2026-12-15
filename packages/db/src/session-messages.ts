@@ -1,11 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { ASSISTANT_ID } from "@orc/core/chat";
 import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, NotFoundError } from "@orc/core/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
 import { ulid } from "@orc/core/ids";
 import {
   SESSION_MESSAGE_HOP_LIMIT,
   SESSION_MESSAGE_HOURLY_LIMIT,
+  SESSION_MESSAGE_MAX_BODY,
   SESSION_MESSAGE_RETENTION_MS,
   type SessionDelivery,
   SessionDeliverySchema,
@@ -39,6 +40,7 @@ type MessageRow = {
   delivered_via: string | null;
   delivery_error: string | null;
   request_id: string | null;
+  reply_to: string | null;
   created_at: number;
   updated_at: number;
   delivered_at: number | null;
@@ -62,6 +64,9 @@ function normalizeHost(host: string | null | undefined): string {
 
 const NOTIFY =
   "CASE WHEN json_valid(delivery) THEN json_extract(delivery, '$.kind') END IS 'notify'";
+
+/** Marks a queued fallback cancelled because an explicit reply took its request. */
+const SUPERSEDED_ERROR = "superseded by an explicit reply";
 
 export type ClaimOptions = {
   limit?: number;
@@ -193,6 +198,7 @@ export class SessionMessageStore {
       delivered_via TEXT,
       delivery_error TEXT,
       request_id TEXT,
+      reply_to TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       delivered_at INTEGER
@@ -202,13 +208,30 @@ export class SessionMessageStore {
     CREATE INDEX IF NOT EXISTS session_messages_native_idx
       ON session_messages(target_native_id, target_backend, state, position);
     CREATE UNIQUE INDEX IF NOT EXISTS session_messages_request_idx
-      ON session_messages(sender_key, request_id) WHERE request_id IS NOT NULL;`);
+      ON session_messages(sender_key, request_id) WHERE request_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS session_result_reservations (
+      request_id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      superseded_message_id TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS session_result_reservations_message_idx
+      ON session_result_reservations(message_id);`);
     const columns = db
       .query<{ name: string }, []>("PRAGMA table_info(session_messages)")
       .all()
       .map((column) => column.name);
     if (!columns.includes("delivery"))
       db.exec("ALTER TABLE session_messages ADD COLUMN delivery TEXT");
+    if (!columns.includes("reply_to"))
+      db.exec("ALTER TABLE session_messages ADD COLUMN reply_to TEXT");
+    const reservationColumns = db
+      .query<{ name: string }, []>("PRAGMA table_info(session_result_reservations)")
+      .all()
+      .map((column) => column.name);
+    if (!reservationColumns.includes("superseded_message_id"))
+      db.exec("ALTER TABLE session_result_reservations ADD COLUMN superseded_message_id TEXT");
   }
 
   private audit(message: SessionMessage, action: string): void {
@@ -233,6 +256,11 @@ export class SessionMessageStore {
         "DELETE FROM session_messages WHERE state IN ('delivered','cancelled','failed','interrupted') AND created_at < ?",
       )
       .run(this.now() - SESSION_MESSAGE_RETENTION_MS);
+    this.db
+      .query(
+        "DELETE FROM session_result_reservations WHERE message_id NOT IN (SELECT id FROM session_messages)",
+      )
+      .run();
   }
 
   private linkedChatFor(row: GatewayRow): GatewayRow | null {
@@ -337,22 +365,66 @@ export class SessionMessageStore {
     return sender.session_id ?? sender.label;
   }
 
-  private hopFor(sender: SessionMessageSender): number {
+  private hopFor(
+    sender: SessionMessageSender,
+    replyTo: string | null | undefined,
+    triggerHop: number,
+  ): number {
     if (sender.kind !== "session" || !sender.session_id) return 0;
-    // The chain continues from the highest hop this sender already received.
-    const row = this.db
-      .query<{ hop: number | null }, [string]>(
-        `SELECT MAX(hop) AS hop FROM session_messages
-         WHERE target_session_id = ? AND sender_kind = 'session'
-           AND state IN ('delivered','delivering') AND hop > 0`,
-      )
-      .get(sender.session_id);
-    const next = (row?.hop ?? 0) + 1;
+    // A correlated reply continues the chain from the request it answers; an
+    // uncorrelated send continues the chain that triggered the sender's turn.
+    const depth = replyTo
+      ? (this.db
+          .query<{ hop: number }, [string]>("SELECT hop FROM session_messages WHERE id = ?")
+          .get(replyTo)?.hop ?? 0)
+      : triggerHop;
+    const next = depth + 1;
     if (next > SESSION_MESSAGE_HOP_LIMIT)
       throw new ConflictError(
         `Message hop limit (${SESSION_MESSAGE_HOP_LIMIT}) reached; ask a human to relay this request`,
       );
     return next;
+  }
+
+  /** Highest hop among the given message ids; 0 when none encode a chain depth. */
+  triggerHopForRequests(ids: readonly string[]): number {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return 0;
+    const row = this.db
+      .query<{ hop: number | null }, string[]>(
+        `SELECT MAX(hop) AS hop FROM session_messages
+         WHERE id IN (${unique.map(() => "?").join(",")})`,
+      )
+      .get(...unique);
+    return row?.hop ?? 0;
+  }
+
+  /**
+   * Highest hop of session messages delivered to a target that could have
+   * triggered its current turn. With a proven window only messages delivered
+   * since it count; otherwise just the in-flight rows, which a restart
+   * interrupts so a later human turn starts a fresh chain.
+   */
+  triggerHopForTarget(sessionId: string, since: number | null): number {
+    const row =
+      since === null
+        ? this.db
+            .query<{ hop: number | null }, [string]>(
+              `SELECT MAX(hop) AS hop FROM session_messages
+               WHERE target_session_id = ? AND sender_kind = 'session'
+                 AND hop > 0 AND state = 'delivering' AND NOT ${NOTIFY}`,
+            )
+            .get(sessionId)
+        : this.db
+            .query<{ hop: number | null }, [string, number]>(
+              `SELECT MAX(hop) AS hop FROM session_messages
+               WHERE target_session_id = ? AND sender_kind = 'session'
+                 AND hop > 0 AND NOT ${NOTIFY}
+                 AND (state = 'delivering'
+                      OR (state = 'delivered' AND delivered_at >= ?))`,
+            )
+            .get(sessionId, since);
+    return row?.hop ?? 0;
   }
 
   private checkRate(sender: SessionMessageSender, targetSessionId: string): void {
@@ -411,14 +483,28 @@ export class SessionMessageStore {
     input: SessionMessageCreate,
     sender: SessionMessageSender,
     delivery?: SessionDelivery | null,
+    fallbackRequests?: readonly string[],
+    triggerHop = 0,
   ): SessionMessage {
+    return this.enqueue(input, sender, delivery, fallbackRequests, triggerHop).message;
+  }
+
+  /** Decide inside the insertion transaction whether the caller owns the wake-up. */
+  enqueue(
+    input: SessionMessageCreate,
+    sender: SessionMessageSender,
+    delivery?: SessionDelivery | null,
+    fallbackRequests?: readonly string[],
+    triggerHop = 0,
+  ): { message: SessionMessage; created: boolean } {
     const normalizedSender = {
       ...sender,
       backend: sender.backend ? sessionMessageBackend(sender.backend) : sender.backend,
     };
+    if (!input.session_id) throw new ValidationError("session_id or reply_to is required");
     return this.db
       .transaction(() => {
-        const target = this.resolveSession(input.session_id);
+        const target = this.resolveSession(input.session_id as string);
         if (!target)
           throw new NotFoundError(
             "Session",
@@ -447,20 +533,57 @@ export class SessionMessageStore {
             const message = toMessage(existing);
             if (message.target_session_id !== target.id)
               throw new ConflictError("Request id was already used for a different session");
-            return message;
+            if (
+              normalizedSender.kind !== "system" &&
+              (message.body !== input.body ||
+                message.reply_to !== (input.reply_to ?? null) ||
+                (message.delivery?.kind === "notify") !== (delivery?.kind === "notify"))
+            )
+              throw new ConflictError("Request id was already used for a different message");
+            if (fallbackRequests?.length)
+              this.reserveResult(
+                message.id,
+                { requestIds: fallbackRequests, kind: "fallback" },
+                this.now(),
+              );
+            return { message, created: false };
           }
+        }
+        const now = this.now();
+        const parsedDelivery = delivery ? SessionDeliverySchema.parse(delivery) : null;
+        // Notify is an FYI, never an answer. For a real answer, if the request
+        // already has a visible result (an explicit reply, or a fallback that
+        // left the queue) return that receipt instead of enqueueing a duplicate.
+        const held =
+          input.reply_to && parsedDelivery?.kind !== "notify"
+            ? this.resultHolder(input.reply_to)
+            : null;
+        if (
+          held &&
+          held.state !== null &&
+          !["failed", "cancelled", "interrupted"].includes(held.state) &&
+          !(held.kind === "fallback" && held.state === "queued")
+        ) {
+          const receipt = this.get(held.message_id);
+          if (
+            receipt.sender_session_id !== normalizedSender.session_id ||
+            receipt.target_session_id !== target.id
+          )
+            throw new ConflictError("The reserved result belongs to another session");
+          return { message: receipt, created: false };
         }
         this.prune();
         this.checkRate(normalizedSender, target.id);
-        const hop = this.hopFor(normalizedSender);
+        const hop =
+          normalizedSender.kind === "system" && fallbackRequests?.length
+            ? this.triggerHopForRequests(fallbackRequests)
+            : this.hopFor(normalizedSender, input.reply_to, triggerHop);
         const position =
           this.db
             .query<{ position: number | null }, [string]>(
               "SELECT MAX(position) AS position FROM session_messages WHERE target_session_id = ? AND state = 'queued'",
             )
             .get(target.id)?.position ?? -1;
-        const now = this.now();
-        const parsedDelivery = delivery ? SessionDeliverySchema.parse(delivery) : null;
         const message: SessionMessage = SessionMessageSchema.parse({
           id: ulid(),
           project_id: target.project_id,
@@ -480,6 +603,7 @@ export class SessionMessageStore {
           delivered_via: null,
           delivery_error: null,
           request_id: input.request_id ?? null,
+          reply_to: input.reply_to ?? null,
           created_at: now,
           updated_at: now,
           delivered_at: null,
@@ -489,8 +613,8 @@ export class SessionMessageStore {
             `INSERT INTO session_messages
              (id,project_id,target_session_id,target_native_id,target_backend,sender_kind,
               sender_session_id,sender_native_id,sender_backend,sender_label,sender_key,body,delivery,
-              position,hop,state,delivered_via,delivery_error,request_id,created_at,updated_at,delivered_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              position,hop,state,delivered_via,delivery_error,request_id,reply_to,created_at,updated_at,delivered_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(
             message.id,
@@ -512,6 +636,265 @@ export class SessionMessageStore {
             message.delivered_via,
             message.delivery_error,
             message.request_id,
+            message.reply_to,
+            message.created_at,
+            message.updated_at,
+            message.delivered_at,
+          );
+        this.audit(message, "session_message.created");
+        // A notify-mode delivery is an FYI, not an answer, so it never reserves.
+        if (message.reply_to && parsedDelivery?.kind !== "notify")
+          this.reserveResult(message.id, { requestIds: [message.reply_to], kind: "reply" }, now);
+        if (fallbackRequests?.length)
+          this.reserveResult(message.id, { requestIds: fallbackRequests, kind: "fallback" }, now);
+        return { message, created: true };
+      })
+      .immediate();
+  }
+
+  /** The reservation holder for a request, with its message state (null if gone). */
+  private resultHolder(
+    requestId: string,
+  ): { message_id: string; kind: string; state: string | null } | null {
+    return (
+      this.db
+        .query<{ message_id: string; kind: string; state: string | null }, [string]>(
+          `SELECT r.message_id, r.kind, m.state AS state
+             FROM session_result_reservations r
+             LEFT JOIN session_messages m ON m.id = r.message_id
+            WHERE r.request_id = ?`,
+        )
+        .get(requestId) ?? null
+    );
+  }
+
+  /**
+   * One durable result per (child session, source request id). An explicit reply
+   * replaces a queued automatic fallback for the same request; the fallback is
+   * cancelled once nothing else depends on it. A failed, cancelled or interrupted
+   * result releases its requests so a later notification can still answer them.
+   */
+  private reserveResult(
+    messageId: string,
+    input: { requestIds: readonly string[]; kind: "reply" | "fallback" },
+    now: number,
+  ): void {
+    const ids = [...new Set(input.requestIds.filter((id) => id && id !== messageId))];
+    for (const requestId of ids) {
+      const existing = this.resultHolder(requestId);
+      if (!existing) {
+        this.db
+          .query(
+            "INSERT INTO session_result_reservations (request_id, message_id, kind, created_at) VALUES (?,?,?,?)",
+          )
+          .run(requestId, messageId, input.kind, now);
+        continue;
+      }
+      const live =
+        existing.state !== null && !["failed", "cancelled", "interrupted"].includes(existing.state);
+      // A dead holder (failed/cancelled/interrupted) no longer answers the request.
+      if (!live) {
+        this.db
+          .query(
+            "UPDATE session_result_reservations SET message_id = ?, kind = ?, superseded_message_id = NULL, created_at = ? WHERE request_id = ?",
+          )
+          .run(messageId, input.kind, now, requestId);
+        continue;
+      }
+      // A fallback never displaces a live result; an explicit reply does. Record
+      // the displaced fallback so its request can be revived if the reply dies.
+      if (input.kind !== "reply" || existing.kind !== "fallback") continue;
+      this.db
+        .query(
+          "UPDATE session_result_reservations SET message_id = ?, kind = 'reply', superseded_message_id = ? WHERE request_id = ?",
+        )
+        .run(messageId, existing.message_id, requestId);
+      this.releaseFallback(existing.message_id, now);
+    }
+  }
+
+  /** Cancel a queued fallback that has been fully superseded by explicit replies. */
+  private releaseFallback(fallbackId: string, now: number): void {
+    const remaining = this.db
+      .query<{ reserved: number }, [string]>(
+        "SELECT COUNT(*) AS reserved FROM session_result_reservations WHERE message_id = ?",
+      )
+      .get(fallbackId)?.reserved;
+    if (remaining) return;
+    this.db
+      .query(
+        "UPDATE session_messages SET state = 'cancelled', delivery_error = ?, updated_at = ? WHERE id = ? AND state = 'queued'",
+      )
+      .run(SUPERSEDED_ERROR, now, fallbackId);
+  }
+
+  /**
+   * Release the requests held by messages that will never be delivered. When the
+   * dead message was an explicit reply that displaced a queued fallback, revive
+   * that fallback instead of leaving the request silently unanswered: the parent
+   * must still learn the child's result. A pruned fallback leaves the request open.
+   */
+  private releaseResults(messageIds: readonly string[]): void {
+    const now = this.now();
+    for (const id of messageIds) {
+      const holder = this.db
+        .query<{ state: string }, [string]>("SELECT state FROM session_messages WHERE id = ?")
+        .get(id);
+      // A delivered result still answers its request; only a dead one releases.
+      if (holder && !["failed", "cancelled", "interrupted"].includes(holder.state)) continue;
+      const reservations = this.db
+        .query<{ request_id: string; superseded_message_id: string | null }, [string]>(
+          "SELECT request_id, superseded_message_id FROM session_result_reservations WHERE message_id = ?",
+        )
+        .all(id);
+      for (const reservation of reservations) {
+        if (
+          reservation.superseded_message_id &&
+          this.reviveSupersededFallback(
+            reservation.request_id,
+            reservation.superseded_message_id,
+            now,
+          )
+        )
+          continue;
+        this.db
+          .query("DELETE FROM session_result_reservations WHERE request_id = ? AND message_id = ?")
+          .run(reservation.request_id, id);
+      }
+    }
+  }
+
+  /**
+   * Put a request back on the fallback row an explicit reply displaced, restoring
+   * the fallback to the queue so the original turn-end result is delivered once.
+   * Only a still-existing row cancelled with the superseded marker is revived.
+   */
+  private reviveSupersededFallback(requestId: string, fallbackId: string, now: number): boolean {
+    const restored = this.db
+      .query(
+        "UPDATE session_messages SET state = 'queued', delivery_error = NULL, updated_at = ? WHERE id = ? AND state = 'cancelled' AND delivery_error = ?",
+      )
+      .run(now, fallbackId, SUPERSEDED_ERROR).changes;
+    if (!restored) return false;
+    this.db
+      .query(
+        "UPDATE session_result_reservations SET message_id = ?, kind = 'fallback', superseded_message_id = NULL WHERE request_id = ?",
+      )
+      .run(fallbackId, requestId);
+    return true;
+  }
+
+  /**
+   * Requests from this recipient with no live result reserved. A result held by a
+   * queued or delivered message answers the request; one that failed, was
+   * cancelled or was interrupted releases it for a later notification.
+   */
+  openRequestIds(input: {
+    senderSessionId: string;
+    targetSessionId: string;
+    requestIds: readonly string[];
+  }): string[] {
+    const requestIds = [...new Set(input.requestIds)];
+    if (!requestIds.length) return [];
+    const placeholders = requestIds.map(() => "?").join(",");
+    // One turn can serve several requesters. Only the parent's own requests
+    // can be answered by an automatic report sent to that parent.
+    const open = new Set(
+      this.db
+        .query<{ request_id: string }, string[]>(
+          `SELECT q.id AS request_id FROM session_messages q
+           LEFT JOIN session_result_reservations r ON r.request_id = q.id
+           LEFT JOIN session_messages m ON m.id = r.message_id
+             AND m.state NOT IN ('failed','cancelled','interrupted')
+           WHERE q.id IN (${placeholders}) AND q.sender_session_id = ?
+             AND (q.target_session_id = ? OR q.target_native_id = ?)
+             AND m.id IS NULL`,
+        )
+        .all(...requestIds, input.targetSessionId, input.senderSessionId, input.senderSessionId)
+        .map((row) => row.request_id),
+    );
+    return requestIds.filter((id) => open.has(id));
+  }
+
+  /**
+   * The durable spawn request a child answers with reply_to. Recorded as already
+   * delivered — the spawn prompt itself is the delivery — and bypasses hop/rate
+   * limits because it is lineage, not conversation. Lookup-first keeps restarts idempotent.
+   */
+  spawnRequest(input: {
+    target: {
+      id: string;
+      projectId?: string | null | undefined;
+      backend: string;
+      runtimeId?: string | null | undefined;
+    };
+    parent: SessionMessageSender;
+    body: string;
+  }): SessionMessage {
+    const senderKey = this.senderKey(input.parent);
+    const requestId = `spawn:${input.target.id}`.slice(0, 128);
+    return this.db
+      .transaction(() => {
+        const existing = this.db
+          .query<MessageRow, [string, string]>(
+            "SELECT * FROM session_messages WHERE sender_key = ? AND request_id = ?",
+          )
+          .get(senderKey, requestId);
+        if (existing) return toMessage(existing);
+        const now = this.now();
+        const message: SessionMessage = SessionMessageSchema.parse({
+          id: ulid(),
+          project_id: input.target.projectId ?? null,
+          target_session_id: input.target.id,
+          target_native_id: input.target.runtimeId ?? null,
+          target_backend: sessionMessageBackend(input.target.backend),
+          sender_kind: input.parent.kind,
+          sender_session_id: input.parent.session_id ?? null,
+          sender_native_id: input.parent.native_id ?? null,
+          sender_backend: input.parent.backend ?? null,
+          sender_label: input.parent.label,
+          body: input.body.slice(0, SESSION_MESSAGE_MAX_BODY) || "(spawn request)",
+          delivery: null,
+          position: 0,
+          hop: 0,
+          state: "delivered",
+          delivered_via: "chat",
+          delivery_error: null,
+          request_id: requestId,
+          reply_to: null,
+          created_at: now,
+          updated_at: now,
+          delivered_at: now,
+        });
+        this.db
+          .query(
+            `INSERT INTO session_messages
+             (id,project_id,target_session_id,target_native_id,target_backend,sender_kind,
+              sender_session_id,sender_native_id,sender_backend,sender_label,sender_key,body,delivery,
+              position,hop,state,delivered_via,delivery_error,request_id,reply_to,created_at,updated_at,delivered_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          )
+          .run(
+            message.id,
+            message.project_id,
+            message.target_session_id,
+            message.target_native_id,
+            message.target_backend,
+            message.sender_kind,
+            message.sender_session_id,
+            message.sender_native_id,
+            message.sender_backend,
+            message.sender_label,
+            senderKey,
+            message.body,
+            null,
+            message.position,
+            message.hop,
+            message.state,
+            message.delivered_via,
+            message.delivery_error,
+            message.request_id,
+            message.reply_to,
             message.created_at,
             message.updated_at,
             message.delivered_at,
@@ -594,6 +977,7 @@ export class SessionMessageStore {
             "UPDATE session_messages SET state = 'cancelled', updated_at = ? WHERE id = ? AND state = 'queued'",
           )
           .run(now, id);
+        this.releaseResults([id]);
         const cancelled = this.get(id);
         this.audit(cancelled, "session_message.cancelled");
         return cancelled;
@@ -714,6 +1098,9 @@ export class SessionMessageStore {
               "UPDATE session_messages SET state = 'failed', delivery_error = ?, updated_at = ? WHERE id = ? AND state IN ('queued','delivering')",
             )
             .run(error.slice(0, 2000), now, id);
+        // A failed result must not reserve its request forever: the automatic
+        // forward may still carry the answer to the parent.
+        this.releaseResults(ids);
       })
       .immediate();
   }
@@ -729,6 +1116,7 @@ export class SessionMessageStore {
               "UPDATE session_messages SET state = 'interrupted', delivery_error = ?, updated_at = ? WHERE id = ? AND state = 'delivering'",
             )
             .run(error, now, id);
+        this.releaseResults(ids);
       })
       .immediate();
   }
@@ -742,10 +1130,67 @@ export class SessionMessageStore {
       )
       .run(now);
     return this.db
-      .query(
-        "UPDATE session_messages SET state = 'interrupted', delivery_error = 'ORC restarted while delivering this message', updated_at = ? WHERE state = 'delivering'",
+      .transaction(() => {
+        const ids = this.db
+          .query<{ id: string }, []>("SELECT id FROM session_messages WHERE state = 'delivering'")
+          .all()
+          .map((row) => row.id);
+        if (!ids.length) return 0;
+        this.db
+          .query(
+            "UPDATE session_messages SET state = 'interrupted', delivery_error = 'ORC restarted while delivering this message', updated_at = ? WHERE state = 'delivering'",
+          )
+          .run(now);
+        this.releaseResults(ids);
+        return ids.length;
+      })
+      .immediate();
+  }
+
+  /** Messages delivered to a target (chat or native id) at or after `since`. */
+  deliveredRequests(input: {
+    sessionId: string;
+    nativeId?: string | null;
+    since: number;
+  }): { id: string; sender_session_id: string | null; sender_kind: string }[] {
+    return this.db
+      .query<
+        { id: string; sender_session_id: string | null; sender_kind: string },
+        [string, string | null, string | null, number]
+      >(
+        `SELECT id, sender_session_id, sender_kind FROM session_messages
+         WHERE (target_session_id = ? OR (? IS NOT NULL AND target_native_id = ?))
+           AND state IN ('delivered','delivering')
+           AND NOT ${NOTIFY}
+           AND delivered_at >= ?`,
       )
-      .run(now).changes;
+      .all(input.sessionId, input.nativeId ?? null, input.nativeId ?? null, input.since);
+  }
+
+  /**
+   * True when `senderSessionId` has a DELIVERED reply for every one of these
+   * requests. A merely queued, in-flight or failing reply is not an answer yet,
+   * and a notify-mode delivery is an FYI, never an answer.
+   */
+  hasReplyForRequest(input: {
+    senderSessionId: string;
+    targetSessionId: string;
+    requestIds: readonly string[];
+  }): boolean {
+    if (!input.requestIds.length) return false;
+    const requestIds = [...new Set(input.requestIds)];
+    const placeholders = requestIds.map(() => "?").join(",");
+    const row = this.db
+      .query<{ answered: number }, string[]>(
+        `SELECT COUNT(DISTINCT reply_to) AS answered FROM session_messages
+         WHERE sender_session_id = ?
+           AND (target_session_id = ? OR target_native_id = ?)
+           AND state = 'delivered'
+           AND NOT ${NOTIFY}
+           AND reply_to IN (${placeholders})`,
+      )
+      .get(input.senderSessionId, input.targetSessionId, input.targetSessionId, ...requestIds);
+    return (row?.answered ?? 0) >= requestIds.length;
   }
 
   /** Destinations with queued messages, for idle or exited session delivery. */

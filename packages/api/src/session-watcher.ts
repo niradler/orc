@@ -18,7 +18,7 @@ import { watchRemotePaths } from "./realtime/host-watch.js";
 import { watchProcessExit } from "./realtime/process-watch.js";
 import { watchResourcePath } from "./realtime/sources.js";
 import { scheduleSessionIndexing } from "./sessions/archive-local.js";
-import { CLAUDE_REGISTRY_DIR, claudeAdapter } from "./sessions/claude.js";
+import { claudeAdapter, claudeRegistryDir } from "./sessions/claude.js";
 import { codexAdapter } from "./sessions/codex.js";
 import {
   invalidateProjectFolderCache,
@@ -28,6 +28,7 @@ import {
   projectIdFor,
   RECENT_WRITE_MS,
 } from "./sessions/common.js";
+import { notifyNativeParent } from "./sessions/control.js";
 import { cursorAdapter, cursorStateDbPath } from "./sessions/cursor.js";
 import { cursorAgentAdapter } from "./sessions/cursor-agent.js";
 import { geminiAdapter } from "./sessions/gemini.js";
@@ -246,14 +247,17 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
   // every sync for an activity timestamp that only differs below a second.
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
+  // Native (backend-level) parentage belongs in parent_session_id. The
+  // spawned_from_session_id column is the ORC spawn marker and is only written
+  // when ORC itself launches the session, so discovery must never clobber it.
+  const nativeParentId = r.spawnedFromId ?? r.parentId;
   const fields = {
     title: oneLine(r.title, 120),
     status: r.status,
     last_activity_at: lastActivityAt,
     updated_at: new Date(),
     ...(r.cwd !== undefined && { cwd: r.cwd }),
-    ...(r.parentId !== undefined && { parent_session_id: r.parentId }),
-    ...(r.spawnedFromId !== undefined && { spawned_from_session_id: r.spawnedFromId }),
+    ...(nativeParentId !== undefined && { parent_session_id: nativeParentId }),
     ...(r.summary !== undefined && { summary: r.summary }),
     ...(r.pid !== undefined && { pid: r.pid }),
     ...(r.transcriptPath !== undefined && {
@@ -307,6 +311,16 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
           sessionWaitingForHuman(r.backend, executionHost, r.externalId) ===
             (r.pendingHuman === true && r.status !== "stopped"),
       );
+    notifyNativeParent(
+      { ...existing, ...fields },
+      {
+        previous: existing.status,
+        status: r.status,
+        waiting: r.pendingHuman === true && r.status !== "stopped",
+        wasWaiting: sessionWaitingForHuman(r.backend, executionHost, r.externalId),
+        waitingReason: r.waitingFor?.reason ?? null,
+      },
+    );
     return existing.id;
   }
   const id = ulid();
@@ -347,6 +361,25 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
       },
       () => sessionWaitingForHuman(r.backend, executionHost, r.externalId) === true,
     );
+  notifyNativeParent(
+    {
+      id,
+      backend: r.backend,
+      runtime_session_id: r.externalId,
+      execution_host: executionHost,
+      title: fields.title,
+      summary: r.summary ?? null,
+      spawned_from_session_id: null,
+      notify: null,
+    },
+    {
+      previous: null,
+      status: r.status,
+      waiting: r.pendingHuman === true && r.status !== "stopped",
+      wasWaiting: false,
+      waitingReason: r.waitingFor?.reason ?? null,
+    },
+  );
   return id;
 }
 
@@ -500,18 +533,25 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
         pending.delete(id);
         pendingChanged = true;
       }
+    const unseenCondition = and(
+      eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
+      eq(gateway_sessions.backend, adapter.backend),
+      hostCondition(executionHost),
+      ne(gateway_sessions.status, "stopped"),
+      seen.length > 0 ? notInArray(gateway_sessions.runtime_session_id, seen) : undefined,
+    );
+    const stopping = await getDb().select().from(gateway_sessions).where(unseenCondition);
     await getDb()
       .update(gateway_sessions)
       .set({ status: "stopped", updated_at: new Date() })
-      .where(
-        and(
-          eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
-          eq(gateway_sessions.backend, adapter.backend),
-          hostCondition(executionHost),
-          ne(gateway_sessions.status, "stopped"),
-          seen.length > 0 ? notInArray(gateway_sessions.runtime_session_id, seen) : undefined,
-        ),
-      );
+      .where(unseenCondition);
+    for (const row of stopping)
+      notifyNativeParent(row, {
+        previous: row.status,
+        status: "stopped",
+        waiting: false,
+        wasWaiting: false,
+      });
     runStates.set(pendingKey(adapter.backend, executionHost), pending);
     if (pendingChanged) changes.publish("sessions");
     return { backend: adapter.backend, seen: records.length, ms: Date.now() - started };
@@ -672,7 +712,7 @@ export function startSessionWatcher(
     opts.registryDir === undefined
       ? opts.adapters || resolveExecHost().kind === "ssh"
         ? null
-        : CLAUDE_REGISTRY_DIR
+        : claudeRegistryDir()
       : opts.registryDir;
   let stopped = false;
   let forceAll = false;
@@ -739,6 +779,13 @@ export function startSessionWatcher(
           .update(gateway_sessions)
           .set({ status: "stopped", updated_at: new Date() })
           .where(and(eq(gateway_sessions.id, row.id), eq(gateway_sessions.status, "running")));
+        if (row.status === "running")
+          notifyNativeParent(row, {
+            previous: row.status,
+            status: "stopped",
+            waiting: false,
+            wasWaiting: false,
+          });
         reapedDeadPids = true;
         continue;
       }

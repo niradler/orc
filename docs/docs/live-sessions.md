@@ -212,13 +212,17 @@ unbound HTTP connection sends as its coordinator session, and other explicitly
 unbound MCP clients send via the human-relay fallback, while explicit `steer`
 and `interrupt` require a bound ancestor session) and to chat channels
 with `/send <session id> <message>`.
-Sends default to steering: when the recipient is running and its backend
-accepts steering, the message joins the live turn; otherwise it falls back to
-the queue (next safe point, or a new turn when idle). A default send from a
-session that is not an ancestor of the target falls back to `queue` instead of
-failing; explicit `steer` and `interrupt` still require the ancestor
-relationship. The delivery receipt reports `queued`, `steered`, `resumed`,
-`failed`, or `unsupported` so callers do not need to poll. If the backend cannot confirm whether it consumed a steering message, delivery fails to avoid sending it twice. Pass `mode: "queue"` to skip steering.
+An omitted `mode` follows the target chat's **Send while running** setting
+(`send_while_running`, default `steer`): when the recipient is running and its
+backend accepts steering, the message joins the live turn; otherwise it falls
+back to the queue (next safe point, or a new turn when idle). An explicit
+`mode` always wins. A default send from a session that is not an ancestor of
+the target falls back to `queue` instead of failing; explicit `steer` and
+`interrupt` still require the ancestor relationship. The delivery receipt
+reports `queued`, `steered`, `resumed`, `failed`, or `unsupported` so callers
+do not need to poll. If the backend cannot confirm whether it consumed a
+steering message, delivery fails to avoid sending it twice. Pass
+`mode: "queue"` to skip steering.
 
 `mode: "notify"` posts a card into a chat conversation without waking it: it
 shows inline in the chat at once (`title`, one-line `summary`, the message as
@@ -229,6 +233,15 @@ relationship and works from unbound connections; the hourly and hop limits
 still apply. Target `assistant` resolves to the current ORC Assistant
 conversation, so a routine can report with
 `session_send {"session_id":"assistant","mode":"notify","prompt":"…","title":"…"}`.
+
+Pass `reply_to` with the id of a message this session received to answer its
+sender without restating `session_id`. ORC takes the destination from that
+request's recorded sender, refuses a request that was not delivered to this
+session, and re-checks authorization at delivery. A delivered reply answers
+the request, so when the child's turn ends ORC suppresses the automatic
+parent notice that would duplicate it; progress updates leave the request
+open. Out-of-order answers therefore reach the requester even when other
+messages arrived in between.
 
 ```text
 /send                  list live sessions
@@ -269,10 +282,10 @@ subagents:
 | MCP tool                          | Does                                                                                                                                                                                                                                                                                                                                                      |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_options`                 | Reads effective session defaults, configured hosts, provider accounts, composer profiles, and optional agent models/efforts/capabilities                                                                                                                                                                                                                  |
-| `session_start`                   | Starts a headless ORC chat with a prompt (`profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `project`, `cwd`, `host`, `worktree`) and returns its `session_id` immediately. A failed start still reports the effective `defaults` alongside the error                                             |
-| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): steers by default with `queue` fallback; explicit `queue` / `steer` / `interrupt`, or `notify` (inline card, no turn); `assistant` targets the ORC Assistant                                                                                                       |
+| `session_start`                   | Starts a headless ORC chat with a prompt (`profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `notify`, `report_to_parent`, `project`, `cwd`, `host`, `worktree`) and returns its `session_id` immediately. A failed start still reports the effective `defaults` alongside the error                                             |
+| `session_send`                    | Messages a chat or native session (accepts chat, live, or native id; auto-adopts stopped native sessions into chat): omitted `mode` follows the target chat's `send_while_running` (default steer) with `queue` fallback; explicit `queue` / `steer` / `interrupt`, or `notify` (inline card, no turn); `reply_to` answers a received message's sender; `assistant` targets the ORC Assistant                                                                                                       |
 | `session_status` / `session_list` | Unified paginated listing (`GET /api/sessions/live/list`) merging chats and discovered native sessions (`scope: all\|children\|chats\|native`, filters, `total`/`has_more`/`next_offset`) and live status (`queued`, `running`, `waiting`, `idle`, `interrupted`, `failed`, `stopped`, live activity, `background_tasks`, `runtime_model`, `start_error`) |
-| `session_update` | Updates title, visibility, project, or chat settings. |
+| `session_update` | Updates title, visibility, project, chat settings, or `notify` (effective at the child's next turn end). |
 | `session_associate` | Attaches a task, GitHub issue or pull request to the current or specified session. Use `action: "detach"` to remove that association. |
 | `session_delete`                  | Hides a failed, stopped or finished session it started so it leaves the default list; `restore: true` brings it back. This is the `session_update` hidden flag with a direct name; the transcript remains readable, and only the starter or an ancestor may hide it                                                                                     |
 | `session_wait`                    | Blocks until it stops running, waits for a human, or replies (`until: message`); `session_ids` with `mode: all` or `any` waits on several children                                                                                                                                                                                                        |
@@ -291,7 +304,7 @@ all configured providers with `id`, `name`, `agent`, `enabled`, and `model`. Cho
 provider; `enabled: false` means it must first be enabled in Settings → Agents → Providers.
 An enabled provider can still require CLI installation or login.
 
-`session_start` takes `project`, `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, and `send_while_running`:
+`session_start` takes `project`, `cwd`, `host`, `worktree`, `profile`, `agent`, `provider_id`, `model`, `effort`, `permission_mode`, `send_while_running`, `notify`, and `report_to_parent`:
 
 | Input            | Behavior                                                                                                                                                     |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -302,19 +315,110 @@ An enabled provider can still require CLI installation or login.
 | `worktree: true` | A new git worktree under `.orc/worktrees/` on a new branch cut from the resolved folder's committed HEAD (uncommitted edits stay behind)                     |
 | `base`           | With `worktree`, the branch it branches from; omitted uses the checkout's current HEAD                                                                       |
 | `profile`        | Composer profile id or name from Settings (`agent`, `provider_id`, `model`, `effort`, `permission_mode`), overridden by any explicit field                   |
+| `notify`         | How the child reports to its parent: `auto` (default), `all`, `final` or `none`; omitted inherits the global Settings → Agents → Chat → **Child sessions report** (`spawnNotify`) default |
+| `report_to_parent` | Default `true` gives the child instructions for a separately requested summary. Set `false` for human-only replies. Automatic forwarding follows `notify` independently. |
 
 The resolved folder must exist on the resolved host.
 
 When all four chat workers are busy, `session_start` still returns at once: the child is `queued` and starts when a worker frees, even across an ORC restart.
 
-With `notify` (default on), ORC queues a notice for the parent when the child finishes, fails,
-is stopped or waits for a human. While the parent is mid-turn, the notice waits in
-the parent's pending-message queue (visible in chat with **Deliver now**, reorder
-and cancel controls; never injected as an answer while waiting on a human prompt)
-and delivers when the turn finishes, or starts the parent's next chat turn when it
-is idle. Each note starts with a header line,
-`[orc child-session id=<id> outcome=<outcome>]`, so the parent can tell it from human text. The same delivery path
-carries human messages and channel relays.
+### Child reports, wake and the communication contract
+
+Each spawn records a `notify` policy on the child's lineage — on the chat
+lineage for ORC chat children, on the gateway row for managed native children.
+Set it per spawn (`session_start`), for chat children under Settings → Agents →
+Chat → **Child sessions report** (`spawnNotify`), or change it later with
+`session_update` or `PATCH /api/sessions/live/{id}`; a change applies from the
+child's next turn end. Only the session that started the child, one of its
+ancestors, or a human may change the policy. For a managed native child, the
+session watcher reads the gateway row's policy when it observes the child's
+status transitions. A legacy `true`/`false` is read as `all`/`none`.
+
+| `notify` | Child reports to its parent |
+| --- | --- |
+| `auto` (default) | Lifecycle events (waiting for a human, failed, stopped, interrupted) always as compact cards; the reply excerpt only when the parent or another ancestor started the turn. A finished turn the human started is never forwarded, and a human or mixed turn reports lifecycle status only, without private text. |
+| `all` | Every lifecycle event with the reply excerpt (the pre-#767 behavior). |
+| `final` | One compact status card on termination (failure, stop or interruption in chat, stop for a managed native session). Finishing a turn or waiting for input leaves the card available. No reply excerpt. |
+| `none` | No automatic reports. The child can still send messages explicitly. |
+
+`auto` is the smart default: a child that is only talking to the human in its
+own chat does not forward those turns to a parent, so that conversation stays
+private and the parent is not woken for work it did not request. Turn origin is
+recorded when the turn starts (`human`, `session`, `spawn` or `system`) with the
+sender session id, so a message arriving mid-turn cannot reclassify it; a mixed
+turn counts as human.
+
+#### Choosing a reporting pattern
+
+| What you want | How to ask the Assistant |
+| --- | --- |
+| One review | “Start a reviewer with `notify: auto`. Give me its verdict and the most important finding.” ORC forwards the first answer automatically. No extra send is needed. |
+| A longer assignment | “Use `notify: final` and `report_to_parent: true`. Report one verdict when the assignment is complete.” The worker must send the result. The automatic termination card only reports status. |
+| Private interview | “Start an interviewer with `notify: none` and `report_to_parent: false`. Ask me one question at a time in that chat.” |
+| An approved summary | “Start an interviewer with `notify: none` and `report_to_parent: true`. Show me a draft. Only after I approve it, send that summary to the parent as a reply to the original request.” This keeps the greeting from using the result slot. |
+| Peer review | “Have the architect ask the reviewer directly. Give it the reviewer's session ID. Have the reviewer reply to that message. Return one recommendation.” Use `reply_to` for each question that needs its own answer. |
+| Progress without a wake-up | “Send a progress card using `mode: notify`.” This is a single message. It leaves the result slot open. |
+
+For an explicit answer, use `session_send` with the received message ID, for
+example `{"reply_to":"<message id>","prompt":"Choose 24 minutes."}`.
+Use `mode: "queue"` to wait for a safe point. Reuse the same `request_id` when
+retrying a send after a timeout. Check the message state before retrying.
+A queued reply reserves its result slot. Delivery confirms receipt. A failed or
+cancelled reply can release that slot for the automatic result.
+
+Treat `report_to_parent` as prompt guidance. It cannot restrict tool access
+or prevent a later explicit send. Avoid `all` when a person may enter private
+information. Automatic reports can include excerpts and session titles.
+
+Every report starts with a header line,
+`[orc child-session id=<id> outcome=<outcome>]`, so the parent can tell it from
+human text; web chat renders it as a quiet collapsed card with the child title,
+outcome, one-line summary and a link. While the parent is mid-turn, the report
+waits in its pending-message queue (visible in chat with **Deliver now**,
+reorder and cancel controls; never injected as an answer while waiting on a
+human prompt) and delivers when the turn finishes, or starts the parent's next
+chat turn when it is idle. The same delivery path carries human messages and
+channel relays. If a resumed Codex chat still has an active writer in the
+original CLI, queued delivery waits for it to release the session. Check the
+original session before resending. ORC checks again on the next delivery pass.
+
+#### Direction
+
+The spawn prompt names the parent and explains whether ORC forwards the
+initial answer. Human questions belong in the child's chat. For a separately
+requested report, the child receives the original spawn message ID to use
+with `reply_to`. ORC stores that request before work begins. An explicit
+answer and the automatic result share one slot for the same request.
+
+A delivered envelope names the sender, its relation to the recipient (`your
+parent`, `your child` or `peer`), and the exact reply call. When a
+session-origin message starts the turn, the envelope also says **This turn was
+started by session `<id>`, not by the human**; attribution is computed on the
+server and never taken from the message text. Both sides get the contract
+line: a reply does not obligate another reply, and further work needs an
+explicit request. A chain ends after three hops. A fresh human assignment
+starts a new chain in the same chat. A reply using `reply_to` continues the
+original request's chain, even if newer requests have arrived. Omitting
+`reply_to` during an agent-driven turn still counts toward the limit.
+
+#### Wake
+
+A queued message to an idle session starts a turn, subject to the four chat
+workers:
+
+- **Idle ORC chat** — the delivery loop wakes it within a second, and retries
+  every few seconds while anything is pending. The envelope says the turn was
+  woken by the message, so the agent ends its turn instead of polling.
+- **Queued or nested chat child** — starts when a worker frees; its notice
+  waits meanwhile.
+- **Idle ORC-managed native terminal** - ORC checks Claude's live registry
+  on each retry. Messages stay queued while Claude is busy or waiting for
+  input. If the registry entry is missing, ORC checks process ownership
+  before attempting to resume the session.
+- **External terminal** (a session ORC did not launch) — ORC never injects
+  into a running turn. The message waits for the agent's next hook safe point;
+  the human sees the waiting state, and a running agent must finish or emit a
+  hook event before it reads the message.
 
 Guardrails:
 
@@ -333,7 +437,7 @@ External coordinators: an authenticated MCP HTTP client without `?session=`
 gets a lightweight coordinator session (one per `?client=<name>`, reused across
 requests) and can drive the same tools — `session_start` returns
 `coordinator_session_id` plus the Settings `defaults` (children keep inheriting
-the live defaults even after they change), children default `notify` to false,
+the live defaults even after they change), children default `notify` to `none`,
 and `session_wait`/`session_status`/`session_read` follow them. The client name
 is attribution, not a security boundary: any holder of the shared API secret
 may claim any name, and coordinators are never garbage-collected — each name

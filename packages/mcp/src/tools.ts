@@ -85,6 +85,7 @@ import {
   SessionMessageCreateSchema,
   SessionMessageModeSchema,
   SessionMessageResultSchema,
+  SessionNotifySchema,
   SessionSpawnSchema,
   type SessionStatus,
   SessionStatusSchema,
@@ -207,9 +208,16 @@ const sessionSendToolSchema = z
       .string()
       .min(1)
       .max(200)
+      .optional()
       .describe(
-        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation.',
+        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation. Omit when replying with reply_to.',
       ),
+    reply_to: SessionMessageCreateSchema.shape.reply_to.describe(
+      "Reply to an incoming request message id; the destination is the request's verified sender, so session_id is not needed.",
+    ),
+    request_id: SessionMessageCreateSchema.shape.request_id.describe(
+      "Reuse this ID only to retry the same message. A retry returns its receipt without interrupting or steering again.",
+    ),
     prompt: z
       .string()
       .trim()
@@ -229,16 +237,16 @@ const sessionSendToolSchema = z
       "notify only: links shown on the card: {kind:'pad',id}, {kind:'task',id}, {kind:'kb',kb_id,document_id} or {kind:'url',url}, each with an optional label.",
     ),
   })
-  .strict();
+  .strict()
+  .refine((input) => input.session_id || input.reply_to, {
+    message: "Provide session_id or reply_to.",
+  });
 const sessionSpawnToolSchema = SessionSpawnSchema.omit({ project_id: true, notify: true }).extend({
   project: projectParam,
   agent: harnessParam,
-  notify: z
-    .boolean()
-    .optional()
-    .describe(
-      "Push the child's final reply, failure, stop or human question into this session (default true; coordinator connections default to false and use session_wait/session_status instead). On a coordinator connection, true makes ORC run the coordinator session's own turn to process the note.",
-    ),
+  notify: SessionNotifySchema.optional().describe(
+    'What to forward from the child into this session: "auto" (default) sends lifecycle cards always and replies only for turns you started; "all" forwards every lifecycle event plus replies; "final" sends one compact report at the child\'s terminal outcome; "none" sends nothing. Coordinator connections default to "none" and use session_wait/session_status instead.',
+  ),
 });
 const sessionListToolSchema = z
   .object({
@@ -636,7 +644,7 @@ export const toolDefinitions = [
     name: "session_start",
     projectDefault: (input) => input.cwd === undefined,
     description:
-      "Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project's checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify (default true; false for coordinators) ORC queues the child's final reply, failure, stop or human question for your next safe point without interrupting your turn.",
+      'Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project\'s checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify ("auto" by default; coordinators default to "none") ORC forwards the child\'s lifecycle events and, for turns you started, its reply for your next safe point without interrupting your turn; "all", "final" and "none" override that.',
     inputSchema: sessionSpawnToolSchema,
   },
   {
@@ -2843,7 +2851,7 @@ async function runTool(
           await orcApi("POST", "/sessions/live/spawn", {
             body: {
               ...input,
-              notify: input.notify ?? !coordinator,
+              ...(coordinator && input.notify === undefined ? { notify: "none" } : {}),
               ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),

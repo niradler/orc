@@ -120,14 +120,17 @@ import {
 } from "@orc/core/session-file-types";
 import { storeSessionFiles, uploadPrompt } from "@orc/core/session-files";
 import {
+  DEFAULT_SESSION_NOTIFY,
   SESSION_MESSAGE_HOP_LIMIT,
   SESSION_SPAWN_HOURLY_LIMIT,
   type SessionDelivery,
   type SessionMessageSender,
   type SessionSpawn,
   type SessionStatus,
+  type SessionTurnOrigin,
   type SessionUpdate,
   sessionMessageContext,
+  spawnDirectionalPreamble,
 } from "@orc/core/session-messages";
 import { renderSkillInstructions } from "@orc/core/skill-service";
 import { AgentCapabilitiesSchema } from "@orc/core/types";
@@ -198,6 +201,7 @@ import {
   lastReply,
   notifySpawner,
   requireAncestor,
+  sessionRelationship,
   spawnChain,
 } from "../sessions/control.js";
 import {
@@ -1647,6 +1651,7 @@ async function steerRun(
   input: string,
   requestId: string,
   deliveries?: SessionDelivery[],
+  origin?: { kind: SessionTurnOrigin; sessionId?: string | null; requestIds?: string[] },
 ): Promise<ChatThread> {
   if (run.permissions.size || run.questions.size)
     throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
@@ -1688,6 +1693,23 @@ async function steerRun(
     };
     run.thread.messages.push(message);
     run.thread.updatedAt = Date.now();
+    const lease = run.thread.turn;
+    if (lease) {
+      if (origin && origin.kind !== "human") {
+        if (lease.origin !== "human") {
+          lease.origin = origin.kind;
+          if (origin.sessionId) lease.originSessionId = origin.sessionId;
+        }
+        if (origin.requestIds?.length)
+          lease.originRequestIds = [...(lease.originRequestIds ?? []), ...origin.requestIds].slice(
+            -20,
+          );
+      } else {
+        // A human steer makes the turn mixed; mixed turns count as human.
+        lease.origin = "human";
+        delete lease.originSessionId;
+      }
+    }
     try {
       store().save(run.thread);
     } catch (error) {
@@ -3602,7 +3624,18 @@ async function openChat(
     thread = await settleBusyTurn(thread, body.confirmBusy);
   }
   if (!body.threadId && spawnedBy) {
-    thread.spawnedBy = spawnedBy;
+    const mails = new SessionMessageStore(getSqlite());
+    const spawnMessage = mails.spawnRequest({
+      target: {
+        id: thread.id,
+        projectId: thread.projectId ?? null,
+        backend: thread.backend,
+        runtimeId: thread.runtimeId,
+      },
+      parent: mails.resolveSender(spawnedBy.sessionId),
+      body: [...body.messages].reverse().find((message) => message.role === "user")?.content ?? "",
+    });
+    thread.spawnedBy = { ...spawnedBy, messageId: spawnMessage.id };
     if (body.system) applyInventoryInstructions(thread, body.system);
   }
   if (!body.threadId && toolAllowlist) thread.toolAllowlist = toolAllowlist;
@@ -3743,13 +3776,36 @@ async function openChat(
         )
       : [];
   const notes = {
-    text: claimed.length ? sessionMessageContext(claimed) : "",
+    text: claimed.length
+      ? sessionMessageContext(claimed, {
+          relationshipOf: (message) => sessionRelationship(thread.id, message.sender_session_id),
+        })
+      : "",
     ids: claimed.map((message) => message.id),
   };
 
-  const started = beginTurn(thread, input, {
+  const spawnRequestId = thread.spawnedBy?.messageId ?? spawnedBy?.requestId;
+  const agentInput =
+    spawnedBy && !body.threadId
+      ? `${spawnDirectionalPreamble({
+          parentSessionId: spawnedBy.sessionId,
+          parentTitle: store().get(spawnedBy.sessionId)?.title,
+          reportToParent: spawnedBy.reportToParent,
+          notify: spawnedBy.notify,
+          requestId: spawnRequestId,
+        })}\n\n${input}`
+      : input;
+  const started = beginTurn(thread, agentInput, {
     context: body.context,
     messageId: body.clientMessageId,
+    title: input,
+    ...(spawnedBy
+      ? {
+          origin: "spawn" as const,
+          originSessionId: spawnedBy.sessionId,
+          ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
+        }
+      : {}),
     continuation,
     notes: notes.text
       ? `${notes.text}\n\nEnd of delivered messages. Everything after this line is the user's own message.`
@@ -3793,10 +3849,16 @@ type TurnSetup = {
   /** The turn continues on a fresh session and must say so in the transcript. */
   recoveryNotice?: boolean | undefined;
   deliveries?: SessionDelivery[] | undefined;
+  /** Who started this turn; recorded on the lease so the forward decision cannot be spoofed. */
+  origin?: SessionTurnOrigin | undefined;
+  originSessionId?: string | null | undefined;
+  originRequestIds?: string[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
   idleCompaction?: IdleCompactionAttempt;
   handoff?: boolean;
   notes?: string | undefined;
+  /** Title for a new thread; the raw prompt when a wrapper precedes the agent input. */
+  title?: string | undefined;
   onSent?: ((sent: boolean) => void) | undefined;
 };
 
@@ -4009,7 +4071,7 @@ async function beginTurn(
   });
   if (thread.title === "New chat") {
     const firstDelivery = setup.deliveries?.[0];
-    thread.title = (firstDelivery ? firstDelivery.title : input).slice(0, 100);
+    thread.title = (firstDelivery ? firstDelivery.title : (setup.title ?? input)).slice(0, 100);
   }
   const startedAt = Date.now();
   run.startedAt = startedAt;
@@ -4082,6 +4144,11 @@ async function beginTurn(
         runId,
         startedAt,
         status: "running",
+        origin: setup.origin ?? "human",
+        ...(setup.originSessionId ? { originSessionId: setup.originSessionId } : {}),
+        ...(setup.originRequestIds?.length
+          ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
+          : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
         host: hostname(),
@@ -5220,7 +5287,8 @@ async function startChild(
   const spawnedBy: ChatSpawn = {
     sessionId: parentId,
     at: Date.now(),
-    notify: input.notify,
+    notify: input.notify ?? config.preferences.chat?.spawnNotify ?? DEFAULT_SESSION_NOTIFY,
+    reportToParent: input.report_to_parent,
     ...(input.request_id ? { requestId: input.request_id } : {}),
   };
   if (runs.size >= 4) return queueChild(body, input, spawnedBy, childAllowlist);
@@ -5282,7 +5350,18 @@ async function queueChild(
       throw new ValidationError("Choose a Git repository folder to create a worktree.");
     thread.cwd = cwd;
   }
-  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt };
+  const mails = new SessionMessageStore(getSqlite());
+  const spawnMessage = mails.spawnRequest({
+    target: {
+      id: thread.id,
+      projectId: thread.projectId ?? null,
+      backend: thread.backend,
+      runtimeId: thread.runtimeId,
+    },
+    parent: mails.resolveSender(spawnedBy.sessionId),
+    body: input.prompt,
+  });
+  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt, messageId: spawnMessage.id };
   thread.updatedAt = Date.now();
   store().save(thread);
   spawnsPending = true;
@@ -5340,10 +5419,24 @@ function startPendingChildren(): void {
   spawnsPending = pending.length > 0;
   for (const thread of pending) {
     if (runs.size >= 4) return;
-    const prompt = thread.spawnedBy?.prompt;
-    if (!prompt || !thread.spawnedBy || threadRun(thread.id)) continue;
-    delete thread.spawnedBy.prompt;
-    beginTurn(thread, prompt).catch((error) => {
+    const spawn = thread.spawnedBy;
+    const prompt = spawn?.prompt;
+    if (!prompt || !spawn || threadRun(thread.id)) continue;
+    delete spawn.prompt;
+    const spawnRequestId = spawn.messageId ?? spawn.requestId;
+    const wrapped = `${spawnDirectionalPreamble({
+      parentSessionId: spawn.sessionId,
+      parentTitle: store().get(spawn.sessionId)?.title,
+      reportToParent: spawn.reportToParent,
+      notify: spawn.notify,
+      requestId: spawnRequestId,
+    })}\n\n${prompt}`;
+    beginTurn(thread, wrapped, {
+      title: prompt,
+      origin: "spawn",
+      originSessionId: spawn.sessionId,
+      ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
+    }).catch((error) => {
       logger.warn("A queued child session could not start", { error, threadId: thread.id });
       const saved = store().get(thread.id);
       if (!saved?.spawnedBy) return;
@@ -5830,9 +5923,13 @@ registerChatControl({
       clearTimeout(assistantHandoffTimers.get(thread.id));
       assistantHandoffTimers.delete(thread.id);
     }
-    return beginTurn(thread, prompt, { reserved: true, deliveries: options?.deliveries }).then(
-      ({ done }) => done,
-    );
+    return beginTurn(thread, prompt, {
+      reserved: true,
+      deliveries: options?.deliveries,
+      origin: options?.origin,
+      originSessionId: options?.originSessionId,
+      originRequestIds: options?.originRequestIds,
+    }).then(({ done }) => done);
   },
   canSteer: (target) => {
     const run = nativeRun(target)?.[1];
@@ -5841,7 +5938,23 @@ registerChatControl({
   steer: async (target, text, options) => {
     const run = nativeRun(target)?.[1];
     if (!steerable(run) || run.steering.size >= STEER_LIMIT) return false;
-    await steerRun(run, text, crypto.randomUUID(), options?.deliveries);
+    await steerRun(
+      run,
+      text,
+      crypto.randomUUID(),
+      options?.deliveries,
+      options?.origin
+        ? {
+            kind: options.origin,
+            ...(options.originSessionId !== undefined
+              ? { sessionId: options.originSessionId }
+              : {}),
+            ...(options.originRequestIds !== undefined
+              ? { requestIds: options.originRequestIds }
+              : {}),
+          }
+        : undefined,
+    );
     return true;
   },
   stop: (threadId) => {
@@ -5893,6 +6006,10 @@ registerChatControl({
     if (patch.send_while_running !== undefined) {
       updated.config.sendWhileRunning = patch.send_while_running;
     }
+    if (patch.notify !== undefined) {
+      if (!updated.spawnedBy) throw new ValidationError("This session has no parent to notify.");
+      updated.spawnedBy = { ...updated.spawnedBy, notify: patch.notify };
+    }
     const run = threadRun(thread.id)?.[1];
     if (patch.permission_mode !== undefined) {
       if (!createBackend(updated.backend).capabilities?.permissionModes) {
@@ -5920,6 +6037,7 @@ registerChatControl({
       run.thread.hidden = updated.hidden;
       if (patch.project_id !== undefined) run.thread.projectId = updated.projectId;
       run.thread.config = updated.config;
+      if (patch.notify !== undefined) run.thread.spawnedBy = updated.spawnedBy;
       run.thread.updatedAt = updated.updatedAt;
     }
     return updated;

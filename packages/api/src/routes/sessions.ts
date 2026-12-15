@@ -1519,6 +1519,49 @@ function canChangeSessionAssociations(
     : !!gateway && (gateway.id === callerId || gateway.runtime_session_id === callerId);
 }
 
+function addSessionIds(ids: Set<string>, id: string | null | undefined): void {
+  if (!id || ids.has(id)) return;
+  ids.add(id);
+  const ref = resolveSessionRef(id);
+  if (!ref) return;
+  for (const value of [ref.canonicalId, ref.chatId, ref.liveId, ref.nativeId])
+    if (value && !ids.has(value)) ids.add(value);
+}
+
+/** Chat and gateway ids of the sessions that started this session, nearest first. */
+function sessionAncestorIds(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+): Set<string> {
+  const ids = new Set<string>();
+  const { thread, gateway } = session;
+  if (thread) for (const id of spawnChain(thread.id)) addSessionIds(ids, id);
+  const seen = new Set<string>();
+  // Only the ORC spawn marker grants ancestor authority; native process
+  // parentage is informational and must not widen it.
+  let parent = gateway?.spawned_from_session_id ?? null;
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    addSessionIds(ids, parent);
+    const ref = resolveSessionRef(parent);
+    parent = ref?.gateway?.spawned_from_session_id ?? null;
+  }
+  return ids;
+}
+
+/** Only the session that started the target, or one of its ancestors, may change reporting. */
+function canChangeSessionNotify(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+  callerId: string,
+): boolean {
+  const ref = resolveSessionRef(callerId);
+  const callerIds = new Set<string>([callerId]);
+  if (ref)
+    for (const value of [ref.canonicalId, ref.chatId, ref.liveId, ref.nativeId])
+      if (value) callerIds.add(value);
+  for (const id of sessionAncestorIds(session)) if (callerIds.has(id)) return true;
+  return false;
+}
+
 app.openapi(liveTranscriptRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { offset, limit, q } = c.req.valid("query");
@@ -1586,10 +1629,11 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.project_id !== undefined ||
     nextTitle !== undefined ||
     body.hidden !== undefined ||
+    body.notify !== undefined ||
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, association, project_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, association, project_id, notify, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1611,6 +1655,11 @@ app.openapi(liveUpdateRoute, async (c) => {
           : "Only a session or its ancestor can change its associations",
       );
     }
+  }
+  if (callerId && body.notify !== undefined && !canChangeSessionNotify(resolved, callerId)) {
+    throw new ForbiddenError(
+      "Only the session that started this session (or one of its ancestors) can change its report policy",
+    );
   }
   if (body.association) {
     if (Object.keys(body).length !== 1)
@@ -1649,6 +1698,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     (nextTitle !== undefined ||
       body.hidden !== undefined ||
       body.project_id !== undefined ||
+      body.notify !== undefined ||
       hasChatConfigPatch)
   ) {
     const updater = chatControl().updateThread;
@@ -1671,6 +1721,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     if (nextTitle !== undefined) patch.display_title = nextTitle;
     if (body.hidden !== undefined)
       patch.hidden_at = body.hidden ? (row.hidden_at ?? new Date()) : null;
+    if (body.notify !== undefined) patch.notify = body.notify;
     if (Object.keys(patch).length > 0) {
       await db
         .update(gateway_sessions)
@@ -1684,6 +1735,7 @@ app.openapi(liveUpdateRoute, async (c) => {
         ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
         ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
         ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
+        ...(body.notify !== undefined ? { notify: body.notify } : {}),
       },
     ]);
     if (dto) {
