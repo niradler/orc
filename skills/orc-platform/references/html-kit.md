@@ -1,5 +1,41 @@
 # HTML kit
 
+## Live visuals in webchat
+
+Use ordinary Markdown for prose, Mermaid for diagrams and native components for data.
+Reuse Task or FlowPreview for ORC work that already has a live view. For a custom
+visual that will change, create one doc with `pad_create`, a short title, tags
+`["chat-data"]` and content such as `{"activeStage":"Build","progress":25}`
+serialized as a string. Only include information intended for display. Generated
+HTML in a bound block can read the entire object. Never include private notes or secrets.
+
+Send one fence using the real pad ID. Omit source for static components.
+
+```orc-ui
+{"root":"p","source":{"padId":"<id>"},"elements":{"p":{"type":"Progress","props":{"label":{"$state":"/activeStage"},"value":{"$state":"/progress"}}}}}
+```
+
+Use Stack to compose Metric, Progress, Table, Chart, Sparkline, Callout, KeyValue
+and Html. Bind whole native display props with JSON pointers, including arrays.
+Keep entity references and action buttons in separate ordinary blocks.
+For custom Html listen for initial data and revisions with
+`addEventListener("orc-data", ({detail}) => { document.querySelector("output").textContent = detail.activeStage })`.
+Use textContent for data. The latest snapshot is also at window.orcData after delivery.
+Size the layout to the frame using fluid widths, wrapping and media queries.
+Use complete CSS colors `var(--orc-bg)`, `var(--orc-surface)`, `var(--orc-fg)`,
+`var(--orc-muted)`, `var(--orc-border)`, `var(--orc-accent)`, `var(--orc-progress)`,
+`var(--orc-success)`, `var(--orc-warning)`, `var(--orc-error)` and `--orc-series-1` through
+`--orc-series-6`. Include text labels alongside status colors.
+
+On a milestone, blocker or completion, call `pad_update` with
+`{"id":"<id>","if_revision":1,"patch":{"activeStage":"Test"}}`.
+Use the latest revision. On resume or conflict, read it with pad_get.
+Reuse the same pad and fence. Skip routine tool calls and unchanged data.
+Patches replace supplied top-level fields, including entire nested objects and arrays.
+The display follows updates while the pad exists. Pin long-lived pads when requested.
+
+## Authoring HTML
+
 ORC injects a look-and-feel kit into every `html` scratchpad render — in the editor
 preview and in chat artifacts. It carries the dashboard's theme tokens and a small set
 of component classes, so a page written with kit classes reads as a native ORC view

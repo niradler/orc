@@ -213,10 +213,16 @@ has:
 - `KeyValue` — a compact definition list for up to eight labelled values.
 - `Callout` — an info, warn, error or done note. A small icon carries the tone
   and the text stays readable.
-- `Html` — a short inline HTML snippet inside a sandboxed frame. It follows the
+- `Html` — a short inline HTML snippet inside a sandboxed frame. Prefer native
+  components for charts and structured data, and Mermaid for ordinary diagrams.
+  Use HTML for custom interactions or layouts that these cannot express.
+  Reuse the ORC HTML kit and design for a narrow chat column. The frame fits
+  its contents up to 15rem (`short`) or 26rem (`tall`), then scrolls. It follows the
   active webchat theme, including text in SVGs without an explicit fill. Use
-  `--orc-bg`, `--orc-fg`, `--orc-muted` and `--orc-border` in custom styles so
-  the snippet stays readable in both themes. The frame runs
+  `--orc-bg`, `--orc-fg`, `--orc-muted`, `--orc-border` and `--orc-accent` in
+  custom styles. Pair text and background colors. ORC adjusts low-contrast HTML
+  text on solid RGB backgrounds. Check images, gradients and SVGs in both themes.
+  The frame runs
   on an opaque origin with no ORC storage, credentials, API or parent access, and
   the injected CSP blocks scripted requests (fetch, network images, fonts and
   forms), so it can run its own inline scripts and styles and show `data:` or
@@ -225,6 +231,9 @@ has:
   page's main thread, so a runaway loop freezes the chat tab. Use a scratchpad
   for HTML you want to save or edit; inline chat HTML is not saved as a
   scratchpad.
+
+**Live chat visuals** can follow a scratchpad as the agent edits it.
+See [Live chat visuals](#live-chat-visuals) for the binding format.
 
 `SessionUsage` shows the same figure as the header strip for a session the answer
 talks about: the latest request's input tokens and the share served from the
@@ -235,6 +244,36 @@ In the Sessions list, **Done** counts finished activity that this browser has
 yet to see. A native process observed before its transcript is available can
 appear in the list and show live activity. It contributes to **Done** after the
 transcript is indexed or matched to a saved conversation or archive.
+
+### Live chat visuals
+
+Ask the agent to keep one visual updated as work progresses. For tasks and
+flows, prefer the built-in task and flow views. For custom data, the agent
+can create a document scratchpad tagged `chat-data` and use its ID in a chat
+block. Only tag data intended for display. **Any generated HTML bound to the
+pad can read the entire JSON object.** Keep secrets and private notes out.
+
+For a doc containing `{"activeStage":"Build","progress":25}`, a webchat reply
+can display a progress bar with this block, substituting the real ID.
+
+```orc-ui
+{"root":"bar","source":{"padId":"<id>"},"elements":{"bar":{"type":"Progress","props":{"label":{"$state":"/activeStage"},"value":{"$state":"/progress"}}}}}
+```
+
+Use `$state` with a field name such as `progress` or a JSON pointer such as
+`/build/progress` for whole display properties on Metric, Progress, Table,
+KeyValue, Sparkline, Chart and Callout. Stack groups them. Keep buttons,
+entity references and inline state in separate blocks. For custom Html, use
+`addEventListener("orc-data", ({detail}) => { document.querySelector("output").textContent = detail.activeStage })`.
+The event carries the initial object and subsequent snapshots. Read the latest
+from `window.orcData` after delivery. This gives the frame no API access.
+
+The agent can [patch individual fields](./mcp.md) at milestones. Existing
+views follow revisions, including when you reopen chat. Expand for more
+space or open fullscreen. Layouts should wrap to the available width.
+Opening fullscreen or switching themes may restart an HTML frame.
+If the pad expires, is untagged or contains invalid data, the view reports
+the problem. Restore the same pad or correct its contents to resume.
 
 ### Review a flow in chat
 

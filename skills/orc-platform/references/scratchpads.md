@@ -56,6 +56,9 @@ sequences, ER). Use `diagram` when layout matters or the human will draw on it.
 - `pad_list({project?, session:"current", kind?, q?, expiry?, pinned?})` finds pads;
   `expiry:"expiring"` is due within two days, `expiry:"expired"` is archived.
   `pad_get({id})` returns the header then the raw file, including any expiry.
+- For [live webchat visuals](html-kit.md#live-visuals-in-webchat), reuse a JSON doc
+  tagged `chat-data`. Call `pad_update({id, patch:{activeStage:"Test"}, if_revision})`
+  at milestones. Only include top-level fields that changed.
 - `pad_update({id, content, if_revision})` replaces the whole file. Always pass the
   revision from your last `pad_get`: the human may have edited it. On a mismatch,
   re-read, merge their change and retry; never drop their edit.
