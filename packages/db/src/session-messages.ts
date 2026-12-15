@@ -545,8 +545,15 @@ export class SessionMessageStore {
           held.state !== null &&
           !["failed", "cancelled", "interrupted"].includes(held.state) &&
           !(held.kind === "fallback" && held.state === "queued")
-        )
-          return this.get(held.message_id);
+        ) {
+          const receipt = this.get(held.message_id);
+          if (
+            receipt.sender_session_id !== normalizedSender.session_id ||
+            receipt.target_session_id !== target.id
+          )
+            throw new ConflictError("The reserved result belongs to another session");
+          return receipt;
+        }
         this.prune();
         this.checkRate(normalizedSender, target.id);
         const hop =
@@ -760,7 +767,7 @@ export class SessionMessageStore {
   }
 
   /**
-   * Subset of `requestIds` with no live result reserved. A result held by a
+   * Requests from this recipient with no live result reserved. A result held by a
    * queued or delivered message answers the request; one that failed, was
    * cancelled or was interrupted releases it for a later notification.
    */
@@ -772,20 +779,23 @@ export class SessionMessageStore {
     const requestIds = [...new Set(input.requestIds)];
     if (!requestIds.length) return [];
     const placeholders = requestIds.map(() => "?").join(",");
-    const reserved = new Set(
+    // One turn can serve several requesters. Only the parent's own requests
+    // can be answered by an automatic report sent to that parent.
+    const open = new Set(
       this.db
         .query<{ request_id: string }, string[]>(
-          `SELECT r.request_id FROM session_result_reservations r
-           JOIN session_messages m ON m.id = r.message_id
-           WHERE r.request_id IN (${placeholders})
-             AND m.sender_session_id = ?
-             AND (m.target_session_id = ? OR m.target_native_id = ?)
-             AND m.state NOT IN ('failed','cancelled','interrupted')`,
+          `SELECT q.id AS request_id FROM session_messages q
+           LEFT JOIN session_result_reservations r ON r.request_id = q.id
+           LEFT JOIN session_messages m ON m.id = r.message_id
+             AND m.state NOT IN ('failed','cancelled','interrupted')
+           WHERE q.id IN (${placeholders}) AND q.sender_session_id = ?
+             AND (q.target_session_id = ? OR q.target_native_id = ?)
+             AND m.id IS NULL`,
         )
-        .all(...requestIds, input.senderSessionId, input.targetSessionId, input.targetSessionId)
+        .all(...requestIds, input.targetSessionId, input.senderSessionId, input.senderSessionId)
         .map((row) => row.request_id),
     );
-    return requestIds.filter((id) => !reserved.has(id));
+    return requestIds.filter((id) => open.has(id));
   }
 
   /**

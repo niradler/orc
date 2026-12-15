@@ -161,9 +161,9 @@ test("a correlated reply derives its depth from the answered request, not the in
 });
 
 test("counts only the proven trigger window and resets interrupted in-flight hops", () => {
-  const { db, store } = fixture([{ id: "s1", backend: "claude" }]);
+  const { db, store, now } = fixture([{ id: "s1", backend: "claude" }]);
   try {
-    const windowStart = store.now();
+    const windowStart = now();
     const delivered = store.create(
       { session_id: "s1", body: "in window" },
       agent("s2"),
@@ -423,6 +423,30 @@ test("a notify-mode delivery is an FYI, never an answer", () => {
       requestIds: [request.id],
     }),
   ).toEqual([request.id]);
+});
+
+test("a parent's fallback cannot reserve a peer's request in the same turn", () => {
+  const { db, store } = fixture([{ id: "parent" }, { id: "child" }, { id: "peer" }]);
+  try {
+    const peer = store.create({ session_id: "child", body: "peer question" }, agent("peer"));
+    const parent = store.create({ session_id: "child", body: "parent question" }, agent("parent"));
+    const batch = [peer.id, parent.id];
+    const open = (targetSessionId: string) =>
+      store.openRequestIds({ senderSessionId: "child", targetSessionId, requestIds: batch });
+    expect(open("parent")).toEqual([parent.id]);
+    store.create({ session_id: "parent", body: "report" }, agent("child"), null, open("parent"));
+    store.claimTarget("parent");
+    expect(open("parent")).toEqual([]);
+    expect(open("peer")).toEqual([peer.id]);
+    const answer = store.create(
+      { session_id: "peer", body: "peer answer", reply_to: peer.id },
+      agent("child"),
+    );
+    expect(answer.target_session_id).toBe("peer");
+    expect(store.claimTarget("peer").map((m) => m.id)).toEqual([answer.id]);
+  } finally {
+    db.close();
+  }
 });
 
 test("a queued automatic fallback reserves the request and an explicit reply supersedes it", () => {
