@@ -1,41 +1,17 @@
-# Release v0.1.80
-
-Supersedes 0.1.79, whose Docker image could not be published because of a build-recipe defect fixed in this release. GitHub installers and the npm package of 0.1.79 remain available.
+# Release v0.1.81
 
 ### Added
-- Choose an Assistant provider, select a discovered or custom model and set reasoning effort where supported [#759]
-- Switch between persistent agents in the Assistant side panel and browse regular sessions in full-screen chat [#754]
-- Serve MCP protocol 2026-07-28 over HTTP and stdio with TypeScript SDK 2.5.0, preserving authentication, tool selection and project scope [#739]
-- Run long MCP calls as durable background tasks with official Tasks schemas, executor PID tracking and cross-process cancellation [#739]
-- Let Pi negotiate the MCP protocol, use the final task poll directly and answer task forms when interactive [#739]
-- Route synchronous 2026 stdio forms through ORC human requests while keeping live 2025 stdio elicitation [#739]
-- Let external MCP agents wake the Assistant with session_send and wait for the new reply with session_wait [#735]
-- Deliver session questions to MCP clients as task input_required, live elicitation or pending_question, answerable with the new session_answer tool [#735]
-- Hide automated flows, jobs, factory runs and knowledge digests from session history by default and mark them with a robot icon [#734]
-- Preview saved task flows and local custom definitions in Flows → Saved with recent runs, exact graphs and ledgers [#724]
-- Start the desktop API without waiting for the login shell by resolving PATH once in the background [#737]
-- Stamp local CLI installs with the build tag so a same-version dev update replaces stale binaries [#737]
-- Reuse parsed flow definitions within a dispatch sweep to cut runner CPU [#738]
-- Skip Git startup work for missing worktrees and bound project and repository root caches [#740]
-- Compact adjacent chat replay text for slow readers while keeping tool, approval and turn boundaries lossless [#740]
-- Scope local session watcher refreshes to the changed provider instead of rescanning every adapter [#741]
-
-### Changed
-- Send messages into a running session by default when steering is permitted and supported. Use explicit queue mode to wait for the next safe point [#747]
-- Remove Focus chat and the header chat shortcut. Open Chat from the navigation menu [#746]
+- Separate Assistant agent conversations from regular chat with a scoped session list, fresh sessions with persistent memory and a direct way back to chat [#766]
+- Make project Learnings opt-in under Configuration; new digest schedules default to paused and pausing keeps documents [#766]
+- Add web pages to knowledge bases by URL as immutable cited sources, with refetch, revisioning and stale flags on derived documents (`orc kb add --url`, `kb_add_url`, `orc kb refetch`) [#780]
+- Govern project learning through the Assistant: capture corrections as cited KB and memory proposals with evidence, publication decisions and recovery, suggestion-only starter flows [#774]
+- Session-to-session messaging: one result per delegated task, peer replies routed to the original requester, and reporting controls (`notify` auto/none/final, `reply_to`, `request_id` retries) [#779]
+- Guide agents toward native light and dark HTML pads with kit guidance, theme tokens and a copyable starter [#773]
 
 ### Fixed
-- Restore the Docker image build by copying the pi and rule-client workspace manifests into the pruned build context [#762]
-- Handle root-only API paths safely and reject ambiguous server addresses in connection settings [#742]
-- Initialize the bundled MCP tool registry before handling stdio calls [#755]
-- Correct the saved flow example so it validates and simulates with the current schema [#750]
-- Isolate model catalog tests from local provider settings and stabilize job and terminal tests under load [#760]
-- Wait for daemon readiness before rolling back a macOS desktop update, and report terminal startup errors to the helper [#723]
-- Release closed chats on close while preserving unsent work, approvals and active streams [#732]
-- Bound transcript parse caches, discard inactive transcript queries and expire idle warm Claude runtimes [#732]
-- Queue and deduplicate model discovery so catalogs stay available through refreshes and transient failures [#724]
-- Save model choices for the next turn and keep the selected model in the picker across reloads [#724]
-- Apply host theme colors and SVG text defaults to sandboxed Html so inline SVG stays readable in dark chat [#724]
-- Keep lifecycle-only native sessions out of the Done badge until they have durable history [#724]
+- Recover chat replies across background work, reconnects and restarts: seal Claude replies while background work continues, restore missing text from final frames, checkpoint streamed prose, reattach after network loss or wake, and keep drafts while retrying [#786]
+- Route same-origin ORC links into the app instead of the unauthenticated preview browser [#778]
+- Honor model and Plan selections in OpenCode 2 terminals with process-scoped configuration [#782]
+- Allow SSH workspaces when no rule policies exist instead of failing before agent startup [#781]
 
 Signed-off-by: release-bot

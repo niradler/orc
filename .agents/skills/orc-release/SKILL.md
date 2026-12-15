@@ -104,3 +104,23 @@ Keep reusable, machine-independent lessons here; put installation details only i
   environment, command, network and security settings strictly.
 - Align the browser suite deadline with the outer runner budget, retaining per-test
   timeouts and allowing time for cleanup.
+- npm publication can fail with EOTP even when `npm whoami` passes: account-level
+  2FA then requires an OTP for every publish. A bypass-2FA granular token avoids
+  this until npm ends bypass publishing (announced for Feb 2027); plan trusted
+  publishing (OIDC) or a vault TOTP seed for the long term. The release child must
+  actually use the intended token: `~/.npmrc` and the vault entry can differ. Run
+  the release through `autho exec --map NPM_TOKEN=<ref>` with
+  `NPM_CONFIG_USERCONFIG` pointing at the repo's `.orc/release.npmrc` env
+  reference. After a definite auth rejection, fix the configuration and
+  `--resume --yes`; an accepted archive is verified, never resubmitted.
+- `Start-Process -ArgumentList` splits arguments that contain spaces (an
+  `ENV=secret name` mapping breaks). Use a launcher `.ps1` with proper quoting.
+- Quiescence guards count exited terminal records as active. Preserve each record
+  via `GET /api/terminals/{id}`, then `DELETE /api/terminals/{id}` (204) before
+  the backup; refuse to remove anything not exited.
+- Derive expected schema additions from the source diff, then enumerate the actual
+  migrated tables in the smoke before trusting the count; paired tables (for
+  example a writers table beside its data table) are easy to miss.
+- Docker Desktop's VHDX does not shrink after guest-side deletes. `wsl --terminate`
+  alone leaves the disk attached; use `wsl --shutdown`, and expect `Optimize-VHD`
+  to reclaim nothing unless guest free space was trimmed or zeroed first.
