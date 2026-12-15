@@ -380,14 +380,23 @@ describe("session stability (#565, #566, #567)", () => {
   });
 
   test("a background completion takes a new lease without sending a synthetic user message", async () => {
-    const hooks: { wake?: () => void } = {};
+    const hooks: { wake?: (event: "tasks" | "turn") => void } = {};
+    let running = true;
+    const task = {
+      id: "shell",
+      kind: "shell",
+      description: "sleep",
+      startedAt: Date.now(),
+      status: "running",
+    } as const;
     const prompts: string[] = [];
     const session: AgentSession = {
       id: "resident-shell",
       reusable: true,
       alive: () => true,
       getRuntimeSessionId: () => "native-shell",
-      onBackgroundTurn(listener) {
+      runningBackgroundTasks: () => (running ? [task] : []),
+      onResidentEvent(listener) {
         hooks.wake = listener;
         return () => {
           delete hooks.wake;
@@ -401,16 +410,7 @@ describe("session stability (#565, #566, #567)", () => {
       async *events(): AsyncIterable<AgentEvent> {
         if (prompts.length === 1 && !started) {
           started = true;
-          yield {
-            type: "background_task",
-            data: {
-              id: "shell",
-              kind: "shell",
-              description: "sleep",
-              startedAt: Date.now(),
-              status: "running",
-            },
-          };
+          yield { type: "background_task", data: task };
           yield { type: "text", data: "started" };
         } else yield { type: "text", data: prompts.length === 1 ? "finished" : "next" };
         yield { type: "result", data: { runtimeSessionId: "native-shell", durationMs: 10 } };
@@ -440,7 +440,12 @@ describe("session stability (#565, #566, #567)", () => {
         turn: { outcome: "completed" },
       });
       expect(first?.turn?.status).toBe("completed");
-      hooks.wake?.();
+      expect(first?.turn?.backgroundTasks?.[0]?.id).toBe("shell");
+      expect(chatStatus(threadId).background_tasks?.[0]?.status).toBe("running");
+      running = false;
+      hooks.wake?.("tasks");
+      expect(store.get(threadId)?.turn?.backgroundTasks).toBeUndefined();
+      hooks.wake?.("turn");
       const completed = await waitFor(() => {
         const thread = store.get(threadId);
         return thread?.turn?.origin === "system" && thread.turn.status === "completed"
@@ -448,6 +453,11 @@ describe("session stability (#565, #566, #567)", () => {
           : null;
       });
       expect(completed.messages.map((m) => m.content)).toEqual(["start", "started", "finished"]);
+      const snapshot = await req("GET", `/chat/threads/${threadId}/session`);
+      expect(await snapshot.json()).toMatchObject({
+        backgroundRunId: completed.turn?.runId,
+        running: false,
+      });
       expect(prompts).toHaveLength(1);
       const next = await req("POST", "/chat/stream", {
         threadId,

@@ -533,9 +533,9 @@ export function ChatPanel({
     followedSession.current = thread.id;
     void refresh().finally(() => session.refetch());
   }, [runElsewhere, refresh, thread, session.data?.running, session.refetch]);
-  const followedIdleCompaction = useRef<string | null>(null);
+  const followedAutomaticTurn = useRef<string | null>(null);
   useEffect(() => {
-    const runId = session.data?.idleCompactionRunId;
+    const runId = session.data?.backgroundRunId ?? session.data?.idleCompactionRunId;
     if (
       !thread ||
       !runId ||
@@ -543,15 +543,16 @@ export function ChatPanel({
       refreshing ||
       streaming ||
       runId === thread.turn?.runId ||
-      runId === followedIdleCompaction.current
+      runId === followedAutomaticTurn.current
     )
       return;
-    followedIdleCompaction.current = runId;
+    followedAutomaticTurn.current = runId;
     void refresh();
   }, [
     refresh,
     refreshing,
     session.data?.idleCompactionRunId,
+    session.data?.backgroundRunId,
     session.data?.running,
     streaming,
     thread,

@@ -1103,6 +1103,7 @@ export const api = {
         changed: boolean;
         running: boolean;
         idleCompactionRunId?: string;
+        backgroundRunId?: string;
         workingChildren: number;
         waitingChildren: number;
         stopping: boolean;

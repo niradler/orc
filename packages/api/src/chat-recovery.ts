@@ -46,7 +46,8 @@ export async function reconcileChatTurnLeases(
   const rows = db
     .query<{ id: string; data: string }, []>(
       `SELECT id, data FROM chat_threads
-        WHERE json_valid(data) AND json_extract(data, '$.turn.status') = 'running'
+        WHERE json_valid(data) AND (json_extract(data, '$.turn.status') = 'running'
+          OR (json_extract(data, '$.turn.status') = 'completed' AND json_array_length(data, '$.turn.backgroundTasks') > 0))
         ORDER BY json_extract(data, '$.turn.startedAt')
         LIMIT 500`,
     )
@@ -66,8 +67,8 @@ export async function reconcileChatTurnLeases(
       continue;
     }
     const lease = thread.turn;
-    if (lease?.status !== "running") continue;
-    if (chatTurnLeaseIsLive(lease, { now, host: me })) {
+    if (!lease) continue;
+    if (chatTurnLeaseIsLive({ ...lease, status: "running" }, { now, host: me })) {
       summary.live++;
       continue;
     }
@@ -94,7 +95,9 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
   try {
     db.transaction(() => {
       const thread = store.get(threadId);
-      if (thread?.turn?.status !== "running" || thread.turn.runId !== runId) return;
+      if (thread?.turn?.runId !== runId) return;
+      const parked = thread.turn.status === "completed" && !!thread.turn.backgroundTasks?.length;
+      if (!parked && thread.turn.status !== "running") return;
       const lease = thread.turn;
       thread.turn = { ...lease, status: "interrupted" };
       if (lease.backgroundTasks?.length) {
@@ -107,9 +110,11 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
       // The turn died somewhere between its last heartbeat and this boot; the
       // note is recorded now, below anything the dead turn persisted itself.
       const finishedAt = Math.min(now, Math.max(lease.startedAt, lease.lastHeartbeatAt ?? now));
-      const baseNotice = thread.runtimeId
-        ? TURN_INTERRUPTED_NOTICE
-        : TURN_INTERRUPTED_NOTICE_NO_SESSION;
+      const baseNotice = parked
+        ? "The daemon restarted after the reply."
+        : thread.runtimeId
+          ? TURN_INTERRUPTED_NOTICE
+          : TURN_INTERRUPTED_NOTICE_NO_SESSION;
       const lostNotice = lease.backgroundTasks?.length
         ? ` Background work cancelled by restart: ${lease.backgroundTasks.map((item) => item.label).join(", ")}.`
         : "";

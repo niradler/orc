@@ -75,6 +75,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
       };
       yield { type: "system", subtype: "task_started", task_id: "bash-99", tool_use_id: "tu-bash", description: "Run PR validation gate", task_type: "local_bash" };
       yield { type: "result", subtype: "success", session_id: "bg-1", is_error: false, usage: { output_tokens: 5 }, duration_ms: 100 };
+      await Bun.sleep(60);
       yield { type: "system", subtype: "task_notification", task_id: "bash-99", status: "completed", output_file: "/tmp/out.log", summary: "All checks passed" };
       yield { type: "assistant", message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "PR gate passed." }] } };
       yield { type: "result", subtype: "success", session_id: "bg-1", is_error: false, usage: { output_tokens: 8 }, duration_ms: 4500 };
@@ -85,7 +86,8 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 const { loadConfig } = await import(${JSON.stringify(new URL("../../../core/src/config.ts", import.meta.url).href)});
 const config = loadConfig();
 loadConfig({ rules: { ...config.rules, enabled: false }, preferences: {} });
-await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+const sdk=await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+sdk.setClaudeSteerContinuationGraceMs(10);
 const { createBackend } = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
 const session = await createBackend("claude").startSession({ cwd: process.cwd(), orcMcp: false, executionHost: null });
 try {
@@ -268,7 +270,7 @@ try {
   const events = [];
   for await (const event of session.events()) events.push(event);
   if(session.canStopRuntime() || session.runningBackgroundTasks().length !== 1) throw Error("lost shell or included foreground command");
-  const wake=new Promise(resolve=>session.onBackgroundTurn(resolve));
+  const wake=new Promise(resolve=>session.onResidentEvent(event=>{if(event==="turn")resolve();}));
   release();
   await wake;
   const follow=[];

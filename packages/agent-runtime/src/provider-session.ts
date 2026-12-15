@@ -196,9 +196,7 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
             ),
         }
       : {}),
-    ...(session.onBackgroundTurn
-      ? { onBackgroundTurn: session.onBackgroundTurn.bind(session) }
-      : {}),
+    ...(session.onResidentEvent ? { onResidentEvent: session.onResidentEvent.bind(session) } : {}),
     ...(session.onUnexpectedExit
       ? {
           onUnexpectedExit: (listener) =>

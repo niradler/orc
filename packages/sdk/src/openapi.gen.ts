@@ -4697,6 +4697,8 @@ export interface paths {
                             running: boolean;
                             /** Format: uuid */
                             idleCompactionRunId?: string;
+                            /** Format: uuid */
+                            backgroundRunId?: string;
                             workingChildren: number;
                             waitingChildren: number;
                             stopping: boolean;

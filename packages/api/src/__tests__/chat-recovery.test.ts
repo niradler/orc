@@ -108,3 +108,20 @@ test("a lease older than the turn hard limit is settled even if its pid was recy
   const summary = await reconcileChatTurnLeases({ db, now: 1_000 + CHAT_TURN_LEASE_STALE_MS + 1 });
   expect(summary).toMatchObject({ interrupted: 1, live: 0 });
 });
+
+test("restart reports lost work after a completed reply once and leaves settled work alone", async () => {
+  const work = [{ kind: "shell" as const, id: "shell", label: "sleep" }];
+  for (const backgroundTasks of [work, []]) {
+    const { db, id } = seed({ ...deadLease, status: "completed", backgroundTasks });
+    try {
+      const count = backgroundTasks.length;
+      expect((await reconcileChatTurnLeases({ db, now: 5000 })).interrupted).toBe(count);
+      const thread = new ChatStore(db).get(id);
+      expect(thread?.lostBackgroundWork?.items ?? []).toEqual(backgroundTasks);
+      expect(thread?.messages).toHaveLength(count);
+      expect((await reconcileChatTurnLeases({ db, now: 6000 })).interrupted).toBe(0);
+    } finally {
+      db.close();
+    }
+  }
+});

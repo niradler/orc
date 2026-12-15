@@ -62,9 +62,9 @@ test.beforeEach(async ({ page }) => {
           finish(connected = true) {
             state.finished = true;
             thread.messages.push({
-              id: "reply",
+              id: state.finished && thread.messages.length > 1 ? "follow-up" : "reply",
               role: "assistant",
-              content: "First Second",
+              content: thread.messages.length > 1 ? "Follow-up" : "First Second",
               timestamp: Date.now(),
             });
             if (connected) {
@@ -271,5 +271,25 @@ test("online replaces a half-open live attachment without repeating the send", a
   await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(2);
   await page.evaluate(() => window.reconnectTest.finish());
   await expect(page.getByTestId("chat-message-content").last()).toHaveText("First Second");
+  expect(await page.evaluate(() => window.reconnectTest.state.posts)).toBe(1);
+});
+
+test("an entire background reply missed between streams reloads from the saved thread", async ({
+  page,
+}) => {
+  await page.evaluate(() => window.reconnectTest.finish());
+  await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+  const id = "10000000-0000-4000-8000-000000000011";
+  const backgroundRunId = crypto.randomUUID();
+  await page.route(`**/api/chat/threads/${id}/session`, (route) =>
+    route.fulfill({
+      json: { running: false, changed: false, live: null, queued: [], backgroundRunId },
+    }),
+  );
+  await page.evaluate(() => {
+    window.reconnectTest.finish(false);
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(page.getByTestId("chat-message-content").last()).toContainText("Follow-up");
   expect(await page.evaluate(() => window.reconnectTest.state.posts)).toBe(1);
 });

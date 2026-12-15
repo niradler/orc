@@ -480,12 +480,12 @@ class ClaudeSDKSession implements AgentSession {
     return started;
   }
 
-  private backgroundListener?: () => void;
+  private backgroundListener?: (event: "turn" | "tasks") => void;
   private backgroundPending = 0;
 
-  onBackgroundTurn(listener: () => void): () => void {
+  onResidentEvent(listener: (event: "turn" | "tasks") => void): () => void {
     this.backgroundListener = listener;
-    if (this.backgroundPending) queueMicrotask(listener);
+    if (this.backgroundPending) queueMicrotask(() => listener("turn"));
     return () => {
       delete this.backgroundListener;
     };
@@ -626,7 +626,10 @@ class ClaudeSDKSession implements AgentSession {
     if (this.stream !== stream) return;
     // The inventory is authoritative between turns. Do not buffer progress
     // for an idle session with no reader.
-    if (!stream.turn && (event.type === "background_task" || event.type === "subagent")) return;
+    if (!stream.turn && (event.type === "background_task" || event.type === "subagent")) {
+      if (event.type === "background_task") this.backgroundListener?.("tasks");
+      return;
+    }
     this.push(event);
   }
 
@@ -1166,7 +1169,12 @@ class ClaudeSDKSession implements AgentSession {
       const armContinuationGrace = (turn: ClaudeTurn, delay: number) => {
         clearContinuationGrace();
         continuationGrace = setTimeout(() => {
-          if (stream.turn === turn && !turn.closing && turn.lastResult) {
+          if (
+            stream.turn === turn &&
+            !turn.closing &&
+            turn.lastResult &&
+            (this.reusable || !hasPendingBackgroundWork())
+          ) {
             if (!turn.stopping && turn.pendingSteers.size > 0) {
               push({
                 type: "system_status",
@@ -1176,6 +1184,11 @@ class ClaudeSDKSession implements AgentSession {
             emitResult(turn, turn.lastResult, false);
           }
         }, delay);
+      };
+
+      const settleOneShot = (turn: ClaudeTurn | null) => {
+        if (!this.reusable && turn?.lastResult && !turn.closing && !hasPendingBackgroundWork())
+          armContinuationGrace(turn, steerContinuationGraceMs);
       };
 
       let receivedMessage = false;
@@ -1193,7 +1206,7 @@ class ClaudeSDKSession implements AgentSession {
         ) {
           this.activateTurn(stream);
           this.backgroundPending++;
-          this.backgroundListener?.();
+          this.backgroundListener?.("turn");
         }
         const turn = stream.turn;
         if (turn?.closing && stream.intentionalClose) continue;
@@ -1330,6 +1343,7 @@ class ClaudeSDKSession implements AgentSession {
               }
             }
           }
+          settleOneShot(turn);
           continue;
         }
         if (msg.type === "system" && msg.subtype === "task_progress") {
@@ -1357,6 +1371,7 @@ class ClaudeSDKSession implements AgentSession {
               updateBackgroundTask(msg.task_id, { status: mapped, finishedAt: Date.now() });
             }
           }
+          settleOneShot(turn);
           continue;
         }
         if (msg.type === "system" && msg.subtype === "task_notification") {
@@ -1377,6 +1392,7 @@ class ClaudeSDKSession implements AgentSession {
               ...(msg.output_file ? { outputFile: msg.output_file.slice(0, 1000) } : {}),
             });
           }
+          settleOneShot(turn);
           continue;
         }
         if (msg.type === "system" && msg.subtype === "init") {
@@ -1530,10 +1546,8 @@ class ClaudeSDKSession implements AgentSession {
           const queued = "queued_turn_count" in msg ? msg.queued_turn_count : undefined;
           const trackable = typeof trigger === "string" || answered.length > 0;
           // One-shot consumers cannot receive a later autonomous turn.
-          if (!this.reusable && !turn.stopping && !msg.is_error && hasPendingBackgroundWork()) {
-            armContinuationGrace(turn, steerContinuationGraceMs);
+          if (!this.reusable && !turn.stopping && !msg.is_error && hasPendingBackgroundWork())
             continue;
-          }
           if (!turn.stopping && !msg.is_error) {
             if (typeof queued === "number" && queued > 0) {
               armContinuationGrace(turn, steerContinuationGraceMs);

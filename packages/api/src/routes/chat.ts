@@ -506,7 +506,34 @@ function parkResidentSession(
       return;
     }
   };
-  const unsubscribeWake = session.onBackgroundTurn?.(() => {
+  const syncTasks = () => {
+    if (
+      residentSessions.get(threadId) !== entry ||
+      threadRun(threadId) ||
+      !session.runningBackgroundTasks
+    )
+      return;
+    const thread = store().get(threadId);
+    if (
+      thread?.turn?.status !== "completed" ||
+      thread.runtimeId !== session.getRuntimeSessionId?.()
+    )
+      return;
+    const items = activeBackgroundItems(session.runningBackgroundTasks());
+    if (JSON.stringify(items) === JSON.stringify(thread.turn.backgroundTasks ?? [])) return;
+    thread.turn.backgroundTasks = items.length ? items : undefined;
+    store().saveTurn(thread, thread.turn.epoch ?? 0);
+    changes.publish("sessions");
+  };
+  const unsubscribeWake = session.onResidentEvent?.((event) => {
+    if (event === "tasks") {
+      try {
+        syncTasks();
+      } catch (error) {
+        logger.warn("Could not save resident work", { threadId, error });
+      }
+      return;
+    }
     void wake().catch((error) =>
       logger.warn("Could not attach background turn", { threadId, error }),
     );
@@ -824,9 +851,9 @@ function lostBackgroundWorkPromptNote(thread: ChatThread): string | null {
   return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (use monitor_create with a timeout for managed commands).\n</orc-recovery>`;
 }
 
-function activeBackgroundItems(run: ChatRun): ChatLostBackgroundWorkItem[] {
+function activeBackgroundItems(tasks: Iterable<ChatBackgroundTask>): ChatLostBackgroundWorkItem[] {
   const items: ChatLostBackgroundWorkItem[] = [];
-  for (const task of run.backgroundTasks.values()) {
+  for (const task of tasks) {
     if (task.status === "running") {
       items.push({
         kind: task.kind,
@@ -2606,6 +2633,7 @@ app.openapi(
               changed: z.boolean(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
+              backgroundRunId: z.uuid().optional(),
               workingChildren: z.number().int(),
               waitingChildren: z.number().int(),
               stopping: z.boolean(),
@@ -2660,6 +2688,9 @@ app.openapi(
       running,
       ...(thread.turn?.automation === "idle_compaction"
         ? { idleCompactionRunId: thread.turn.runId }
+        : {}),
+      ...(thread.turn?.origin === "system" && thread.turn.status !== "running"
+        ? { backgroundRunId: thread.turn.runId }
         : {}),
       workingChildren: childWork.working,
       waitingChildren: childWork.waiting,
@@ -4695,7 +4726,7 @@ async function beginTurn(
             if (event.type === "background_task") {
               run.backgroundTasks.set(event.data.id, event.data);
               if (thread.turn?.runId === runId && thread.turn.status === "running") {
-                const bgItems = activeBackgroundItems(run);
+                const bgItems = activeBackgroundItems(run.backgroundTasks.values());
                 thread.turn.backgroundTasks = bgItems.length ? bgItems : undefined;
                 try {
                   store().setTurnBackgroundTasks(thread.id, runId, leaseEpoch, bgItems);
@@ -5022,6 +5053,10 @@ async function beginTurn(
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
+        if (canParkResident && run.session?.runningBackgroundTasks && thread.turn) {
+          const items = activeBackgroundItems(run.session.runningBackgroundTasks());
+          thread.turn.backgroundTasks = items.length ? items : undefined;
+        }
         store().saveTurn(thread, leaseEpoch);
         if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
@@ -5542,7 +5577,7 @@ function flushTurnForShutdown(run: ChatRun): void {
       });
       thread.runtimeId = pinned;
     }
-    const bgItems = activeBackgroundItems(run);
+    const bgItems = activeBackgroundItems(run.backgroundTasks.values());
     thread.turn = {
       ...thread.turn,
       lastHeartbeatAt: Date.now(),

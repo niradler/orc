@@ -544,9 +544,7 @@ export function withHumanRequests(
     ...(session.runningBackgroundTasks
       ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
       : {}),
-    ...(session.onBackgroundTurn
-      ? { onBackgroundTurn: session.onBackgroundTurn.bind(session) }
-      : {}),
+    ...(session.onResidentEvent ? { onResidentEvent: session.onResidentEvent.bind(session) } : {}),
     ...(session.onUnexpectedExit
       ? { onUnexpectedExit: (listener) => session.onUnexpectedExit?.(listener) ?? (() => {}) }
       : {}),
