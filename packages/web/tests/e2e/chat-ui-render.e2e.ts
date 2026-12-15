@@ -1391,7 +1391,8 @@ test("inline HTML fits a compact row, repairs pastel contrast and caps growth", 
   };
   await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ colorScheme: "light" });
+  // Playwright media overrides also force the child frame, bypassing iframe color-scheme.
+  await page.emulateMedia({ colorScheme: null });
   await page.addInitScript(() => {
     if (window === window.top) localStorage.setItem("orc_theme", "dark");
   });
