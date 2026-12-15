@@ -4,7 +4,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -13,6 +12,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { bumpWorkspace, manifests } from "./bump-version.js";
 import { publishDockerRelease } from "./release-docker.js";
 import {
   BINARIES,
@@ -69,14 +69,6 @@ function writeJson(path: string, value: unknown): void {
 }
 function command(tool: string, args: string[], cwd = ROOT, capture = false): string {
   return run(tool, args, { cwd, capture });
-}
-function manifests(): string[] {
-  return [
-    join(ROOT, "package.json"),
-    ...readdirSync(join(ROOT, "packages"))
-      .map((name) => join(ROOT, "packages", name, "package.json"))
-      .filter(existsSync),
-  ];
 }
 function checkClean(): void {
   if (command("git", ["status", "--porcelain"], ROOT, true))
@@ -247,9 +239,7 @@ async function main(): Promise<void> {
   const artifacts = join(ROOT, ".orc", `release-${version}`);
   mkdirSync(artifacts, { recursive: true });
   await step("bump", () => {
-    for (const file of manifests()) writeJson(file, { ...readJson<Manifest>(file), version });
-    writeJson(PLAN, { version, target });
-    command("bun", ["install", "--lockfile-only"]);
+    bumpWorkspace(version, target);
     command("git", [
       "add",
       "package.json",
