@@ -5961,6 +5961,7 @@ export interface paths {
             parameters: {
                 query: {
                     before: number;
+                    view?: "inventory";
                 };
                 header?: never;
                 path: {
@@ -36506,11 +36507,13 @@ export interface components {
                 id: string;
                 task_id: string | null;
                 name: string;
+                started_at?: number;
                 status: string;
             }[];
             scratchpads: {
                 id: string;
                 title: string;
+                updated_at?: number;
             }[];
             github_pulls: {
                 /** Format: uri */
@@ -36526,6 +36529,7 @@ export interface components {
             tasks: {
                 id: string;
                 title: string;
+                updated_at?: number;
                 /** Format: uri */
                 github_issue: string | null;
                 /** @enum {string} */

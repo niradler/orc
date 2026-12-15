@@ -1136,9 +1136,10 @@ export const api = {
         sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];
       },
     ) => req<ChatThread>("PATCH", `/chat/threads/${encodeURIComponent(id)}/config`, patch),
-    history: (id: string, before: number) =>
+    history: (id: string, before: number, view?: "inventory") =>
       req<ChatHistoryPage>("GET", `/chat/threads/${encodeURIComponent(id)}/history`, undefined, {
         before,
+        view,
       }),
     resume: (sourceSessionId: string) =>
       req<ChatThread>("POST", "/chat/threads", { sourceSessionId }),

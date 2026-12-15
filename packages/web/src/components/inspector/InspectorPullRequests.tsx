@@ -2,7 +2,7 @@ import { GithubPullUrlSchema, githubPullReference } from "@orcai/core/github-syn
 import type { LinkedPullStatus } from "@orcai/sdk/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, ExternalLink, FileDiff, RefreshCw, Unlink } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { useSessionAssociation } from "@/hooks/useSessions";
+import { InventoryOrigin } from "./SessionInventory";
 
 const decisionLabel: Record<NonNullable<LinkedPullStatus["decision"]>, string> = {
   APPROVED: "Approved",
@@ -92,6 +93,7 @@ function PullRow({
         </p>
       )}
       <div className="flex flex-wrap items-center">
+        <InventoryOrigin identity={url} />
         <ActionHelp label="Review pull request">
           <button
             type="button"
@@ -148,10 +150,12 @@ function PullRow({
 export function InspectorPullRequests({
   sessionId,
   pulls,
+  mentions,
   home,
 }: {
   sessionId: string;
   pulls: { url: string }[];
+  mentions: ReactNode[];
   home: SessionHomeNav;
 }) {
   const [expanded, setExpanded] = useState<boolean>();
@@ -193,10 +197,13 @@ export function InspectorPullRequests({
           }
         />
         <span>Pull requests</span>
-        <span className="ml-auto tabular-nums text-muted-foreground">{pulls.length}</span>
+        <span className="ml-auto tabular-nums text-muted-foreground">
+          {pulls.length + mentions.length}
+        </span>
       </button>
       {open && (
         <div className="pl-6 pr-2">
+          {mentions.length > 0 && <ul>{mentions}</ul>}
           {pulls.length > 0 && (
             <ul>
               {pulls.map(({ url }) => (

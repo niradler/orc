@@ -126,6 +126,7 @@ export function usePinnedScroll({
     newCount: pinned ? 0 : Math.max(0, count - releasedAt),
     pinToBottom,
     keepPosition,
+    element,
     viewportRef,
     contentRef: setInner,
   };

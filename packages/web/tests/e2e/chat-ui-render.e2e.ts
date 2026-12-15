@@ -315,6 +315,7 @@ test("@sanity task flow preview reads the task graph and the active run ledger",
         await page.screenshot({ path: testInfo.outputPath("compact-phone.png") });
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+        await page.getByTestId("inventory-grouped").click();
         await page.getByTestId("session-inspector-flows-toggle").click();
         await expect(page.getByTestId("session-inspector-flows")).toContainText("kaop-local-demo");
         await page.screenshot({ path: testInfo.outputPath("compact-desktop.png") });
@@ -1442,6 +1443,18 @@ test("live scratchpad refreshes native and custom visuals without replacing the 
     await page.reload();
     await expect(metric).toContainText("90");
     await expect(frame.locator("output")).toHaveText("Test 90");
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    const inspector = page.getByTestId("session-inspector");
+    await inspector.getByTestId("inventory-open").first().click();
+    await expect(inspector.getByTestId("chat-ui-metric")).toContainText("90");
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { percent: 95 } },
+    });
+    await expect(inspector.getByTestId("chat-ui-metric")).toContainText("95");
+    await expect(page.getByTestId("chat-message").getByTestId("chat-ui-metric")).toContainText(
+      "95",
+    );
   } finally {
     await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
   }
@@ -1759,6 +1772,7 @@ test("long rollout keeps the inspector name and distinguishes rejection from a f
     const current = panel.locator('[aria-current="step"]');
     await expect(current).toHaveAttribute("data-node-id", verify);
     await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    await page.getByTestId("inventory-grouped").click();
     await page.getByTestId("session-inspector-flows-toggle").click();
     await advance(
       "pass",
@@ -1792,3 +1806,212 @@ test("long rollout keeps the inspector name and distinguishes rejection from a f
     await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`session inventory timeline and grouped references at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
+    const chart = {
+      root: "trend",
+      elements: {
+        trend: {
+          type: "Chart",
+          props: {
+            title: "Checkout latency · p95 (ms)",
+            kind: "area",
+            labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+            series: [{ name: "Checkout", values: [380, 310, 325, 242, 216, 188] }],
+          },
+        },
+      },
+    };
+    const content = [
+      "The new cache cut checkout latency by **51%**. Saturday was the first day below the 200 ms target.",
+      "",
+      "[Review the change](https://github.com/example/storefront/pull/418) · [Web Vitals](https://web.dev/articles/vitals)",
+      "",
+      "```orc-ui",
+      JSON.stringify(chart),
+      "```",
+    ].join("\n");
+    await mockApi(
+      page,
+      [],
+      content,
+      "How did checkout perform after [the cache rollout](https://github.com/example/storefront/pull/418)?",
+    );
+    await page.route("**/sessions/live/*/artifacts", (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [{ id: "t1", title: "Verify mobile checkout", status: "doing" }],
+          scratchpads: [{ id: "notes", title: "Rollout checklist" }],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    await expect(inspector.getByTestId("inventory-recents")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(inspector.getByText("2 references")).toBeVisible();
+    await expect(inspector.getByTestId("inventory-item")).toHaveCount(5);
+    await expect(inspector.getByText("Checkout latency · p95 (ms)")).toBeVisible();
+    if (width > 390) await expect(page.getByTestId("chat-ui-chart")).toBeVisible();
+    for (const theme of ["dark", "light"]) {
+      if (theme === "light") await toggleThemeInPlace(page);
+      await page.screenshot({
+        path: info.outputPath(`timeline-${theme}-${width}.png`),
+        animations: "disabled",
+      });
+    }
+    await inspector.getByTestId("inventory-open").first().click();
+    await expect(inspector.getByTestId("chat-ui-chart")).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`detail-${width}.png`), animations: "disabled" });
+    await inspector.getByTestId("inventory-fullscreen").click();
+    await expect(page.getByTestId("inventory-dialog").getByTestId("chat-ui-chart")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await inspector.getByTestId("inventory-back").click();
+    await inspector.getByTestId("inventory-grouped").click();
+    await inspector.getByText("Visuals", { exact: false }).first().click();
+    await page.screenshot({
+      path: info.outputPath(`grouped-${width}.png`),
+      animations: "disabled",
+    });
+    await page.reload();
+    await expect(inspector.getByTestId("inventory-grouped")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await inspector.getByTestId("inventory-recents").click();
+    await inspector.getByTestId("inventory-jump").first().click();
+    await expect(page).not.toHaveURL(/messageThread=/);
+    if (width === 390) await expect(inspector).toBeHidden();
+  });
+}
+
+test("inventory pins survive reload and older references load on demand", async ({ page }) => {
+  await mockApi(page, [], "This is the release recommendation.");
+  await page.route("**/sessions/live/*/artifacts", (route) =>
+    route.fulfill({
+      json: {
+        chat_thread_id: THREAD,
+        tasks: [],
+        scratchpads: [],
+        github_pulls: [],
+        github_issues: [],
+      },
+    }),
+  );
+  await page.route(`**/api/chat/threads/${THREAD}`, (route) =>
+    route.fulfill({
+      json: {
+        id: THREAD,
+        title: "Release review",
+        config: ChatSettingsSchema.parse({ agent: "codex" }),
+        updatedAt: Date.now(),
+        cwd: "/fixture",
+        host: null,
+        runtimeId: null,
+        sourceId: null,
+        backend: "codex-cli",
+        historyBefore: 20,
+        messages: [
+          {
+            id: "now",
+            role: "user",
+            timestamp: Date.now(),
+            content: "Keep the release notes here.",
+          },
+        ],
+      },
+    }),
+  );
+  const views: string[] = [];
+  await page.route(`**/api/chat/threads/${THREAD}/history?**`, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    views.push(query.get("view") ?? "chat");
+    return route.fulfill({
+      json: {
+        before: null,
+        messages: [
+          {
+            id: "earlier",
+            role: "assistant",
+            timestamp: Date.now() - 1000,
+            content: "[Release plan](https://example.org/plan)",
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+  const inspector = page.getByTestId("session-inspector");
+  await expect(inspector.getByText("Release plan")).toBeVisible();
+  expect(views).toEqual(["inventory"]);
+  await page.getByTestId("chat-message-selection-menu").last().click();
+  await page.getByTestId("chat-message-pin").click();
+  await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
+  await page.reload();
+  await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
+  await inspector
+    .getByTestId("inventory-item")
+    .filter({ hasText: "Release plan" })
+    .getByTestId("inventory-jump")
+    .click();
+  await expect(
+    page.getByTestId("chat-message").filter({ hasText: "Release plan" }),
+  ).toBeInViewport();
+  await expect(page).not.toHaveURL(/messageThread=/);
+  expect(views).toContain("chat");
+  await page.getByTestId("chat-message-selection-menu").last().click();
+  await page.getByTestId("chat-message-pin").click();
+  await expect(inspector.getByText("Keep the release notes here.")).toHaveCount(0);
+});
+
+for (const width of [390, 1440]) {
+  test(`inventory keeps its toggle visible through a long timeline at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await mockApi(
+      page,
+      [],
+      Array.from({ length: 42 }, (_, i) => `[Reference ${i}](https://example.org/ref/${i})`).join(
+        "\n",
+      ),
+    );
+    await page.route("**/sessions/live/*/artifacts", (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [
+            { id: "t1", title: "QA checklist", status: "doing", updated_at: Date.now() + 10000 },
+          ],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    const rows = inspector.getByTestId("inventory-item");
+    await expect(rows.first()).toContainText("QA checklist");
+    await expect(inspector.getByText("Session resources")).toHaveCount(0);
+    const modes = inspector.getByTestId("inventory-modes");
+    const top = (await modes.boundingBox())?.y;
+    await rows.nth(14).scrollIntoViewIfNeeded();
+    await rows.nth(29).scrollIntoViewIfNeeded();
+    await rows.nth(42).scrollIntoViewIfNeeded();
+    await expect(rows.last()).toContainText("Reference 0");
+    await expect(modes).toBeInViewport({ ratio: 1 });
+    expect(Math.abs(((await modes.boundingBox())?.y ?? 0) - (top ?? 0))).toBeLessThanOrEqual(8);
+    await modes.getByTestId("inventory-grouped").click();
+    await expect(inspector.getByTestId("session-inspector-tasks-toggle")).toBeVisible();
+  });
+}

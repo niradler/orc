@@ -7,6 +7,7 @@ import {
   GitFork,
   LoaderCircle,
   MessageSquareText,
+  Pin,
   RotateCcw,
   SquarePlus,
   TextCursor,
@@ -15,6 +16,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { ChatTurnMeta } from "@/components/ChatTurnMeta";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useInventoryPins } from "@/hooks/useInventoryPins";
 import {
   boundedText,
   type ChatSelectionAction,
@@ -188,12 +190,14 @@ export const ChatMessageActions = memo(function ChatMessageActions({
     }
   }
 
+  const { pins, toggle } = useInventoryPins(threadId);
   const selectionMenu = content.trim() ? (
     <Popover open={menuOpen} onOpenChange={setMenuOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           data-testid="chat-message-selection-menu"
+          data-can-pin={!!threadId}
           aria-label="Selection actions"
           aria-haspopup="menu"
           title="Selection actions"
@@ -241,6 +245,16 @@ export const ChatMessageActions = memo(function ChatMessageActions({
           "Save",
           () => runMenuAction("save"),
         )}
+        {threadId &&
+          menuItem(
+            "chat-message-pin",
+            <Pin size={14} />,
+            pins.includes(messageId) ? "Unpin message" : "Pin to Inspector",
+            () => {
+              setMenuOpen(false);
+              if (!toggle(messageId)) setError("Could not save pin in this browser.");
+            },
+          )}
         {menuItem(
           "chat-message-selection-copy",
           <ClipboardCopy aria-hidden="true" size={14} />,
