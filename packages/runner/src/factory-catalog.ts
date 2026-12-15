@@ -1,8 +1,8 @@
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { type FactoryDraft, type FactoryFlow, factoryDraft } from "@orc/core/factory";
-import { declaredOutcomes, type FlowDefinition, parseFlowDefinition } from "@orc/core/flow";
-import { ulid } from "@orc/core/ids";
-import { getSqlite } from "@orc/db/client";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { type FactoryDraft, type FactoryFlow, factoryDraft } from "@orcai/core/factory";
+import { declaredOutcomes, type FlowDefinition, parseFlowDefinition } from "@orcai/core/flow";
+import { ulid } from "@orcai/core/ids";
+import { getSqlite } from "@orcai/db/client";
 import { freezeFactoryAgent, validateFactoryAgent } from "./factory-agent.js";
 import { freezeFactoryEffect, validateFactoryEffect } from "./factory-effects.js";
 

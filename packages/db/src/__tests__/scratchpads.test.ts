@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { SCRATCHPAD_CONTENT_MAX_BYTES } from "@orc/core/scratchpad";
+import { SCRATCHPAD_CONTENT_MAX_BYTES } from "@orcai/core/scratchpad";
 import { stopChangeTracking } from "../changes.js";
 import { createDb, getSqlite } from "../client.js";
 import { ScratchpadStore } from "../scratchpads.js";

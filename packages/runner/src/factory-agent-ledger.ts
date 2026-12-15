@@ -1,9 +1,9 @@
-import type { FactoryContext, FactoryResult } from "@orc/core/factory";
-import { FactoryReportSchema, FactoryVerdictSchema } from "@orc/core/factory-report";
-import { declaredOutcomes, type FlowDefinition } from "@orc/core/flow";
-import { ulid } from "@orc/core/ids";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { getSqlite } from "@orc/db/client";
+import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
+import { FactoryReportSchema, FactoryVerdictSchema } from "@orcai/core/factory-report";
+import { declaredOutcomes, type FlowDefinition } from "@orcai/core/flow";
+import { ulid } from "@orcai/core/ids";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { getSqlite } from "@orcai/db/client";
 
 export type AgentReceipt = { ok: true } | { ok: false; error: string };
 

@@ -1,4 +1,4 @@
-import type { ChatAssistantHandoff, ChatMessage } from "@orc/core/chat";
+import type { ChatAssistantHandoff, ChatMessage } from "@orcai/core/chat";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Markdown } from "@/components/Markdown";

@@ -1,18 +1,18 @@
 import type { Database } from "bun:sqlite";
 import { createRoute, z } from "@hono/zod-openapi";
-import { clearSetupDismissal } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ALIAS_PATTERN } from "@orc/core/exec-host";
-import { GitRemoteUrlSchema } from "@orc/core/git-remote";
+import { clearSetupDismissal } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ALIAS_PATTERN } from "@orcai/core/exec-host";
+import { GitRemoteUrlSchema } from "@orcai/core/git-remote";
 import {
   GithubSyncConfigSchema,
   GithubSyncStateSchema,
   githubRepository,
-} from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { UploadDirectorySchema } from "@orc/core/session-file-types";
-import { TtlDaysSchema } from "@orc/core/ttl";
+} from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { UploadDirectorySchema } from "@orcai/core/session-file-types";
+import { TtlDaysSchema } from "@orcai/core/ttl";
 import {
   defaultWorkspaceEnvironment,
   parseWorkspaceEnvironment,
@@ -20,13 +20,13 @@ import {
   storeWorkspaceEnvironment,
   type WorkspaceEnvironment,
   WorkspaceEnvironmentSchema,
-} from "@orc/core/workspace-environment";
-import { getDb, getSqlite } from "@orc/db/client";
-import { projectKbCount, projectLearnings } from "@orc/db/kb";
-import { NotificationStore } from "@orc/db/notifications";
-import { comments, projects } from "@orc/db/schema";
-import { restoreTtl, scheduleTtl } from "@orc/db/ttl";
-import { getKnowledgeService } from "@orc/knowledge";
+} from "@orcai/core/workspace-environment";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projectKbCount, projectLearnings } from "@orcai/db/kb";
+import { NotificationStore } from "@orcai/db/notifications";
+import { comments, projects } from "@orcai/db/schema";
+import { restoreTtl, scheduleTtl } from "@orcai/db/ttl";
+import { getKnowledgeService } from "@orcai/knowledge";
 import { and, desc, eq } from "drizzle-orm";
 import { withKbJobHooks } from "../kb-jobs.js";
 import { createRouter } from "../lib/router.js";

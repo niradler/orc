@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentSession } from "@orc/agent-runtime";
+import type { AgentSession } from "@orcai/agent-runtime";
 
 const externalHome = process.env.ORC_ATTENTION_FIXTURE_HOME;
 const home = externalHome ?? mkdtempSync(join(tmpdir(), "orc-attention-e2e-"));

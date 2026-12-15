@@ -1,15 +1,15 @@
 import { basename, dirname, isAbsolute, posix } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
 import {
   BrowserActionSchema,
   PreviewBrowserInputSchema,
   PreviewClientSchema,
   PreviewOpenSchema,
-} from "@orc/core/desktop-preview";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { UPLOAD_MAX_BYTES } from "@orc/core/session-file-types";
-import { storeSessionFiles } from "@orc/core/session-files";
+} from "@orcai/core/desktop-preview";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { UPLOAD_MAX_BYTES } from "@orcai/core/session-file-types";
+import { storeSessionFiles } from "@orcai/core/session-files";
 import { bodyLimit } from "hono/body-limit";
 import { previewBroker } from "../desktop-preview/broker.js";
 import {

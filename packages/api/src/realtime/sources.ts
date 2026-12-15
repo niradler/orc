@@ -1,15 +1,15 @@
 import { existsSync, statSync, watch } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { getUserAgentsDir } from "@orc/core/agent-service";
-import { type ChangeResource, changes } from "@orc/core/changes";
-import { globalConfigPath, resetConfig } from "@orc/core/config";
-import { type ExecHost, hostExec } from "@orc/core/exec-host";
-import { getProjectFlowsDir, getUserFlowsDir, reloadFlows } from "@orc/core/flow-service";
-import { userHome } from "@orc/core/home";
-import { createLogger } from "@orc/core/logger";
-import { getPackagesDir } from "@orc/core/package-service";
-import { getBuiltinSkillsDir, getUserSkillsDir, reloadCache } from "@orc/core/skill-service";
-import { getDb } from "@orc/db/client";
+import { getUserAgentsDir } from "@orcai/core/agent-service";
+import { type ChangeResource, changes } from "@orcai/core/changes";
+import { globalConfigPath, resetConfig } from "@orcai/core/config";
+import { type ExecHost, hostExec } from "@orcai/core/exec-host";
+import { getProjectFlowsDir, getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
+import { userHome } from "@orcai/core/home";
+import { createLogger } from "@orcai/core/logger";
+import { getPackagesDir } from "@orcai/core/package-service";
+import { getBuiltinSkillsDir, getUserSkillsDir, reloadCache } from "@orcai/core/skill-service";
+import { getDb } from "@orcai/db/client";
 import { watchRemotePaths } from "./host-watch.js";
 
 const logger = createLogger("api:realtime");

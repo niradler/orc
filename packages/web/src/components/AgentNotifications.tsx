@@ -1,5 +1,5 @@
-import type { HumanRequest, HumanRequestSnoozeInput } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import type { HumanRequest, HumanRequestSnoozeInput } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,

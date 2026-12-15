@@ -1,5 +1,5 @@
-import { githubPullReference } from "@orc/core/github-sync";
-import type { Monitor } from "@orc/core/monitors";
+import { githubPullReference } from "@orcai/core/github-sync";
+import type { Monitor } from "@orcai/core/monitors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleStop } from "lucide-react";
 import { api } from "@/api/client";

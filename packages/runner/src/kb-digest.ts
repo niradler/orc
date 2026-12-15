@@ -4,11 +4,11 @@ import {
   resolveToolAllowlistSupport,
   type SessionOpts,
   toolAllowlistBackends,
-} from "@orc/agent-runtime";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { getSqlite } from "@orc/db/client";
-import { KB_DIGEST_AGENT, type KbDigestClaim, KbDigestStore } from "@orc/db/kb-digest";
+} from "@orcai/agent-runtime";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { getSqlite } from "@orcai/db/client";
+import { KB_DIGEST_AGENT, type KbDigestClaim, KbDigestStore } from "@orcai/db/kb-digest";
 
 const logger = createLogger("runner:kb-digest");
 

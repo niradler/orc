@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { PortForward } from "@orc/core/port-proxy";
+import type { PortForward } from "@orcai/core/port-proxy";
 import { expect, type Page, request as playwrightRequest, test } from "@playwright/test";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 

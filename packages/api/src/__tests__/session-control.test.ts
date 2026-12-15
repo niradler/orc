@@ -10,20 +10,20 @@ import {
   createBackend,
   registerBackend,
   SteerNotConsumedError,
-} from "@orc/agent-runtime";
-import type { ChatEvent, ChatThread } from "@orc/core/chat";
-import { resetConfig, updateGlobalConfig } from "@orc/core/config";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
+} from "@orcai/agent-runtime";
+import type { ChatEvent, ChatThread } from "@orcai/core/chat";
+import { resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
 import type {
   SessionLineage,
   SessionMessage,
   SessionMessageResult,
   SessionStatus,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { deliverIdleAnswers } from "../human-request-delivery";
 import { checkMonitors } from "../monitors";
 import type { createApp } from "../server";

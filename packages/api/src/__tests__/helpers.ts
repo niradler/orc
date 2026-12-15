@@ -1,8 +1,8 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { createApp } from "../server.js";
 import { closeSessionArchive } from "../sessions/archive.js";
 

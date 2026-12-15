@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { changes } from "@orc/core/changes";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { changes } from "@orcai/core/changes";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { HumanRequestChannels } from "../human-requests.js";
 import type { GatewayAdapter, IncomingMessage } from "../types.js";
 

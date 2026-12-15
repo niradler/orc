@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatAgentModel, showPickerTab } from "./_chat-ui";
 import { AUTH_HEADERS, gotoView } from "./_helpers";

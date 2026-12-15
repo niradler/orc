@@ -1,6 +1,6 @@
-import { ChannelBuiltinCommands, channelCommands } from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
-import { UPLOAD_MAX_BYTES } from "@orc/core/session-file-types";
+import { ChannelBuiltinCommands, channelCommands } from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
+import { UPLOAD_MAX_BYTES } from "@orcai/core/session-file-types";
 import {
   type ChannelProvider,
   downloadBounded,

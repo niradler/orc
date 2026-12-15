@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { AgentDefinitionSchema } from "@orc/core/agent-instances";
-import type { ChatThread } from "@orc/core/chat";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { MemoryStore } from "@orc/db/memories";
+import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
+import type { ChatThread } from "@orcai/core/chat";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { MemoryStore } from "@orcai/db/memories";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 

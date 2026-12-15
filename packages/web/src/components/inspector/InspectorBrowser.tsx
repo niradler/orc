@@ -1,4 +1,4 @@
-import type { PreviewProfile, PreviewProfileChoice } from "@orc/core/desktop-preview";
+import type { PreviewProfile, PreviewProfileChoice } from "@orcai/core/desktop-preview";
 import {
   ArrowLeft,
   ArrowRight,

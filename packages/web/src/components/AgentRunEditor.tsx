@@ -1,5 +1,5 @@
-import type { AgentPermission, AgentRun } from "@orc/core/agent-run";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import type { AgentPermission, AgentRun } from "@orcai/core/agent-run";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { api } from "@/api/client";

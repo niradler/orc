@@ -1,4 +1,4 @@
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 
 export const SNOOZE_PRESETS = [
   { id: "15m", label: "15 minutes", shortLabel: "15m", afterSeconds: 15 * 60 },

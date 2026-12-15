@@ -1,4 +1,4 @@
-import type { JobCreateFieldsSchema } from "@orc/core/job-input";
+import type { JobCreateFieldsSchema } from "@orcai/core/job-input";
 import type { z } from "zod";
 
 type JobTemplate = z.input<typeof JobCreateFieldsSchema>;

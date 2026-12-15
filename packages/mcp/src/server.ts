@@ -6,12 +6,12 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { loadConfig } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
-import { MCP_PROMPT_REQUEST_ARG, renderMcpPrompt } from "@orc/core/mcp-prompts";
-import { getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+import { loadConfig } from "@orcai/core/config";
+import { OrcError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import { MCP_PROMPT_REQUEST_ARG, renderMcpPrompt } from "@orcai/core/mcp-prompts";
+import { getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { z } from "zod";
 import { codeToolListing, type ElicitFn, runCodeMode, scriptToolInfo } from "./code-mode.js";
 import { checkNestedTool } from "./code-rule-guard.js";

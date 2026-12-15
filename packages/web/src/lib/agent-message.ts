@@ -1,4 +1,4 @@
-import { ORC_CONTEXT_TAG } from "@orc/core/chat-context";
+import { ORC_CONTEXT_TAG } from "@orcai/core/chat-context";
 
 export type AgentMessagePart =
   | { kind: "text"; text: string; offset: number }

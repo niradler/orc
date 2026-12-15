@@ -1,4 +1,4 @@
-import { PICKUP_COMMAND } from "@orc/core/job-actions";
+import { PICKUP_COMMAND } from "@orcai/core/job-actions";
 import { ChevronDown, ChevronRight, Pencil, Play, Power } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";

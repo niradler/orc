@@ -22,7 +22,7 @@ function pluginDir(name: string): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "package.json"),
-    JSON.stringify({ name: "@orc/opencode", type: "module", main: "index.js" }),
+    JSON.stringify({ name: "@orcai/opencode", type: "module", main: "index.js" }),
   );
   writeFileSync(join(dir, "index.js"), "export default { id: 'orc' };\n");
   return dir;
@@ -173,7 +173,9 @@ describe("opencode session config", () => {
 
   test("embedded plugin assets materialize and detect tampering", () => {
     const assets = {
-      "package.json": Buffer.from('{"name":"@orc/opencode","main":"index.js"}').toString("base64"),
+      "package.json": Buffer.from('{"name":"@orcai/opencode","main":"index.js"}').toString(
+        "base64",
+      ),
       "index.js": Buffer.from("export default {}").toString("base64"),
     };
     const dir = installEmbeddedOpenCodePlugin(assets, join(root, "cache"));

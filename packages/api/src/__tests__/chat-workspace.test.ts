@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatThread } from "@orc/core/chat";
-import { resetConfig } from "@orc/core/config";
+import type { ChatThread } from "@orcai/core/chat";
+import { resetConfig } from "@orcai/core/config";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof setupTestApp>;

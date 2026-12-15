@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { type AgentEvent, registerBackend, type SessionOpts } from "@orc/agent-runtime";
-import { ulid } from "@orc/core/ids";
-import { createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { KbDigestStore, kbDigestCommand } from "@orc/db/kb-digest";
-import { job_runs, jobs } from "@orc/db/schema";
+import { type AgentEvent, registerBackend, type SessionOpts } from "@orcai/agent-runtime";
+import { ulid } from "@orcai/core/ids";
+import { createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { KbDigestStore, kbDigestCommand } from "@orcai/db/kb-digest";
+import { job_runs, jobs } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { executeJob } from "./executor.js";
 import { digestWhitelistWarning, type KbDigestAgentRun, runKbDigest } from "./kb-digest.js";

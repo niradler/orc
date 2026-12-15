@@ -1,4 +1,4 @@
-import type { KbBulkAction, KbDocumentListing, KnowledgeBase } from "@orc/core/kb";
+import type { KbBulkAction, KbDocumentListing, KnowledgeBase } from "@orcai/core/kb";
 import {
   ArrowDown,
   ArrowUp,

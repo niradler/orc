@@ -1,7 +1,7 @@
-import { shortId } from "@orc/core/ids";
-import { JobActionSchema } from "@orc/core/job-actions";
-import { createOrcClient } from "@orc/sdk/client";
-import type { Job } from "@orc/sdk/types";
+import { shortId } from "@orcai/core/ids";
+import { JobActionSchema } from "@orcai/core/job-actions";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { Job } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { commandError, isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";

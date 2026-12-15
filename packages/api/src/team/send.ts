@@ -1,8 +1,8 @@
-import { peerRpc } from "@orc/agent-runtime";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import type { TeamRequest } from "@orc/core/team";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+import { peerRpc } from "@orcai/agent-runtime";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
+import type { TeamRequest } from "@orcai/core/team";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import { z } from "zod";
 import { audit, hasConnection, hash, localId, outgoing, seconds } from "./access.js";
 import type { TaskRow } from "./tasks.js";

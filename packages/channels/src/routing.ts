@@ -5,7 +5,7 @@ import {
   type ChannelTimeWindow,
   channelCommand,
   validChannelCondition,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 

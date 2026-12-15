@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readRegistrations } from "@orc/core/live-session";
+import { readRegistrations } from "@orcai/core/live-session";
 import porc, { mcpAction } from "../extensions/orc.js";
 
 type Handler = (event: Record<string, unknown>, ctx: unknown) => Promise<unknown>;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { userHome } from "@orc/core/home";
+import { userHome } from "@orcai/core/home";
 
 /** Directory of a plugin package OpenCode can load, not a single file. */
 export const OPENCODE_PLUGIN_ENV = "ORC_OPENCODE_PLUGIN";
@@ -248,7 +248,7 @@ export function openCodeSessionEnv(input: OpenCodeSessionEnvInput): Record<strin
       );
     if (!input.pluginDir)
       throw new Error(
-        "ORC rules are active in this workspace, but the OpenCode enforcement plugin bundle was not found. Reinstall ORC, or set ORC_OPENCODE_PLUGIN to a directory containing the @orc/opencode plugin.",
+        "ORC rules are active in this workspace, but the OpenCode enforcement plugin bundle was not found. Reinstall ORC, or set ORC_OPENCODE_PLUGIN to a directory containing the @orcai/opencode plugin.",
       );
     if (!input.dbPath || input.dbPath === ":memory:")
       throw new Error(

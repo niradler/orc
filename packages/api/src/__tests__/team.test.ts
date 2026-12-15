@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { installationIdentity } from "@orc/core/installation";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+import { installationIdentity } from "@orcai/core/installation";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import { currentAssistant } from "../routes/chat.js";
 import { teamTool } from "../team/send.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

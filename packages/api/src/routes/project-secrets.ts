@@ -1,8 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { changes } from "@orc/core/changes";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { expandHostPath, hostBinary, hostExec, hostIsDirectory } from "@orc/core/exec-host";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { expandHostPath, hostBinary, hostExec, hostIsDirectory } from "@orcai/core/exec-host";
 import {
   type ProjectSecretCheck,
   ProjectSecretCheckResultSchema,
@@ -11,10 +11,10 @@ import {
   ProjectSecretNameSchema,
   ProjectSecretRotateSchema,
   ProjectSecretUpsertSchema,
-} from "@orc/core/project-secrets";
-import { getRegisteredSecrets, redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { getSqlite } from "@orc/db/client";
-import { ProjectSecretStore } from "@orc/db/project-secrets";
+} from "@orcai/core/project-secrets";
+import { getRegisteredSecrets, redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { getSqlite } from "@orcai/db/client";
+import { ProjectSecretStore } from "@orcai/db/project-secrets";
 import { bodyLimit } from "hono/body-limit";
 import { auditActor } from "../lib/audit-actor.js";
 import { commandShell } from "../lib/command-shell.js";

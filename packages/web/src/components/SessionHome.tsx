@@ -3,7 +3,7 @@ import {
   type ChatWorkspace,
   draftCheckoutId,
   nativeChatAgent,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { Maximize2, Minimize2, PanelBottom, PanelRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";

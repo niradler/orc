@@ -2,17 +2,17 @@ import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
 import { ProtocolError, ProtocolErrorCode, type Server } from "@modelcontextprotocol/server";
-import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
+import { parseMarkdownFrontmatter } from "@orcai/core/markdown-frontmatter";
 import {
   listSkillFiles,
   MAX_SKILL_BUNDLE_BYTES,
   MAX_SKILL_FILES,
   readSkillFile,
   validateSkillPath,
-} from "@orc/core/skill-files";
-import type { SkillRefContent } from "@orc/core/skill-service";
-import { getSqlite } from "@orc/db/client";
-import { SkillHistory, type SkillListItem } from "@orc/db/skill-history";
+} from "@orcai/core/skill-files";
+import type { SkillRefContent } from "@orcai/core/skill-service";
+import { getSqlite } from "@orcai/db/client";
+import { SkillHistory, type SkillListItem } from "@orcai/db/skill-history";
 import { z } from "zod";
 
 export const SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills";

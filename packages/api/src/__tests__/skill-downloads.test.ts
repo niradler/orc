@@ -3,19 +3,19 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { UnauthorizedError } from "@orc/core/errors";
-import type { SkillDownload } from "@orc/core/skill-download";
-import { SKILL_DOWNLOAD_TTL_MS } from "@orc/core/skill-download";
+import { UnauthorizedError } from "@orcai/core/errors";
+import type { SkillDownload } from "@orcai/core/skill-download";
+import { SKILL_DOWNLOAD_TTL_MS } from "@orcai/core/skill-download";
 import {
   createSkill,
   getUserSkillsDir,
   readSkill,
   reloadCache,
   type SkillRefContent,
-} from "@orc/core/skill-service";
-import { getSqlite } from "@orc/db/client";
-import { SkillHistory } from "@orc/db/skill-history";
-import { executeTool } from "@orc/mcp/tools";
+} from "@orcai/core/skill-service";
+import { getSqlite } from "@orcai/db/client";
+import { SkillHistory } from "@orcai/db/skill-history";
+import { executeTool } from "@orcai/mcp/tools";
 import type { createApp } from "../server.js";
 import { SkillDownloads } from "../skill-downloads.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

@@ -1,4 +1,4 @@
-import type { KbEmbeddingSettings, KbSettings, KbSettingsPatch } from "@orc/core/kb";
+import type { KbEmbeddingSettings, KbSettings, KbSettingsPatch } from "@orcai/core/kb";
 import { Download, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "@/api/client";

@@ -1,8 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { type ChannelService, getChannelService } from "@orc/channels";
-import { channelProvider, channelProviderInfo } from "@orc/channels/providers";
-import { localSlackSession } from "@orc/channels/providers/slack-user";
-import { routeMessage } from "@orc/channels/routing";
+import { type ChannelService, getChannelService } from "@orcai/channels";
+import { channelProvider, channelProviderInfo } from "@orcai/channels/providers";
+import { localSlackSession } from "@orcai/channels/providers/slack-user";
+import { routeMessage } from "@orcai/channels/routing";
 import {
   ChannelReceiptSchema,
   ChannelRetryViewSchema,
@@ -11,8 +11,8 @@ import {
   ChannelUpdateSchema,
   ChannelViewSchema,
   targetAccepts,
-} from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
+} from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
 import {
   NotificationDeliverySchema,
   NotificationFilterSchema,
@@ -20,9 +20,9 @@ import {
   NotificationTypeSchema,
   notificationMatches,
   notificationSummary,
-} from "@orc/core/notifications";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
+} from "@orcai/core/notifications";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 

@@ -3,7 +3,7 @@ import {
   KB_READ_KINDS,
   type KbDocumentWithContent,
   type KbUsageStats,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import {
   AlertTriangle,
   ChevronRight,

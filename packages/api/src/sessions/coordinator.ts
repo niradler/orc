@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
-import { chatBackendFor } from "@orc/agent-runtime";
-import type { ChatSettings, ChatThread } from "@orc/core/chat";
+import { chatBackendFor } from "@orcai/agent-runtime";
+import type { ChatSettings, ChatThread } from "@orcai/core/chat";
 import {
   execHostFor,
   hostAlias,
   hostHome,
   resolveExecHost,
   resolveProjectHost,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { providerChatDefaults } from "@orc/core/provider-service";
-import { AuditLog } from "@orc/db/audit";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { providerChatDefaults } from "@orcai/core/provider-service";
+import { AuditLog } from "@orcai/db/audit";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 
 export const DEFAULT_COORDINATOR_CLIENT = "mcp";
 

@@ -1,12 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import {
   ConflictError,
   NotFoundError,
   TooManyRequestsError,
   ValidationError,
-} from "@orc/core/errors";
+} from "@orcai/core/errors";
 import {
   CommandResultSchema,
   type HumanRequest,
@@ -17,10 +17,10 @@ import {
   MAX_SNOOZE_SECONDS,
   type SecretClaimResult,
   type SecretResponse,
-} from "@orc/core/human-requests";
-import { ulid } from "@orc/core/ids";
-import { defaultProjectSecretName, formatProjectSecretRef } from "@orc/core/project-secrets";
-import { registerRedactedSecrets } from "@orc/core/secret-redactor";
+} from "@orcai/core/human-requests";
+import { ulid } from "@orcai/core/ids";
+import { defaultProjectSecretName, formatProjectSecretRef } from "@orcai/core/project-secrets";
+import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
 import { type AuditActor, AuditLog, installAudit } from "./audit.js";
 import { publishNotification } from "./notification-producers.js";
 import { NotificationStore, tableExists } from "./notifications.js";

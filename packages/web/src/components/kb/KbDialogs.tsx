@@ -6,7 +6,7 @@ import {
   type KbDigestSchedule,
   type KbDocument,
   type KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileText, FolderOpen, Trash2, Upload, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";

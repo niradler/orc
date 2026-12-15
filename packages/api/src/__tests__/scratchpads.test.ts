@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { ScratchpadContentUrl } from "@orc/core/scratchpad";
-import { SCRATCHPAD_CONTENT_MAX_BYTES, SCRATCHPAD_CONTENT_URL_TTL_MS } from "@orc/core/scratchpad";
-import { getSqlite } from "@orc/db/client";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+import type { ScratchpadContentUrl } from "@orcai/core/scratchpad";
+import {
+  SCRATCHPAD_CONTENT_MAX_BYTES,
+  SCRATCHPAD_CONTENT_URL_TTL_MS,
+} from "@orcai/core/scratchpad";
+import { getSqlite } from "@orcai/db/client";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
 import { ScratchpadContentUrls } from "../scratchpad-content.js";
 import type { createApp } from "../server.js";
 import { purgeExpiredTtl } from "../ttl.js";

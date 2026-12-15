@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig, updateGlobalConfig } from "@orc/core/config";
-import { OrcError, ValidationError } from "@orc/core/errors";
-import { listSpeechVoices, speechToText } from "@orc/gateway";
+import { loadConfig, updateGlobalConfig } from "@orcai/core/config";
+import { OrcError, ValidationError } from "@orcai/core/errors";
+import { listSpeechVoices, speechToText } from "@orcai/gateway";
 import { bodyLimit } from "hono/body-limit";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";

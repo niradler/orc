@@ -1,8 +1,8 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { ValidationError } from "@orc/core/errors";
-import { type ExecHost, hostExec } from "@orc/core/exec-host";
-import { gitError, gitRunner, repoRoot } from "@orc/core/session-dir";
+import { ValidationError } from "@orcai/core/errors";
+import { type ExecHost, hostExec } from "@orcai/core/exec-host";
+import { gitError, gitRunner, repoRoot } from "@orcai/core/session-dir";
 
 export interface GitFile {
   path: string;

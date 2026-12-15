@@ -7,13 +7,13 @@ import {
   NativeSessionUnavailableError,
   openAgentSession,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { type ChannelService, getChannelService } from "@orc/channels";
-import { forwardChannelNotifications } from "@orc/channels/notifications";
-import { channelProvider } from "@orc/channels/providers";
-import { ProviderFailure, safeProviderCode } from "@orc/channels/providers/base";
-import { previewTail } from "@orc/channels/providers/markdown";
-import { agentRunSessionOptions, withAgentRunEffort } from "@orc/core/agent-run";
+} from "@orcai/agent-runtime";
+import { type ChannelService, getChannelService } from "@orcai/channels";
+import { forwardChannelNotifications } from "@orcai/channels/notifications";
+import { channelProvider } from "@orcai/channels/providers";
+import { ProviderFailure, safeProviderCode } from "@orcai/channels/providers/base";
+import { previewTail } from "@orcai/channels/providers/markdown";
+import { agentRunSessionOptions, withAgentRunEffort } from "@orcai/core/agent-run";
 import {
   CHANNEL_ANY,
   type ChannelInbound,
@@ -21,19 +21,19 @@ import {
   type ChannelTarget,
   channelCommand,
   targetAccepts,
-} from "@orc/core/channels";
-import { ChatSettingsSchema, chatSystemPrompt } from "@orc/core/chat";
-import { withOrcContext } from "@orc/core/chat-context";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
-import { upgradeJobAction } from "@orc/core/job-actions";
-import { createLogger } from "@orc/core/logger";
-import type { SessionFile } from "@orc/core/session-file-types";
-import { storeSessionFiles, uploadPrompt } from "@orc/core/session-files";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { executeJob } from "@orc/runner/executor";
+} from "@orcai/core/channels";
+import { ChatSettingsSchema, chatSystemPrompt } from "@orcai/core/chat";
+import { withOrcContext } from "@orcai/core/chat-context";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { upgradeJobAction } from "@orcai/core/job-actions";
+import { createLogger } from "@orcai/core/logger";
+import type { SessionFile } from "@orcai/core/session-file-types";
+import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { executeJob } from "@orcai/runner/executor";
 import {
   channelControls,
   channelDirectCommand,

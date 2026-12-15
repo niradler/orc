@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import {
   KB_CALL_SOURCES,
   KB_COMMENT_STATUSES,
@@ -11,9 +11,9 @@ import {
   type KbDigest,
   type KbScope,
   type KbSearchMode,
-} from "@orc/core/kb";
-import { PARSER_WORKER_COMMAND, runParserWorker } from "@orc/knowledge";
-import { createOrcClient, type OrcClient } from "@orc/sdk/client";
+} from "@orcai/core/kb";
+import { PARSER_WORKER_COMMAND, runParserWorker } from "@orcai/knowledge";
+import { createOrcClient, type OrcClient } from "@orcai/sdk/client";
 import { Command, Option } from "commander";
 import { isJson, jsonOut } from "../output.js";
 

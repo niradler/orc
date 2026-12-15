@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_COMMAND_PATTERN } from "@orc/core/chat";
-import { acpxPermissionArgs, ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { AGENT_COMMAND_PATTERN } from "@orcai/core/chat";
+import { acpxPermissionArgs, ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
   type HostProcess,
@@ -10,10 +10,10 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { providerProcessEnvironment } from "@orc/core/provider-service";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { providerProcessEnvironment } from "@orcai/core/provider-service";
 import { ACPX_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";
 import { readProcessOutput } from "./io.js";

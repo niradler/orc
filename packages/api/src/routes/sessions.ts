@@ -2,30 +2,30 @@ import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { permissionModeRank } from "@orc/core/agent-run";
-import { changes } from "@orc/core/changes";
-import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime, resolveExecHost } from "@orc/core/exec-host";
+import { permissionModeRank } from "@orcai/core/agent-run";
+import { changes } from "@orcai/core/changes";
+import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime, resolveExecHost } from "@orcai/core/exec-host";
 import {
   GithubPullUrlSchema,
   githubIssueReference,
   githubIssueWebUrl,
   githubPullReference,
-} from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
+} from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
 import {
   type SessionListItem,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionUpdateSchema,
   sessionMessageBackend,
-} from "@orc/core/session-messages";
-import { SessionCacheUsageSchema } from "@orc/core/usage";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/session-messages";
+import { SessionCacheUsageSchema } from "@orcai/core/usage";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { NotificationStore } from "@orcai/db/notifications";
 import {
   gateway_sessions,
   projects,
@@ -33,9 +33,9 @@ import {
   session_meta,
   sessions,
   tasks,
-} from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { AgentProjectAccess } from "@orc/db/session-messages";
+} from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import {
   and,
   asc,

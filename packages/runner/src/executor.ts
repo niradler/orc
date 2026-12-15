@@ -5,20 +5,20 @@ import {
   hostPlatform,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { PICKUP_COMMAND } from "@orc/core/job-actions";
-import { createJobOutputRedactor, resolveJobEnvironment } from "@orc/core/job-environment";
-import { jobShellArgv } from "@orc/core/job-settings";
-import { createLogger } from "@orc/core/logger";
-import { getRegisteredSecrets, redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { AuditLog } from "@orc/db/audit";
-import { getDb, getSqlite } from "@orc/db/client";
-import { kbDigestKbId } from "@orc/db/kb-digest";
-import { publishJobNotification } from "@orc/db/notification-producers";
-import { resolveProjectSecretEnv } from "@orc/db/project-secrets";
-import { type Job, job_run_logs, job_runs, jobs, sessions } from "@orc/db/schema";
-import { withSqliteTx } from "@orc/db/tx";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { PICKUP_COMMAND } from "@orcai/core/job-actions";
+import { createJobOutputRedactor, resolveJobEnvironment } from "@orcai/core/job-environment";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
+import { getRegisteredSecrets, redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { AuditLog } from "@orcai/db/audit";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { kbDigestKbId } from "@orcai/db/kb-digest";
+import { publishJobNotification } from "@orcai/db/notification-producers";
+import { resolveProjectSecretEnv } from "@orcai/db/project-secrets";
+import { type Job, job_run_logs, job_runs, jobs, sessions } from "@orcai/db/schema";
+import { withSqliteTx } from "@orcai/db/tx";
 import { eq } from "drizzle-orm";
 import { dispatchFlowTarget } from "./factory-jobs.js";
 import { runJobAction } from "./job-actions.js";

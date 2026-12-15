@@ -1,5 +1,5 @@
-import { ASSISTANT_ID } from "@orc/core/chat";
-import { ForbiddenError, ValidationError } from "@orc/core/errors";
+import { ASSISTANT_ID } from "@orcai/core/chat";
+import { ForbiddenError, ValidationError } from "@orcai/core/errors";
 import {
   KB_COMMENT_STATUSES,
   KB_SCOPES,
@@ -19,13 +19,13 @@ import {
   KbDocumentEditSchema,
   KbDocumentUpdateSchema,
   KbUpdateSchema,
-} from "@orc/core/kb";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { kbOwner } from "@orc/db/kb";
-import { AgentProjectAccess } from "@orc/db/session-messages";
-import { getKnowledgeService, parseCitation } from "@orc/knowledge";
+} from "@orcai/core/kb";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { kbOwner } from "@orcai/db/kb";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
+import { getKnowledgeService, parseCitation } from "@orcai/knowledge";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import { waitForInlineResponse } from "./elicit.js";

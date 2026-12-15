@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resetConfig } from "@orc/core/config";
+import { loadConfig, resetConfig } from "@orcai/core/config";
 import { HumanRequestStore } from "../human-requests.js";
 import { NotificationStore } from "../notifications.js";
 

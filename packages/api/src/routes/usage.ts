@@ -6,8 +6,8 @@ import {
   UsageHistorySchema,
   UsageQuotasSchema,
   UsageReportSchema,
-} from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import { createRouter } from "../lib/router.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { readUsageQuotas } from "../usage-quotas.js";

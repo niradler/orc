@@ -3,14 +3,14 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changes } from "@orc/core/changes";
+import { changes } from "@orcai/core/changes";
 import {
   ChannelConnectionSchema,
   ChannelMessageSchema,
   ChannelRouteSchema,
-} from "@orc/core/channels";
-import { resetConfig } from "@orc/core/config";
-import { ChannelStore } from "@orc/db/channels";
+} from "@orcai/core/channels";
+import { resetConfig } from "@orcai/core/config";
+import { ChannelStore } from "@orcai/db/channels";
 import type { ChannelTransport } from "./providers/base.js";
 import { channelProvider } from "./providers/registry.js";
 import { routeMessage } from "./routing.js";

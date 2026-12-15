@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
 import { closeChatHistory, openChatHistory } from "./_chat-ui";
 import { openFinalFormStep } from "./_form-ui";

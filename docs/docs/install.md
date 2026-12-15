@@ -201,8 +201,8 @@ bun run --filter orc-ai build:bin
 Build the desktop app (needs Bun >= 1.4.2 first on `PATH`):
 
 ```bash
-bun run --filter @orc/desktop dist        # installer for this machine -> packages/desktop/release
-bun run --filter @orc/desktop dev         # run the app from source
+bun run --filter @orcai/desktop dist        # installer for this machine -> packages/desktop/release
+bun run --filter @orcai/desktop dev         # run the app from source
 ```
 
 ## Upgrading

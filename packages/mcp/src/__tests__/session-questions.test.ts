@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ChatQuestion } from "@orc/core/chat";
+import type { ChatQuestion } from "@orcai/core/chat";
 import { askCallerQuestion, questionAnswers, questionForm } from "../session-questions.js";
 
 const question: ChatQuestion = {

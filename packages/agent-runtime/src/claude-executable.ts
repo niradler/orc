@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadConfig, localAgentBinary } from "@orc/core/config";
+import { loadConfig, localAgentBinary } from "@orcai/core/config";
 
 /** The SDK's optional native executable is external to a Bun compiled binary. */
 export function resolveClaudeSdkLaunch(

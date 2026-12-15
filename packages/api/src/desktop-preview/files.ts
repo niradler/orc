@@ -2,9 +2,9 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PreviewFile } from "@orc/core/desktop-preview";
-import { ValidationError } from "@orc/core/errors";
-import { type ExecHost, hostRuntime } from "@orc/core/exec-host";
+import type { PreviewFile } from "@orcai/core/desktop-preview";
+import { ValidationError } from "@orcai/core/errors";
+import { type ExecHost, hostRuntime } from "@orcai/core/exec-host";
 import { saveCheckoutFile } from "../git/files.js";
 import { gitStatus } from "../git/panel.js";
 

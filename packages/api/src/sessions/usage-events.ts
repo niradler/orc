@@ -1,5 +1,5 @@
-import { USAGE_EVENT_VERSION, USAGE_RAW_RETENTION_DAYS } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+import { USAGE_EVENT_VERSION, USAGE_RAW_RETENTION_DAYS } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import type { ParsedUsage, UsageEventInput } from "./usage-parsers.js";
 
 /**

@@ -1,4 +1,4 @@
-import { createOrcClient } from "@orc/sdk/client";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
 
 function fail(error: { error: string }): never {

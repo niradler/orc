@@ -240,7 +240,7 @@ test("real Pi streams a model turn, gates writes, reports usage and resumes the 
 
 for (const reload of [false, true])
   test(`real Pi preserves scoped authenticated MCP and native settings (reload=${reload})`, async () => {
-    const { resetConfig } = await import("@orc/core/config");
+    const { resetConfig } = await import("@orcai/core/config");
     const captured: { url: string; authorization: string | null }[] = [];
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -682,7 +682,7 @@ test("Pi reports handled extension failures as failed turns", async () => {
 }, 15000);
 
 test("Pi accepts ORC appended system instructions", async () => {
-  const { chatSystemPrompt } = await import("@orc/core/chat");
+  const { chatSystemPrompt } = await import("@orcai/core/chat");
   const { session } = fixture({
     systemPromptAppend: chatSystemPrompt("Operator instructions", { webchat: true }),
   });

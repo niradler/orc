@@ -1,4 +1,4 @@
-import { enabledAgents } from "@orc/core/coding-agents";
+import { enabledAgents } from "@orcai/core/coding-agents";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import type { WorkspacePreferences } from "@/lib/api-credentials";

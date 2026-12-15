@@ -1,4 +1,4 @@
-import type { ParsedBlock } from "@orc/core/kb";
+import type { ParsedBlock } from "@orcai/core/kb";
 
 export type Chunk = {
   ordinal: number;

@@ -1,4 +1,4 @@
-import type { FactoryRun } from "@orc/core/factory";
+import type { FactoryRun } from "@orcai/core/factory";
 import { ArrowUpRight, Check, Circle, CircleAlert, CircleX, Pause, Workflow } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { FlowRun } from "@/api/client";

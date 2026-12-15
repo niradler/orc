@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { AgentDefinitionSchema } from "@orc/core/agent-instances";
-import { loadConfig } from "@orc/core/config";
-import { orcHome } from "@orc/core/home";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { getSqlite } from "@orc/db/client";
-import { MemoryStore } from "@orc/db/memories";
+import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
+import { loadConfig } from "@orcai/core/config";
+import { orcHome } from "@orcai/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { getSqlite } from "@orcai/db/client";
+import { MemoryStore } from "@orcai/db/memories";
 import { drainChatTurns, seedAssistant } from "../routes/chat";
 import type { createApp } from "../server";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
@@ -73,7 +73,7 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   expect(jobs(own.id)).toEqual(["memory-digest"]);
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ?").run(own.id);
-  const { updateGlobalConfig } = await import("@orc/core/config");
+  const { updateGlobalConfig } = await import("@orcai/core/config");
   updateGlobalConfig((config) => {
     config.assistant_state = { project_id: own.id, seeded_jobs: ["memory-digest"] };
   });

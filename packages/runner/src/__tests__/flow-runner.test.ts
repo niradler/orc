@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
-import { updateTaskStatus } from "@orc/task-service";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
+import { updateTaskStatus } from "@orcai/task-service";
 import { eq } from "drizzle-orm";
 import {
   cancelFlowRun,
@@ -1219,7 +1219,7 @@ describe("cross-run budget accounting", () => {
 
     // A human weighing in resets the budget — otherwise the park is permanent
     // and every cycle appends another "not converging" comment.
-    const { addTaskComment } = await import("@orc/task-service");
+    const { addTaskComment } = await import("@orcai/task-service");
     await addTaskComment(taskId, "Rebased on main, try again", "human");
     await getDb()
       .update(tasks)

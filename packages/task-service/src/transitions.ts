@@ -1,9 +1,9 @@
-import { shortId, ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { TASK_STATUS_TRANSITIONS, type TaskStatus } from "@orc/core/types";
-import { getDb, getSqlite } from "@orc/db/client";
-import { comments, tasks } from "@orc/db/schema";
-import { withTaskAudit } from "@orc/db/task-audit";
+import { shortId, ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { TASK_STATUS_TRANSITIONS, type TaskStatus } from "@orcai/core/types";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { comments, tasks } from "@orcai/db/schema";
+import { withTaskAudit } from "@orcai/db/task-audit";
 import { and, eq } from "drizzle-orm";
 import { notifyReview } from "./notifications.js";
 
@@ -291,7 +291,7 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
     ["done", "cancelled", "changes_requested", "blocked", "paused"].includes(opts.status)
   ) {
     // A failed gate or cancellation must leave the human's task update unapplied.
-    const { onTaskStatusChangedExternally } = await import("@orc/runner/flow-runner");
+    const { onTaskStatusChangedExternally } = await import("@orcai/runner/flow-runner");
     result = await onTaskStatusChangedExternally(
       opts.taskId,
       opts.status,
@@ -313,11 +313,11 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
 
 function scheduleFollowup(opts: TransitionOpts): void {
   if (["done", "cancelled"].includes(opts.status))
-    import("@orc/runner/flow-runner")
+    import("@orcai/runner/flow-runner")
       .then((m) => m.retireFlowWorktrees(opts.taskId))
       .catch((err) => logger.warn("flow worktree cleanup failed", { err }));
   if (["done", "cancelled", "changes_requested"].includes(opts.status)) {
-    import("@orc/runner/flow-pickup")
+    import("@orcai/runner/flow-pickup")
       .then((m) => m.triggerTaskCheck())
       .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
   }

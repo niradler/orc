@@ -38,8 +38,8 @@ The web dev server proxies `/api/*` → `http://localhost:$ORC_API_PORT` (the `/
 
 ```bash
 bun dev                         # API + CLI + web in one shell (recommended)
-bun run --filter @orc/api dev   # API only
-bun run --filter @orc/web dev   # web only
+bun run --filter @orcai/api dev   # API only
+bun run --filter @orcai/web dev   # web only
 ```
 
 Before starting, run the pre-flight check below - starting a second copy of the API on a port already held by an old one is the #1 source of "my changes aren't taking effect" on this repo.
@@ -63,7 +63,7 @@ lsof -iTCP:7701 -sTCP:LISTEN
 
 ### Shutdown procedure (Windows-specific pitfall)
 
-On Windows, `bun run --filter @orc/api dev` spawns a chain: `bun` (filter wrapper) → `bun exec` → `bun run --hot src/index.ts`. **The grandchild holds the listening socket.** Killing only the top-level `bun` orphans the grandchild, which keeps the port in `LISTEN` under a PID `Get-Process` can no longer resolve. Windows won't release that port until TIME_WAIT expires (~2–4 min) or the orphan is killed.
+On Windows, `bun run --filter @orcai/api dev` spawns a chain: `bun` (filter wrapper) → `bun exec` → `bun run --hot src/index.ts`. **The grandchild holds the listening socket.** Killing only the top-level `bun` orphans the grandchild, which keeps the port in `LISTEN` under a PID `Get-Process` can no longer resolve. Windows won't release that port until TIME_WAIT expires (~2–4 min) or the orphan is killed.
 
 **Always** kill the whole tree, not just the launcher:
 
@@ -104,7 +104,7 @@ If `netstat` shows port `7701` LISTENING under a dead PID and no child process c
 Always redirect to a log file you can tail, and name it distinctly per run so you can tell instances apart:
 
 ```bash
-bun run --filter @orc/api dev > /tmp/orc-api-$(date +%s).log 2>&1 &
+bun run --filter @orcai/api dev > /tmp/orc-api-$(date +%s).log 2>&1 &
 ```
 
 `bun run --filter ...` without a redirect loses stderr to a background task's captured output, which makes it invisible when debugging startup errors.
@@ -134,9 +134,9 @@ contract and allow webhook setup while disabled.
 | Mode                           | When                                                   | How                                                                                                                                      |
 | ------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | **Production (single server)** | After `bun build` or from a published `orc-ai` install | `orc daemon start` (or `orc api`). The API serves the built dashboard at `/`. API endpoints are under `/api`. |
-| **Vite dev server**            | Local frontend development with hot reload             | `bun run --filter @orc/web dev` (port `ORC_WEB_PORT`, default 3077). Vite proxies `/api/*` → `http://localhost:$ORC_API_PORT/*`.         |
+| **Vite dev server**            | Local frontend development with hot reload             | `bun run --filter @orcai/web dev` (port `ORC_WEB_PORT`, default 3077). Vite proxies `/api/*` → `http://localhost:$ORC_API_PORT/*`.         |
 
-The CLI build (`packages/cli`) runs `bun run --filter @orc/web build` first and copies `packages/web/dist/` into `packages/cli/dist/web/`. The API resolves the dist via `ORC_WEB_DIST` env, then a candidate path list (`packages/web/dist`, `dist/web` next to the bundle, etc.). If no dist is found, the server runs pure-API.
+The CLI build (`packages/cli`) runs `bun run --filter @orcai/web build` first and copies `packages/web/dist/` into `packages/cli/dist/web/`. The API resolves the dist via `ORC_WEB_DIST` env, then a candidate path list (`packages/web/dist`, `dist/web` next to the bundle, etc.). If no dist is found, the server runs pure-API.
 
 ### API and static routes
 
@@ -157,7 +157,7 @@ bun run test:e2e                   # auto-starts API + web via webServer
 bun run test:e2e:ui                # headed, picker UI
 ```
 
-Specs cover chat round-trip, dashboard counts, jobs CRUD, kanban DnD, memories CRUD, projects CRUD, project scope filtering, tasks CRUD, the flows browser (`flows.e2e.ts`), the task flow run panel including human gates and halts (`task-flow.e2e.ts`), and agent-backend probing and picking (`backends.e2e.ts`). Pure logic that needs no browser lives in `packages/web/tests/unit` and runs with `bun run --filter @orc/web test:unit`. An SSE contract test (empty messages → 400) lives at `packages/api/src/__tests__/chat-stream.test.ts` and runs as part of `bun test`.
+Specs cover chat round-trip, dashboard counts, jobs CRUD, kanban DnD, memories CRUD, projects CRUD, project scope filtering, tasks CRUD, the flows browser (`flows.e2e.ts`), the task flow run panel including human gates and halts (`task-flow.e2e.ts`), and agent-backend probing and picking (`backends.e2e.ts`). Pure logic that needs no browser lives in `packages/web/tests/unit` and runs with `bun run --filter @orcai/web test:unit`. An SSE contract test (empty messages → 400) lives at `packages/api/src/__tests__/chat-stream.test.ts` and runs as part of `bun test`.
 
 ## Testing the Web UI with agent-browser
 

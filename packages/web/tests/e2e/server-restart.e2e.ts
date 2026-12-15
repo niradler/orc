@@ -1,4 +1,4 @@
-import type { HealthResponse } from "@orc/sdk/types";
+import type { HealthResponse } from "@orcai/sdk/types";
 import { expect, test } from "@playwright/test";
 import { apiGet, gotoView } from "./_helpers";
 

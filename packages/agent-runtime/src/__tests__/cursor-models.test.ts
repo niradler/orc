@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { client, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
-import { resetConfig } from "@orc/core/config";
-import { hostSpawn } from "@orc/core/exec-host";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { hostSpawn } from "@orcai/core/exec-host";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { probeCursorModels } from "../acp.js";
 import { CURSOR_CAPABILITIES } from "../capabilities.js";
 import { endStdin, writeToStdin } from "../io.js";

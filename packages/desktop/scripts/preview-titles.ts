@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import type { PreviewBrowserState } from "@orc/core/desktop-preview";
+import type { PreviewBrowserState } from "@orcai/core/desktop-preview";
 import { app, BrowserWindow } from "electron";
 import { PreviewBrowser } from "../src/preview-browser.js";
 

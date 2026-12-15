@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { getSqlite } from "@orc/db/client";
+import { getSqlite } from "@orcai/db/client";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();

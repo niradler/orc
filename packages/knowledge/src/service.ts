@@ -1,10 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname, sep } from "node:path";
-import { backendSupportsToolAllowlist } from "@orc/agent-runtime";
-import { changes } from "@orc/core/changes";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { backendSupportsToolAllowlist } from "@orcai/agent-runtime";
+import { changes } from "@orcai/core/changes";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
 import {
   KB_DIGEST_DEFAULT_CRON,
   KB_DIGEST_TEMPLATE,
@@ -62,13 +62,13 @@ import {
   type KnowledgeBase,
   LEARNINGS_DESCRIPTION,
   learningsName,
-} from "@orc/core/kb";
-import { PathValidationError, validateCollectionPath } from "@orc/core/validate";
-import { AuditLog } from "@orc/db/audit";
-import { projectLearnings } from "@orc/db/kb";
-import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orc/db/kb-digest";
-import { currentLesson } from "@orc/db/task-audit";
-import { deleteJob } from "@orc/db/tx";
+} from "@orcai/core/kb";
+import { PathValidationError, validateCollectionPath } from "@orcai/core/validate";
+import { AuditLog } from "@orcai/db/audit";
+import { projectLearnings } from "@orcai/db/kb";
+import { KbDigestStore, kbDigestCommand, kbDigestJobName } from "@orcai/db/kb-digest";
+import { currentLesson } from "@orcai/db/task-audit";
+import { deleteJob } from "@orcai/db/tx";
 import { Cron } from "croner";
 import { strToU8, zipSync } from "fflate";
 import {

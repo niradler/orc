@@ -2,8 +2,8 @@ import {
   SCRATCHPAD_KINDS,
   type ScratchpadKind,
   type ScratchpadListItem,
-} from "@orc/core/scratchpad";
-import { ttlDaysLeft } from "@orc/core/ttl";
+} from "@orcai/core/scratchpad";
+import { ttlDaysLeft } from "@orcai/core/ttl";
 import {
   ArrowLeft,
   Check,

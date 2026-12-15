@@ -1,8 +1,8 @@
-import type { ChatThread } from "@orc/core/chat";
-import { parseChatUiSpec } from "@orc/core/chat-ui";
-import { displayPath } from "@orc/core/display-path";
-import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
-import type { SessionArtifacts } from "@orc/sdk/types";
+import type { ChatThread } from "@orcai/core/chat";
+import { parseChatUiSpec } from "@orcai/core/chat-ui";
+import { displayPath } from "@orcai/core/display-path";
+import { githubIssueReference, githubIssueWebUrl } from "@orcai/core/github-sync";
+import type { SessionArtifacts } from "@orcai/sdk/types";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,

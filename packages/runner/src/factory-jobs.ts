@@ -1,10 +1,10 @@
-import { ValidationError } from "@orc/core/errors";
-import { factorySignal, factoryStart } from "@orc/core/factory";
-import type { JobAction } from "@orc/core/job-actions";
-import { AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
-import { publishJobNotification } from "@orc/db/notification-producers";
-import type { Job } from "@orc/db/schema";
+import { ValidationError } from "@orcai/core/errors";
+import { factorySignal, factoryStart } from "@orcai/core/factory";
+import type { JobAction } from "@orcai/core/job-actions";
+import { AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
+import { publishJobNotification } from "@orcai/db/notification-producers";
+import type { Job } from "@orcai/db/schema";
 import { signalFactoryEvent, startFactoryRun } from "./factory.js";
 
 import { checkLearning, startLearning } from "./learning.js";

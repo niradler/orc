@@ -38,7 +38,7 @@ PRs are squash-merged, so the PR title becomes the commit message. Write it as w
 ## Conventions
 
 - Bun workspaces, TypeScript strict, ESM only, [Biome](https://biomejs.dev) for lint and format.
-- Zod schemas are the contract for API routes, config and CLI arguments. Shared types live in `@orc/core/types`; IDs come from `ulid()` in `@orc/core/ids`.
+- Zod schemas are the contract for API routes, config and CLI arguments. Shared types live in `@orcai/core/types`; IDs come from `ulid()` in `@orcai/core/ids`.
 - Import from the specific module; no barrel re-exports.
 - Comments only for intent the code cannot show.
 - UI work follows [DESIGN.md](https://github.com/niradler/orc/blob/master/DESIGN.md); e2e selectors use `data-testid`.

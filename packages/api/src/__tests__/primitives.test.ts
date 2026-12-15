@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { getUserAgentsDir } from "@orc/core/agent-service";
-import { getPackagesDir } from "@orc/core/package-service";
-import { reloadCache } from "@orc/core/skill-service";
-import { executeTool } from "@orc/mcp/tools";
+import { getUserAgentsDir } from "@orcai/core/agent-service";
+import { getPackagesDir } from "@orcai/core/package-service";
+import { reloadCache } from "@orcai/core/skill-service";
+import { executeTool } from "@orcai/mcp/tools";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

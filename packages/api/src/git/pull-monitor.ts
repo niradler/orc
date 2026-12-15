@@ -1,7 +1,7 @@
-import { githubPullReference } from "@orc/core/github-sync";
-import type { MonitorSource } from "@orc/core/monitors";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import type { Observation } from "@orc/db/monitors";
+import { githubPullReference } from "@orcai/core/github-sync";
+import type { MonitorSource } from "@orcai/core/monitors";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import type { Observation } from "@orcai/db/monitors";
 import { z } from "zod";
 import { type GithubDeps, githubAuth } from "./github.js";
 

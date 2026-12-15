@@ -18,10 +18,10 @@ import {
   SteerNotConsumedError,
   sessionRules,
   UNKNOWN_CAPABILITIES,
-} from "@orc/agent-runtime";
-import { optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { changes } from "@orc/core/changes";
+} from "@orcai/agent-runtime";
+import { optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { changes } from "@orcai/core/changes";
 import {
   AGENT_COMMAND_PATTERN,
   ASSISTANT_ID,
@@ -62,30 +62,30 @@ import {
   nativeChatAgent,
   nativeChatResumeUnavailableReason,
   ownsChatActivity,
-} from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { expandChatCommands } from "@orc/core/chat-commands";
+} from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { expandChatCommands } from "@orcai/core/chat-commands";
 import {
   type ChatTurnContext,
   ChatTurnContextSchema,
   VOICE_TURN_INSTRUCTION,
   withOrcContext,
-} from "@orc/core/chat-context";
-import { chatTurnLeaseIsLive } from "@orc/core/chat-lease";
+} from "@orcai/core/chat-context";
+import { chatTurnLeaseIsLive } from "@orcai/core/chat-lease";
 import {
   ChatAgentOptionsMapSchema,
   unsupportedPermissionMode,
   withChatEffort,
-} from "@orc/core/chat-options";
-import { canonicalAgentId, codingAgent, supportsModelDiscovery } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
+} from "@orcai/core/chat-options";
+import { canonicalAgentId, codingAgent, supportsModelDiscovery } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   OrcError,
   ValidationError,
-} from "@orc/core/errors";
+} from "@orcai/core/errors";
 import {
   execHostFor,
   hostAlias,
@@ -94,13 +94,13 @@ import {
   listHostEntries,
   resolveExecHost,
   resolveProjectHost,
-} from "@orc/core/exec-host";
-import { GithubIssueUrlSchema, githubIssueReference } from "@orc/core/github-sync";
-import { orcHome, userHome } from "@orc/core/home";
-import { createLogger } from "@orc/core/logger";
-import { notificationTitle } from "@orc/core/notifications";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { SecretRefsMapSchema } from "@orc/core/project-secrets";
+} from "@orcai/core/exec-host";
+import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
+import { orcHome, userHome } from "@orcai/core/home";
+import { createLogger } from "@orcai/core/logger";
+import { notificationTitle } from "@orcai/core/notifications";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
 import {
   agentDefaultHome,
   providerChatDefaults,
@@ -109,17 +109,17 @@ import {
   providerRevision,
   readProviderSettings,
   storedProviderProfiles,
-} from "@orc/core/provider-service";
-import { ProviderIdSchema } from "@orc/core/providers";
-import type { PushMessage } from "@orc/core/push";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
+} from "@orcai/core/provider-service";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import type { PushMessage } from "@orcai/core/push";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
 import {
   type SessionFile,
   UPLOAD_MAX_BYTES,
   UPLOAD_MAX_FILES,
   type UploadFile,
-} from "@orc/core/session-file-types";
-import { storeSessionFiles, uploadPrompt } from "@orc/core/session-files";
+} from "@orcai/core/session-file-types";
+import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
 import {
   DEFAULT_SESSION_NOTIFY,
   SESSION_MESSAGE_HOP_LIMIT,
@@ -132,19 +132,19 @@ import {
   type SessionUpdate,
   sessionMessageContext,
   spawnDirectionalPreamble,
-} from "@orc/core/session-messages";
-import { renderSkillInstructions } from "@orc/core/skill-service";
-import { AgentCapabilitiesSchema } from "@orc/core/types";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
-import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions, projects, session_handoffs, tasks } from "@orc/db/schema";
-import { SessionMessageStore } from "@orc/db/session-messages";
-import { SkillHistory } from "@orc/db/skill-history";
+} from "@orcai/core/session-messages";
+import { renderSkillInstructions } from "@orcai/core/skill-service";
+import { AgentCapabilitiesSchema } from "@orcai/core/types";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions, projects, session_handoffs, tasks } from "@orcai/db/schema";
+import { SessionMessageStore } from "@orcai/db/session-messages";
+import { SkillHistory } from "@orcai/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";

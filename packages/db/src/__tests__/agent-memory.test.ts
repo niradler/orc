@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RuleEventSchema } from "@orc/core/rules";
+import { RuleEventSchema } from "@orcai/core/rules";
 import { syncClaudeMemory } from "../agent-memory.js";
 import { createDb, getSqlite } from "../client.js";
 import { MemoryStore } from "../memories.js";

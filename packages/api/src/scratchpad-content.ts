@@ -1,11 +1,11 @@
-import { ValidationError } from "@orc/core/errors";
+import { ValidationError } from "@orcai/core/errors";
 import {
   MAX_SCRATCHPAD_TOKEN_CHARS,
   SCRATCHPAD_CONTENT_URL_TTL_MS,
   type Scratchpad,
   type ScratchpadContentUrl,
   scratchpadFilename,
-} from "@orc/core/scratchpad";
+} from "@orcai/core/scratchpad";
 import { z } from "zod";
 import { TokenSigner } from "./lib/signed-token.js";
 

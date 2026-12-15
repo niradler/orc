@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { createFlow, reloadFlows } from "@orc/core/flow-service";
-import { getSqlite } from "@orc/db/client";
-import { triggerTaskCheck } from "@orc/runner/flow-pickup";
-import { startFlowForTask } from "@orc/runner/flow-runner";
-import { startFlowSupervisor } from "@orc/runner/flow-supervisor";
-import { startScheduler, stopScheduler } from "@orc/runner/scheduler";
+import { resetConfig } from "@orcai/core/config";
+import { createFlow, reloadFlows } from "@orcai/core/flow-service";
+import { getSqlite } from "@orcai/db/client";
+import { triggerTaskCheck } from "@orcai/runner/flow-pickup";
+import { startFlowForTask } from "@orcai/runner/flow-runner";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
+import { startScheduler, stopScheduler } from "@orcai/runner/scheduler";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const keys = [

@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { changes } from "@orc/core/changes";
-import { ASSISTANT_ID, ChatSettingsSchema } from "@orc/core/chat";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { ChatStore } from "@orc/db/chat";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { changes } from "@orcai/core/changes";
+import { ASSISTANT_ID, ChatSettingsSchema } from "@orcai/core/chat";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { ChatStore } from "@orcai/db/chat";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { createMcpServer } from "../server.js";
 import { executeTool } from "../tools.js";
 
@@ -51,7 +51,7 @@ beforeAll(async () => {
   getSqlite()
     .query("INSERT INTO projects (id,name) VALUES ('p1','jobs-one'),('p2','jobs-two')")
     .run();
-  const { createApp } = await import("@orc/api/server");
+  const { createApp } = await import("@orcai/api/server");
   const app = createApp();
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => app.fetch(r) });
   process.env.ORC_API_BASE = String(server.url).replace(/\/$/, "");

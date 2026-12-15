@@ -1,5 +1,5 @@
 {
-  "name": "@orc/desktop",
+  "name": "@orcai/desktop",
   "productName": "orc",
   "version": "0.1.80",
   "private": true,
@@ -21,7 +21,7 @@
     "clean": "rm -rf dist release"
   },
   "devDependencies": {
-    "@orc/core": "workspace:*",
+    "@orcai/core": "workspace:*",
     "electron": "45.0.0",
     "electron-builder": "^26.18.1"
   },

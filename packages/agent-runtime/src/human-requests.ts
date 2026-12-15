@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError } from "@orc/core/errors";
-import { resolveExecHost } from "@orc/core/exec-host";
-import type { HumanRequest } from "@orc/core/human-requests";
-import { createLogger } from "@orc/core/logger";
-import type { RuleDecision } from "@orc/core/rule-types";
-import { getSqlite } from "@orc/db/client";
-import { currentHumanRequest, HumanRequestStore } from "@orc/db/human-requests";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
-import { RuleStore } from "@orc/db/rules";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError } from "@orcai/core/errors";
+import { resolveExecHost } from "@orcai/core/exec-host";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { createLogger } from "@orcai/core/logger";
+import type { RuleDecision } from "@orcai/core/rule-types";
+import { getSqlite } from "@orcai/db/client";
+import { currentHumanRequest, HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
+import { RuleStore } from "@orcai/db/rules";
 import {
   type AgentEvent,
   type AgentSession,

@@ -1,5 +1,5 @@
 {
-  "name": "@orc/knowledge",
+  "name": "@orcai/knowledge",
   "version": "0.1.80",
   "type": "module",
   "main": "src/index.ts",
@@ -17,9 +17,9 @@
     "test": "bun test --parallel --timeout 20000"
   },
   "dependencies": {
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
     "croner": "^11.0.0",
     "fflate": "0.8.3",
     "mammoth": "1.13.0",

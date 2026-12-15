@@ -3,7 +3,7 @@ import {
   ChatProviderActivitySchema,
   ChatTurnSchema,
   readChatActivity,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { ChevronRight, CircleAlert, EyeOff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { SubagentList } from "@/components/ChatControls";

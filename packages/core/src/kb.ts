@@ -1,7 +1,7 @@
 /**
  * Knowledge base contracts: Project or Global -> Knowledge base -> Documents.
  *
- * Browser-safe (zod + types only). The service lives in @orc/knowledge; REST, SDK, MCP, CLI
+ * Browser-safe (zod + types only). The service lives in @orcai/knowledge; REST, SDK, MCP, CLI
  * and the web UI are thin transports over it, so they share these shapes.
  */
 import { z } from "zod";

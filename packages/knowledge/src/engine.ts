@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { OrcConfig } from "@orc/core/config";
+import type { OrcConfig } from "@orcai/core/config";
 import type { Catalog } from "./catalog.js";
 import type { EmbeddingProvider } from "./embeddings.js";
 import type { IndexDb } from "./index-db.js";

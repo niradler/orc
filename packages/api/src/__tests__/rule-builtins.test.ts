@@ -2,11 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copyRuleTemplate } from "@orc/core/rule-catalog";
-import { getSqlite } from "@orc/db/client";
-import { MemoryStore } from "@orc/db/memories";
-import { RuleStore } from "@orc/db/rules";
-import { executeTool } from "@orc/mcp/tools";
+import { copyRuleTemplate } from "@orcai/core/rule-catalog";
+import { getSqlite } from "@orcai/db/client";
+import { MemoryStore } from "@orcai/db/memories";
+import { RuleStore } from "@orcai/db/rules";
+import { executeTool } from "@orcai/mcp/tools";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

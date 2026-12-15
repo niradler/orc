@@ -1,4 +1,4 @@
-import type { Job, Task } from "@orc/sdk/types";
+import type { Job, Task } from "@orcai/sdk/types";
 import { useQuery } from "@tanstack/react-query";
 import { StickyNote } from "lucide-react";
 import { api, type TaskStatus } from "@/api/client";

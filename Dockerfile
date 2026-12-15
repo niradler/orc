@@ -27,7 +27,7 @@ RUN bun install --frozen-lockfile
 COPY packages/ packages/
 COPY skills/ skills/
 
-RUN bun run --filter @orc/web build && \
+RUN bun run --filter @orcai/web build && \
     cd packages/cli && bun run build:copy-web
 
 # ── Stage 2: Runtime ──────────────────────────────────────────────────────────

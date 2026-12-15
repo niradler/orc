@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import type { Monitor } from "@orc/core/monitors";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { MonitorStore } from "@orc/db/monitors";
-import { publishJobNotification } from "@orc/db/notification-producers";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { resetConfig } from "@orcai/core/config";
+import type { Monitor } from "@orcai/core/monitors";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { MonitorStore } from "@orcai/db/monitors";
+import { publishJobNotification } from "@orcai/db/notification-producers";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import type { GithubDeps } from "../git/github.js";
 import { checkMonitors } from "../monitors.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

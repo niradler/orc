@@ -1,10 +1,10 @@
-import type { ChatMessage } from "@orc/core/chat";
+import type { ChatMessage } from "@orcai/core/chat";
 import type {
   SessionDelivery,
   SessionDeliveryOutcome,
   SessionMessage,
-} from "@orc/core/session-messages";
-import { sessionDeliveryFromMessage } from "@orc/core/session-messages";
+} from "@orcai/core/session-messages";
+import { sessionDeliveryFromMessage } from "@orcai/core/session-messages";
 import {
   ArrowUpRight,
   Bell,

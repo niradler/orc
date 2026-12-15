@@ -1,9 +1,9 @@
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { factoryAnswer, factorySignal, factoryStart } from "@orc/core/factory";
-import { declaredOutcomes } from "@orc/core/flow";
-import { ulid } from "@orc/core/ids";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { factoryAnswer, factorySignal, factoryStart } from "@orcai/core/factory";
+import { declaredOutcomes } from "@orcai/core/flow";
+import { ulid } from "@orcai/core/ids";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { getFactoryFlow, projectForFactory, snapshotFactory } from "./factory-catalog.js";
 import {
   atomic,

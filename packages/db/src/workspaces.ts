@@ -3,7 +3,7 @@ import type {
   WorkspaceEnvironmentStore,
   WorkspaceRecord,
   WorkspaceSetupStatus,
-} from "@orc/core/workspace-settings";
+} from "@orcai/core/workspace-settings";
 
 export type WorkspaceEnvironmentRow = WorkspaceRecord;
 
