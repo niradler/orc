@@ -119,9 +119,12 @@ records) is kept in the repo but not published.
   route, a config key or env var, or install and deploy steps updates the matching
   `docs/docs/` page in the same PR. Verify every name against the code.
 - Before adding a paragraph ask "What will the reader do differently or understand better?"
+  Write the product name as ORC. Preserve literal commands, paths and identifiers.
   Lead with a desktop action and its visible result. Keep the README text-only. Keep the
   feature index and `docs/public/llms.txt` aligned with the sidebar. Keep internals,
   timings and test evidence in PRs or internal docs. Put contracts in the reference.
+  Apply the same readability check to references. Show one working example first,
+  then separate choices, limits and recovery steps. Check rendered tables and anchors.
 - Customer docs explain how to use ORC. Update them for changes to supported
   usage or to correct inaccurate instructions. A bug fix that restores intended
   behavior belongs in the PR and regression tests.

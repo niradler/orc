@@ -4,19 +4,22 @@ ORC can display sessions started outside ORC by supported coding agents, alongsi
 
 ## Find a session
 
-Open **Chat** and use the session list. Search by title or summary; filters narrow by state or agent. Choose a session to read its transcript. A read-only session offers no continuation action; use its native application to keep working. The session view shows available project, working folder, agent and status information. Use refresh to import recent agent activity when the list is stale.
+Open **Chat** and search by title or summary. Filter by agent or status. Select a session to read the transcript and check its folder. If it’s read-only, continue in the native app.
 
 ## Continue or message
 
-For a resumable session, choose **Continue in chat** or the available resume action. ORC opens a conversation attached to that session. You can also send a note to an active session from chat using `/send <session id> <message>`. ORC queues the note for a safe point and reports its queue position; inspect **Messages** in the session viewer to review or manage queued notes. Availability and delivery timing depend on the agent.
+Choose **Continue in chat** when available. To send a note to a running agent, use `/send <session id> <message>`. Check **Messages** in the session viewer for queued notes.
 
 You may rename or hide a session from its actions. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
 
 ## Handle interrupted sessions safely
 
-An **Interrupted** state means ORC observed an unexpected end or interruption. The final assistant output may be missing if the process stopped before ORC received it. Treat the transcript as incomplete until you inspect the work area.
+**Interrupted** means the turn ended unexpectedly. The last reply may be incomplete even if a command finished.
 
-Before retrying, open the session's **Files** or **Changes** view and inspect the relevant files and Git status. Review any command output that was captured and check whether a build, test or other long-running command is still active. If the result is unclear, resume the original session when supported and ask the agent to report what it completed before doing more work. For example:
+1. Check **Inspector → Changes** for edits already on disk.
+2. Read the command output and check for jobs or tests still running.
+3. Verify external actions, such as a push, before repeating them.
+4. Resume the session if possible. Try this prompt.
 
 > The previous run was interrupted. Check the current files and running commands, summarize what completed, and identify what remains. Do not repeat completed changes.
 
@@ -28,4 +31,4 @@ Use the session transcript and inspector resources to find decisions, files, lin
 
 ## Choose a model
 
-The model picker shows the models currently offered for the selected agent and installation. Select an option that is visibly available; model names and availability vary by provider and configuration. ORC does not guarantee that every provider can resume with a different model.
+Pick a provider first, then select one of its available models. If the model you want is missing, check **Settings → Agents → Providers**. Some providers require a new session to switch models.

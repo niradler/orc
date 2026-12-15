@@ -10,13 +10,17 @@ Self-hosting is optional. Use the [desktop app](./install.md) for a single-machi
 4. Start with `docker compose up -d` and check `http://127.0.0.1:7700/api/health`.
 5. Sign in to the dashboard with the API secret, then configure projects and agents.
 
-The `/data` volume holds the database, configuration, secret key, knowledge originals and logs. Mount `/home/bun` separately if agent CLI logins, session histories and user flows should persist. Mount repository folders into the container and use their container paths as project folders. Agent credentials are not included in the image; configure each provider securely.
+| Mount | What to keep |
+| --- | --- |
+| `/data` | Database, settings, secret key, knowledge files and logs |
+| `/home/bun` | Agent sign-ins, session history and user flows |
+| Repository folders | Use their container paths when creating projects. |
 
 Without authentication, all endpoints are open, including job execution. Never expose an unauthenticated server to a network. See [Configuration: authentication](./configuration.md#authentication).
 
 ## Authenticate remote clients
 
-Use the server secret for initial sign-in and create revocable access tokens for agents and scripts in **Settings → Security**. Send the token as a bearer credential over HTTPS. Tokens expire; rotating the server secret revokes them. Keep the secret and tokens in a secret manager or protected environment, never in a URL or source file.
+Sign in with the server secret, then issue expiring tokens under **Settings → Security**. Keep them in a secret manager and send them only over HTTPS. Rotating the server secret revokes tokens.
 
 Use a TLS reverse proxy for public or shared access. Forward requests to the loopback-bound ORC service and preserve authorization headers. Restrict proxy access and configure trusted network controls at the proxy. Do not use the container's internal bind address as a public exposure setting.
 
@@ -28,7 +32,7 @@ Keep local and server projects distinct: a project path is interpreted on the ex
 
 ## Sessions and remote execution
 
-Use session handoff to send supported local conversation context to the server. **Send to host** pushes a Git snapshot including uncommitted and untracked changes. Review it for private files first. Running processes stay on the source host. For remote agents, configure an SSH host or run the agent in the container with its own credentials. Check the execution host and folder in the session before issuing commands. See [Session handoff](./session-handoff.md) and [Terminal workspace](./terminal-workspace.md).
+[Send to host](./session-handoff.md) pushes a Git snapshot including uncommitted and untracked files. Review the files first. Running processes stay on the source host. Check the destination folder before resuming.
 
 ## Back up and restore
 

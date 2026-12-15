@@ -9,7 +9,7 @@ Connect an agent to ORC with MCP when it needs ORC tools. Install rule hooks sep
 3. Add the snippet to that agent's configuration and restart or reload the agent.
 4. Ask it to call `context` for the project. A successful response includes project context such as active tasks and memories.
 
-The default endpoint is `http://127.0.0.1:7700/mcp`. HTTP uses a bearer secret or access token when authentication is enabled. Local stdio uses `orc mcp` and reads the secret from ORC configuration or `ORC_API_SECRET`. Create revocable tokens in **Settings → Security**. Keep credentials in secure environment configuration; do not paste them into prompts or commit them.
+For HTTP, create a token under **Settings → Security**. Store it in your client’s secret manager. Keep credentials out of prompts and source files.
 
 | Transport | Endpoint | Authentication |
 | --- | --- | --- |

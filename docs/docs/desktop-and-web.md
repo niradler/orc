@@ -4,15 +4,22 @@ ORC's web dashboard and desktop app provide the same workspace. The desktop app 
 
 ## Open a project and navigate
 
-Open the dashboard at the address configured for your ORC installation. Use the project picker in the header to select a project, **All projects**, or **Unassigned**. The selection scopes pages and chat where applicable. The sidebar opens Activity, Chat, Tasks, Knowledge, Terminals, Library and Settings; **Projects** has its own page. Each page has a shareable URL.
+Select a project in the header to scope your work. Choose **All projects** for an overview or **Unassigned** to find work without a project.
 
-Press **Ctrl+K** (or **Cmd+K** on macOS) to find a command. **Alt+J** (or **Option+J**) opens the next session needing attention, then a finished session you have not viewed. It does nothing while you type. Use **Settings → General → Appearance** to choose theme, text size, chat width and fonts; browser-specific preferences stay on that device.
+| Action | Shortcut |
+| --- | --- |
+| Find a command | **Ctrl+K** or **Cmd+K** |
+| Jump to the next session needing attention | **Alt+J** or **Option+J** |
+
+Change theme, text size and chat width under **Settings → General → Appearance**.
 
 ## Chat with an agent
 
-Open **Chat** or use the chat panel available from other pages. Choose an agent and, when offered, a model. Select or create a conversation, enter a request, then send it. The conversation shows the response, progress and any tool activity. The session list includes ORC chats, terminal agents and discovered live sessions. Search or filter the list to find a conversation; select one to read it or resume it when supported. Some providers expose read-only history.
+1. Open **Chat** and choose a session or start a new one.
+2. Check the agent, model and working folder. Enter your request.
+3. Open **Inspector → Changes** to review the patch or **Files** to browse the checkout.
 
-Use the session actions to rename or hide a session, or to continue a completed native session in its terminal when that option is available. The inspector shows session overview, resources and related changes. Open **Changes** to review the working tree or linked pull request, and **Files** to browse the checkout. A terminal drawer opens a shell in the session folder; closing the drawer hides it while leaving the process running.
+Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
 For requests requiring a decision, answer them from **Notifications**. See [Agent questions and approvals](./human-requests.md) and [Notifications](./notifications.md).
 
@@ -22,11 +29,11 @@ Open **Tasks** to create work, inspect its status and review submitted results. 
 
 ## Knowledge and reusable work
 
-Use **Knowledge** to search project reference material and open its documents. **Memories** stores short facts agents can use later. **Scratchpads** are shared working documents, diagrams or HTML pages with revision history. Library pages hold skills, agent profiles, packages and rules. Use these pages to inspect and manage reusable guidance; see [Concepts](./concepts.md) for how the records relate.
+[Search project knowledge](./usage-guide.md) for decisions. Open **Library** to reuse skills, agent profiles and packages.
 
 ## Phone and desktop behavior
 
-The dashboard adapts to the available width. On a narrow screen, chat and the inspector use the main page rather than a side panel; controls remain available in the header and menus. On desktop, panels can be resized with their splitter; double-click a splitter to restore its default width. Menus close when you click outside or press Escape.
+On a phone, chat and Inspector open as full pages. On desktop, drag a divider to resize a panel or double-click to restore its width.
 
 The desktop app adds a **Browser** tab to the session inspector when available. Browser actions run in the desktop environment. In a browser you can still chat, review tasks and search project knowledge.
 

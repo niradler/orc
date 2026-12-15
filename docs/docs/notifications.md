@@ -1,6 +1,6 @@
 # Notifications
 
-The notification menu collects events that need your attention, including agent questions, approvals and task updates. Open **Notifications** in the header and select an item to view its source. Answer a request there so the waiting agent receives your response. You can also open the related session or task to see context.
+Open **Notifications → Needs you** for pending decisions. Select an item to see the request or open its linked task or session.
 
 ## Human requests
 
@@ -16,11 +16,13 @@ Notification preferences are available in Settings. Browser push requires granti
 
 ### Forward notifications
 
-Choose a channel connection and recipient using its settings, then enable the supported notification types. Test by generating an event that matches the selected type. The message includes a link back to ORC when the recipient can access that installation. Channel delivery depends on the external service and connection state.
+Choose a connection, recipient and event type. Trigger a matching event and check that the recipient gets the notification and can open the link.
 
 ### Inbound rules
 
-Inbound rules decide which agent receives a message from a paired channel recipient. In **Settings → Connections → Channels**, add or edit an ordered rule, select the matching connection and recipient, then choose the route and agent. Send a test message from that recipient and confirm the resulting session in Chat. More specific rules should precede broad rules. Agents can reply in the same channel conversation.
+1. Open **Settings → Connections → Channels** and edit the connection.
+2. Select the paired recipient and target agent. Put specific rules before broad ones.
+3. Send a test message from that recipient. Confirm it reaches the intended session in **Chat**.
 
 ## GitHub comments
 

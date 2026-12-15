@@ -10,11 +10,11 @@ Agent rules let an installation apply consistent guidance or decisions when supp
 4. Save the rule and inspect its summary and status.
 5. Test with a safe matching action in a development project, then review the recorded decision in the rule history.
 
-Rules can be scoped to workspace folders and filtered by event or target. Conditions should be specific enough to avoid affecting unrelated work. A deny decision blocks the matched action; an abstention allows normal handling. Rule coverage varies by agent adapter. If an adapter is unavailable, do not assume the rule was enforced.
+Scope the rule to a workspace and test both a matching and a nonmatching action. Verify the adapter is reporting decisions before relying on enforcement.
 
 ## Command processors and jobs
 
-A command processor can transform or validate a matching command before execution. Configure its executable and literal arguments in the rule, then test expected input and rejection behavior. Do not place credentials in command arguments. Deterministic job actions can enqueue a configured job after a matching event; review the job's run history to verify delivery.
+Configure the processor executable and literal arguments. Test both accepted and rejected input. Keep credentials out of arguments. For a job action, confirm delivery in the job history.
 
 ## OpenCode session permissions
 

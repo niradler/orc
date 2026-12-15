@@ -73,7 +73,7 @@ export default withMermaid(
     ],
     themeConfig: {
       logo: "/logo.svg",
-      siteTitle: "orc",
+      siteTitle: "ORC",
       nav: [
         { text: "Docs", link: "/docs/what-is-orc", activeMatch: "/docs/" },
         { text: "Contributing", link: "/development/", activeMatch: "/development/" },
