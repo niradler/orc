@@ -23,6 +23,7 @@ export const KB_DIGEST_TOOLS = [
     "kb_read",
     "kb_documents",
     "kb_write",
+    "kb_add_url",
     "kb_document",
     "kb_comment",
     "kb_maintenance",

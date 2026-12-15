@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import { ChatModelSchema, ChatPermissionModeSchema } from "@orc/core/chat";
-import { TERMINAL_LAUNCH_SUPPORT, terminalLaunchArgs } from "@orc/core/chat-options";
+import { TERMINAL_LAUNCH_SUPPORT } from "@orc/core/chat-options";
 import { agentForSessionBackend } from "@orc/core/coding-agents";
 import { loadConfig } from "@orc/core/config";
 import { NotFoundError, ValidationError } from "@orc/core/errors";
@@ -483,11 +483,13 @@ app.openapi(createTerminalRoute, async (c) => {
     const movedMode = handoff
       ? ChatPermissionModeSchema.safeParse(row.permission_mode).data
       : undefined;
-    if (movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode))
-      launch.argv.push(...terminalLaunchArgs(launch.kind, { permissionMode: movedMode }));
+    const permissionMode =
+      movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode)
+        ? movedMode
+        : undefined;
     const resumedLaunch = await launchOnHost(
       host,
-      configureProviderLaunch(launch, body.providerId ?? launch.kind, true),
+      configureProviderLaunch(launch, body.providerId ?? launch.kind, true, { permissionMode }),
     );
     const concurrent = forking ? null : manager.findByLiveSession(row.id);
     if (concurrent) {

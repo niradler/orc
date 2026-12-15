@@ -292,7 +292,11 @@ for (const mode of ["hostname", "path"] as const) {
     expect(upstreamHeaders.cookie).not.toContain("orc_");
     await preview.getByTestId("proof-nested").click();
     await expect(preview).toHaveURL(`${created.preview_url}hello/world?x=1`);
-    await preview.reload();
+    // React can render before the reloaded page subscribes to Vite updates.
+    await Promise.all([
+      preview.waitForEvent("console", (message) => message.text() === "[vite] connected."),
+      preview.reload(),
+    ]);
     await expect(preview.getByTestId("proof-heading")).toHaveText("Hello through ORC");
     await preview.getByTestId("proof-count").click();
     const sourcePath = join(home, `${mode}-app`, "App.tsx");

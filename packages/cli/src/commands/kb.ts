@@ -186,6 +186,7 @@ export function kbCommand() {
       if (isJson()) return jsonOut(doc);
       console.log(`${doc.title}  (${doc.path})  ${doc.id} r${doc.revision}`);
       if (doc.labels.length) console.log(`labels: ${doc.labels.join(", ")}`);
+      if (doc.source_url) console.log(`source: ${doc.source_url}  fetched ${date(doc.fetched_at)}`);
       if (doc.stale) console.log("STALE: a source this was derived from has changed");
       for (const w of doc.warnings) console.log(`warning: ${w}`);
       console.log();
@@ -252,8 +253,11 @@ export function kbCommand() {
     });
 
   cmd
-    .command("add <kb> <files...>")
-    .description("Upload files (Markdown/text become editable documents; PDF/Office are parsed)")
+    .command("add <kb> [files...]")
+    .description(
+      "Upload files (Markdown/text uploads are editable) or fetch an immutable cited source with --url",
+    )
+    .option("--url <url>", "Fetch this web page into the knowledge base")
     .option("-t, --title <title>", "Title (single file only)")
     .option("--path <path>", "Path in the knowledge base, e.g. runbooks/deploy.md (single file)")
     .option("--labels <labels>", "Comma-separated labels", list)
@@ -262,12 +266,33 @@ export function kbCommand() {
       async (
         ref: string,
         files: string[],
-        opts: { title?: string; path?: string; labels?: string[]; description?: string },
+        opts: {
+          url?: string;
+          title?: string;
+          path?: string;
+          labels?: string[];
+          description?: string;
+        },
       ) => {
+        if (opts.url && files.length) fail("Use --url or files, not both");
+        if (!opts.url && !files.length) fail("Give files to upload or --url <url>");
         if (files.length > 1 && (opts.title || opts.path))
           fail("--title and --path apply to a single file");
         const client = await kbClient({ project: false });
         const kbId = await resolveKb(client, ref);
+        if (opts.url) {
+          const doc = unwrap(
+            await client.kb.addUrl(kbId, {
+              url: opts.url,
+              ...(opts.title ? { title: opts.title } : {}),
+              ...(opts.path ? { path: opts.path } : {}),
+              ...(opts.labels ? { labels: opts.labels } : {}),
+              ...(opts.description ? { description: opts.description } : {}),
+            }),
+          );
+          if (isJson()) return jsonOut({ documents: [doc], failed: 0 });
+          return console.log(`${doc.id}  ${doc.path}  ${doc.parse_state}/${doc.index_state}`);
+        }
         const results = [];
         let failed = 0;
         for (const file of files) {
@@ -318,6 +343,20 @@ export function kbCommand() {
       const doc = unwrap(await client.kb.reparse(id));
       if (isJson()) return jsonOut(doc);
       console.log(`${doc.id} queued (${doc.parse_state})`);
+    });
+
+  cmd
+    .command("refetch <document>")
+    .description(
+      "Fetch a URL source again to pick up changes (a changed page becomes a new revision)",
+    )
+    .action(async (id: string) => {
+      const client = await kbClient({ project: false });
+      const doc = unwrap(await client.kb.refetch(id));
+      if (isJson()) return jsonOut(doc);
+      console.log(
+        `${doc.id}  ${doc.path}  r${doc.revision}  ${doc.parse_state}/${doc.index_state}`,
+      );
     });
 
   cmd
