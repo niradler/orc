@@ -370,10 +370,6 @@ Treat `report_to_parent` as prompt guidance. It cannot restrict tool access
 or prevent a later explicit send. Avoid `all` when a person may enter private
 information. Automatic reports can include excerpts and session titles.
 
-![Child sessions report in Settings → Agents → Chat with demo data](/screens/chat-spawn-notify-desktop.png)
-
-[Phone layout of the child sessions report setting](/screens/chat-spawn-notify-phone.png)
-
 Every report starts with a header line,
 `[orc child-session id=<id> outcome=<outcome>]`, so the parent can tell it from
 human text; web chat renders it as a quiet collapsed card with the child title,
