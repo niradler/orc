@@ -176,6 +176,8 @@ for (const touch of [false, true])
         await robot.dispatchEvent("pointerup", { pointerType: "touch", bubbles: true });
         await robot.dispatchEvent("click", { bubbles: true });
         await expect(page).toHaveURL(before);
+        await page.locator("body").dispatchEvent("pointerdown", { pointerType: "touch" });
+        await expect(help).toHaveCount(0);
         await row.locator("button").first().tap();
       }
       await expect(page).not.toHaveURL(before);

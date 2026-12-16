@@ -575,3 +575,33 @@ test("a session spawned into another project stays in its own project's list", (
     ]),
   ).toEqual([["native:root", undefined]]);
 });
+
+test("a subagent stays under its parent when their projects differ", () => {
+  const parent = { ...live, id: "parent", session_id: "p", project_id: "project-chat" };
+  const child = {
+    ...live,
+    id: "child",
+    session_id: "c",
+    parent_id: "parent",
+    project_id: "project-folder",
+  };
+  const entries = chatHistoryList([], [], [child, parent], []);
+  expect(entries.map((entry) => [entry.id, entry.subagents])).toEqual([["native:parent", 1]]);
+});
+
+test("a spawned chat with no recorded project nests under a parent in its folder's project", () => {
+  const projects = [{ id: "orc", scope: "/work/orc" }];
+  const root = { ...live, id: "root", session_id: "r", project_id: null, cwd: "/work/orc" };
+  const spawned = {
+    ...saved,
+    id: "90000000-0000-4000-8000-000000000009",
+    runtimeId: "spawned-run",
+    sourceId: null,
+    cwd: "/work/orc/packages",
+    spawnedFrom: "root",
+  };
+  const entries = chatHistoryList([], [spawned], [root], [], "", "orc", [], projects);
+  expect(entries.map((entry) => [entry.id, entry.children?.map((child) => child.id)])).toEqual([
+    ["native:root", [`chat:${spawned.id}`]],
+  ]);
+});

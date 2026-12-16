@@ -5,6 +5,7 @@ import {
   type HTMLAttributes,
   type ReactElement,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -12,7 +13,7 @@ import {
 } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
-const NestedHelp = createContext<((open: boolean) => void) | null>(null);
+const NestedHelp = createContext<(() => void) | null>(null);
 
 /** Hover/focus explains an icon; a touch hold explains it without executing its action. */
 export function ActionHelp({
@@ -27,13 +28,11 @@ export function ActionHelp({
   touchHelp?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [childOpen, setChildOpen] = useState(false);
   const parent = useContext(NestedHelp);
   useEffect(() => {
-    if (!parent) return;
-    parent(open);
-    return () => parent(false);
+    if (open) parent?.();
   }, [parent, open]);
+  const closeOnChild = useCallback(() => setOpen(false), []);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
   const start = useRef({ x: 0, y: 0 });
@@ -90,10 +89,10 @@ export function ActionHelp({
     },
   });
   return (
-    <NestedHelp.Provider value={setChildOpen}>
+    <NestedHelp.Provider value={closeOnChild}>
       <TooltipProvider delayDuration={200}>
         <Tooltip
-          open={open && !childOpen}
+          open={open}
           onOpenChange={(next) => setOpen(next && !window.matchMedia("(pointer: coarse)").matches)}
         >
           <TooltipTrigger asChild>{trigger}</TooltipTrigger>

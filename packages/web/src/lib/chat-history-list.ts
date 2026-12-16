@@ -266,7 +266,6 @@ export function chatHistoryList(
     id ? (liveEntries.get(id) ?? chatEntries.get(`chat:${id}`)) : undefined;
   const nest = (child: ChatHistoryEntry | undefined, parent: ChatHistoryEntry | undefined) => {
     if (!child || !parent || nested.has(child)) return false;
-    if ((child.projectId ?? null) !== (parent.projectId ?? null)) return false;
     for (let at: ChatHistoryEntry | undefined = parent; at; at = parentOf.get(at))
       if (at === child) return false;
     parent.children = [...(parent.children ?? []), child];
@@ -278,8 +277,12 @@ export function chatHistoryList(
     const parent = session.parent_id ? liveEntries.get(session.parent_id) : undefined;
     nest(liveEntries.get(session.id), parent);
   }
+  const projectOf = (entry: ChatHistoryEntry) =>
+    entry.projectId ?? projectForFolder(entryCwd(entry), projectFolders)?.id ?? null;
   const nestSpawn = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
-    if (child && nest(child, spawnParent(from))) child.spawned = true;
+    const parent = spawnParent(from);
+    if (child && parent && projectOf(child) === projectOf(parent) && nest(child, parent))
+      child.spawned = true;
   };
   for (const session of native) nestSpawn(liveEntries.get(session.id), session.spawned_from_id);
   for (const entry of entries)
