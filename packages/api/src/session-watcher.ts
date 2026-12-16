@@ -51,7 +51,7 @@ const logger = createLogger("api:session-sync");
 
 /** Unmapped folders shell out to git; this caps concurrent probes during a reconcile. */
 const MAPPING_CONCURRENCY = 8;
-const CHANGE_DEBOUNCE_MS = 400;
+const CHANGE_DEBOUNCE_MS = 300;
 const RECONCILE_MS = 5 * 60_000;
 
 const selectedHostAlias = (): string | null => {

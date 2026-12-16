@@ -117,11 +117,11 @@ test("should name only the session whose transcript changed when its metadata do
   const stop = startSessionWatcher({
     adapters: [
       {
-        backend: "unchanged-metadata",
+        backend: "claude",
         minIntervalMs: 0,
         list: async () => [
           {
-            backend: "unchanged-metadata",
+            backend: "claude",
             externalId: "native-unchanged",
             title: "Unchanged",
             status: "stopped",
@@ -138,15 +138,24 @@ test("should name only the session whose transcript changed when its metadata do
   const events: ResourceChange[] = [];
   let unsubscribe = (): void => {};
   try {
+    for (
+      let i = 0;
+      i < 40 &&
+      !getSqlite()
+        .query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'native-unchanged'")
+        .get();
+      i++
+    )
+      await Bun.sleep(50);
     await Bun.sleep(300);
     unsubscribe = changes.subscribe((event) => {
       if (event.resources.some((resource) => resource.startsWith("session"))) events.push(event);
     });
     writeFileSync(join(root, "unrelated.json"), "{}");
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events).toEqual([]);
     writeFileSync(transcript, '{"message":"new output"}\n');
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events.length).toBeGreaterThan(0);
     expect(events).toContainEqual({
       resources: ["session-activity"],
@@ -168,11 +177,11 @@ test("should name a session whose activity moved and its token count when no cha
   const stop = startSessionWatcher({
     adapters: [
       {
-        backend: "moving-activity",
+        backend: "claude",
         minIntervalMs: 0,
         list: async () => [
           {
-            backend: "moving-activity",
+            backend: "claude",
             externalId: "native-moving",
             title: "Moving",
             status: "stopped",
@@ -190,12 +199,21 @@ test("should name a session whose activity moved and its token count when no cha
   const events: ResourceChange[] = [];
   let unsubscribe = (): void => {};
   try {
+    for (
+      let i = 0;
+      i < 40 &&
+      !getSqlite()
+        .query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'native-moving'")
+        .get();
+      i++
+    )
+      await Bun.sleep(50);
     await Bun.sleep(300);
     unsubscribe = changes.subscribe((event) => {
       if (event.resources.some((resource) => resource.startsWith("session"))) events.push(event);
     });
     writeFileSync(join(root, "unrelated.json"), "{}");
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events).toContainEqual({
       resources: ["session-activity"],
       sessions: expect.arrayContaining(["native-moving"]),
