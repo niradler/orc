@@ -134,6 +134,7 @@ export function githubTransport(
     url.pathname === "/forward" &&
     !url.username &&
     !url.password,
+  retryDelay = 5000,
 ): TransportFactory {
   return (connection, credentials, state) => {
     const token = credentials.token?.trim();
@@ -225,27 +226,8 @@ export function githubTransport(
           return;
         }
         const account = await this.identity();
-        const previous = state?.loadCursor();
-        if (previous && threadNumber.test(previous)) await removeHook(`${hooks}/${previous}`);
-        const created = await request("POST", hooks, {
-          name: "cli",
-          events,
-          active: false,
-          config: {
-            url: "",
-            content_type: "json",
-            insecure_ssl: "0",
-            secret: secret.toString("hex"),
-          },
-        });
-        const id = numberId(created.id);
-        if (!id) throw new ProviderFailure("invalid_response");
-        hook = `${hooks}/${id}`;
-        state?.saveCursor(id);
-        const url = typeof created.ws_url === "string" ? URL.parse(created.ws_url) : null;
-        if (!url || !acceptsRelay(url)) throw new ProviderFailure("invalid_socket_url");
 
-        const connect = async (): Promise<void> => {
+        const connect = async (url: URL): Promise<void> => {
           const current = new WebSocket(url.href, { headers: { Authorization: token } });
           socket = current;
           const opened = new Promise<void>((resolve, reject) => {
@@ -287,29 +269,68 @@ export function githubTransport(
           current.addEventListener(
             "close",
             () => {
-              if (!stopped && socket === current) reconnect();
+              if (!stopped && socket === current) reconnect(0);
             },
             { once: true },
           );
         };
 
-        const reconnect = () => {
+        // GitHub deletes a CLI relay hook once its socket closes, so its ws_url never
+        // works again; every (re)connect replaces the hook and uses the new URL.
+        const open = async () => {
+          const stale = socket;
+          socket = undefined;
+          stale?.close();
+          const saved = state?.loadCursor();
+          const previous =
+            hook ?? (saved && threadNumber.test(saved) ? `${hooks}/${saved}` : undefined);
+          if (previous) {
+            await removeHook(previous);
+            hook = undefined;
+          }
+          if (stopped) return;
+          const created = await request("POST", hooks, {
+            name: "cli",
+            events,
+            active: false,
+            config: {
+              url: "",
+              content_type: "json",
+              insecure_ssl: "0",
+              secret: secret.toString("hex"),
+            },
+          });
+          const id = numberId(created.id);
+          if (!id) throw new ProviderFailure("invalid_response");
+          hook = `${hooks}/${id}`;
+          state?.saveCursor(id);
+          if (stopped) return removeHook(hook);
+          const url = typeof created.ws_url === "string" ? URL.parse(created.ws_url) : null;
+          if (!url || !acceptsRelay(url)) throw new ProviderFailure("invalid_socket_url");
+          await connect(url);
+          await request("PATCH", hook, { active: true });
+        };
+
+        const reconnect = (attempt: number) => {
           failed("socket_disconnected");
-          retry = setTimeout(() => {
-            if (stopped) return;
-            void connect().then(
-              () => {
-                if (!stopped && socket?.readyState === WebSocket.OPEN) failed("");
-              },
-              () => {
-                if (!stopped) reconnect();
-              },
-            );
-          }, 5000);
+          clearTimeout(retry);
+          retry = setTimeout(
+            () => {
+              if (stopped) return;
+              void open().then(
+                () => {
+                  if (!stopped && socket?.readyState === WebSocket.OPEN) failed("");
+                },
+                () => {
+                  if (!stopped) reconnect(attempt + 1);
+                },
+              );
+            },
+            Math.min(retryDelay * 2 ** attempt, 300_000),
+          );
           retry.unref();
         };
-        await connect();
-        await request("PATCH", hook, { active: true });
+        await open();
       },
       async stop() {
         stopped = true;
