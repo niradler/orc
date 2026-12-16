@@ -69,6 +69,7 @@ const DEFAULT_READ_MAX_BYTES = 256 * 1024;
 let logDir: string | null = null;
 let logFilePath: string | null = null;
 let fileFailed = false;
+let writeWarned = false;
 
 // bun test sets NODE_ENV=test; tests must not write into the user's real orc.log.
 function fileEnabled(): boolean {
@@ -135,7 +136,8 @@ function writeToFile(line: string): void {
     rotateIfNeeded(filePath);
     appendFileSync(filePath, `${line}\n`);
   } catch (error) {
-    fileFailed = true;
+    if (writeWarned) return;
+    writeWarned = true;
     process.stderr.write(
       `[orc] Not writing logs to ${filePath}: ${error instanceof Error ? error.message : error}\n`,
     );
