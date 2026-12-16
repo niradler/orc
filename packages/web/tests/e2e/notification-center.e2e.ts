@@ -211,6 +211,35 @@ test("read state is shared across pages and survives reload", async ({ page, req
   }
 });
 
+test("a read request stays under Needs you until it is answered", async ({ page, request }) => {
+  const source = await apiPost<HumanRequest>(request, "/human-requests", {
+    kind: "question",
+    title: "Still waiting on you",
+    prompt: "Answer me after a reload",
+    origin: { backend: "test", session_id: tid("pending-read"), request_id: "pending-read" },
+  });
+  try {
+    await gotoView(page, "notifications");
+    await notificationInbox(page)
+      .locator(`[data-source-id="${source.id}"]`)
+      .getByTestId("attention-review")
+      .click();
+    await expect
+      .poll(
+        async () =>
+          (await apiGet<NotificationPage>(request, "/notifications?limit=100")).notifications.find(
+            (item) => item.source_id === source.id,
+          )?.read_at,
+      )
+      .not.toBeNull();
+    await page.reload();
+    await notificationInbox(page).getByRole("button", { name: "Needs you" }).click();
+    await expect(notificationInbox(page).locator(`[data-source-id="${source.id}"]`)).toBeVisible();
+  } finally {
+    await apiPost(request, `/human-requests/${source.id}/cancel`, { version: source.version });
+  }
+});
+
 test("a request created by another client appears in an open inbox without polling", async ({
   page,
   request,

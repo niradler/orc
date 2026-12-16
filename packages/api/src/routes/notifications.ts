@@ -36,6 +36,7 @@ app.openapi(
         limit: z.coerce.number().int().min(1).max(100).default(50),
         offset: z.coerce.number().int().min(0).max(1000000).default(0),
         unread: z.enum(["true", "false"]).default("false"),
+        action: z.enum(["true", "false"]).default("false"),
         project_id: z.string().min(1).max(256).optional(),
       }),
     },
@@ -53,6 +54,7 @@ app.openapi(
           : query.project_id === "unassigned"
             ? null
             : query.project_id,
+        query.action === "true",
       ),
       200,
     );
