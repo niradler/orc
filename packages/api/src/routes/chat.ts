@@ -2695,7 +2695,17 @@ app.openapi(
     const source = await nativeSource(thread);
     // A stale watcher "running" claim must not pop the working panel on an idle
     // session: verify it against the native store before the chat trusts it.
-    const liveStatus = source && !running ? await settleStaleRun(source) : source?.status;
+    const turnEnded =
+      !running &&
+      !!thread.turn &&
+      thread.turn.status !== "running" &&
+      (source?.last_activity_at?.getTime() ?? 0) <= (thread.turn.lastHeartbeatAt ?? 0);
+    const liveStatus =
+      source && turnEnded && source.status === "running"
+        ? "idle"
+        : source && !running
+          ? await settleStaleRun(source)
+          : source?.status;
     const childWork = childWorkCounts(thread.id);
     return c.json({
       changed,
