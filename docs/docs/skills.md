@@ -30,7 +30,7 @@ orc skill import https://github.com/owner/repo
 orc skill export my-skill ./exported-skill
 ```
 
-User skills live under `~/.orc/skills/<name>/SKILL.md`; package skills live inside their package. Imported GitHub skills do not overwrite existing skills. Sync preserves local-only edits and pauses when upstream changes conflict.
+User skills live under `ORC_HOME/skills/<name>/SKILL.md` (default `~/.orc`); package skills live inside their package. Imported GitHub skills do not overwrite existing skills. Sync preserves local-only edits and pauses when upstream changes conflict.
 
 | Limit | Value |
 | --- | --- |
