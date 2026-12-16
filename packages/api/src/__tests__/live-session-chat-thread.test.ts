@@ -57,3 +57,10 @@ test("a native session backing a chat thread lists with the thread title", async
   };
   expect(hits.hits.find((hit) => hit.id === "chat-title-live")?.name).toBe("Scratch RL lead");
 });
+
+test("a stopped native session backing a chat thread lists with the chat's status", async () => {
+  const status = (await (await req(app, "GET", `/sessions/live/${thread.id}/status`)).json()) as {
+    status: string;
+  };
+  expect((await listed())?.status).toBe(status.status);
+});

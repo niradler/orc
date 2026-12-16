@@ -671,7 +671,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
       cwd: r.cwd ?? null,
       host: r.execution_host ?? null,
       pid: r.pid ?? null,
-      status: r.status,
+      status: thread && r.status === "stopped" ? "idle" : r.status,
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,
