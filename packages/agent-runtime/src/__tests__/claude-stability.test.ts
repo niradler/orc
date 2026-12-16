@@ -325,7 +325,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     options.abortController?.signal.addEventListener("abort", finish, { once: true });
     (async () => {
       for await (const user of prompt) {
-        const echo = ${originOnly} ? { origin: { kind: "human" } } : { user_message_uuid: user.uuid, user_message_uuids: [user.uuid] };
+        const echo = ${originOnly} ? { origin: { kind: "unclassified" } } : { user_message_uuid: user.uuid, user_message_uuids: [user.uuid] };
         const version = ${originOnly} ? "2.1.200" : "2.1.311";
         const self = ${originOnly} ? { origin: { kind: "task-notification" } } : {};
         emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: version });
