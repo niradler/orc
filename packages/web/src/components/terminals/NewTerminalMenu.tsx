@@ -186,7 +186,11 @@ function useDebounced(value: string, ms: number): string {
   return debounced;
 }
 
-export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean) {
+export function useTerminalLaunchDraft(
+  defaultHost: string | null,
+  open: boolean,
+  projectFolder?: string,
+) {
   const [prefs] = useState(() => readLaunchPrefs(storage));
   const [host, setHost] = useState<string | null>(defaultHost);
   const [cwd, setCwd] = useState(
@@ -206,10 +210,10 @@ export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean
     previouslyOpen.current = open;
     if (!open) setRemoteBrowsing(false);
     if (opening) {
-      const last = folderHistory(host).last;
+      const last = (host === defaultHost && projectFolder) || folderHistory(host).last;
       if (last) setCwd(last);
     }
-  }, [open, host]);
+  }, [open, host, defaultHost, projectFolder]);
   const folderPickerSession = useFolderPickerSession();
   const previousDefault = useRef(defaultHost);
   useEffect(() => {

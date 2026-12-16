@@ -230,7 +230,7 @@ import { activeTurns, type ChatTarget, registerChatControl, turnKey } from "../s
 import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps, sessionDirDeps } from "../terminals/service.js";
 import { voiceNotice } from "../voice.js";
-import { workspaceLaunch } from "../workspaces/service.js";
+import { projectFolderOn, workspaceLaunch } from "../workspaces/service.js";
 import { jobsRouter } from "./jobs.js";
 
 const logger = createLogger("api:chat");
@@ -1868,20 +1868,23 @@ async function newThread(
     worktree?: boolean | undefined;
   },
   providerId?: string,
+  projectId?: string,
 ): Promise<ChatThread> {
   const normalizedAgent = agent ? canonicalAgentId(agent) : undefined;
   const config = providerChatDefaults(providerId, normalizedAgent, chatMockEnabled());
   if (normalizedAgent) config.agent = normalizedAgent;
   if (model !== undefined) config.model = model;
   const host = launch ? selectedTerminalHost(loadConfig(), launch.host) : resolveExecHost();
-  const cwd = launch
-    ? await prepareSessionDirectory(
-        { ...launch, worktree: false },
-        sessionDirDeps(await launchDeps(loadConfig(), host), host),
-      )
-    : host.kind === "ssh"
-      ? await hostHome(host)
-      : userHome();
+  const projectFolder = launch?.cwd?.trim() ? undefined : projectFolderOn(projectId, host);
+  const cwd =
+    launch || projectFolder
+      ? await prepareSessionDirectory(
+          { ...launch, ...(projectFolder ? { cwd: projectFolder } : {}), worktree: false },
+          sessionDirDeps(await launchDeps(loadConfig(), host), host),
+        )
+      : host.kind === "ssh"
+        ? await hostHome(host)
+        : userHome();
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: "New chat",
@@ -3689,7 +3692,14 @@ async function openChat(
       : body.workspace;
   let thread = body.threadId
     ? requireThread(body.threadId)
-    : await newThread(body.agent, body.model, undefined, workspace, body.providerId);
+    : await newThread(
+        body.agent,
+        body.model,
+        undefined,
+        workspace,
+        body.providerId,
+        body.projectId,
+      );
   if (!body.threadId && body.projectId) thread.projectId = body.projectId;
   if (thread.assistant && (body.secret_refs !== undefined || uploads.length))
     throw new ForbiddenError("The Assistant cannot receive files or secret references.");

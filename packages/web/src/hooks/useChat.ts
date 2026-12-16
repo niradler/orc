@@ -1374,7 +1374,7 @@ function useChatStore(desktopViewport: boolean) {
           let workspace = current.workspace;
           if (!thread && !workspace) {
             const ssh = await api.ssh.get();
-            const last = folderHistory(ssh.host).last;
+            const last = current.projectId ? undefined : folderHistory(ssh.host).last;
             workspace = { host: ssh.host, ...(last ? { cwd: last } : {}), worktree: false };
           }
           if (!thread && workspace?.cwd) rememberFolder(workspace.host ?? null, workspace.cwd);
