@@ -248,6 +248,33 @@ function userMessage(content: string, uuid: NonNullable<SDKUserMessage["uuid"]>)
   return { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null };
 }
 
+function answeredUuid(msg: SDKResultMessage, answered: readonly string[], uuid: string): boolean {
+  return answered.includes(uuid) || ("user_message_uuid" in msg && msg.user_message_uuid === uuid);
+}
+
+/**
+ * True when a result closes a turn the CLI started on its own (a task-notification
+ * for orphaned background work, a scheduled trigger) rather than the prompt ORC
+ * sent. Correlates by the echoed client uuid when the CLI sends one, else by the
+ * turn's non-human origin. Producers that send neither are trusted as before.
+ */
+function isSelfInitiatedResult(
+  msg: SDKResultMessage,
+  turn: { promptUuid?: string; pendingSteers: ReadonlySet<string> },
+  answered: readonly string[],
+): boolean {
+  const own = turn.promptUuid;
+  if (!own) return false;
+  if (answeredUuid(msg, answered, own)) return false;
+  const trigger = "user_message_uuid" in msg ? msg.user_message_uuid : undefined;
+  if (typeof trigger === "string" || answered.length > 0) {
+    // Echoed: it is ours only if it names this prompt or one of our steers.
+    return ![trigger, ...answered].some((id) => id && turn.pendingSteers.has(id));
+  }
+  const origin = msg.origin?.kind;
+  return origin !== undefined && origin !== "human";
+}
+
 function messageUuid(): NonNullable<SDKUserMessage["uuid"]> {
   return crypto.randomUUID() as NonNullable<SDKUserMessage["uuid"]>;
 }
@@ -381,6 +408,13 @@ type ClaudeTurn = {
    * turn stays open until every delivered steer has had its run.
    */
   readonly pendingSteers: Set<string>;
+  /**
+   * Client uuid of the prompt that opened this turn. A resumed CLI can first run
+   * a self-initiated turn (a task-notification for work orphaned by a crash);
+   * its result does not answer this prompt, so the turn stays open for the real
+   * reply.
+   */
+  promptUuid?: NonNullable<SDKUserMessage["uuid"]>;
 };
 
 type ClaudeStream = {
@@ -491,7 +525,7 @@ class ClaudeSDKSession implements AgentSession {
     };
   }
 
-  private activateTurn(stream: ClaudeStream): void {
+  private activateTurn(stream: ClaudeStream): ClaudeTurn {
     const turn: ClaudeTurn = {
       submittedAt: Date.now(),
       stopping: false,
@@ -508,6 +542,7 @@ class ClaudeSDKSession implements AgentSession {
     if (stream.observedModel) this.push({ type: "model", data: stream.observedModel });
     for (const task of this.runningBackgroundTasks())
       this.push({ type: "background_task", data: task });
+    return turn;
   }
 
   private async startTurn(prompt: string): Promise<void> {
@@ -524,8 +559,9 @@ class ClaudeSDKSession implements AgentSession {
         this.eventQueue = this.eventQueue.filter((event) => event.type !== "result");
         if (this.turn) return this.steer(prompt);
       } else this.eventQueue.length = 0;
-      this.activateTurn(this.stream);
-      this.stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
+      const turn = this.activateTurn(this.stream);
+      turn.promptUuid = messageUuid();
+      this.stream.input.push(userMessage(prompt, turn.promptUuid)).catch(() => {});
       return;
     }
 
@@ -562,10 +598,11 @@ class ClaudeSDKSession implements AgentSession {
       finished: Promise.resolve(),
     };
     this.stream = stream;
-    this.activateTurn(stream);
+    const turn = this.activateTurn(stream);
+    turn.promptUuid = messageUuid();
     // The initial prompt rides the same streaming input as steers; nobody
     // awaits its delivery ack, but a teardown rejection must not be unhandled.
-    stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
+    stream.input.push(userMessage(prompt, turn.promptUuid)).catch(() => {});
     stream.finished = this.driveStream(stream);
   }
 
@@ -1552,11 +1589,19 @@ class ClaudeSDKSession implements AgentSession {
           }
           this.runtimeSessionId = msg.session_id;
           if (!turn || turn.closing) continue;
-          turn.lastResult = msg;
           const answered =
             "user_message_uuids" in msg && Array.isArray(msg.user_message_uuids)
               ? msg.user_message_uuids
               : [];
+          if (!turn.stopping && !msg.is_error && isSelfInitiatedResult(msg, turn, answered)) {
+            logger.debug("Claude result answered a self-initiated turn; waiting for the reply", {
+              origin: msg.origin?.kind,
+            });
+            continue;
+          }
+          if (turn.promptUuid && answeredUuid(msg, answered, turn.promptUuid))
+            delete turn.promptUuid;
+          turn.lastResult = msg;
           for (const id of answered) turn.pendingSteers.delete(id);
           const trigger = "user_message_uuid" in msg ? msg.user_message_uuid : undefined;
           if (typeof trigger === "string") turn.pendingSteers.delete(trigger);

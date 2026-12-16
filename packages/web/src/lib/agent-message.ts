@@ -161,10 +161,24 @@ export function splitAgentMessage(text: string): AgentMessagePart[] {
  * the exact bytes stay intact. Null when the turn starts with its context
  * block or has none.
  */
+// A replayed continuation (recovery, fork, relaunch, account switch) always
+// opens with its bracketed ORC header and closes with this marker.
+const CONTINUATION_HEADER = /^\[ORC (?:recovery|fork|Assistant relaunch|account switch)\] /;
+const CONTINUATION_END = "\n--- End of prior conversation ---";
+
 export function splitTurnPreamble(text: string): { preamble: string; rest: string } | null {
   const context = splitAgentMessage(text).find(
     (part) => part.kind === "context" && part.tag === ORC_CONTEXT_TAG,
   );
+  if (!context && CONTINUATION_HEADER.test(text)) {
+    // Turns sent without a context block (no webchat source) still must not show
+    // the agent-only continuation as the human's text.
+    const end = text.indexOf(CONTINUATION_END);
+    if (end < 0) return null;
+    const cut = end + CONTINUATION_END.length;
+    const rest = text.slice(cut).replace(/^\s+/, "");
+    return { preamble: text.slice(0, text.length - rest.length), rest };
+  }
   if (!context || context.offset === 0) return null;
   const preamble = text.slice(0, context.offset);
   if (!preamble.trim()) return null;

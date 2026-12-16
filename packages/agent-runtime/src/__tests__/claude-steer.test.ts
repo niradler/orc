@@ -619,3 +619,64 @@ try {
 `,
   );
 });
+
+// #811: after a crashed turn, a resumed CLI first runs a self-initiated
+// task-notification turn for orphaned background work, then answers the
+// delivered prompt. Only the second result answers ORC's message.
+test("a resumed session waits past a self-initiated notification turn for the real reply", () => {
+  expectSuccess(
+    harness(`async (handle, msg) => {
+      if (handle.received.length !== 1) return;
+      handle.emit({type:"system",subtype:"init",session_id:"resume-fixture"});
+      handle.emit({type:"system",subtype:"task_notification",task_id:"orphan-1",status:"failed"});
+      handle.emit(textMessage("No response requested."));
+      handle.emit(resultMessage("resume-fixture", undefined, { origin: { kind: "task-notification" } }));
+      await Bun.sleep(30);
+      handle.emit(textMessage("real reply"));
+      handle.emit(resultMessage("resume-fixture", msg.uuid, { origin: { kind: "human" } }));
+      handle.finish();
+    }`) +
+      `
+const resumed = await createBackend("claude").resumeSession("resume-fixture", {cwd:process.cwd(),orcMcp:false,executionHost:null});
+try {
+  await resumed.send("the delivered message");
+  const events = [];
+  for await (const event of resumed.events()) events.push(event);
+  if (queries.length !== 1) throw new Error("expected one native query, got " + queries.length);
+  if (queries[0].options.resume !== "resume-fixture") throw new Error("query did not resume the native session");
+  const results = events.filter((event) => event.type === "result");
+  if (results.length !== 1) throw new Error("expected one result, got " + results.length);
+  if (results[0].data.runtimeSessionId !== "resume-fixture") throw new Error("native session changed");
+  if (resumed.getRuntimeSessionId() !== "resume-fixture") throw new Error("session id drifted");
+  const text = events.filter((event) => event.type === "text").map((event) => event.data).join("");
+  if (!text.includes("real reply")) throw new Error("real reply missing: " + text);
+  if (events.findIndex((event) => event.type === "result") < events.findIndex((event) => event.type === "text" && event.data.includes("real reply")))
+    throw new Error("turn ended before the real reply");
+  console.log("verified");
+} finally { await resumed.close(); await session.close(); }
+`,
+  );
+});
+
+test("a result echoing another client's uuid does not end this turn", () => {
+  expectSuccess(
+    harness(`async (handle, msg) => {
+      if (handle.received.length !== 1) return;
+      handle.emit({type:"system",subtype:"init",session_id:"echo-fixture"});
+      handle.emit(resultMessage("echo-fixture", "00000000-0000-4000-8000-000000000000", { user_message_uuids: ["00000000-0000-4000-8000-000000000000"] }));
+      handle.emit(textMessage("answer"));
+      handle.emit(resultMessage("echo-fixture", msg.uuid, { user_message_uuids: [msg.uuid] }));
+      handle.finish();
+    }`) +
+      `
+try {
+  await session.send("question");
+  const events = await drain();
+  const results = events.filter((event) => event.type === "result");
+  if (results.length !== 1) throw new Error("expected one result, got " + results.length);
+  if (!events.some((event) => event.type === "text" && event.data.includes("answer"))) throw new Error("answer missing");
+  console.log("verified");
+} finally { await session.close(); }
+`,
+  );
+});

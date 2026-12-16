@@ -129,6 +129,16 @@ describe("turn preamble display", () => {
     expect(`${split?.preamble}${split?.rest}`).toBe(source);
   });
 
+  test("a recovery continuation without a context block is preamble, not user text", () => {
+    const preamble =
+      "[ORC recovery] This conversation could not resume its previous agent session, so it continues on a fresh one.\n\n<chat-history>\nUser: hi\n</chat-history>\n\n--- End of prior conversation ---";
+    const source = `${preamble}\n\nwhat now?`;
+    const split = splitTurnPreamble(source);
+    expect(split?.rest).toBe("what now?");
+    expect(`${split?.preamble}${split?.rest}`).toBe(source);
+    expect(splitTurnPreamble("[ORC recovery] typed by hand, no marker")).toBeNull();
+  });
+
   test("a turn that starts with its context block has no preamble", () => {
     expect(splitTurnPreamble(`${context}\n\nshow my tasks`)).toBeNull();
   });
