@@ -1,4 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { backendSupportsToolAllowlist } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
@@ -389,7 +391,17 @@ function assertAgentDestination(
   settings: JobSettings | null | undefined,
   environment: JobEnvironment | null | undefined,
 ): void {
-  if (action.type !== "agent" || !["a2a", "agentapi"].includes(action.agent)) return;
+  if (action.type !== "agent") return;
+  const config = loadConfig().agent_loop;
+  const agent = action.agent === "default" ? config.default_backend : action.agent;
+  if (
+    action.permissions === "read_only" &&
+    !backendSupportsToolAllowlist(config.acp_commands?.[agent] ? "acp" : agent)
+  )
+    throw new ValidationError(
+      `Backend ${agent} cannot enforce read-only tools. Choose another permission level or a backend that supports it.`,
+    );
+  if (!["a2a", "agentapi"].includes(action.agent)) return;
   if (
     settings?.host !== undefined ||
     settings?.workspace?.mode === "worktree" ||

@@ -297,6 +297,28 @@ test("should run an agent through the backend registry, link its session and bou
   expect(await getDb().select().from(tasks)).toHaveLength(1);
 });
 
+test("rejects read-only permissions for a backend that cannot enforce a tool whitelist", async () => {
+  const action = { type: "agent", agent: "codex-cli", prompt: "Look only" };
+  const create = await req(app, "POST", "/jobs", {
+    name: "codex-read-only",
+    trigger_type: "manual",
+    action: { ...action, permissions: "read_only" },
+  });
+  expect(create.status).toBe(400);
+  expect(await create.text()).toContain("Backend codex-cli cannot enforce read-only tools");
+  const job = await (
+    await req(app, "POST", "/jobs", {
+      name: "codex-ask",
+      trigger_type: "manual",
+      action: { ...action, permissions: "ask" },
+    })
+  ).json();
+  const update = await req(app, "PATCH", `/jobs/${job.id}`, {
+    action: { ...action, permissions: "read_only" },
+  });
+  expect(update.status).toBe(400);
+});
+
 test("should map agent permissions into the job session and upgrade stored legacy actions", async () => {
   mode = "success";
   const readOnly = await (
