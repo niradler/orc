@@ -51,6 +51,7 @@ import {
 } from "../terminals/service.js";
 import {
   projectById,
+  projectFolderOn,
   projectWorkspaceConfig,
   resolveProjectForPath,
   workspaceLaunch,
@@ -533,8 +534,9 @@ app.openapi(createTerminalRoute, async (c) => {
     deps,
     host.kind === "ssh",
   );
+  const requestedCwd = body.cwd?.trim() ? body.cwd : projectFolderOn(body.project_id, host);
   const launch = configureProviderLaunch(
-    await buildLaunch({ kind, cwd: body.cwd }, deps),
+    await buildLaunch({ kind, cwd: requestedCwd }, deps),
     body.dev ? undefined : body.providerId,
     false,
     options,
@@ -545,7 +547,7 @@ app.openapi(createTerminalRoute, async (c) => {
   }
   manager.assertCapacity();
   const cwd = await prepareSessionDirectory(
-    { cwd: body.cwd, worktree: body.worktree },
+    { cwd: requestedCwd, worktree: body.worktree },
     { ...sessionDirDeps(deps, host), validateDirectory: checkPlannedRules },
   );
   if (launch.kind !== "shell") checkRules(cwd);
