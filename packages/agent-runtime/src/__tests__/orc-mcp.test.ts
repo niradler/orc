@@ -386,6 +386,20 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
       expect(strict?.strictMcpConfig).toBe(true);
       expect((await open?.canUseTool("mcp__mail__search", {}))?.behavior).toBe("allow");
       expect((await open?.canUseTool("mcp__mail__send", {}))?.behavior).toBe("deny");
+      type Guard = (input: Record<string, unknown>) => Promise<{
+        hookSpecificOutput?: { permissionDecision?: string };
+      }>;
+      const guard = (open?.hooks?.PreToolUse as { hooks: Guard[] }[] | undefined)?.at(-1)?.hooks[0];
+      const decide = async (tool_name: string) =>
+        (await guard?.({ hook_event_name: "PreToolUse", tool_name, tool_input: {} }))
+          ?.hookSpecificOutput?.permissionDecision;
+      expect(await decide("mcp__mail__send")).toBe("deny");
+      expect(await decide("mcp__mail__search")).toBeUndefined();
+      expect(await decide("mcp__orc__task_update")).toBeUndefined();
+      expect(await decide("Read")).toBeUndefined();
+      expect((strict?.hooks?.PreToolUse as unknown[] | undefined)?.length).toBe(
+        ((open?.hooks?.PreToolUse as unknown[] | undefined)?.length ?? 0) - 1,
+      );
     } finally {
       await connector.close();
       await orcOnly.close();
@@ -439,7 +453,7 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
       await connector.send("go");
       await Bun.sleep(20);
       expect(at("--tools")).toBe("Read,mcp__mail__search");
-      expect(cmd).not.toContain("--strict-mcp-config");
+      expect(cmd).toContain("--strict-mcp-config");
     } finally {
       spawnSpy.mockRestore();
       whichSpy.mockRestore();

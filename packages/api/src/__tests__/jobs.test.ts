@@ -575,5 +575,25 @@ describe("Jobs CRUD", () => {
     expect((await req(app, "PATCH", `/jobs/${second.id}`, { name: "other-job-name" })).status).toBe(
       200,
     );
+    getSqlite()
+      .query("INSERT INTO assistant_bindings(instance_id,project_id) VALUES(?,?)")
+      .run("dup-name-helper", owner.id);
+    try {
+      const hidden = await req(
+        app,
+        "POST",
+        "/jobs",
+        { name: "shared-job-name", command: "echo three", trigger_type: "manual" },
+        { "X-ORC-Session": "dup-name-agent" },
+      );
+      expect(hidden.status).toBe(409);
+      expect((await hidden.json()).error).toBe(
+        'Job name "shared-job-name" is already used by another job',
+      );
+    } finally {
+      getSqlite()
+        .query("DELETE FROM assistant_bindings WHERE instance_id=?")
+        .run("dup-name-helper");
+    }
   });
 });

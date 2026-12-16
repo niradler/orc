@@ -168,7 +168,7 @@ export class Searcher {
       timings.semantic = performance.now() - t;
     }
 
-    // Group chunks by document; a document scores by its best chunk, plus 0.1 x its next two outside semantic mode.
+    // Group chunks by document; a document scores by its best chunk plus a small multi-match bonus.
     const chunks = this.e.idx.getChunks([...fused.keys()]);
     const docIds = [...new Set(chunks.map((c) => c.document_id))];
     const docs = new Map<string, DocRow>();
