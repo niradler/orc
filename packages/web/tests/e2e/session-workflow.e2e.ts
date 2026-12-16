@@ -99,6 +99,7 @@ for (const width of [1440, 390]) {
       await picker.getByTestId("session-task-option").click();
       await expect(picker).toBeHidden();
       await page.goto(`/chat?project=${project.id}&sessionView=${session?.id}&inspector=overview`);
+      await page.getByTestId("inventory-grouped").click();
       const attached = page.getByTestId("session-inspector-tasks");
       await attached.locator("summary").click();
       await expect(attached.getByTestId("session-inspector-tasks-link")).toHaveCount(2);

@@ -1,48 +1,54 @@
-import { agentDefinition, agentDefinitionIds } from "@orc/core/agent-instance-files";
-import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
+import { agentDefinition, agentDefinitionIds } from "@orcai/core/agent-instance-files";
+import { type AgentPermission, optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
 import {
   createAgent,
   deleteAgent,
   discoverAgents,
   readAgent,
   updateAgent,
-} from "@orc/core/agent-service";
-import { ChannelSendSchema, ChannelUpdateSchema } from "@orc/core/channels";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orc/core/coding-agents";
-import { clearSetupDismissal, loadConfig, resolveApiBase } from "@orc/core/config";
+} from "@orcai/core/agent-service";
+import { ChannelSendSchema, ChannelUpdateSchema } from "@orcai/core/channels";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import { AGENT_ID_PATTERN, CODING_AGENT_IDS, CODING_AGENTS } from "@orcai/core/coding-agents";
+import {
+  clearSetupDismissal,
+  loadConfig,
+  resolveApiBase,
+  resolveDashboardBase,
+} from "@orcai/core/config";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   OrcError,
   ValidationError,
-} from "@orc/core/errors";
-import { ALIAS_PATTERN } from "@orc/core/exec-host";
-import { FactoryReportSchema } from "@orc/core/factory-report";
-import { templateCatalog } from "@orc/core/flow-templates";
-import { isGitRemoteUrl } from "@orc/core/git-remote";
+} from "@orcai/core/errors";
+import { ALIAS_PATTERN } from "@orcai/core/exec-host";
+import { FactoryReportSchema } from "@orcai/core/factory-report";
+import { templateCatalog } from "@orcai/core/flow-templates";
+import { isGitRemoteUrl } from "@orcai/core/git-remote";
 import {
   GithubSyncConfigSchema,
   type GithubSyncState,
   validateGithubTaskEdit,
-} from "@orc/core/github-sync";
-import { GoalSpecSchema } from "@orc/core/goal";
+} from "@orcai/core/github-sync";
+import { GoalSpecSchema } from "@orcai/core/goal";
 import {
   CommandSpecSchema,
   HumanRequestInputSchema,
   HumanRequestSchema,
   SecretClaimResultSchema,
-} from "@orc/core/human-requests";
-import { shortId, ulid } from "@orc/core/ids";
-import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orc/core/job-input";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/human-requests";
+import { shortId, ulid } from "@orcai/core/ids";
+import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orcai/core/job-input";
+import { JobSettingsSchema } from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
 import {
   commandOptions,
   MonitorCreateFields,
   MonitorCreateSchema,
   monitorInputs,
-} from "@orc/core/monitors";
+} from "@orcai/core/monitors";
 import {
   createPackage,
   deletePackage,
@@ -51,12 +57,16 @@ import {
   readPackage,
   readPackageFile,
   updatePackage,
-} from "@orc/core/package-service";
-import { PortForwardIdSchema, PortForwardInputSchema } from "@orc/core/port-proxy";
-import { providerChatDefaults } from "@orc/core/provider-service";
-import type { ProviderSettings } from "@orc/core/providers";
+} from "@orcai/core/package-service";
+import { PortForwardIdSchema, PortForwardInputSchema } from "@orcai/core/port-proxy";
+import { providerChatDefaults } from "@orcai/core/provider-service";
+import type { ProviderSettings } from "@orcai/core/providers";
 import {
+  ChatDataSchema,
+  HTML_PAD_GUIDANCE,
+  HTML_PAD_STARTER,
   MAX_EXPIRES_AT,
+  readChatData,
   SCRATCHPAD_KINDS,
   SCRATCHPAD_TAGS_MAX,
   SCRATCHPAD_TITLE_MAX,
@@ -65,10 +75,10 @@ import {
   ScratchpadContentUrlSchema,
   type ScratchpadKind,
   type ScratchpadListItem,
-} from "@orc/core/scratchpad";
-import { registerRedactedSecrets } from "@orc/core/secret-redactor";
-import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orc/core/session-archive";
-import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orc/core/session-handoff";
+} from "@orcai/core/scratchpad";
+import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
+import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orcai/core/session-archive";
+import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orcai/core/session-handoff";
 import {
   SESSION_MESSAGE_MAX_BODY,
   SessionAssociationSchema,
@@ -77,36 +87,39 @@ import {
   SessionMessageCreateSchema,
   SessionMessageModeSchema,
   SessionMessageResultSchema,
+  SessionNotifySchema,
   SessionSpawnSchema,
   type SessionStatus,
   SessionStatusSchema,
   SessionUpdateSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
-} from "@orc/core/session-messages";
-import { type SkillDownload, SkillDownloadSchema } from "@orc/core/skill-download";
+} from "@orcai/core/session-messages";
+import { type SkillDownload, SkillDownloadSchema } from "@orcai/core/skill-download";
 import {
   createSkill as createSkillFs,
   type SkillFileInput,
   type SkillFull,
   type SkillRefContent,
-} from "@orc/core/skill-service";
-import { SkillUpdateSchema } from "@orc/core/skill-update";
-import { type TeamRequest, TeamRequestSchema } from "@orc/core/team";
-import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orc/core/ttl";
-import type { TaskStatus } from "@orc/core/types";
-import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orc/core/types";
-import { AuditLog } from "@orc/db/audit";
-import { getDb, getSqlite } from "@orc/db/client";
-import { projectKbCount } from "@orc/db/kb";
-import { KbDigestStore } from "@orc/db/kb-digest";
+} from "@orcai/core/skill-service";
+import { SkillUpdateSchema } from "@orcai/core/skill-update";
+import { type TeamRequest, TeamRequestSchema } from "@orcai/core/team";
+import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orcai/core/ttl";
+import type { TaskStatus } from "@orcai/core/types";
+import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orcai/core/types";
+import { AuditLog } from "@orcai/db/audit";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projectKbCount } from "@orcai/db/kb";
+import { KbDigestStore } from "@orcai/db/kb-digest";
 import {
+  GLOBAL_MEMORY,
   MEMORY_DESCRIPTION_MAX,
   MEMORY_PRIORITY_MAX,
   type MemoryListItem,
   type MemoryListSort,
+  type MemoryPrincipal,
   MemoryStore,
-} from "@orc/db/memories";
+} from "@orcai/db/memories";
 import {
   comments,
   job_run_logs,
@@ -116,18 +129,18 @@ import {
   sessions,
   task_links,
   tasks,
-} from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { AgentProjectAccess, SessionMessageStore } from "@orc/db/session-messages";
-import { SkillHistory, type SkillListSort } from "@orc/db/skill-history";
-import { withTaskAudit } from "@orc/db/task-audit";
-import { executeJob } from "@orc/runner/executor";
-import { addTaskComment, updateTaskStatus } from "@orc/task-service";
+} from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
+import { SkillHistory, type SkillListSort } from "@orcai/db/skill-history";
+import { withTaskAudit } from "@orcai/db/task-audit";
+import { executeJob } from "@orcai/runner/executor";
+import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { orcApi, orcApiBase } from "./api-client.js";
+import { orcApi } from "./api-client.js";
 import type { ElicitFn } from "./code-mode.js";
-import { callFactoryTool, factoryTools } from "./factory-tools.js";
+import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
 import { executePreviewTool, type PreviewScope, previewToolDefinitions } from "./preview-tools.js";
 import type { McpProject } from "./project-scope.js";
@@ -197,9 +210,16 @@ const sessionSendToolSchema = z
       .string()
       .min(1)
       .max(200)
+      .optional()
       .describe(
-        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation.',
+        'Target: an ORC session id from session_start/session_list/session_status, a live id, a unique native agent session id, or "assistant" for the current ORC Assistant conversation. Omit when replying with reply_to.',
       ),
+    reply_to: SessionMessageCreateSchema.shape.reply_to.describe(
+      "Reply to an incoming request message id; the destination is the request's verified sender, so session_id is not needed.",
+    ),
+    request_id: SessionMessageCreateSchema.shape.request_id.describe(
+      "Reuse this ID only to retry the same message. A retry returns its receipt without interrupting or steering again.",
+    ),
     prompt: z
       .string()
       .trim()
@@ -219,16 +239,16 @@ const sessionSendToolSchema = z
       "notify only: links shown on the card: {kind:'pad',id}, {kind:'task',id}, {kind:'kb',kb_id,document_id} or {kind:'url',url}, each with an optional label.",
     ),
   })
-  .strict();
+  .strict()
+  .refine((input) => input.session_id || input.reply_to, {
+    message: "Provide session_id or reply_to.",
+  });
 const sessionSpawnToolSchema = SessionSpawnSchema.omit({ project_id: true, notify: true }).extend({
   project: projectParam,
   agent: harnessParam,
-  notify: z
-    .boolean()
-    .optional()
-    .describe(
-      "Push the child's final reply, failure, stop or human question into this session (default true; coordinator connections default to false and use session_wait/session_status instead). On a coordinator connection, true makes ORC run the coordinator session's own turn to process the note.",
-    ),
+  notify: SessionNotifySchema.optional().describe(
+    'What to forward from the child into this session: "auto" (default) sends lifecycle cards always and replies only for turns you started; "all" forwards every lifecycle event plus replies; "final" sends one compact report at the child\'s terminal outcome; "none" sends nothing. Coordinator connections default to "none" and use session_wait/session_status instead.',
+  ),
 });
 const sessionListToolSchema = z
   .object({
@@ -309,6 +329,18 @@ const sessionOptionsToolSchema = z
       ),
   })
   .strict();
+const globalMemoryParam = z
+  .boolean()
+  .optional()
+  .describe(
+    "Select only explicitly shared global facts. Omit project. Writes require Assistant or a granted agent. Otherwise propose via session_send to assistant.",
+  );
+const memoryScope = z
+  .object({ project: projectParam, global: globalMemoryParam })
+  .refine(
+    (input) => !input.global || input.project === undefined,
+    "Pass global or project, not both",
+  );
 const memoryNameParam = z.string().min(1).max(64).describe("Memory name, e.g. 'api-port'");
 const memoryPriorityParam = z
   .number()
@@ -614,7 +646,7 @@ export const toolDefinitions = [
     name: "session_start",
     projectDefault: (input) => input.cwd === undefined,
     description:
-      "Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project's checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify (default true; false for coordinators) ORC queues the child's final reply, failure, stop or human question for your next safe point without interrupting your turn.",
+      'Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project\'s checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify ("auto" by default; coordinators default to "none") ORC forwards the child\'s lifecycle events and, for turns you started, its reply for your next safe point without interrupting your turn; "all", "final" and "none" override that.',
     inputSchema: sessionSpawnToolSchema,
   },
   {
@@ -767,9 +799,10 @@ export const toolDefinitions = [
     description:
       "List memories (name, description, priority, reads). Pass project to scope to one project; without " +
       "it, persistent agents use their private home and unscoped clients list accessible projects. Defaults to the 30 most read; " +
-      "q searches name and description. Read one with memory_read. Memories are short project facts; " +
+      "q searches name and description. Read one with memory_read. Memories are short project or shared facts; " +
       "procedures and long guidance are skills.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       q: z.string().optional().describe("Search name and description"),
       sort: z
         .enum(["reads", "recent", "priority"])
@@ -784,22 +817,25 @@ export const toolDefinitions = [
         .max(500)
         .optional()
         .describe(`Max memories to return (default ${MEMORY_LIST_LIMIT})`),
-      project: projectParam,
     }),
   },
   {
     name: "memory_read",
     description: "Read a memory by name. Counts a read, which ranks the memory higher in lists.",
-    inputSchema: z.object({ name: memoryNameParam, project: projectParam }),
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
+      name: memoryNameParam,
+    }),
   },
   {
     name: "memory_create",
     description:
-      "Save a short project fact. Persistent agents default to private memory. Pass project explicitly for a shared fact. Supply a name (lowercase-hyphenated, unique in " +
+      "Save a short fact. Persistent agents default to private memory. Pass project for one project or global:true for all projects. Supply a name (lowercase-hyphenated, unique in " +
       "the project), a description (≤300 chars) saying when it matters, and content (≤800 chars by default). " +
       "Longer guidance or a procedure belongs in a skill (skill_create). Check memory_list first and " +
       "memory_update an existing memory instead of creating a near-duplicate.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       description: z
         .string()
@@ -808,7 +844,6 @@ export const toolDefinitions = [
         .describe("When this memory matters"),
       content: z.string().min(1).describe("The fact itself"),
       priority: memoryPriorityParam,
-      project: projectParam,
     }),
   },
   {
@@ -816,40 +851,43 @@ export const toolDefinitions = [
     description:
       "Update a memory's description, content or priority. Only the fields you pass change; " +
       "priority null clears the score. The previous state stays in memory_history.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       description: z.string().min(1).max(MEMORY_DESCRIPTION_MAX).optional(),
       content: z.string().min(1).optional(),
       priority: memoryPriorityParam,
       reason: z.string().max(2000).optional().describe("Why it changed"),
-      project: projectParam,
     }),
   },
   {
     name: "memory_delete",
     description: "Delete a memory that is wrong or no longer useful. memory_revert can restore it.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       reason: z.string().max(2000).optional(),
-      project: projectParam,
     }),
   },
   {
     name: "memory_history",
     description: "Changes to a memory, newest first, with the state before and after each change.",
-    inputSchema: z.object({ name: memoryNameParam, project: projectParam }),
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
+      name: memoryNameParam,
+    }),
   },
   {
     name: "memory_revert",
     description:
       "Restore the state from before a change (reverting a creation deletes the memory). " +
       "expected_change_id must be the latest change from memory_history.",
-    inputSchema: z.object({
+    projectDefault: (input) => !input.global,
+    inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       change_id: z.string().min(1),
       expected_change_id: z.string().min(1),
       reason: z.string().trim().min(1).max(2000),
-      project: projectParam,
     }),
   },
   {
@@ -892,12 +930,13 @@ export const toolDefinitions = [
   {
     name: "pad_create",
     description:
-      "Create a scratchpad. kind doc = markdown (```mermaid blocks render as diagrams), diagram = " +
+      "Create a scratchpad (use the ORC HTML kit for light/dark pages by default). " +
+      "kind doc = markdown (```mermaid blocks render as diagrams), diagram = " +
       'an .excalidraw file ({"type":"excalidraw","elements":[...]}; omit content for an empty ' +
       "canvas), html = a standalone page shown in a sandboxed frame; if the human chooses to " +
       "render it with ORC access, `window.orc.fetch(path, init)` calls the ORC API as them " +
       "(check `window.orc` and fall back to sample data; pin CDN scripts with integrity). " +
-      "Linked to this agent session " +
+      `${HTML_PAD_GUIDANCE} ${HTML_PAD_STARTER} Linked to this agent session ` +
       "by default. Returns the id, revision and a deep link to share with the human. Most pads " +
       "are temporary: pass a ttl (1h, 7d); omit it only for a durable pad. pinned:true " +
       "exempts a pad from its expiry. For large content create it empty, then pad_update with via:'url'.",
@@ -938,33 +977,49 @@ export const toolDefinitions = [
   {
     name: "pad_update",
     description:
-      "Edit an existing scratchpad. Read its current content, preserve human edits, then pass if_revision from pad_get to guard against concurrent changes. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision.",
-    inputSchema: z.object({
-      id: z.string().min(1).max(64),
-      title: z.string().trim().min(1).max(SCRATCHPAD_TITLE_MAX).optional(),
-      content: z.string().optional(),
-      project: z.string().min(1).nullable().optional().describe("Project name, or null to unlink"),
-      tags: z.array(z.string().min(1).max(64)).max(SCRATCHPAD_TAGS_MAX).optional(),
-      ttl: z
-        .string()
-        .trim()
-        .min(1)
-        .max(16)
-        .nullable()
-        .optional()
-        .describe("Expire after a duration such as 1h or 7d; null clears the expiry"),
-      expires_at: z
-        .number()
-        .int()
-        .positive()
-        .nullable()
-        .optional()
-        .describe("Epoch-seconds deadline; null clears the expiry"),
-      pinned: z.boolean().optional().describe("Never auto-expire this pad"),
-      keep_alive: z.boolean().optional().describe("Extend the expiry on each edit"),
-      if_revision: z.number().int().min(1).optional(),
-      via: z.enum(["inline", "url"]).optional().describe("url: return an upload_url instead"),
-    }),
+      "Edit a scratchpad (use the ORC HTML kit for light/dark pages by default). " +
+      "For a JSON doc tagged chat-data send patch with changed top-level fields only. Nested values replace whole fields. Read current content, preserve human edits and pass if_revision from pad_get. Content replaces the entire file. Use via:'url' alone for a large upload. If the revision changed, re-read the pad. A signed upload URL allows one write at the current revision. " +
+      `For HTML, preserve existing kit pins and intentional custom designs. ${HTML_PAD_GUIDANCE}`,
+    inputSchema: z
+      .object({
+        id: z.string().min(1).max(64),
+        title: z.string().trim().min(1).max(SCRATCHPAD_TITLE_MAX).optional(),
+        content: z.string().optional(),
+        project: z
+          .string()
+          .min(1)
+          .nullable()
+          .optional()
+          .describe("Project name, or null to unlink"),
+        tags: z.array(z.string().min(1).max(64)).max(SCRATCHPAD_TAGS_MAX).optional(),
+        ttl: z
+          .string()
+          .trim()
+          .min(1)
+          .max(16)
+          .nullable()
+          .optional()
+          .describe("Expire after a duration such as 1h or 7d; null clears the expiry"),
+        expires_at: z
+          .number()
+          .int()
+          .positive()
+          .nullable()
+          .optional()
+          .describe("Epoch-seconds deadline; null clears the expiry"),
+        pinned: z.boolean().optional().describe("Never auto-expire this pad"),
+        keep_alive: z.boolean().optional().describe("Extend the expiry on each edit"),
+        if_revision: z.number().int().min(1).optional(),
+        patch: ChatDataSchema.refine(
+          (value) => Object.keys(value).length > 0,
+          "Supply at least one field",
+        ).optional(),
+        via: z.enum(["inline", "url"]).optional().describe("url: return an upload_url instead"),
+      })
+      .refine(
+        (input) => !input.patch || (input.content === undefined && input.via !== "url"),
+        "Use patch without content or via:url",
+      ),
   },
   {
     name: "pad_delete",
@@ -1156,13 +1211,13 @@ export const toolDefinitions = [
   {
     name: "job_create",
     description:
-      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. Returns the job with next_run_at.",
+      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. For learning, pass the project, cron_expr, enabled and pinned action.learning for inline Assistant approval. Returns the job with next_run_at.",
     inputSchema: JobCreateFieldsSchema.omit({ project_id: true }).extend({ project: projectParam }),
   },
   {
     name: "job_update",
     description:
-      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. Only the fields given change. Returns the job with next_run_at.",
+      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. For learning approval include the complete action, enabled and cron_expr. Only the fields given change. Returns the job with next_run_at.",
     inputSchema: JobUpdateFieldsSchema.omit({ project_id: true }).extend({
       project: projectParam,
       job: z.string().min(1).describe("Job id or name"),
@@ -1673,6 +1728,7 @@ export const toolDefinitions = [
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
+  memoryPrincipal?: () => MemoryPrincipal | undefined;
   teamAsk?: ((input: TeamRequest, signal: AbortSignal) => Promise<string>) | undefined;
   signal?: AbortSignal;
   denied?: (name: string, args: Record<string, unknown>) => boolean;
@@ -1720,7 +1776,7 @@ function memoryWriter(options: ToolOptions): { author: string; session_id: strin
 function padLink(id: string, options: ToolOptions): string {
   return new URL(
     `/knowledge/scratchpads/${id}`,
-    options.publicApiBaseUrl ?? orcApiBase(),
+    resolveDashboardBase(options.publicApiBaseUrl),
   ).toString();
 }
 
@@ -1813,7 +1869,7 @@ export function privateProjectDefault(name: string, options: ToolOptions) {
   return AgentProjectAccess.homeProject(getSqlite(), caller);
 }
 
-/** Memories belong to a project; there is no global memory. */
+/** Resolve a project-local memory without broadening access. */
 function memoryProject(project: string | undefined, options: ToolOptions): string {
   const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
   if (!resolved) {
@@ -1886,6 +1942,99 @@ async function findJob(job: string, project: string | undefined, access: AgentPr
   if (row.id !== job && rows.length > 1)
     throw new ValidationError(`Several jobs are named "${job}"; pass project or the job id`);
   return row;
+}
+
+async function reviewLearningJob(
+  name: "job_create" | "job_update",
+  args: unknown,
+  options: ToolOptions,
+  level: number,
+) {
+  const schedule = {
+    settings: JobSettingsSchema.pick({ timezone: true }).strict().optional(),
+    project: z.string().min(1),
+    trigger_type: z.literal("cron"),
+    cron_expr: z.string().min(1),
+    enabled: z.boolean(),
+  };
+  const parsed =
+    name === "job_update"
+      ? JobUpdateFieldsSchema.pick({ action: true, name: true, description: true })
+          .extend({
+            ...schedule,
+            trigger_type: schedule.trigger_type.optional(),
+            job: z.string().min(1),
+          })
+          .strict()
+          .parse(args)
+      : JobCreateFieldsSchema.pick({
+          action: true,
+          name: true,
+          description: true,
+          timeout_secs: true,
+          max_retries: true,
+          overlap: true,
+          notify_on: true,
+        })
+          .extend({
+            ...schedule,
+            enabled: schedule.enabled.default(false),
+            max_retries: z.literal(0).optional(),
+            overlap: z.literal("skip").optional(),
+          })
+          .strict()
+          .parse(args);
+  const { project, action } = parsed;
+  if (action?.type !== "flow" || !action.learning || action.event || action.correlation)
+    throw new ValidationError("Review a scheduled learning flow only");
+  const target = resolveProjectId(project);
+  const session = boundSession(options);
+  if (
+    !target ||
+    !session ||
+    (options.projectScopes && !options.projectScopes.some((p) => p.id === target.id))
+  )
+    throw new ForbiddenError("Choose an accessible project in Assistant");
+  const access = new AgentProjectAccess(getSqlite(), session);
+  access.require(target.id);
+  const existing = "job" in parsed ? await findJob(parsed.job, project, access) : undefined;
+  if (
+    existing &&
+    (existing.trigger_type !== "cron" ||
+      existing.action?.type !== "flow" ||
+      !existing.action.learning ||
+      existing.project_id !== target.id)
+  )
+    throw new ForbiddenError("Update an existing learning schedule only");
+  if (existing?.settings && Object.keys(existing.settings).some((k) => k !== "timezone"))
+    throw new ValidationError("Review custom execution settings on the Jobs page");
+  const { project: _project, ...fields } = parsed;
+  fields.settings = {
+    timezone:
+      parsed.settings?.timezone ??
+      existing?.settings?.timezone ??
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  await approveAssistantFlow(
+    name,
+    session,
+    level,
+    `/factory/flows/${encodeURIComponent(action.flow_id)}`,
+    { ...fields, project_id: target.id, revision: action.learning.revision, job_id: existing?.id },
+    options.signal,
+  );
+  if (
+    existing &&
+    JSON.stringify(await findJob(existing.id, project, access)) !== JSON.stringify(existing)
+  )
+    throw new ConflictError("Job changed during approval");
+
+  if ("job" in fields) {
+    const { job: _job, ...body } = fields;
+    if (!existing) throw new ConflictError("Job not found");
+    return orcApi("PATCH", `/jobs/${encodeURIComponent(existing.id)}`, { body });
+  }
+  return orcApi("POST", "/jobs", { body: { ...fields, project_id: target.id } });
 }
 
 function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => void): string {
@@ -2061,8 +2210,14 @@ async function runTool(
   setData?: (data: Record<string, unknown>) => void,
 ): Promise<string> {
   const inputArgs = args as Record<string, unknown> | undefined;
-  const home = inputArgs && !inputArgs.project ? privateProjectDefault(name, options) : undefined;
-  if (home) args = { ...inputArgs, project: home.name };
+  const globalMemory = name.startsWith("memory_") && inputArgs?.global === true;
+  if (globalMemory && inputArgs?.project !== undefined)
+    throw new ValidationError("Pass global or project, not both");
+  const home =
+    inputArgs && !globalMemory && !inputArgs.project
+      ? privateProjectDefault(name, options)
+      : undefined;
+  if (home && !isKbTool(name)) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
   if (name.startsWith("flow_")) {
@@ -2131,6 +2286,9 @@ async function runTool(
       throw new ValidationError(`Unknown agent "${agent}". Use one of: ${agents.join(", ")}.`);
     const caller = await callerPermission(options);
     const reason = privilegedJob(args as Record<string, unknown>, caller.level);
+    const candidate = inputArgs?.action as { type?: string; learning?: unknown } | undefined;
+    if (reason && candidate?.type === "flow" && candidate.learning)
+      return jobResult(await reviewLearningJob(name, args, options, caller.level), setData);
     if (reason)
       throw new ValidationError(
         `This session runs in ${caller.mode}, so it cannot create or change a job that ${reason}. Raise the session's permission mode, or set it on the Jobs page.`,
@@ -2443,10 +2601,12 @@ async function runTool(
       name,
       input,
       projectId,
-      project
+      project || home
         ? undefined
         : options.projectScopes?.map((p) => p.id).filter((id) => !access || access.allows(id)),
       access,
+      bound ?? undefined,
+      options.signal,
     );
   }
   if (name === "speak") {
@@ -2707,7 +2867,7 @@ async function runTool(
           await orcApi("POST", "/sessions/live/spawn", {
             body: {
               ...input,
-              notify: input.notify ?? !coordinator,
+              ...(coordinator && input.notify === undefined ? { notify: "none" } : {}),
               ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),
@@ -2817,7 +2977,7 @@ async function runTool(
               still,
               new URL(
                 `/chat?chatThread=${encodeURIComponent(current.session_id)}&project=${encodeURIComponent(current.project_id ?? "all")}`,
-                options.publicApiBaseUrl ?? orcApiBase(),
+                resolveDashboardBase(options.publicApiBaseUrl),
               ).toString(),
             );
           break;
@@ -2878,7 +3038,9 @@ async function runTool(
     return JSON.stringify(handoff);
   }
   const db = getDb();
-  const memoryTarget = (project?: string) => home?.id ?? memoryProject(project, options);
+  const memoryTarget = (project?: string) =>
+    globalMemory ? GLOBAL_MEMORY : (home?.id ?? memoryProject(project, options));
+  const memories = () => new MemoryStore(getSqlite(db), { principal: options.memoryPrincipal?.() });
   let policy: AgentProjectAccess | undefined;
   const projectAccess = () => (policy ??= new AgentProjectAccess(getSqlite(db), bound));
   const allowedProjects = (
@@ -2989,11 +3151,25 @@ async function runTool(
             ? options.projectScopes.map((item) => item.id)
             : undefined;
       const access = projectAccess();
-      const matched = new MemoryStore(getSqlite(db))
-        .list(projectIds ?? null, { q, sort })
-        .filter((memory) => access.allows(memory.project_id));
+      const store = memories();
+      const matched = (
+        globalMemory
+          ? store.list(GLOBAL_MEMORY, { q, sort })
+          : projectIds
+            ? store.effective(
+                projectIds.filter((id) => access.allows(id)),
+                { q, sort },
+              )
+            : store.effective(null, { q, sort })
+      ).filter((memory) => access.allows(memory.project_id));
       const shown = matched.slice(0, limit ?? MEMORY_LIST_LIMIT);
-      setData?.({ memories: shown, total: matched.length });
+      setData?.({
+        memories: shown.map((row) => ({
+          ...row,
+          scope: row.project_id === GLOBAL_MEMORY ? "global" : "project",
+        })),
+        total: matched.length,
+      });
       const projectNames = new Map(
         getSqlite(db)
           .query<{ id: string; name: string }, []>("SELECT id, name FROM projects")
@@ -3008,9 +3184,12 @@ async function runTool(
       return [
         shown
           .map((memory) => {
-            const label = groupByProject
-              ? ` [project: ${projectNames.get(memory.project_id) ?? memory.project_id}]`
-              : "";
+            const label =
+              memory.project_id === GLOBAL_MEMORY
+                ? " [global]"
+                : groupByProject
+                  ? ` [project: ${projectNames.get(memory.project_id) ?? memory.project_id}]`
+                  : " [project]";
             return `${formatMemoryLine(memory)}${label}`;
           })
           .join("\n") || "No memories found.",
@@ -3021,20 +3200,14 @@ async function runTool(
     case "memory_read": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       const access = projectAccess();
-      const ids = (
-        home ? [home.id] : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
-      ).filter((id) => access.allows(id));
+      const ids = globalMemory
+        ? [GLOBAL_MEMORY]
+        : (home
+            ? [home.id]
+            : (selectedProjectIds(project, options) ?? [memoryTarget(project)])
+          ).filter((id) => access.allows(id));
       if (!ids.length) throw new ForbiddenError("Private agent project.");
-      const owner = ids.find((id) =>
-        getSqlite(db)
-          .query("SELECT 1 FROM memories WHERE project_id=? AND name=?")
-          .get(id, memoryName),
-      );
-      const memory = new MemoryStore(getSqlite(db)).read(
-        owner ?? (ids[0] as string),
-        memoryName,
-        "mcp",
-      );
+      const memory = memories().readEffective(ids, memoryName, "mcp");
       const priority = memory.priority === null ? "" : ` (priority ${memory.priority})`;
       setData?.({
         name: memory.name,
@@ -3042,8 +3215,9 @@ async function runTool(
         content: memory.content,
         priority: memory.priority,
         project_id: memory.project_id,
+        scope: memory.project_id === GLOBAL_MEMORY ? "global" : "project",
       });
-      return `# ${memory.name}${priority}\n${memory.description}\n\n${memory.content}`;
+      return `# ${memory.name}${priority}${memory.project_id === GLOBAL_MEMORY ? " [global]" : ""}\n${memory.description}\n\n${memory.content}`;
     }
 
     case "memory_create": {
@@ -3054,7 +3228,7 @@ async function runTool(
         priority?: number | null;
         project?: string;
       };
-      const memory = new MemoryStore(getSqlite(db)).create({
+      const memory = memories().create({
         ...input,
         project_id: memoryTarget(input.project),
         ...memoryWriter(options),
@@ -3076,7 +3250,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).update(memoryTarget(project), memoryName, fields, {
+      memories().update(memoryTarget(project), memoryName, fields, {
         ...memoryWriter(options),
         reason,
       });
@@ -3093,7 +3267,7 @@ async function runTool(
         reason?: string;
         project?: string;
       };
-      new MemoryStore(getSqlite(db)).remove(memoryTarget(project), memoryName, {
+      memories().remove(memoryTarget(project), memoryName, {
         ...memoryWriter(options),
         reason,
       });
@@ -3103,7 +3277,7 @@ async function runTool(
     case "memory_history": {
       const { name: memoryName, project } = args as { name: string; project?: string };
       return JSON.stringify({
-        changes: new MemoryStore(getSqlite(db)).history(memoryTarget(project), memoryName),
+        changes: memories().history(memoryTarget(project), memoryName),
       });
     }
 
@@ -3115,7 +3289,7 @@ async function runTool(
         reason: string;
         project?: string;
       };
-      const memory = new MemoryStore(getSqlite(db)).revert(
+      const memory = memories().revert(
         memoryTarget(input.project),
         input.name,
         input.change_id,
@@ -3205,7 +3379,8 @@ async function runTool(
     }
 
     case "pad_update": {
-      const { id, via, project, ...fields } = args as {
+      const { id, via, project, patch, ...fields } = args as {
+        patch?: Record<string, unknown>;
         id: string;
         title?: string;
         content?: string;
@@ -3219,7 +3394,11 @@ async function runTool(
         via?: "inline" | "url";
       };
       const store = new ScratchpadStore(getSqlite(db));
-      padById(store, id);
+      const current = padById(store, id);
+      if (patch) {
+        fields.content = JSON.stringify({ ...readChatData(current), ...patch });
+        fields.if_revision ??= current.revision;
+      }
       if (via === "url") {
         if (
           fields.content !== undefined ||
@@ -3466,7 +3645,7 @@ async function runTool(
           .run();
       });
       const proj = resolved ? ` (${resolved.name})` : "";
-      import("@orc/runner/flow-pickup")
+      import("@orcai/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Created: ${id} - ${title}${proj}`;
@@ -3544,7 +3723,7 @@ async function runTool(
           })
           .where(eq(tasks.id, id));
       }
-      import("@orc/runner/flow-pickup")
+      import("@orcai/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Updated: ${id}`;
@@ -3629,6 +3808,13 @@ async function runTool(
         job: string;
       };
       const stored = await findJob(job, project, projectAccess());
+      if (
+        stored.action?.type === "flow" &&
+        stored.action.learning &&
+        options.projectScopes &&
+        !options.projectScopes.some((p) => p.id === stored.project_id)
+      )
+        throw new ForbiddenError("Learning schedule is outside selected projects");
       const { id } = stored;
       const caller = await callerPermission(options);
       const reason = privilegedJob(stored, caller.level);
@@ -3636,11 +3822,18 @@ async function runTool(
         reason &&
         Object.entries(body).some(
           ([key, value]) =>
-            !(key === "name" || key === "cron_expr" || (key === "enabled" && value === false)),
+            !(
+              key === "name" ||
+              (key === "cron_expr" &&
+                !(stored.action?.type === "flow" && stored.action.learning)) ||
+              (key === "enabled" && value === false)
+            ),
         )
       )
         throw new ValidationError(
-          `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
+          stored.action?.type === "flow" && stored.action.learning
+            ? "Submit a complete learning schedule for Assistant approval or pause it."
+            : `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
         );
       return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
     }
@@ -3726,7 +3919,7 @@ async function runTool(
           link_type,
           created_at: new Date(),
         });
-        import("@orc/runner/flow-pickup")
+        import("@orcai/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Linked ${id} ${link_type} ${to_task_id} [link: ${linkId}]`;
@@ -3738,7 +3931,7 @@ async function runTool(
           throw new NotFoundError("TaskLink", link_id);
         requireTask(link.from_task_id === id ? link.to_task_id : link.from_task_id);
         await db.delete(task_links).where(eq(task_links.id, link_id));
-        import("@orc/runner/flow-pickup")
+        import("@orcai/runner/flow-pickup")
           .then((m) => m.triggerTaskCheck())
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
@@ -3788,7 +3981,12 @@ async function runTool(
       const filtered = activeTasks.filter((t) => !["done", "cancelled"].includes(t.status));
 
       const projectMemories = scopeIds
-        ? new MemoryStore(getSqlite(db)).list(scopeIds, { sort: "priority" }).slice(0, memLimit)
+        ? memories()
+            .effective(
+              scopeIds.filter((id) => projectAccess().allows(id)),
+              { sort: "priority" },
+            )
+            .slice(0, memLimit)
         : scopeId
           ? new MemoryStore(getSqlite(db)).context(scopeId, memLimit)
           : [];
@@ -3825,9 +4023,11 @@ async function runTool(
       for (const m of projectMemories) {
         const priority = m.priority === null ? "" : ` [p${m.priority}]`;
         const owner =
-          scopeIds && scopeIds.length > 1
-            ? ` [project: ${options.projectScopes?.find((p) => p.id === m.project_id)?.name}]`
-            : "";
+          m.project_id === GLOBAL_MEMORY
+            ? " [global]"
+            : scopeIds && scopeIds.length > 1
+              ? ` [project: ${options.projectScopes?.find((p) => p.id === m.project_id)?.name}]`
+              : "";
         lines.push(`  ${m.name}${priority}${owner} - ${m.description}`);
       }
 
@@ -3961,7 +4161,7 @@ async function runTool(
       clearSetupDismissal();
       const link = new URL(
         `/tasks?project=${encodeURIComponent(name)}`,
-        options.publicApiBaseUrl ?? orcApiBase(),
+        resolveDashboardBase(options.publicApiBaseUrl),
       ).toString();
       return `Created project ${name} [id: ${id}]\nlink: ${link}`;
     }
@@ -3988,7 +4188,7 @@ async function runTool(
       if (!row) throw new NotFoundError("Project", id);
       const link = new URL(
         `/tasks?project=${encodeURIComponent(row.name)}`,
-        options.publicApiBaseUrl ?? orcApiBase(),
+        resolveDashboardBase(options.publicApiBaseUrl),
       ).toString();
       if (input.restore) {
         await orcApi("POST", `/projects/${encodeURIComponent(id)}/restore`);
@@ -4115,7 +4315,7 @@ async function runTool(
       runBatch();
 
       const lines = items.map((item) => `  ${item.ref} → ${mapping[item.ref]} - ${item.title}`);
-      import("@orc/runner/flow-pickup")
+      import("@orcai/runner/flow-pickup")
         .then((m) => m.triggerTaskCheck())
         .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
       return `Created ${items.length} tasks:\n${lines.join("\n")}`;
@@ -4150,8 +4350,15 @@ async function runTool(
       }
       if (!resources || resources.includes("memories")) {
         const access = projectAccess();
-        const memResults = new MemoryStore(getSqlite(db))
-          .list(scopeIds ?? resolved?.id ?? null, { q: query })
+        const ids = scopeIds ?? (resolved?.id ? [resolved.id] : undefined);
+        const memResults = (
+          ids
+            ? memories().effective(
+                ids.filter((id) => access.allows(id)),
+                { q: query },
+              )
+            : memories().effective(null, { q: query })
+        )
           .filter((memory) => access.allows(memory.project_id))
           .slice(0, Math.ceil(lim / 2));
         if (memResults.length > 0) {
@@ -4165,7 +4372,7 @@ async function runTool(
           parts.push("## Memories");
           for (const m of memResults)
             parts.push(
-              `  [memory] ${m.name} (project: ${projectNames.get(m.project_id) ?? m.project_id}) ${m.description}`,
+              `  [memory] ${m.name} (${m.project_id === GLOBAL_MEMORY ? "global" : `project: ${projectNames.get(m.project_id) ?? m.project_id}`}) ${m.description}`,
             );
         }
       }
@@ -4425,7 +4632,7 @@ async function runTool(
     }
     case "flow_report": {
       if (args && typeof args === "object" && "run_id" in args) {
-        const { reportFactoryOutcome } = await import("@orc/runner/factory-agent");
+        const { reportFactoryOutcome } = await import("@orcai/runner/factory-agent");
         const result = reportFactoryOutcome(args, options.agentSessionId);
         return result.ok
           ? "Saved your verdict. Finish this turn without further actions."
@@ -4447,7 +4654,7 @@ async function runTool(
         vars?: Record<string, unknown>;
       };
       requireTask(taskId);
-      const { reportNodeOutcome } = await import("@orc/runner/flow-runner");
+      const { reportNodeOutcome } = await import("@orcai/runner/flow-runner");
       const result = await reportNodeOutcome({
         taskId,
         reporter: { sessionId: options.agentSessionId ?? null, nodeRunId: node_run_id },
@@ -4501,14 +4708,14 @@ async function runTool(
         ...(resolved ? { project_id: resolved.id } : {}),
         ...(a.task ? { task_id: a.task } : {}),
       });
-      const { createGoal } = await import("@orc/runner/goal-service");
+      const { createGoal } = await import("@orcai/runner/goal-service");
       const goal = await createGoal(spec);
       return `Goal ${goal.id} started on task ${goal.task_id} (${goal.run?.status ?? "active"}). Watch it with goal_status.`;
     }
 
     case "goal_status": {
       const { id, task } = args as { id?: string; task?: string };
-      const { getGoal, getTaskGoal } = await import("@orc/runner/goal-service");
+      const { getGoal, getTaskGoal } = await import("@orcai/runner/goal-service");
       if (id) {
         const found = await getGoal(id);
         if (!found) return `Goal not found: ${id}`;
@@ -4527,7 +4734,7 @@ async function runTool(
 
     case "goal_stop": {
       const { id } = args as { id: string };
-      const { getGoal, stopGoal } = await import("@orc/runner/goal-service");
+      const { getGoal, stopGoal } = await import("@orcai/runner/goal-service");
       const found = await getGoal(id);
       if (!found) return `Goal not found: ${id}`;
       requireTask(found.goal.task_id);
@@ -4543,7 +4750,7 @@ async function runTool(
         return `Task not found: ${taskId}`;
       }
       projectAccess().require(owner.project_id);
-      const { getLatestFlowRunForTask } = await import("@orc/runner/flow-runner");
+      const { getLatestFlowRunForTask } = await import("@orcai/runner/flow-runner");
       const run = getLatestFlowRunForTask(taskId);
       if (!run) {
         setData?.({ task_id: taskId, found: true, run: null });
@@ -4615,7 +4822,7 @@ async function runTool(
               .join("\n")
           : "No templates found.";
       }
-      const { listFlows, listBrokenFlows } = await import("@orc/core/flow-service");
+      const { listFlows, listBrokenFlows } = await import("@orcai/core/flow-service");
       const flows = listFlows({
         ...(q ? { q } : {}),
         ...(source ? { source } : {}),
@@ -4638,7 +4845,7 @@ async function runTool(
 
     case "flow_read": {
       const { name: flowName } = args as { name: string };
-      const { readFlow } = await import("@orc/core/flow-service");
+      const { readFlow } = await import("@orcai/core/flow-service");
       const flow = readFlow(flowName);
       if (!flow) {
         setData?.({ name: flowName, found: false });
@@ -4667,7 +4874,7 @@ async function runTool(
         overwrite?: boolean;
         shadow_builtin?: boolean;
       };
-      const { createFlow } = await import("@orc/core/flow-service");
+      const { createFlow } = await import("@orcai/core/flow-service");
       try {
         const flow = createFlow(definition, {
           overwrite: overwrite ?? false,
@@ -4702,7 +4909,7 @@ async function runTool(
         return `Error: task is ${target.status}; move it back to todo before starting a flow on it.`;
 
       if (definition) {
-        const { parseFlowDefinition } = await import("@orc/core/flow");
+        const { parseFlowDefinition } = await import("@orcai/core/flow");
         const parsed = parseFlowDefinition(definition);
         if (!parsed.ok) return `Error: invalid flow definition:\n  ${parsed.errors.join("\n  ")}`;
         await db
@@ -4714,7 +4921,7 @@ async function runTool(
           })
           .where(eq(tasks.id, taskId));
       } else {
-        const { readFlow } = await import("@orc/core/flow-service");
+        const { readFlow } = await import("@orcai/core/flow-service");
         if (!readFlow(flowName as string)) return `Flow not found: ${flowName}`;
         await db
           .update(tasks)
@@ -4732,7 +4939,7 @@ async function runTool(
       if (!start)
         return `Attached ${label} to task ${shortId(taskId)}. It runs on the next loop cycle.`;
 
-      const { startFlowForTask } = await import("@orc/runner/flow-runner");
+      const { startFlowForTask } = await import("@orcai/runner/flow-runner");
       const started = await startFlowForTask(taskId);
       return started.ok
         ? `Attached ${label} and started run ${started.flowRunId}.`

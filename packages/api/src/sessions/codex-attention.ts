@@ -1,5 +1,5 @@
 import { open } from "node:fs/promises";
-import type { HostRuntime } from "@orc/core/exec-host";
+import type { HostRuntime } from "@orcai/core/exec-host";
 
 const TAIL_BYTES = 262144;
 const REMOTE_TAIL = `

@@ -5,9 +5,9 @@ import type {
   ChatQuestion,
   ChatSubagentPayload,
   CompactionContext,
-} from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import type { AgentCapabilities } from "@orc/core/types";
+} from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import type { AgentCapabilities } from "@orcai/core/types";
 import type { OrcMcpMode } from "./orc-mcp.js";
 import type { RuleGap, SessionRuleGuard } from "./rules.js";
 
@@ -231,6 +231,9 @@ export interface AgentSession {
   readonly reusable?: boolean | undefined;
   processIds?(): number[];
   canStopRuntime?(): boolean;
+  runningBackgroundTasks?(): ChatBackgroundTask[];
+  /** A resident provider started a turn or updated background work between prompts. */
+  onResidentEvent?(listener: (event: "turn" | "tasks") => void): () => void;
   onUnexpectedExit?(listener: (info: AgentUnexpectedExit) => void): () => void;
   events(): AsyncIterable<AgentEvent>;
   alive(): boolean;

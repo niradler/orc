@@ -6,7 +6,7 @@ import {
   type KbDigestSchedule,
   type KbDocument,
   type KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileText, FolderOpen, Trash2, Upload, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -412,7 +412,7 @@ export function KbSettingsDialog({
       <ConfirmDialog
         open={confirming}
         title="Delete knowledge base"
-        description={`Delete "${kb.name}" with its ${kb.document_count} documents, revisions and uploaded files? Registered folders on disk are not touched.`}
+        description={`Delete "${kb.name}" permanently, including ${kb.document_count} active documents, all Trash, revisions and uploaded files? Registered folders on disk are not touched.`}
         isPending={action.pending}
         onCancel={() => setConfirming(false)}
         onConfirm={async () => {

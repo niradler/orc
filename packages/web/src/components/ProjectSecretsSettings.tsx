@@ -3,7 +3,7 @@ import {
   type ProjectSecretCheck,
   type ProjectSecretCheckResult,
   type ProjectSecretMetadata,
-} from "@orc/core/project-secrets";
+} from "@orcai/core/project-secrets";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,

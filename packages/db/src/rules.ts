@@ -2,13 +2,13 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { processRuleCommand } from "@orc/core/rule-command";
-import { ruleEventCapability } from "@orc/core/rule-events";
-import { matchesRuleFilter } from "@orc/core/rule-filters";
-import { runRuleScript } from "@orc/core/rule-script";
-import type { RuleRevision } from "@orc/core/rule-types";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { processRuleCommand } from "@orcai/core/rule-command";
+import { ruleEventCapability } from "@orcai/core/rule-events";
+import { matchesRuleFilter } from "@orcai/core/rule-filters";
+import { runRuleScript } from "@orcai/core/rule-script";
+import type { RuleRevision } from "@orcai/core/rule-types";
 import {
   canonicalWorkspace,
   commandRouteOutcome,
@@ -23,9 +23,9 @@ import {
   ruleDecisionDay,
   ruleDecisionHits,
   withinWorkspace,
-} from "@orc/core/rules";
+} from "@orcai/core/rules";
 
-export type { RuleRevision } from "@orc/core/rule-types";
+export type { RuleRevision } from "@orcai/core/rule-types";
 
 function workspaceFilter(workspace: string | undefined): [string | null, string | null] {
   const key =
@@ -329,6 +329,8 @@ export class RuleStore {
         `SELECT r.*,1 AS current FROM rule_heads h JOIN rule_revisions r ON r.id=h.revision_id WHERE r.payload IS NOT NULL`,
       )
       .all();
+    // An SSH workspace may exist only on the remote host. Resolve it only for policy matching.
+    if (rows.length === 0) return [];
     const path = cwd === undefined ? null : workspace(cwd);
     const scoped = rows
       .map(revision)

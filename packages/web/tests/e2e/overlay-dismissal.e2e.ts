@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect } from "@playwright/test";
 import { API_SECRET, apiDelete, apiPost, gotoView, repoRoot, tid } from "./_helpers";
 import { test } from "./_terminal-fixture";

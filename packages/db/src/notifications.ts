@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
 import {
   type NotificationInput,
   NotificationInputSchema,
@@ -12,7 +12,7 @@ import {
   notificationLabel,
   notificationTitle,
   type OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import { z } from "zod";
 import { AuditLog, installAudit, recordNotificationAudit } from "./audit.js";
 

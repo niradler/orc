@@ -1,5 +1,5 @@
-import type { JobAction } from "@orc/core/job-actions";
-import type { JobSettings } from "@orc/core/job-settings";
+import type { JobAction } from "@orcai/core/job-actions";
+import type { JobSettings } from "@orcai/core/job-settings";
 import { useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Input } from "@/components/ui/input";

@@ -434,6 +434,7 @@ function AppShell({
               <ChatSurfaceProvider surface="page">
                 {assistantPage ? (
                   <AssistantPanel
+                    onBackToChat={openChatPage}
                     instance={instance}
                     open
                     embedded

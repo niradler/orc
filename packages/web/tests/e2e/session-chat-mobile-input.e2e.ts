@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect } from "@playwright/test";
 import { openChatHistory } from "./_chat-ui";
 import { API_SECRET, apiPost, gotoView } from "./_helpers";

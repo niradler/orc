@@ -1,15 +1,16 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { getSqlite } from "@orc/db/client";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { type McpMode, parseMcpMode } from "@orc/mcp/meta-tools";
+import { verifiedManager } from "@orcai/agent-runtime";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { getSqlite } from "@orcai/db/client";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { type McpMode, parseMcpMode } from "@orcai/mcp/meta-tools";
 import {
   createMcpServer,
   McpToolSelectionSchema,
   parseMcpProjects,
   resolveMcpProjects,
-} from "@orc/mcp/server";
+} from "@orcai/mcp/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { clientOrigin } from "../lib/client-origin.js";
@@ -85,6 +86,7 @@ app.all("/mcp", async (c) => {
   const handler = createMcpHandler(() =>
     createMcpServer({
       publicApiBaseUrl: origin,
+      memoryPrincipal: () => verifiedManager(agentSessionId, c.req.header("X-ORC-Turn")),
       projectsChanged: reassignSessions,
       mode,
       selection: selection.data,

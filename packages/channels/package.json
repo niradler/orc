@@ -1,6 +1,6 @@
 {
-  "name": "@orc/channels",
-  "version": "0.1.78",
+  "name": "@orcai/channels",
+  "version": "0.1.82",
   "type": "module",
   "exports": {
     "./notifications": "./src/notifications.ts",
@@ -20,8 +20,8 @@
   },
   "dependencies": {
     "@niradler55/earshot": "^0.0.4",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
     "marked": "^18.0.11"
   }
 }

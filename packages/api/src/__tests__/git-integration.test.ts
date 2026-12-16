@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runGit } from "@orc/core/session-dir";
+import { runGit } from "@orcai/core/session-dir";
 import { isInside, removeWorktree, trackedWorktrees } from "../git/worktrees.js";
 import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 

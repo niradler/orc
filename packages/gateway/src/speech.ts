@@ -1,4 +1,4 @@
-import { loadConfig, type OrcConfig } from "@orc/core/config";
+import { loadConfig, type OrcConfig } from "@orcai/core/config";
 import type {
   SpeechToText,
   SpeechToTextFactory,

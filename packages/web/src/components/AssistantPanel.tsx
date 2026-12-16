@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { AssistantHistory } from "@/components/AssistantHistory";
+import { AssistantSessionContext, useAssistantSessions } from "@/components/AssistantSessions";
 import { ChatPanel } from "@/components/ChatPanel";
 import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ export function AssistantPanel({
   ...panel
 }: Parameters<typeof ChatPanel>[0] & { instance: string }) {
   const { thread, streaming, openThread, draft, setDraft, tabs } = useChat();
+  const sessions = useAssistantSessions(instance);
   const leaveAssistant = useLeaveAssistantView();
   const selected = thread?.assistant?.id === instance ? thread : null;
   const location = useLocation();
@@ -50,7 +52,9 @@ export function AssistantPanel({
     retry: false,
   });
   const behind =
-    !!selected?.assistant?.handoff && !!latest.data && latest.data.id !== selected.id && !streaming;
+    !!selected?.assistant?.handoff &&
+    latest.data?.assistant?.previous === selected.id &&
+    !streaming;
   const lastSelected = useRef<string | null>(null);
   useEffect(() => {
     if (selected) lastSelected.current = selected.id;
@@ -79,6 +83,7 @@ export function AssistantPanel({
       >
         {latest.isError ? (
           <div className="space-y-3">
+            {panel.onBackToChat && <Button onClick={panel.onBackToChat}>Back to chat</Button>}
             <p role="alert" className="text-sm text-error">
               {latest.error.message}
             </p>
@@ -102,9 +107,13 @@ export function AssistantPanel({
       </div>
     );
   return (
-    <ChatPanel
-      {...panel}
-      historyStart={<AssistantHistory key={selected.id} previous={selected.assistant?.previous} />}
-    />
+    <AssistantSessionContext.Provider value={sessions}>
+      <ChatPanel
+        {...panel}
+        historyStart={
+          <AssistantHistory key={selected.id} previous={selected.assistant?.previous} />
+        }
+      />
+    </AssistantSessionContext.Provider>
   );
 }

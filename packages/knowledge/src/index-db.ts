@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { ParsedBlock } from "@orc/core/kb";
+import type { ParsedBlock } from "@orcai/core/kb";
 import type { Chunk } from "./chunker.js";
 import {
   cosineDistance,
@@ -136,6 +136,7 @@ export class IndexDb {
         turn_time TEXT
       );
       CREATE UNIQUE INDEX IF NOT EXISTS chunks_doc_idx ON chunks(document_id, ordinal);
+      CREATE INDEX IF NOT EXISTS chunks_hash_idx ON chunks(input_hash);
       CREATE INDEX IF NOT EXISTS chunks_kb_idx ON chunks(kb_id);
       CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
         title, headings, labels, text, tokenize = 'unicode61 remove_diacritics 2'
@@ -212,6 +213,28 @@ export class IndexDb {
     })();
   }
 
+  // An FTS row marks a live chunk. Keep the source chunks for recovery but
+  // withdraw every retrieval path, including shared-cache writes from late jobs.
+  hideDocument(documentId: string) {
+    this.db
+      .transaction(() => {
+        this.db.run(
+          "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE document_id = ?)",
+          [documentId],
+        );
+        this.db.run(
+          "DELETE FROM chunk_vectors WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)",
+          [documentId],
+        );
+        this.db.run(
+          `DELETE FROM embed_cache WHERE input_hash IN (SELECT input_hash FROM chunks WHERE document_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM chunks c JOIN chunks_fts f ON f.rowid = c.id WHERE c.input_hash = embed_cache.input_hash)`,
+          [documentId],
+        );
+      })
+      .immediate();
+  }
+
   deleteDocument(documentId: string) {
     const ids = this.db.query("SELECT id FROM chunks WHERE document_id = ?").all(documentId) as {
       id: number;
@@ -249,7 +272,7 @@ export class IndexDb {
   }
 
   chunkCount(): number {
-    return (this.db.query("SELECT count(*) n FROM chunks").get() as { n: number }).n;
+    return (this.db.query("SELECT count(*) n FROM chunks_fts").get() as { n: number }).n;
   }
 
   getChunks(ids: number[]): IndexedChunk[] {
@@ -258,7 +281,9 @@ export class IndexDb {
     for (let offset = 0; offset < unique.length; offset += 500) {
       const batch = unique.slice(offset, offset + 500);
       const rows = this.db
-        .query(`SELECT * FROM chunks WHERE id IN (${batch.map(() => "?").join(",")})`)
+        .query(
+          `SELECT c.* FROM chunks c JOIN chunks_fts f ON f.rowid=c.id WHERE c.id IN (${batch.map(() => "?").join(",")})`,
+        )
         .all(...batch) as (ChunkRow & { input_hash?: string })[];
       chunks.push(...rows.map(({ input_hash: _, ...r }) => toChunk(r)));
     }
@@ -267,7 +292,9 @@ export class IndexDb {
 
   documentChunks(documentId: string): IndexedChunk[] {
     const rows = this.db
-      .query("SELECT * FROM chunks WHERE document_id = ? ORDER BY ordinal")
+      .query(
+        "SELECT c.* FROM chunks c JOIN chunks_fts f ON f.rowid=c.id WHERE c.document_id = ? ORDER BY c.ordinal",
+      )
       .all(documentId) as (ChunkRow & { input_hash?: string })[];
     return rows.map(({ input_hash: _, ...r }) => toChunk(r));
   }
@@ -307,7 +334,7 @@ export class IndexDb {
     const { sql, params } = this.filterSql(filter, "c");
     return this.db
       .query<{ document_id: string }, string[]>(
-        `SELECT DISTINCT document_id FROM chunks c WHERE ${sql}`,
+        `SELECT DISTINCT document_id FROM chunks c JOIN chunks_fts live ON live.rowid = c.id WHERE ${sql}`,
       )
       .all(...params)
       .map((row) => row.document_id);
@@ -431,7 +458,7 @@ export class IndexDb {
       .query(
         `SELECT c.id, c.title, c.heading_path, c.text, c.input_hash FROM chunks c
          LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-         WHERE v.chunk_id IS NULL ${documentId ? "AND c.document_id = ?" : ""}
+         WHERE EXISTS (SELECT 1 FROM chunks_fts live WHERE live.rowid = c.id) AND v.chunk_id IS NULL ${documentId ? "AND c.document_id = ?" : ""}
          ORDER BY c.id LIMIT ?`,
       )
       .all(...(documentId ? [profile, documentId, limit] : [profile, limit]))
@@ -452,7 +479,7 @@ export class IndexDb {
       this.db
         .query(
           `SELECT count(*) n FROM chunks c LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-           WHERE v.chunk_id IS NULL`,
+           WHERE EXISTS (SELECT 1 FROM chunks_fts live WHERE live.rowid = c.id) AND v.chunk_id IS NULL`,
         )
         .get(profile) as { n: number }
     ).n;
@@ -473,7 +500,9 @@ export class IndexDb {
       "INSERT OR REPLACE INTO embed_cache (profile, input_hash, embedding) VALUES (?, ?, ?)",
     );
     // The chunk may have been replaced by a newer revision while the embedding call was in flight.
-    const exists = this.db.query("SELECT 1 FROM chunks WHERE id = ? AND input_hash = ?");
+    const exists = this.db.query(
+      "SELECT 1 FROM chunks c JOIN chunks_fts f ON f.rowid = c.id WHERE c.id = ? AND c.input_hash = ?",
+    );
     this.db
       .transaction(() => {
         let dimensions = this.vectorDimensions(profile) ?? undefined;
@@ -484,9 +513,10 @@ export class IndexDb {
         }
         const cached = new Set<string>();
         for (const r of rows) {
+          if (!exists.get(r.chunk_id, r.hash)) continue;
           if (!cached.has(r.hash)) cache.run(profile, r.hash, r.vector);
           cached.add(r.hash);
-          if (exists.get(r.chunk_id, r.hash)) vec.run(r.chunk_id, profile, r.vector);
+          vec.run(r.chunk_id, profile, r.vector);
         }
       })
       .immediate();
@@ -497,7 +527,7 @@ export class IndexDb {
     return !this.db
       .query(
         `SELECT 1 FROM chunks c LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-         WHERE c.document_id = ? AND v.chunk_id IS NULL LIMIT 1`,
+         WHERE c.document_id = ? AND v.chunk_id IS NULL AND EXISTS (SELECT 1 FROM chunks_fts f WHERE f.rowid=c.id) LIMIT 1`,
       )
       .get(profile, documentId);
   }

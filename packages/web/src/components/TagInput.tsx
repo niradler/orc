@@ -19,6 +19,7 @@ function merge(tags: string[], text: string): string[] {
  * when the field loses focus, so a form submitted by clicking still includes it.
  */
 export function TagInput({
+  id,
   value,
   onChange,
   onDraftChange,
@@ -27,6 +28,7 @@ export function TagInput({
   "aria-label": ariaLabel,
   "data-testid": testId,
 }: {
+  id?: string;
   value: string[];
   onChange: (tags: string[]) => void;
   /** A form can protect text that has not yet been committed as a tag. */
@@ -111,6 +113,7 @@ export function TagInput({
       ))}
       <input
         ref={input}
+        id={id}
         aria-label={ariaLabel}
         data-testid={testId}
         list={offered.length > 0 ? listId : undefined}

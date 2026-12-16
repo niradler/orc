@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
-import { loadConfig } from "@orc/core/config";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { loadConfig } from "@orcai/core/config";
 import {
   KB_CALL_SOURCES,
   KB_COMMENT_STATUSES,
@@ -11,23 +11,45 @@ import {
   type KbDigest,
   type KbScope,
   type KbSearchMode,
-} from "@orc/core/kb";
-import { PARSER_WORKER_COMMAND, runParserWorker } from "@orc/knowledge";
-import { createOrcClient, type OrcClient } from "@orc/sdk/client";
+} from "@orcai/core/kb";
+import { PARSER_WORKER_COMMAND, runParserWorker } from "@orcai/knowledge";
+import { createOrcClient, type OrcClient } from "@orcai/sdk/client";
 import { Command, Option } from "commander";
 import { isJson, jsonOut } from "../output.js";
 
 type ProjectOpts = { project?: string | false };
 
-/** CLI reads are accounted as source "cli"; an ORC agent shelling out is attributed to its session. */
-async function kbClient(opts: ProjectOpts = {}): Promise<OrcClient> {
+async function guardFolder(client: OrcClient, active: string) {
+  let offset = 0;
+  for (;;) {
+    const page = unwrap(await client.projects.list({ status: "active", limit: 100, offset }));
+    for (const p of page.projects) {
+      if (!p.scope || !isAbsolute(p.scope) || (p.host && p.host !== "local") || p.id === active)
+        continue;
+      const path = relative(p.scope, process.cwd());
+      if (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`))
+        fail(
+          `Current directory belongs to ${p.name}. Select the intended project explicitly with -p <name>.`,
+        );
+    }
+    if (page.next_offset == null) break;
+    offset = page.next_offset;
+  }
+}
+
+async function kbClient(opts: ProjectOpts = {}, write = false): Promise<OrcClient> {
   const base = createOrcClient({ source: "cli" });
-  if (opts.project === false) return base;
+  if (opts.project === false) return createOrcClient({ source: "cli", kbOwner: null });
   const name = opts.project ?? loadConfig().activeProject;
-  if (!name) return base;
+  if (!name) return createOrcClient({ source: "cli", kbOwner: null });
   const { data, error } = await base.projects.getByName(name);
   if (error || !data) fail(`Project not found: ${name}`);
-  return createOrcClient({ source: "cli", project_id: data.id });
+  if (write && !opts.project) await guardFolder(base, data.id);
+  return createOrcClient({
+    source: "cli",
+    project_id: data.id,
+    ...(opts.project ? { kbOwner: data.id } : {}),
+  });
 }
 
 function fail(message: string): never {
@@ -41,18 +63,31 @@ function unwrap<T>(r: { data: T | null; error: { error: string } | null }): T {
 }
 
 /** Accepts a KB ID or its exact name (case-insensitive) among the visible KBs. */
-async function resolveKb(client: OrcClient, ref: string): Promise<string> {
-  const { knowledge_bases } = unwrap(await client.kb.list({ scope: "all" }));
+async function findKb(client: OrcClient, ref: string, opts: ProjectOpts) {
+  const { knowledge_bases } = unwrap(
+    await client.kb.list({ scope: opts.project ? "project" : "default" }),
+  );
   const hit =
     knowledge_bases.find((k) => k.id === ref) ??
     knowledge_bases.filter((k) => k.name.toLowerCase() === ref.toLowerCase());
-  if (!Array.isArray(hit)) return hit.id;
-  if (hit.length === 1 && hit[0]) return hit[0].id;
+  if (!Array.isArray(hit)) return hit;
+  if (hit.length === 1 && hit[0]) return hit[0];
   if (hit.length > 1) fail(`Several knowledge bases are named "${ref}"; use its ID`);
-  return fail(`Knowledge base not found: ${ref}`);
+  return fail(`Knowledge base not found in selected project: ${ref}`);
 }
 
-const projectOption = () => new Option("-p, --project <name>", "Project (default: active project)");
+async function resolveKb(client: OrcClient, ref: string, opts: ProjectOpts) {
+  return (await findKb(client, ref, opts)).id;
+}
+
+async function owner(client: OrcClient, id: string | null) {
+  return id ? unwrap(await client.projects.get(id)).name : null;
+}
+
+const projectOption = () =>
+  new Option("-p, --project <name>", "Project (default: active project)").argParser(
+    (name: string) => name.trim() || fail("Project name required"),
+  );
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 const date = (ms: number | null | undefined) =>
   ms ? new Date(ms).toISOString().slice(0, 16) : "-";
@@ -83,10 +118,16 @@ export function kbCommand() {
     .action(async (opts: ProjectOpts & { scope?: KbScope }) => {
       const client = await kbClient(opts);
       const { knowledge_bases } = unwrap(await client.kb.list({ scope: opts.scope ?? "default" }));
-      if (isJson()) return jsonOut({ knowledge_bases });
+      const names = new Map<string | null, string | null>();
+      for (const kb of knowledge_bases)
+        if (!names.has(kb.project_id)) names.set(kb.project_id, await owner(client, kb.project_id));
+      if (isJson())
+        return jsonOut({
+          knowledge_bases: knowledge_bases.map((k) => ({ ...k, project: names.get(k.project_id) })),
+        });
       if (!knowledge_bases.length) return console.log("No knowledge bases.");
       for (const kb of knowledge_bases) {
-        const scope = kb.project_id ? "project" : "global";
+        const scope = kb.project_id ? `project: ${names.get(kb.project_id)}` : "global";
         const editable = kb.editable_by.length ? kb.editable_by.join(",") : "none";
         console.log(
           `${kb.id}  ${kb.name} [${scope}] ${kb.document_count} docs  editable by ${editable}`,
@@ -116,10 +157,12 @@ export function kbCommand() {
       ) => {
         const client = createOrcClient({ source: "cli" });
         let projectId: string | null = null;
+        if (opts.global && opts.project) fail("Choose --global or --project");
         if (!opts.global) {
           const project = opts.project ?? loadConfig().activeProject;
           if (!project) fail("No project set. Use -p <name>, 'orc project use <name>' or --global");
           projectId = unwrap(await client.projects.getByName(project)).id;
+          if (!opts.project) await guardFolder(client, projectId);
         }
         const kb = unwrap(
           await client.kb.create({
@@ -139,10 +182,14 @@ export function kbCommand() {
     .description(
       `Set which call sources may change documents: comma list of ${KB_CALL_SOURCES.join(",")} or 'none'`,
     )
-    .action(async (ref: string, raw: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, raw: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
       const kb = unwrap(
-        await client.kb.update(await resolveKb(client, ref), { editable_by: editableBy(raw) }),
+        await client.kb.update(await resolveKb(client, ref, opts), {
+          editable_by: editableBy(raw),
+        }),
       );
       if (isJson()) return jsonOut(kb);
       console.log(`${kb.id} ${kb.name} editable by ${kb.editable_by.join(",") || "none"}`);
@@ -153,15 +200,20 @@ export function kbCommand() {
     .description("List documents in a knowledge base (ID or name)")
     .option("-f, --folder <path>", "Only this folder")
     .option("-l, --label <label>", "Only this label")
-    .action(async (ref: string, opts: { folder?: string; label?: string }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts & { folder?: string; label?: string }) => {
+      const client = await kbClient(opts);
+      const kb = await findKb(client, ref, opts);
+      const project = await owner(client, kb.project_id);
+      if (!isJson()) console.log(`${kb.name} [${project ? `project: ${project}` : "global"}]`);
       const listing = unwrap(
-        await client.kb.documents(await resolveKb(client, ref), {
+        await client.kb.documents(kb.id, {
           ...(opts.folder ? { folder: opts.folder } : {}),
           ...(opts.label ? { label: opts.label } : {}),
         }),
       );
-      if (isJson()) return jsonOut(listing);
+      if (isJson()) return jsonOut({ ...listing, project });
       if (!listing.documents.length) return console.log("No documents.");
       for (const d of listing.documents) {
         const state = d.index_state.endsWith("ready") ? "" : ` ${d.index_state}`;
@@ -176,8 +228,10 @@ export function kbCommand() {
     .command("get <ref>")
     .description("Read a document by ID, or one passage by citation handle kb:<doc>@<rev>#<n>")
     .option("-H, --heading <text>", "Only this heading's section")
-    .action(async (ref: string, opts: { heading?: string }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts & { heading?: string }) => {
+      const client = await kbClient(opts);
       const doc = unwrap(
         ref.startsWith("kb:")
           ? await client.kb.citation(ref)
@@ -186,6 +240,7 @@ export function kbCommand() {
       if (isJson()) return jsonOut(doc);
       console.log(`${doc.title}  (${doc.path})  ${doc.id} r${doc.revision}`);
       if (doc.labels.length) console.log(`labels: ${doc.labels.join(", ")}`);
+      if (doc.source_url) console.log(`source: ${doc.source_url}  fetched ${date(doc.fetched_at)}`);
       if (doc.stale) console.log("STALE: a source this was derived from has changed");
       for (const w of doc.warnings) console.log(`warning: ${w}`);
       console.log();
@@ -252,22 +307,48 @@ export function kbCommand() {
     });
 
   cmd
-    .command("add <kb> <files...>")
-    .description("Upload files (Markdown/text become editable documents; PDF/Office are parsed)")
+    .command("add <kb> [files...]")
+    .description(
+      "Upload files (Markdown/text uploads are editable) or fetch an immutable cited source with --url",
+    )
+    .option("--url <url>", "Fetch this web page into the knowledge base")
     .option("-t, --title <title>", "Title (single file only)")
     .option("--path <path>", "Path in the knowledge base, e.g. runbooks/deploy.md (single file)")
     .option("--labels <labels>", "Comma-separated labels", list)
     .option("-d, --description <text>", "Description")
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
     .action(
       async (
         ref: string,
         files: string[],
-        opts: { title?: string; path?: string; labels?: string[]; description?: string },
+        opts: ProjectOpts & {
+          url?: string;
+          title?: string;
+          path?: string;
+          labels?: string[];
+          description?: string;
+        },
       ) => {
+        if (opts.url && files.length) fail("Use --url or files, not both");
+        if (!opts.url && !files.length) fail("Give files to upload or --url <url>");
         if (files.length > 1 && (opts.title || opts.path))
           fail("--title and --path apply to a single file");
-        const client = await kbClient({ project: false });
-        const kbId = await resolveKb(client, ref);
+        const client = await kbClient(opts, true);
+        const kbId = await resolveKb(client, ref, opts);
+        if (opts.url) {
+          const doc = unwrap(
+            await client.kb.addUrl(kbId, {
+              url: opts.url,
+              ...(opts.title ? { title: opts.title } : {}),
+              ...(opts.path ? { path: opts.path } : {}),
+              ...(opts.labels ? { labels: opts.labels } : {}),
+              ...(opts.description ? { description: opts.description } : {}),
+            }),
+          );
+          if (isJson()) return jsonOut({ documents: [doc], failed: 0 });
+          return console.log(`${doc.id}  ${doc.path}  ${doc.parse_state}/${doc.index_state}`);
+        }
         const results = [];
         let failed = 0;
         for (const file of files) {
@@ -304,8 +385,10 @@ export function kbCommand() {
   cmd
     .command("rm <document>")
     .description("Delete a document (its revisions and stored originals)")
-    .action(async (id: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
       unwrap(await client.kb.removeDocument(id));
       console.log(`Deleted ${id}`);
     });
@@ -313,18 +396,38 @@ export function kbCommand() {
   cmd
     .command("reparse <document>")
     .description("Parse an uploaded file again (after enabling Docling or a failure)")
-    .action(async (id: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
       const doc = unwrap(await client.kb.reparse(id));
       if (isJson()) return jsonOut(doc);
       console.log(`${doc.id} queued (${doc.parse_state})`);
     });
 
   cmd
+    .command("refetch <document>")
+    .description(
+      "Fetch a URL source again to pick up changes (a changed page becomes a new revision)",
+    )
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
+      const doc = unwrap(await client.kb.refetch(id));
+      if (isJson()) return jsonOut(doc);
+      console.log(
+        `${doc.id}  ${doc.path}  r${doc.revision}  ${doc.parse_state}/${doc.index_state}`,
+      );
+    });
+
+  cmd
     .command("history <document>")
     .description("Revision history of a document")
-    .action(async (id: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts);
       const { revisions } = unwrap(await client.kb.revisions(id));
       if (isJson()) return jsonOut({ revisions });
       for (const r of revisions)
@@ -337,12 +440,14 @@ export function kbCommand() {
     .command("usage <id>")
     .description("Reads by source (mcp/api/cli/ui) for a knowledge base, or a document with --doc")
     .option("--doc", "The ID is a document")
-    .action(async (id: string, opts: { doc?: boolean }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts & { doc?: boolean }) => {
+      const client = await kbClient(opts);
       const u = unwrap(
         opts.doc
           ? await client.kb.documentUsage(id)
-          : await client.kb.usage(await resolveKb(client, id)),
+          : await client.kb.usage(await resolveKb(client, id, opts)),
       );
       if (isJson()) return jsonOut(u);
       console.log(
@@ -361,17 +466,25 @@ export function kbCommand() {
   cmd
     .command("lines <document> [start] [end]")
     .description("Numbered lines of a document, for reading before a partial edit")
-    .action(async (id: string, start?: string, end?: string) => {
-      const client = await kbClient({ project: false });
-      const r = unwrap(
-        await client.kb.lines(id, start ? Number(start) : undefined, end ? Number(end) : undefined),
-      );
-      if (isJson()) return jsonOut(r);
-      console.log(
-        `${r.title}  (${r.path})  r${r.revision}  lines ${r.start_line}-${r.end_line} of ${r.total_lines}`,
-      );
-      if (r.text) console.log(r.text);
-    });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(
+      async (id: string, start: string | undefined, end: string | undefined, opts: ProjectOpts) => {
+        const client = await kbClient(opts);
+        const r = unwrap(
+          await client.kb.lines(
+            id,
+            start ? Number(start) : undefined,
+            end ? Number(end) : undefined,
+          ),
+        );
+        if (isJson()) return jsonOut(r);
+        console.log(
+          `${r.title}  (${r.path})  r${r.revision}  lines ${r.start_line}-${r.end_line} of ${r.total_lines}`,
+        );
+        if (r.text) console.log(r.text);
+      },
+    );
 
   const comment = cmd
     .command("comment")
@@ -381,10 +494,12 @@ export function kbCommand() {
     .description("Comments, open first")
     .option("--doc <document>", "Only this document's comments")
     .addOption(new Option("-s, --status <status>", "Only this status").choices(KB_COMMENT_STATUSES))
-    .action(async (ref: string, opts: { doc?: string; status?: KbCommentStatus }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts & { doc?: string; status?: KbCommentStatus }) => {
+      const client = await kbClient(opts);
       const { comments } = unwrap(
-        await client.kb.comments(await resolveKb(client, ref), {
+        await client.kb.comments(await resolveKb(client, ref, opts), {
           ...(opts.doc ? { document_id: opts.doc } : {}),
           ...(opts.status ? { status: opts.status } : {}),
         }),
@@ -402,10 +517,12 @@ export function kbCommand() {
     .command("add <kb> <body>")
     .description("Comment on a knowledge base, or one document with --doc")
     .option("--doc <document>", "Comment on this document")
-    .action(async (ref: string, body: string, opts: { doc?: string }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, body: string, opts: ProjectOpts & { doc?: string }) => {
+      const client = await kbClient(opts, true);
       const c = unwrap(
-        await client.kb.addComment(await resolveKb(client, ref), {
+        await client.kb.addComment(await resolveKb(client, ref, opts), {
           body,
           ...(opts.doc ? { document_id: opts.doc } : {}),
         }),
@@ -417,8 +534,10 @@ export function kbCommand() {
     comment
       .command(`${status === "resolved" ? "resolve" : "dismiss"} <comment> <reply>`)
       .description(`Mark a comment ${status}, with one reply`)
-      .action(async (id: string, reply: string) => {
-        const client = await kbClient({ project: false });
+      .addOption(projectOption())
+      .option("--no-project", "Global knowledge bases only")
+      .action(async (id: string, reply: string, opts: ProjectOpts) => {
+        const client = await kbClient(opts, true);
         const c = unwrap(await client.kb.closeComment(id, { status, reply }));
         if (isJson()) return jsonOut(c);
         console.log(`Comment ${c.id} is ${c.status}`);
@@ -426,8 +545,10 @@ export function kbCommand() {
   comment
     .command("reopen <comment>")
     .description("Reopen a closed comment")
-    .action(async (id: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
       const c = unwrap(await client.kb.reopenComment(id));
       if (isJson()) return jsonOut(c);
       console.log(`Comment ${c.id} is ${c.status}`);
@@ -439,10 +560,15 @@ export function kbCommand() {
   digest
     .command("show <kb>")
     .description("The knowledge base's digest")
-    .action(async (ref: string) => {
-      const client = await kbClient({ project: false });
-      const { digest: d } = unwrap(await client.kb.digest(await resolveKb(client, ref)));
-      if (isJson()) return jsonOut({ digest: d });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts);
+      const kb = await findKb(client, ref, opts);
+      const project = await owner(client, kb.project_id);
+      if (!isJson()) console.log(`${kb.name} [${project ? `project: ${project}` : "global"}]`);
+      const { digest: d } = unwrap(await client.kb.digest(kb.id));
+      if (isJson()) return jsonOut({ digest: d, project });
       if (!d) return console.log("No digest. Add one with 'orc kb digest set <kb>'.");
       printDigest(d);
     });
@@ -470,10 +596,12 @@ export function kbCommand() {
     .option("--enable", "Let the schedule run")
     .option("--disable", "Pause the schedule")
     .option("--timeout <secs>", "Run timeout in seconds")
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
     .action(
       async (
         ref: string,
-        opts: {
+        opts: ProjectOpts & {
           backend?: string;
           cron?: string;
           manual?: boolean;
@@ -485,9 +613,9 @@ export function kbCommand() {
       ) => {
         if (opts.cron && opts.manual) fail("Use --cron or --manual, not both");
         if (opts.enable && opts.disable) fail("Use --enable or --disable, not both");
-        const client = await kbClient({ project: false });
+        const client = await kbClient(opts, true);
         const d = unwrap(
-          await client.kb.setDigest(await resolveKb(client, ref), {
+          await client.kb.setDigest(await resolveKb(client, ref, opts), {
             ...(opts.backend ? { backend: opts.backend } : {}),
             ...(opts.cron ? { schedule: { type: "cron" as const, cron: opts.cron } } : {}),
             ...(opts.manual ? { schedule: { type: "manual" as const } } : {}),
@@ -505,9 +633,11 @@ export function kbCommand() {
   digest
     .command("run <kb>")
     .description("Start a digest run now")
-    .action(async (ref: string) => {
-      const client = await kbClient({ project: false });
-      const r = unwrap(await client.kb.runDigest(await resolveKb(client, ref)));
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
+      const r = unwrap(await client.kb.runDigest(await resolveKb(client, ref, opts)));
       if (isJson()) return jsonOut(r);
       console.log(`Started run ${r.run_id}`);
     });
@@ -515,10 +645,12 @@ export function kbCommand() {
     .command("runs <kb>")
     .description("Digest run history, newest first")
     .option("-l, --limit <n>", "How many", "20")
-    .action(async (ref: string, opts: { limit: string }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts & { limit: string }) => {
+      const client = await kbClient(opts);
       const { runs } = unwrap(
-        await client.kb.digestRuns(await resolveKb(client, ref), Number(opts.limit)),
+        await client.kb.digestRuns(await resolveKb(client, ref, opts), Number(opts.limit)),
       );
       if (isJson()) return jsonOut({ runs });
       if (!runs.length) return console.log("No runs yet.");
@@ -532,9 +664,11 @@ export function kbCommand() {
   digest
     .command("rm <kb>")
     .description("Remove the digest and its job (documents are kept)")
-    .action(async (ref: string) => {
-      const client = await kbClient({ project: false });
-      unwrap(await client.kb.removeDigest(await resolveKb(client, ref)));
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
+      unwrap(await client.kb.removeDigest(await resolveKb(client, ref, opts)));
       console.log("Digest removed");
     });
 
@@ -544,9 +678,11 @@ export function kbCommand() {
   sources
     .command("list <kb>")
     .description("List registered folders")
-    .action(async (ref: string) => {
-      const client = await kbClient({ project: false });
-      const r = unwrap(await client.kb.sources(await resolveKb(client, ref)));
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts);
+      const r = unwrap(await client.kb.sources(await resolveKb(client, ref, opts)));
       if (isJson()) return jsonOut(r);
       if (!r.sources.length) return console.log("No folders registered.");
       for (const s of r.sources)
@@ -560,10 +696,12 @@ export function kbCommand() {
       "Register a folder; files are copied in and rescanned periodically (the folder is never written)",
     )
     .option("--pattern <glob>", "Files to include, relative glob")
-    .action(async (ref: string, dir: string, opts: { pattern?: string }) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (ref: string, dir: string, opts: ProjectOpts & { pattern?: string }) => {
+      const client = await kbClient(opts, true);
       const r = unwrap(
-        await client.kb.addSource(await resolveKb(client, ref), {
+        await client.kb.addSource(await resolveKb(client, ref, opts), {
           root_path: resolve(dir),
           ...(opts.pattern ? { pattern: opts.pattern } : {}),
         }),
@@ -575,8 +713,10 @@ export function kbCommand() {
   sources
     .command("scan <source>")
     .description("Rescan a registered folder now")
-    .action(async (id: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
       const scan = unwrap(await client.kb.scanSource(id));
       if (isJson()) return jsonOut(scan);
       printScan(scan);
@@ -586,8 +726,10 @@ export function kbCommand() {
     .description(
       "Stop syncing a folder: unedited copies are removed, edited copies stay as documents (the folder itself is untouched)",
     )
-    .action(async (id: string) => {
-      const client = await kbClient({ project: false });
+    .addOption(projectOption())
+    .option("--no-project", "Global knowledge bases only")
+    .action(async (id: string, opts: ProjectOpts) => {
+      const client = await kbClient(opts, true);
       unwrap(await client.kb.removeSource(id));
       console.log(`Stopped syncing ${id}`);
     });

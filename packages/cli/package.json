@@ -1,6 +1,6 @@
 {
   "name": "orc-ai",
-  "version": "0.1.78",
+  "version": "0.1.82",
   "description": "Human + AI Orchestration Hub - persistent memory, task management, session continuity and multi-agent collaboration for Cursor, Claude Code, and Codex",
   "type": "module",
   "bin": {
@@ -33,15 +33,15 @@
     "README.md"
   ],
   "devDependencies": {
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/api": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/knowledge": "workspace:*",
-    "@orc/mcp": "workspace:*",
-    "@orc/runner": "workspace:*",
-    "@orc/sdk": "workspace:*",
-    "@orc/web": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/api": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/knowledge": "workspace:*",
+    "@orcai/mcp": "workspace:*",
+    "@orcai/runner": "workspace:*",
+    "@orcai/sdk": "workspace:*",
+    "@orcai/web": "workspace:*",
     "commander": "^15.0.0"
   },
   "dependencies": {

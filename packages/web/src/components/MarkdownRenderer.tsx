@@ -1,4 +1,4 @@
-import { previewLink } from "@orc/core/desktop-preview";
+import { previewLink } from "@orcai/core/desktop-preview";
 import { code } from "@streamdown/code";
 import { mermaid } from "@streamdown/mermaid";
 import { ImageIcon } from "lucide-react";
@@ -14,12 +14,18 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { defaultComponents, defaultRemarkPlugins, Streamdown } from "streamdown";
+import { chatUiHref } from "@/components/chat-ui/primitives";
 import { MarkdownLinkDialog } from "@/components/MarkdownLinkDialog";
 import { desktopBridge } from "@/lib/desktop-bridge";
 import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
 import { imageRendering } from "@/lib/markdown-images";
-import { previewFileDestination, remarkPreviewFiles } from "@/lib/markdown-preview-links";
+import {
+  appRouteDestination,
+  previewFileDestination,
+  remarkPreviewFiles,
+} from "@/lib/markdown-preview-links";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { remarkWikiLinks, type WikiLinks, wikiLinkKey } from "@/lib/wiki-links";
@@ -69,6 +75,8 @@ function PreviewMarkdownLink({
   children?: ReactNode;
 }) {
   const preview = useDesktopPreview();
+  const navigate = useNavigate();
+  const location = useLocation();
   const openChatFile = useContext(ChatFilePreviewContext);
   const [fileError, setFileError] = useState<string | null>(null);
   const file = href ? previewFileDestination(href) : null;
@@ -106,17 +114,17 @@ function PreviewMarkdownLink({
       rel="noopener noreferrer"
       className={LINK}
       onClick={(event) => {
-        const link = destination ? previewLink(destination) : null;
-        if (
-          !preview ||
-          !destination ||
-          !link ||
-          (link.kind === "file" && !files) ||
-          /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/.test(
-            destination,
-          )
-        )
+        if (!preview || !destination) return;
+        const route = appRouteDestination(destination, window.location.origin);
+        if (route) {
+          event.preventDefault();
+          if (event.ctrlKey || event.metaKey)
+            void desktopBridge()?.preview?.externalUrl(new URL(route, window.location.origin).href);
+          else navigate(chatUiHref(route, location.search, location.pathname));
           return;
+        }
+        const link = previewLink(destination);
+        if (!link || (link.kind === "file" && !files)) return;
         event.preventDefault();
         if ((event.ctrlKey || event.metaKey) && /^https?:/i.test(destination))
           void desktopBridge()?.preview?.externalUrl(destination);

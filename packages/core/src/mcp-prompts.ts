@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatUiCatalogText } from "./chat-ui.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { HTML_PAD_GUIDANCE, HTML_PAD_STARTER } from "./scratchpad.js";
 
 export const McpPromptNameSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 
@@ -37,7 +38,7 @@ export const DEFAULT_MCP_PROMPTS: McpPrompt[] = [
     title: "Render ORC components",
     description: "Answer with live ORC components in web chat, Markdown elsewhere.",
     content: `Answer the request below.
-- Only when <orc-context> says source: webchat, add an orc-ui fence from the catalog for tasks, jobs, sessions or pads the user wants to watch, act on or open. Write everything else in Markdown, including anything the catalog has no component for (such as flow status); with any other or no source, reply in Markdown only.
+- Only when <orc-context> says source: webchat, add an orc-ui fence from the catalog for useful visuals, live data, actions or saved artifacts. Prefer native components before Html. Use Markdown for prose and Mermaid for diagrams; with any other or no source, reply in Markdown only.
 - Use real ids, never names or placeholders: task ids from task_list or task_get (find a task the request names with search and resources ["tasks"]), the project id from project_list (or project_create when the request needs a project that does not exist yet), job ids from job_list, pad ids from pad_list or pad_create.
 - Use only the component types, props and actions in the catalog; anything else makes the block invalid.
 - Components let the user act: do not run jobs or change tasks yourself when the request is to show them. Job already has Run now, so it needs no extra button.
@@ -53,7 +54,7 @@ ${CATALOG_SLOT}`,
     description: "Turn a request into a well-formed ORC task.",
     content: `Create an ORC task for the request below.
 - If the request is too vague to write acceptance criteria, ask one focused question and stop.
-- Call context, passing project when the request names one (otherwise the active project applies), and pass the same project to every later call. Its Active Tasks list shows existing work; also search with the request keywords and resources ["tasks"], and task_get any likely match.
+- Call context, passing project when the request names one (otherwise clarify project scope before sharing and keep private notes private), and pass the same project to every later call. Its Active Tasks list shows existing work; also search with the request keywords and resources ["tasks"], and task_get any likely match.
 - If a task already covers the request, reply with that task instead of creating a duplicate: add small details as a task_update comment, and replace the body (merged with the text you read) only when the scope changes.
 - Otherwise call task_create with a short imperative title and a Markdown body with Outcome, Acceptance criteria (observable, checkable bullets) and Constraints sections. Set priority low, normal, high or critical by impact (normal by default), add a few area tags, and leave required_review on unless the user says otherwise.
 - For work with separately deliverable parts, use one task_batch_create: give each task a ref (T1, T2, ...), order them with depends_on refs, and point subtask_of at a parent task's ref in the same batch. Refs link tasks only within that batch; for work under an existing task, name the parent task id in the body instead.
@@ -67,8 +68,9 @@ Request: ${REQUEST_SLOT}`,
     description: "Draft a plan, diagram or HTML artifact in a shared scratchpad.",
     content: `Create or update an ORC scratchpad for the request below.
 - Pad tools do not default to the active project: pass project as the name the request gives, else the active project's name (call context if you do not know it). Call pad_list with it and q set to topic keywords (if nothing matches, retry once with unassigned:true instead of project); open a likely match with pad_get.
-- To continue a pad, merge your change into the full text pad_get returned (content replaces the whole file) and call pad_update with if_revision set to the revision you read. If that fails, the pad changed: re-read, merge and retry.
+- To continue a pad, preserve human edits and pass if_revision from pad_get to pad_update. Content replaces the whole file. For a JSON doc tagged chat-data, send patch with changed top-level fields only. On a revision conflict, re-read, merge and retry.
 - Otherwise call pad_create with title, project, content and kind: doc for plans and notes (Markdown; mermaid blocks render as diagrams), diagram for a freeform Excalidraw canvas, or html for a standalone dashboard page. An html page embeds a current snapshot of its data gathered with ORC tools and inlines its code (or pins CDN scripts with integrity); window.orc.fetch works only when the human opts in, so check for window.orc and fall back to the snapshot.
+- HTML pads: ${HTML_PAD_GUIDANCE} Preserve existing kit pins and intentional custom designs. ${HTML_PAD_STARTER}
 - For very large content, create the pad empty, then pad_update with via:"url" and upload the file to the returned URL with curl -T.
 - Reply with the pad's title and link.
 
@@ -95,7 +97,8 @@ Request: ${REQUEST_SLOT}`,
 - For a question, call kb_evidence with it: it returns cited passages from the knowledge bases visible to the project. Use kb_search to locate documents, and kb_read for one document, heading or citation when you need more context.
 - Cite inline with the handles the tools return (kb:<doc>@<rev>#<n>). Passages flagged as derived are summaries of other documents, not independent sources.
 - If nothing relevant comes back, retry once with kb_search and different terms; if that also fails, say the knowledge base does not cover it. Do not present general knowledge as coming from it.
-- To add or correct knowledge, call kb_list for the knowledge bases you may edit and their kb_id, then kb_search for an existing document on the topic. To change one, kb_read it (start_line and end_line show numbered lines) for its text and revision, then call kb_document with action edit, document_id, expected_revision set to that revision, edits (each {old, new} for exact text or {start_line, end_line, new} for whole lines) and a note. If the knowledge base is not editable from here, kb_comment with action add, kb_id, document_id and a body describing the correction instead. If no document covers it, call kb_write with kb_id (an editable base; ask if several fit), title, content ending in a "Source:" line (a URL, a document, or "user in chat" with the date), and a note saying why.
+- During work check open kb_comment entries. For each new verified error add a cited correction with kb_id and document_id. For a confirmed gap add a separate question with kb_id only. Include source ID, revision and passage. Never invent an answer.
+- When explicitly asked to add or correct knowledge, call kb_list for the knowledge bases you may edit and their kb_id, then kb_search for an existing document on the topic. To change one, kb_read it (start_line and end_line show numbered lines) for its text and revision, then call kb_document with action edit, document_id, expected_revision set to that revision, edits (each {old, new} for exact text or {start_line, end_line, new} for whole lines) and a note. If the knowledge base is not editable from here, kb_comment with action add, kb_id, document_id and a body describing the correction instead. If no document covers it, call kb_write with kb_id (an editable base; ask if several fit), title, content ending in a "Source:" line (a URL, a document, or "user in chat" with the date), and a note saying why.
 
 Request: ${REQUEST_SLOT}`,
   },
@@ -107,6 +110,7 @@ Request: ${REQUEST_SLOT}`,
 - Find: call skill_list with q set to keywords from the request; it covers the selected project's skills and global ones. If nothing fits, retry once with different keywords before concluding there is none, then offer to create one.
 - Use: read the best match with skill_read and follow its SKILL.md as written. Its file inventory lists supporting files; load a reference only when the instructions call for it, with skill_read and ref set to its path (e.g. references/guide.md; a bare filename reads references/).
 - Scripts and assets: call skill_read with ref and download:true for a signed URL (valid ten minutes) and its sha256. Download it right away to a fresh local folder and verify the hash; if it differs, stop and report. Read it, then run it yourself as the skill directs. Never retype a script from displayed text; ORC never runs it for you.
+- Propose the exact improvement, evidence and a test example before changing a procedure.
 - Change: check the lesson against the code or the user first. Read the raw file with skill_read and ref "SKILL.md": the result starts with a "# SKILL.md" line added by the tool; everything after it is the file, frontmatter and title included. Call skill_update with skill_name, content set to the full new SKILL.md (name unchanged), expected_content set to that file text exactly, and a reason. Pass the same project or scope you found the skill under to both calls. For a script or other supporting file, read it with skill_read and its ref, then call skill_file_write with path, the full new content, expected_content set to that text (null adds a new file) and a reason.
 - Create: when Find turned up nothing equivalent, call skill_create with a lowercase-hyphenated name and content set to a full SKILL.md: frontmatter with name and a description saying when to use it, then concise, testable steps. Put long material in files (references/ or scripts/ paths). Pass scope global only for a skill every project should see.
 - Unless the request asks for that exact change or new skill, confirm it with the user before writing.

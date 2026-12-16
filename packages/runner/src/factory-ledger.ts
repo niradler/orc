@@ -1,16 +1,25 @@
-import { changes } from "@orc/core/changes";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import type { FactoryFlow, FactoryResult, FactoryRun, FactoryStep } from "@orc/core/factory";
-import { declaredOutcomes, type FlowDefinition } from "@orc/core/flow";
-import { advanceFlow, type FlowState, type FlowStep, startFlow } from "@orc/core/flow-engine";
-import { ulid } from "@orc/core/ids";
-import type { TaskStatus } from "@orc/core/types";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { publishNotification } from "@orc/db/notification-producers";
-import { NotificationStore } from "@orc/db/notifications";
-import { writeFlowTaskStatus } from "@orc/task-service";
+import { changes } from "@orcai/core/changes";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import type { FactoryFlow, FactoryResult, FactoryRun, FactoryStep } from "@orcai/core/factory";
+import { declaredOutcomes, type FlowDefinition } from "@orcai/core/flow";
+import { advanceFlow, type FlowState, type FlowStep, startFlow } from "@orcai/core/flow-engine";
+import { ulid } from "@orcai/core/ids";
+import type { TaskStatus } from "@orcai/core/types";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { publishNotification } from "@orcai/db/notification-producers";
+import { NotificationStore } from "@orcai/db/notifications";
+import { writeFlowTaskStatus } from "@orcai/task-service";
 
+import {
+  applyLearning,
+  lessonReceipt,
+  recordDecision,
+  requestLessonReview,
+  reviewPrompt,
+} from "./learning.js";
+
+export { setLessonWriter } from "./learning.js";
 export type RunRow = Omit<FactoryRun, "definition" | "steps" | "task_ids" | "elapsed_secs"> & {
   definition: string;
   state: string;
@@ -197,9 +206,29 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
   for (const [nodeId, count] of Object.entries(state.visits)) {
     if (def.nodes[nodeId]?.kind !== "gate") continue;
     for (let n = (previous.visits[nodeId] ?? 0) + 1; n <= count; n++) {
+      const gate = ulid();
       db.query(
         "INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,outcome,started_at,ended_at) VALUES(?,?,?,?,'gate',?,'succeeded','entered',?,?)",
-      ).run(ulid(), row.id, row.task_id, nodeId, n, now, now);
+      ).run(gate, row.id, row.task_id, nodeId, n, now, now);
+      if (nodeId === "apply") {
+        applyLearning(row.id);
+        const receipt = lessonReceipt(row.id);
+        if (receipt) {
+          const result = receipt.document_id
+            ? `kb:${receipt.document_id}@${receipt.target_revision}`
+            : receipt.memory_name
+              ? `memory:${receipt.memory_name}@${receipt.target_revision}`
+              : null;
+          const summary = [receipt.decision, receipt.reason, result].filter(Boolean).join(" · ");
+          db.query("UPDATE factory_steps SET summary=?,evidence=? WHERE id=?").run(
+            summary,
+            JSON.stringify(result ? [result] : []),
+            gate,
+          );
+          if (receipt.decision === "review")
+            notice(row, gate, "Project lesson needs review", summary);
+        }
+      }
     }
   }
   for (const a of actions) {
@@ -233,7 +262,7 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
         kind: "question",
         project_id: row.project_id,
         prompt:
-          (node.prompt || node.description || a.nodeId) +
+          (reviewPrompt(row.id, a.nodeId) || node.prompt || node.description || a.nodeId) +
           " · /flows/runs/" +
           row.id +
           "?step=" +
@@ -360,6 +389,10 @@ export function finishStep(s: StepRow, result: FactoryResult, now: number, effec
       ).changes
   )
     return;
+  if (s.kind === "agent" && s.node_id === "check" && result.outcome === "review")
+    requestLessonReview(row.id);
+  if (s.kind === "human" && s.node_id === "approval")
+    recordDecision(row.id, result.outcome, result.summary);
   const current = runState(row, now);
   // A missing observation on a repeated check must never reuse a prior metric.
   if (s.kind === "command") delete current.vars[`${s.node_id}_metric`];

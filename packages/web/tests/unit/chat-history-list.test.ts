@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "../../src/api/client";
 import {
   chatHistoryList,
@@ -279,6 +279,23 @@ test("recency follows the conversation date: opening keeps its place, a new mess
   expect(afterSend.map((entry) => entry.id)).toEqual([`chat:${resumed.id}`, "native:live-newer"]);
 });
 
+test("regular and Assistant history scope the same merged sessions", () => {
+  const agent = { ...saved, assistantId: "assistant" };
+  const regular = { ...saved, id: "regular", sourceId: null, runtimeId: null };
+  const other = { ...regular, id: "other", assistantId: "other-agent" };
+  const threads = [agent, regular, other];
+  expect(chatHistoryList([], threads, [live], []).map((entry) => entry.id)).toEqual([
+    "chat:regular",
+  ]);
+  expect(chatHistoryList([], threads, [live], [], "", "all", [], [], [])).toEqual([]);
+  const heads = [{ id: agent.id, title: "First topic" }];
+  expect(
+    chatHistoryList([], threads, [live], [], "topic", "all", [], [], heads).map(
+      (entry) => entry.title,
+    ),
+  ).toEqual(["First topic"]);
+});
+
 test("saved chats keep their recorded project after reload", () => {
   const projects = [{ id: "shop", scope: "C:/Projects/shop" }];
   const assigned = {
@@ -289,7 +306,7 @@ test("saved chats keep their recorded project after reload", () => {
     projectId: "shop",
   };
   expect(
-    chatHistoryList([], [assigned], [], [], "", "shop", [], false, projects).map(
+    chatHistoryList([], [assigned], [], [], "", "shop", [], projects).map(
       (entry) => entry.projectId,
     ),
   ).toEqual(["shop"]);

@@ -1,7 +1,7 @@
-import { type AgentSession, openAgentSession } from "@orc/agent-runtime";
-import type { FactoryContext } from "@orc/core/factory";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { resultUsageTokens } from "@orc/core/usage";
+import { type AgentSession, openAgentSession } from "@orcai/agent-runtime";
+import type { FactoryContext } from "@orcai/core/factory";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { resultUsageTokens } from "@orcai/core/usage";
 import { heartbeat } from "./factory-agent-ledger.js";
 import { resolveFactoryAgent } from "./factory-agent-profile.js";
 

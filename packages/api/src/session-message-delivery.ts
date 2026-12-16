@@ -1,14 +1,15 @@
-import { changes } from "@orc/core/changes";
-import { createLogger } from "@orc/core/logger";
+import { changes } from "@orcai/core/changes";
+import { createLogger } from "@orcai/core/logger";
 import {
   type SessionMessage,
   sessionDeliveryFromMessage,
+  sessionMessageBackend,
   sessionMessageContext,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { gateway_sessions } from "@orc/db/schema";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { gateway_sessions } from "@orcai/db/schema";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { eq } from "drizzle-orm";
 import { getHandoffService } from "./handoffs/service.js";
 import {
@@ -18,7 +19,8 @@ import {
   pushTargetForSession,
   sessionIdle,
 } from "./human-request-delivery.js";
-import { requireAgentWake } from "./sessions/control.js";
+import { registryIdle } from "./sessions/claude.js";
+import { requireAgentWake, sessionRelationship } from "./sessions/control.js";
 import {
   activeTurns,
   type ChatTurnOptions,
@@ -26,26 +28,32 @@ import {
   runChatTurn,
   turnKey,
 } from "./sessions/turns.js";
+import { getTerminalManager } from "./terminals/service.js";
 
 const logger = createLogger("session-message-delivery");
 
 const SWEEP_MS = 5 * 60 * 1000;
+/** Pending targets are retried this often so an idle parent wakes without waiting for the sweep. */
+const RETRY_MS = 3000;
+
+type DeliveryTarget = PushTarget & { managedNative?: boolean; nativeSourceId?: string };
 
 type DeliveryDeps = {
   store: SessionMessageStore;
   authorize?(message: SessionMessage): void;
-  target(sessionId: string): Promise<PushTarget | null>;
-  idle(target: PushTarget): Promise<boolean>;
+  target(sessionId: string): Promise<DeliveryTarget | null>;
+  idle(target: DeliveryTarget): Promise<boolean>;
   resumed(target: PushTarget): Promise<void>;
   backend: ReturnType<typeof defaultDeliveryBackend>;
   chatTurn(target: PushTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
 };
 
-function chatTarget(threadId: string): PushTarget | null {
+function chatTarget(threadId: string): DeliveryTarget | null {
   const thread = new ChatStore(getSqlite()).get(threadId);
   if (!thread || thread.spawnedBy?.prompt) return null;
   return {
     sourceId: thread.id,
+    ...(thread.sourceId && thread.runtimeId ? { nativeSourceId: thread.sourceId } : {}),
     agent: thread.config.agent,
     backend: thread.backend,
     runtimeId: thread.runtimeId ?? thread.id,
@@ -63,16 +71,33 @@ function deliveryKey(target: PushTarget): string {
     : turnKey(target.host, target.backend, target.runtimeId);
 }
 
-async function exitedTarget(sessionId: string): Promise<PushTarget | null> {
+async function managedNativeIdle(target: PushTarget): Promise<boolean | null> {
+  const row = await getDb().query.gateway_sessions.findFirst({
+    where: eq(gateway_sessions.id, target.sourceId),
+  });
+  if (!row || !getTerminalManager().findByLiveSession(row.id)) return null;
+  // ORC launched this terminal. Claude writes a live registry file, so busy/waiting
+  // means a turn is in flight; the synced gateway status can lag behind it.
+  if (sessionMessageBackend(row.backend) === "claude" && row.runtime_session_id)
+    return registryIdle(row.runtime_session_id);
+  return row.status === "idle";
+}
+
+async function deliveryTarget(sessionId: string): Promise<DeliveryTarget | null> {
   const chat = chatTarget(sessionId);
   if (chat) return chat;
   const row = await getDb().query.gateway_sessions.findFirst({
     where: eq(gateway_sessions.id, sessionId),
   });
-  // A live session owns its inbox: its next hook delivers. Only exited processes
-  // are resumed here, so a running turn is never duplicated.
-  if (row?.status !== "stopped") return null;
-  return pushTargetForSession(sessionId);
+  // A live external session owns its inbox: its next hook delivers. Only exited
+  // processes and idle ORC-managed natives are woken here, so no running turn is duplicated.
+  if (!row) return null;
+  if (row.status === "stopped") return pushTargetForSession(sessionId);
+  if (row.status === "idle" && getTerminalManager().findByLiveSession(row.id)) {
+    const target = await pushTargetForSession(sessionId);
+    return target && { ...target, managedNative: true };
+  }
+  return null;
 }
 
 function defaultDeps(): DeliveryDeps {
@@ -88,11 +113,15 @@ function defaultDeps(): DeliveryDeps {
           label: message.sender_label,
         });
     },
-    target: exitedTarget,
-    idle: async (target) =>
-      target.threadId
-        ? !chatControl().running(target.threadId) && !chatControl().full()
-        : sessionIdle(target),
+    target: deliveryTarget,
+    async idle(target) {
+      if (!target.threadId) return (await managedNativeIdle(target)) ?? sessionIdle(target);
+      if (chatControl().running(target.threadId) || chatControl().full()) return false;
+      // A resumed chat can be quiet while its original CLI still owns the writer.
+      if (target.nativeSourceId && target.agent === "codex")
+        return sessionIdle({ ...target, sourceId: target.nativeSourceId });
+      return true;
+    },
     resumed: (target) => getHandoffService().markResumed(target.sourceId),
     backend: defaultDeliveryBackend(),
     chatTurn: (target, prompt, options) =>
@@ -107,7 +136,7 @@ export async function deliverIdleSessionMessages(
   deps: DeliveryDeps = defaultDeps(),
   busy = new Map<string, string>(),
 ): Promise<void> {
-  const targets = new Map<string, PushTarget>();
+  const targets = new Map<string, DeliveryTarget>();
   for (const sessionId of deps.store.pendingTargets()) {
     const target = await deps.target(sessionId).catch(() => null);
     if (!target) continue;
@@ -115,7 +144,11 @@ export async function deliverIdleSessionMessages(
   }
   await Promise.all(
     [...targets]
-      .filter(([key, target]) => !activeTurns.has(key) && busy.get(key) !== target.fingerprint)
+      // A live registry can change without a new gateway fingerprint.
+      .filter(
+        ([key, target]) =>
+          !activeTurns.has(key) && (target.managedNative || busy.get(key) !== target.fingerprint),
+      )
       .map(([key, target]) => deliver(deps, key, target, busy)),
   );
 }
@@ -142,8 +175,43 @@ function deliver(
           return false;
         }
       }),
-    prompt: sessionMessageContext,
+    prompt: (messages) =>
+      sessionMessageContext(messages, {
+        woken: true,
+        relationshipOf: (message) =>
+          sessionRelationship(target.sourceId, message.sender_session_id),
+        // A mixed batch that carries any human input belongs to the human, so it
+        // must not claim a session started the turn (AC9).
+        ...(messages.every((message) => message.sender_kind === "session")
+          ? {
+              turnStartedBySessionId:
+                [...messages]
+                  .reverse()
+                  .find((message) => message.sender_kind === "session" && message.sender_session_id)
+                  ?.sender_session_id ?? null,
+            }
+          : {}),
+      }),
     deliveries: (claimed) => claimed.map(sessionDeliveryFromMessage),
+    turnOptions: (messages) => {
+      // Mixed turns keep human privacy while retaining their causal inputs.
+      const originRequestIds = messages
+        .filter((message) => message.sender_kind === "session" || message.hop > 0)
+        .map((message) => message.id)
+        .slice(-20);
+      if (!messages.every((message) => message.sender_kind === "session"))
+        return { origin: "human", originRequestIds };
+      const sender = [...messages]
+        .reverse()
+        .find((message) => message.sender_kind === "session" && message.sender_session_id);
+      return sender
+        ? {
+            origin: "session",
+            originSessionId: sender.sender_session_id,
+            originRequestIds,
+          }
+        : { origin: "human" };
+    },
     delivered: (claimed, via) =>
       deps.store.deliver(
         claimed.map((message) => message.id),
@@ -164,6 +232,7 @@ export function startSessionMessageDelivery(): () => void {
   if (deps.store.interruptInFlight()) changes.publish("session-messages", "sessions");
   let check: ReturnType<typeof setTimeout> | undefined;
   let sweep: ReturnType<typeof setInterval> | undefined;
+  let retry: ReturnType<typeof setInterval> | undefined;
   const run = () => {
     chatControl().startPending();
     deliverIdleSessionMessages(deps, busy).catch((err) =>
@@ -179,10 +248,19 @@ export function startSessionMessageDelivery(): () => void {
   });
   sweep = setInterval(run, SWEEP_MS);
   sweep.unref();
+  retry = setInterval(() => {
+    try {
+      if (deps.store.pendingTargets().length) run();
+    } catch (error) {
+      logger.error("Session message retry failed", error);
+    }
+  }, RETRY_MS);
+  retry.unref();
   schedule();
   return () => {
     unsubscribe();
     clearTimeout(check);
     clearInterval(sweep);
+    clearInterval(retry);
   };
 }

@@ -9,10 +9,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { loadConfig, OrcConfigSchema, resetConfig } from "@orc/core/config";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { loadConfig, OrcConfigSchema, resetConfig } from "@orcai/core/config";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { z } from "zod";
 import { createApp } from "../server.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
@@ -1291,6 +1291,43 @@ test("native terminal provider environment and model stay out of metadata and pl
     ).toBe(400);
   } finally {
     loadConfig(previous);
+  }
+});
+
+test("should apply OpenCode 2 terminal options in a private server without changing defaults", async () => {
+  const binary = join(binDir, process.platform === "win32" ? "opencode.cmd" : "opencode");
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  try {
+    writeFileSync(
+      binary,
+      process.platform === "win32"
+        ? "@echo opencode v2.4.1\r\n"
+        : "#!/bin/sh\necho 'opencode v2.4.1'\n",
+    );
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ theme: "dark", model: "old/model" });
+    const input = {
+      kind: "opencode",
+      host: null,
+      cwd: root,
+      model: "provider/new",
+      permissionMode: "plan",
+    };
+    const response = await req(app, "POST", "/terminals", input);
+    expect(response.status).toBe(201);
+    await req(app, "DELETE", `/terminals/${(await response.json()).id}`);
+    const pty = ptys.at(-1);
+    expect(pty?.argv.slice(1)).toEqual(["--standalone"]);
+    expect(JSON.parse(pty?.options.env.OPENCODE_CONFIG_CONTENT ?? "{}")).toEqual({
+      theme: "dark",
+      model: "provider/new",
+      default_agent: "plan",
+    });
+    process.env.OPENCODE_CONFIG_CONTENT = "invalid";
+    expect((await req(app, "POST", "/terminals", input)).status).toBe(400);
+  } finally {
+    installFakeBinary("opencode");
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
   }
 });
 

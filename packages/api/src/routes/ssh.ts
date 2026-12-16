@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { hostClaudeLoggedIn } from "@orc/agent-runtime";
-import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
+import { hostClaudeLoggedIn } from "@orcai/agent-runtime";
+import { configuredApiSecret, loadConfig, updateGlobalConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
 import {
   ALIAS_PATTERN,
   ensureSshMaster,
@@ -10,7 +10,7 @@ import {
   probeHost,
   retireSshMaster,
   sshBinary,
-} from "@orc/core/exec-host";
+} from "@orcai/core/exec-host";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { refreshConfiguredSessionAdapters } from "../session-watcher.js";

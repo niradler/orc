@@ -31,6 +31,13 @@ function sameTokens(a: Map<string, string>, b: Map<string, string>): boolean {
 }
 
 describe("kit tokens track the dashboard", () => {
+  test("series aliases match the dashboard palette", () => {
+    const html = withOrcKit("", "dark");
+    const palette = indexCss.match(/--color-series-\d+: [^;]+;/g) ?? [];
+    expect(palette).toHaveLength(6);
+    for (const declaration of palette)
+      expect(html).toContain(declaration.replace("--color-", "--orc-"));
+  });
   const kit = ORC_KIT_STYLESHEETS[ORC_KIT_VERSION];
 
   test("should bundle the current version and keep light and dark blocks in sync with index.css", () => {

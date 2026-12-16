@@ -1,11 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
-import { getChannelService } from "@orc/channels";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { decryptSecret, encryptSecret } from "@orc/core/secrets";
-import { getDb, getSqlite } from "@orc/db/client";
+import { getChannelService } from "@orcai/channels";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
+import { getDb, getSqlite } from "@orcai/db/client";
 import {
   job_runs,
   jobs,
@@ -13,10 +13,10 @@ import {
   webhook_delivery_runs,
   webhook_subscriptions,
   webhooks,
-} from "@orc/db/schema";
-import { withTx } from "@orc/db/tx";
-import { executeJob } from "@orc/runner/executor";
-import { dispatchFlowTarget } from "@orc/runner/factory-jobs";
+} from "@orcai/db/schema";
+import { withTx } from "@orcai/db/tx";
+import { executeJob } from "@orcai/runner/executor";
+import { dispatchFlowTarget } from "@orcai/runner/factory-jobs";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";

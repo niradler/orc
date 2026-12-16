@@ -1,4 +1,4 @@
-import { type ChatTurn, ChatTurnSchema, type CompactionContext } from "@orc/core/chat";
+import { type ChatTurn, ChatTurnSchema, type CompactionContext } from "@orcai/core/chat";
 import { ArrowRightLeft, ChevronsDownUp } from "lucide-react";
 import { memo } from "react";
 import { foldTurn, formatDuration } from "@/lib/chat-activity";

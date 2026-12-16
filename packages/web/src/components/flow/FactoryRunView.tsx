@@ -1,4 +1,4 @@
-import type { FactoryRun, FactoryStep } from "@orc/core/factory";
+import type { FactoryRun, FactoryStep } from "@orcai/core/factory";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";

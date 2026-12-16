@@ -1,7 +1,7 @@
-import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orc/core/github-sync";
-import type { JobAction, WebhookSubscription } from "@orc/core/job-actions";
-import type { JobEnvironment, JobSettings } from "@orc/core/job-settings";
-import type { WorkspaceEnvironment, WorkspaceSetupStatus } from "@orc/core/workspace-settings";
+import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
+import type { JobAction, WebhookSubscription } from "@orcai/core/job-actions";
+import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
+import type { WorkspaceEnvironment, WorkspaceSetupStatus } from "@orcai/core/workspace-settings";
 
 export type {
   ChannelCondition,
@@ -15,9 +15,9 @@ export type {
   ChannelSend,
   ChannelTarget,
   ChannelView,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 
-export type { JobAction, WebhookSubscription } from "@orc/core/job-actions";
+export type { JobAction, WebhookSubscription } from "@orcai/core/job-actions";
 export type {
   NotificationDelivery,
   NotificationFilter,
@@ -25,13 +25,13 @@ export type {
   NotificationPage,
   NotificationUpdate,
   OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 export type {
   ArchiveSearchResult,
   ArchiveSession,
   ArchiveUpload,
   ArchiveUploadInput,
-} from "@orc/core/session-archive";
+} from "@orcai/core/session-archive";
 
 import type { components, paths } from "./openapi.gen.js";
 
@@ -67,7 +67,7 @@ export type SetupProjectSuggestion = components["schemas"]["SetupProjectSuggesti
 export type PullReview = components["schemas"]["PullReview"];
 export type PullCommentInput = components["schemas"]["PullCommentInput"];
 
-export type { ScopeQuery } from "@orc/core/scope";
+export type { ScopeQuery } from "@orcai/core/scope";
 export type {
   Scratchpad,
   ScratchpadContentUrl,
@@ -75,21 +75,21 @@ export type {
   ScratchpadKind,
   ScratchpadListItem,
   ScratchpadUpdate,
-} from "@orc/core/scratchpad";
-export type { SkillUpdate } from "@orc/core/skill-update";
+} from "@orcai/core/scratchpad";
+export type { SkillUpdate } from "@orcai/core/skill-update";
 export type AuditEntry = components["schemas"]["AuditEntry"];
 export type SkillChange = components["schemas"]["SkillChange"];
 export type {
   SessionHandoff,
   SessionHandoffInput,
   SessionHandoffUpload,
-} from "@orc/core/session-handoff";
+} from "@orcai/core/session-handoff";
 export type {
   SessionMessage,
   SessionMessageCreate,
   SessionMessageResult,
-} from "@orc/core/session-messages";
-export type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
+} from "@orcai/core/session-messages";
+export type { SessionSend, SessionSendInput, SessionSendPreview } from "@orcai/core/session-send";
 export type {
   LocalSkill,
   LocalSkillAgentListing,
@@ -105,7 +105,7 @@ export type {
   SkillMatch,
   SkillSyncInput,
   SkillSyncResult,
-} from "@orc/core/skill-import-types";
+} from "@orcai/core/skill-import-types";
 
 export type TaskStatus =
   | "todo"
@@ -366,6 +366,7 @@ export type SessionDetail = Session & {
 
 export type ProjectStatus = "active" | "archived" | "paused";
 export type Project = {
+  learnings_enabled?: boolean;
   github_sync?: GithubSyncConfig | null;
   github_sync_state?: GithubSyncState | null;
   upload_directory?: string | null;
@@ -550,7 +551,7 @@ export type {
   BrokenAgent,
   PackageFull,
   PackageMeta,
-} from "@orc/core/primitive-types";
+} from "@orcai/core/primitive-types";
 
 export type SkillVisibility = { hidden_builtins: string[]; hidden_skills: string[] };
 
@@ -618,6 +619,7 @@ export type CreateTaskLinkInput = {
 };
 
 export type CreateProjectInput = {
+  learnings_enabled?: boolean;
   github_sync?: { enabled: boolean; status_labels?: GithubSyncConfig["status_labels"] } | null;
   upload_directory?: string | null;
   name: string;
@@ -633,6 +635,7 @@ export type CreateProjectInput = {
 };
 
 export type UpdateProjectInput = {
+  learnings_enabled?: boolean;
   github_sync?: { enabled: boolean; status_labels?: GithubSyncConfig["status_labels"] } | null;
   upload_directory?: string | null;
   name?: string;
@@ -654,7 +657,7 @@ export type ApiResult<T> = { data: T; error: null } | { data: null; error: ApiEr
 export type AgentBackendKind = "in-process" | "cli" | "http";
 
 export type AgentBackendInfo = {
-  capabilities: import("@orc/core/types").AgentCapabilities;
+  capabilities: import("@orcai/core/types").AgentCapabilities;
   name: string;
   kind: AgentBackendKind;
   /** Whether sessions on this backend can enforce an explicit tool whitelist. */

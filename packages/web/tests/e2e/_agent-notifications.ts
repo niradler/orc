@@ -1,6 +1,6 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
-import { type HumanRequest, HumanRequestSchema } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { type HumanRequest, HumanRequestSchema } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 

@@ -1,5 +1,5 @@
 import { type Components, defineRegistry } from "@json-render/react";
-import { chatUiCatalog } from "@orc/core/chat-ui";
+import { chatUiCatalog } from "@orcai/core/chat-ui";
 import { lazy, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";

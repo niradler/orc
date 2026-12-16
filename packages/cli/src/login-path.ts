@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
-import { userHome } from "@orc/core/home";
+import { userHome } from "@orcai/core/home";
 
 const MARK = "__ORC_PATH__";
 const MAX_OUTPUT = 128 * 1024;

@@ -1,4 +1,4 @@
-import type { KbDigest, KbDigestRun, KnowledgeBase } from "@orc/core/kb";
+import type { KbDigest, KbDigestRun, KnowledgeBase } from "@orcai/core/kb";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/api/client";

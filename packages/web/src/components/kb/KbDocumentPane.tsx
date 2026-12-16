@@ -3,7 +3,7 @@ import {
   KB_READ_KINDS,
   type KbDocumentWithContent,
   type KbUsageStats,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import {
   AlertTriangle,
   ChevronRight,
@@ -489,7 +489,7 @@ export function KbDocumentPane({
       <ConfirmDialog
         open={deleting}
         title="Delete document"
-        description={`Delete "${doc.title}" and its revision history${upload ? " and uploaded file" : ""}?`}
+        description={`Move "${doc.title}" to Trash? You can restore it with its revision history${upload ? " and uploaded file" : ""}.`}
         isPending={busy}
         onCancel={() => setDeleting(false)}
         onConfirm={async () => {

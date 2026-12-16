@@ -3,13 +3,13 @@ import {
   NotificationFilterSchema,
   notificationMatches,
   notificationSummary,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import {
   NotificationDeliveryStore,
   notificationDestination,
-} from "@orc/db/notification-deliveries";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
-import { hasHumanRequestSnooze } from "@orc/db/notifications";
+} from "@orcai/db/notification-deliveries";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { hasHumanRequestSnooze } from "@orcai/db/notifications";
 import type { ChannelService } from "./service.js";
 
 const active = new WeakSet<ChannelService>();

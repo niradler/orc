@@ -1,9 +1,16 @@
 import type { Database } from "bun:sqlite";
+import {
+  KB_DIGEST_DEFAULT_CRON,
+  KB_DIGEST_TEMPLATE,
+  LEARNINGS_DESCRIPTION,
+  learningsName,
+} from "@orcai/core/kb";
+import { kbDigestCommand, kbDigestJobName } from "./kb-digest.js";
 
 /**
  * Knowledge base catalog in orc.db - authoritative for KBs, documents, revisions, labels, links,
  * registered folders, processing jobs (the outbox) and read accounting.
- * Chunks/FTS/vectors live in the rebuildable knowledge/index.db owned by @orc/knowledge.
+ * Chunks/FTS/vectors live in the rebuildable knowledge/index.db owned by @orcai/knowledge.
  *
  * project_id has no ON DELETE action on purpose: nulling it would silently make a project's KB
  * global. Project deletion must refuse while KBs exist.
@@ -53,6 +60,9 @@ export function installKnowledgeBases(sqlite: Database): void {
       external_path TEXT,
       -- An external copy edited in ORC stops following its folder file.
       folder_detached INTEGER NOT NULL DEFAULT 0,
+      -- URL sources: the fetched page and its last fetch time; one document per URL per KB.
+      source_url TEXT,
+      fetched_at INTEGER,
       parse_state TEXT NOT NULL DEFAULT 'pending',
       index_state TEXT NOT NULL DEFAULT 'pending',
       parser_id TEXT,
@@ -63,7 +73,10 @@ export function installKnowledgeBases(sqlite: Database): void {
       stale INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      updated_by TEXT NOT NULL
+      updated_by TEXT NOT NULL,
+      deleted_at INTEGER,
+      deleted_by TEXT,
+      purge_started_at INTEGER
     );
     CREATE UNIQUE INDEX IF NOT EXISTS kb_documents_path_idx ON kb_documents(kb_id, path COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS kb_documents_kb_idx ON kb_documents(kb_id, updated_at DESC);
@@ -182,20 +195,49 @@ export function installKnowledgeBases(sqlite: Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS kb_digest_inputs (
+      kb_id TEXT NOT NULL REFERENCES kb_digests(kb_id) ON DELETE CASCADE,
+      source TEXT NOT NULL, revision INTEGER NOT NULL,
+      attempts INTEGER NOT NULL, claim TEXT, completed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(kb_id,source)
+    );
+    INSERT OR IGNORE INTO kb_digest_inputs(kb_id,source,revision,attempts,completed)
+      SELECT kb_id,'baseline',coalesce(last_success_at/1000,0),0,1 FROM kb_digests;
+    CREATE TRIGGER IF NOT EXISTS kb_digest_baseline AFTER INSERT ON kb_digests BEGIN
+      INSERT INTO kb_digest_inputs(kb_id,source,revision,attempts,completed) VALUES(new.kb_id,'baseline',0,0,1);
+    END;
+    CREATE INDEX IF NOT EXISTS kb_digest_inputs_claim ON kb_digest_inputs(claim) WHERE claim IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_job_idx ON kb_digests(job_id);
     CREATE UNIQUE INDEX IF NOT EXISTS kb_digests_token_idx ON kb_digests(token) WHERE token IS NOT NULL;
 
-    -- Scopes ('global' or a project id) already given their starter Learnings KB, so one that a
-    -- user deletes is not created again.
+    -- A null opt-in time identifies a legacy starter marker.
     CREATE TABLE IF NOT EXISTS kb_starters (
       scope_key TEXT PRIMARY KEY,
       kb_id TEXT,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      opted_in_at INTEGER
     );
   `);
   // Existing revisions keep the original segmentation, including after an index rebuild.
   sqlite
     .transaction(() => {
+      const fields = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_documents)").all();
+      for (const [name, type] of Object.entries({
+        deleted_at: "INTEGER",
+        deleted_by: "TEXT",
+        purge_started_at: "INTEGER",
+      })) {
+        if (!fields.some((field) => field.name === name))
+          sqlite.exec(`ALTER TABLE kb_documents ADD COLUMN ${name} ${type}`);
+      }
+      sqlite.exec(
+        "CREATE INDEX IF NOT EXISTS kb_documents_trash_idx ON kb_documents(kb_id, deleted_at DESC) WHERE deleted_at IS NOT NULL",
+      );
+      const starters = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_starters)").all();
+      if (!starters.some((c) => c.name === "opted_in_at")) {
+        sqlite.exec("ALTER TABLE kb_starters ADD COLUMN opted_in_at INTEGER");
+        if (sqlite.query("SELECT 1 FROM kb_starters LIMIT 1").get()) migrateStarterDigests(sqlite);
+      }
       const columns = sqlite.query("PRAGMA table_info(kb_document_revisions)").all() as {
         name: string;
       }[];
@@ -203,8 +245,94 @@ export function installKnowledgeBases(sqlite: Database): void {
         sqlite.exec(
           "ALTER TABLE kb_document_revisions ADD COLUMN chunk_version INTEGER NOT NULL DEFAULT 1",
         );
+      const docColumns = sqlite.query("PRAGMA table_info(kb_documents)").all() as {
+        name: string;
+      }[];
+      if (!docColumns.some((c) => c.name === "source_url"))
+        sqlite.exec("ALTER TABLE kb_documents ADD COLUMN source_url TEXT");
+      if (!docColumns.some((c) => c.name === "fetched_at"))
+        sqlite.exec("ALTER TABLE kb_documents ADD COLUMN fetched_at INTEGER");
+      sqlite.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS kb_documents_url_idx ON kb_documents(kb_id, source_url) WHERE source_url IS NOT NULL",
+      );
     })
     .immediate();
+}
+
+/** Offline downgrade only, after backing up the catalog and knowledge root. */
+export function downgradeKbTrash(sqlite: Database) {
+  sqlite
+    .transaction(() => {
+      if (
+        sqlite
+          .query(
+            "SELECT 1 FROM kb_documents WHERE deleted_at IS NOT NULL OR purge_started_at IS NOT NULL LIMIT 1",
+          )
+          .get()
+      )
+        throw new Error("Restore or finish purging all trashed documents before downgrade");
+      // The previous version regenerates this column-specific trigger on startup.
+      sqlite.exec(`DROP TRIGGER IF EXISTS orc_change_kb_documents_UPDATE;
+      DROP INDEX kb_documents_trash_idx;
+      ALTER TABLE kb_documents DROP COLUMN purge_started_at;
+      ALTER TABLE kb_documents DROP COLUMN deleted_by;
+      ALTER TABLE kb_documents DROP COLUMN deleted_at;`);
+    })
+    .immediate();
+}
+
+// Legacy markers also recorded pre-existing user KBs. Match the original creator's
+// signature and preserve manual names, replacement jobs and edited schedules.
+export function migrateStarterDigests(db: Database) {
+  const rows = db
+    .query<
+      { id: string; project: string; job: string | null; untouched: number },
+      [string, string, string]
+    >(`
+    SELECT k.id, p.name AS project, j.id AS job,
+      (d.updated_at=d.created_at AND d.instructions=? AND j.trigger_type='cron' AND j.cron_expr=?
+        AND j.timeout_secs=1800 AND j.updated_at IN (j.created_at,j.last_run_at)
+        AND NOT EXISTS (SELECT 1 FROM audit_log a, json_each(a.subject_ids) x
+          WHERE x.value=j.id AND (a.action='job.updated' OR
+            (a.action='kb.digest.set' AND (a.actor!='orc' OR a.note!='defaults'))))) AS untouched
+    FROM kb_starters s JOIN knowledge_bases k ON k.id=s.kb_id AND k.project_id=s.scope_key
+    JOIN projects p ON p.id=s.scope_key
+    LEFT JOIN kb_digests d ON d.kb_id=k.id AND d.created_at BETWEEN s.created_at AND s.created_at+5000
+    LEFT JOIN jobs j ON j.id=d.job_id AND j.project_id=k.project_id
+    WHERE s.opted_in_at IS NULL AND k.name='Learnings' AND k.description=?
+      AND s.created_at BETWEEN k.created_at AND k.created_at+5000
+      AND NOT EXISTS (SELECT 1 FROM audit_log a,json_each(a.subject_ids) x
+        WHERE a.action='kb.created' AND x.value=k.id AND a.actor!='orc')
+  `)
+    .all(KB_DIGEST_TEMPLATE, KB_DIGEST_DEFAULT_CRON, LEARNINGS_DESCRIPTION);
+  for (const row of rows) {
+    const name = learningsName(row.project);
+    db.query("UPDATE OR IGNORE knowledge_bases SET name=? WHERE id=?").run(name, row.id);
+    if (!row.job) continue;
+    db.query(`UPDATE jobs SET name=?, description=?,
+      enabled=CASE WHEN ? THEN 0 ELSE enabled END,
+      next_run_at=CASE WHEN ? THEN NULL ELSE next_run_at END
+      WHERE id=? AND name=? AND command=? AND description='Digest for knowledge base "Learnings"'`).run(
+      kbDigestJobName(row.id, row.project),
+      `Digest for knowledge base "${name}"`,
+      row.untouched,
+      row.untouched,
+      row.job,
+      kbDigestJobName(row.id),
+      kbDigestCommand(row.id),
+    );
+  }
+}
+
+export function projectLearnings(db: Database, projectId: string) {
+  return db
+    .query<{ id: string; enabled: number }, [string, string]>(`
+    SELECT k.id, coalesce(j.enabled, 0) AS enabled
+    FROM kb_starters s JOIN knowledge_bases k ON k.id=s.kb_id AND k.project_id=s.scope_key
+    LEFT JOIN kb_digests d ON d.kb_id=k.id LEFT JOIN jobs j ON j.id=d.job_id
+    WHERE s.scope_key=? AND (s.opted_in_at IS NOT NULL OR k.description=?)
+  `)
+    .get(projectId, LEARNINGS_DESCRIPTION);
 }
 
 /** Project deletion must refuse while the project still owns KBs (no silent re-scoping). */
@@ -228,4 +356,21 @@ export function detachLegacyKnowledgeCollections(sqlite: Database, projectId: st
   sqlite
     .query("UPDATE knowledge_collections SET project_id = NULL WHERE project_id = ?")
     .run(projectId);
+}
+
+/** Resolve IDs against current ownership, including old citations after a transfer. */
+export function kbOwner(db: Database, kind: string, id: string) {
+  const lookup =
+    kind === "documents"
+      ? "SELECT kb_id FROM kb_documents WHERE id=?"
+      : kind === "comments"
+        ? "SELECT kb_id FROM kb_comments WHERE id=?"
+        : kind === "sources"
+          ? "SELECT kb_id FROM kb_sources WHERE id=?"
+          : "SELECT ?";
+  return db
+    .query<{ project_id: string | null }, [string]>(
+      `SELECT project_id FROM knowledge_bases WHERE id=(${lookup})`,
+    )
+    .get(id)?.project_id;
 }

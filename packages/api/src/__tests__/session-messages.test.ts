@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { SessionMessage, SessionMessageResult } from "@orc/core/session-messages";
-import { getSqlite } from "@orc/db/client";
+import type { SessionMessage, SessionMessageResult } from "@orcai/core/session-messages";
+import { getSqlite } from "@orcai/db/client";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;

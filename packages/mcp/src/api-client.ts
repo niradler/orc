@@ -1,5 +1,5 @@
-import { loadConfig, resolveApiBase } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
+import { loadConfig, resolveApiBase } from "@orcai/core/config";
+import { OrcError } from "@orcai/core/errors";
 
 /** Base URL of the local ORC API (the daemon), reachable from MCP processes on this host. */
 export function orcApiBase(): string {

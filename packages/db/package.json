@@ -1,6 +1,6 @@
 {
-  "name": "@orc/db",
-  "version": "0.1.78",
+  "name": "@orcai/db",
+  "version": "0.1.82",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
@@ -48,7 +48,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/core": "workspace:*",
+    "@orcai/core": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {

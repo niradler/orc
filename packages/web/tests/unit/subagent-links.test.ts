@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ChatActivity } from "@orc/core/chat";
+import type { ChatActivity } from "@orcai/core/chat";
 import {
   isSubagentTool,
   liveSubagentTree,

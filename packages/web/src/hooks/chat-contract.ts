@@ -3,7 +3,7 @@ import {
   ChatEventSchema,
   type ChatSettings,
   ChatSettingsSchema,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { withPermissionMode } from "../lib/composer-chips";
 
 export type ChatConfig = ChatSettings;

@@ -1,4 +1,4 @@
-import { pathLabel } from "@orc/core/display-path";
+import { pathLabel } from "@orcai/core/display-path";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Braces,

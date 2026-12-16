@@ -6,6 +6,7 @@ import {
   type AgentSession,
   type AgentUnexpectedExit,
   backendSupportsToolAllowlist,
+  beginManagerTurn,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
@@ -17,13 +18,14 @@ import {
   SteerNotConsumedError,
   sessionRules,
   UNKNOWN_CAPABILITIES,
-} from "@orc/agent-runtime";
-import { optionsExceedRank, permissionModeRank } from "@orc/core/agent-run";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { changes } from "@orc/core/changes";
+} from "@orcai/agent-runtime";
+import { optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { changes } from "@orcai/core/changes";
 import {
   AGENT_COMMAND_PATTERN,
   ASSISTANT_ID,
+  type AssistantSelection,
   AssistantSettingsResponseSchema,
   AssistantSettingsSchema,
   appendChatActivity,
@@ -40,6 +42,7 @@ import {
   ChatFilesSchema,
   ChatHistoryPageSchema,
   type ChatLostBackgroundWorkItem,
+  ChatLostBackgroundWorkItemSchema,
   type ChatMessage,
   ChatMessageSchema,
   ChatModelSchema,
@@ -59,30 +62,30 @@ import {
   nativeChatAgent,
   nativeChatResumeUnavailableReason,
   ownsChatActivity,
-} from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { expandChatCommands } from "@orc/core/chat-commands";
+} from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { expandChatCommands } from "@orcai/core/chat-commands";
 import {
   type ChatTurnContext,
   ChatTurnContextSchema,
   VOICE_TURN_INSTRUCTION,
   withOrcContext,
-} from "@orc/core/chat-context";
-import { chatTurnLeaseIsLive } from "@orc/core/chat-lease";
+} from "@orcai/core/chat-context";
+import { chatTurnLeaseIsLive } from "@orcai/core/chat-lease";
 import {
   ChatAgentOptionsMapSchema,
   unsupportedPermissionMode,
   withChatEffort,
-} from "@orc/core/chat-options";
-import { canonicalAgentId, codingAgent, supportsModelDiscovery } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
+} from "@orcai/core/chat-options";
+import { canonicalAgentId, codingAgent, supportsModelDiscovery } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   OrcError,
   ValidationError,
-} from "@orc/core/errors";
+} from "@orcai/core/errors";
 import {
   execHostFor,
   hostAlias,
@@ -91,13 +94,13 @@ import {
   listHostEntries,
   resolveExecHost,
   resolveProjectHost,
-} from "@orc/core/exec-host";
-import { GithubIssueUrlSchema, githubIssueReference } from "@orc/core/github-sync";
-import { orcHome, userHome } from "@orc/core/home";
-import { createLogger } from "@orc/core/logger";
-import { notificationTitle } from "@orc/core/notifications";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { SecretRefsMapSchema } from "@orc/core/project-secrets";
+} from "@orcai/core/exec-host";
+import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
+import { orcHome, userHome } from "@orcai/core/home";
+import { createLogger } from "@orcai/core/logger";
+import { notificationTitle } from "@orcai/core/notifications";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
 import {
   agentDefaultHome,
   providerChatDefaults,
@@ -106,39 +109,42 @@ import {
   providerRevision,
   readProviderSettings,
   storedProviderProfiles,
-} from "@orc/core/provider-service";
-import { ProviderIdSchema } from "@orc/core/providers";
-import type { PushMessage } from "@orc/core/push";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
+} from "@orcai/core/provider-service";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import type { PushMessage } from "@orcai/core/push";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
 import {
   type SessionFile,
   UPLOAD_MAX_BYTES,
   UPLOAD_MAX_FILES,
   type UploadFile,
-} from "@orc/core/session-file-types";
-import { storeSessionFiles, uploadPrompt } from "@orc/core/session-files";
+} from "@orcai/core/session-file-types";
+import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
 import {
+  DEFAULT_SESSION_NOTIFY,
   SESSION_MESSAGE_HOP_LIMIT,
   SESSION_SPAWN_HOURLY_LIMIT,
   type SessionDelivery,
   type SessionMessageSender,
   type SessionSpawn,
   type SessionStatus,
+  type SessionTurnOrigin,
   type SessionUpdate,
   sessionMessageContext,
-} from "@orc/core/session-messages";
-import { renderSkillInstructions } from "@orc/core/skill-service";
-import { AgentCapabilitiesSchema } from "@orc/core/types";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
-import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions, projects, session_handoffs, tasks } from "@orc/db/schema";
-import { SessionMessageStore } from "@orc/db/session-messages";
-import { SkillHistory } from "@orc/db/skill-history";
+  spawnDirectionalPreamble,
+} from "@orcai/core/session-messages";
+import { renderSkillInstructions } from "@orcai/core/skill-service";
+import { AgentCapabilitiesSchema } from "@orcai/core/types";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions, projects, session_handoffs, tasks } from "@orcai/db/schema";
+import { SessionMessageStore } from "@orcai/db/session-messages";
+import { SkillHistory } from "@orcai/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -196,6 +202,7 @@ import {
   lastReply,
   notifySpawner,
   requireAncestor,
+  sessionRelationship,
   spawnChain,
 } from "../sessions/control.js";
 import {
@@ -299,6 +306,7 @@ interface ChatRun {
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
+  checkpoint?: () => void;
   unsealAssistant?: (sealed: ChatMessage, beforeId: string) => void;
   settleHeld?: () => Promise<void>;
 }
@@ -485,6 +493,54 @@ function parkResidentSession(
   }
   const unsubscribe =
     session.onUnexpectedExit?.((info) => handleIdleResidentExit(threadId, info)) ?? (() => {});
+  // A notification can arrive while the previous lease is still being saved.
+  // Wait for that fence (or a worker slot) before adopting the provider's turn.
+  const wake = async () => {
+    while (residentSessions.get(threadId) === entry && !drainingChatTurns) {
+      const previous = threadRun(threadId)?.[1];
+      if (previous || runs.size >= 4) {
+        await (previous?.finalized ?? Promise.race([...runs.values()].map((run) => run.finalized)));
+        continue;
+      }
+      const thread = store().get(threadId);
+      if (!thread || thread.runtimeId !== session.getRuntimeSessionId?.()) return;
+      await beginTurn(thread, "", { background: entry, origin: "system" });
+      return;
+    }
+  };
+  const syncTasks = () => {
+    if (
+      residentSessions.get(threadId) !== entry ||
+      threadRun(threadId) ||
+      !session.runningBackgroundTasks
+    )
+      return;
+    const thread = store().get(threadId);
+    if (
+      !thread?.turn ||
+      !["completed", "failed"].includes(thread.turn.status) ||
+      thread.runtimeId !== session.getRuntimeSessionId?.()
+    )
+      return;
+    const items = activeBackgroundItems(session.runningBackgroundTasks());
+    if (JSON.stringify(items) === JSON.stringify(thread.turn.backgroundTasks ?? [])) return;
+    thread.turn.backgroundTasks = items.length ? items : undefined;
+    store().saveTurn(thread, thread.turn.epoch ?? 0);
+    changes.publish("sessions");
+  };
+  const unsubscribeWake = session.onResidentEvent?.((event) => {
+    if (event === "tasks") {
+      try {
+        syncTasks();
+      } catch (error) {
+        logger.warn("Could not save resident work", { threadId, error });
+      }
+      return;
+    }
+    void wake().catch((error) =>
+      logger.warn("Could not attach background turn", { threadId, error }),
+    );
+  });
   const entry: ResidentSessionEntry = {
     session,
     fingerprint,
@@ -492,6 +548,7 @@ function parkResidentSession(
     idleSince: Date.now(),
     unsubExit: () => {
       clearTimeout(entry.idleCompaction?.timer);
+      unsubscribeWake?.();
       unsubscribe();
     },
   };
@@ -797,9 +854,9 @@ function lostBackgroundWorkPromptNote(thread: ChatThread): string | null {
   return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (use monitor_create with a timeout for managed commands).\n</orc-recovery>`;
 }
 
-function activeBackgroundItems(run: ChatRun): ChatLostBackgroundWorkItem[] {
+function activeBackgroundItems(tasks: Iterable<ChatBackgroundTask>): ChatLostBackgroundWorkItem[] {
   const items: ChatLostBackgroundWorkItem[] = [];
-  for (const task of run.backgroundTasks.values()) {
+  for (const task of tasks) {
     if (task.status === "running") {
       items.push({
         kind: task.kind,
@@ -1148,12 +1205,31 @@ app.openapi(
 );
 
 export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
+  return openAssistant(instanceId);
+}
+
+export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
   const project = assistantProject(instanceId);
   const existing = store().latestAssistant(instanceId);
   if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
     throw new ConflictError("Persistent agent conversation ownership mismatch.");
   void seedAssistant(project, instanceId);
-  if (existing && !existing.assistant?.handoff) return existing;
+  if (selection && existing && threadRun(existing.id))
+    throw new ConflictError("Wait for the current reply to finish before switching sessions.");
+  if (selection?.action === "resume") {
+    const selected = store().get(selection.threadId);
+    if (
+      selected?.assistant?.id !== instanceId ||
+      selected.projectId !== project.id ||
+      selected.cwd !== project.scope
+    )
+      throw new NotFoundError("Conversation", selection.threadId);
+    const resumed = store().activateAssistant(instanceId, selected.id);
+    rearmAssistantHandoff(instanceId);
+    changes.publish("sessions");
+    return resumed;
+  }
+  if (!selection && existing && !existing.assistant?.handoff) return existing;
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
@@ -1168,7 +1244,7 @@ export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
     updatedAt: Date.now(),
     projectId: project.id,
   };
-  const created = store().saveAssistant(thread, existing?.id ?? null);
+  const created = store().saveAssistant(thread, existing?.id ?? null, selection?.action === "new");
   if (existing && created.id !== existing.id) {
     clearTimeout(assistantHandoffTimers.get(existing.id));
     assistantHandoffTimers.delete(existing.id);
@@ -1626,6 +1702,7 @@ async function steerRun(
   input: string,
   requestId: string,
   deliveries?: SessionDelivery[],
+  origin?: { kind: SessionTurnOrigin; sessionId?: string | null; requestIds?: string[] },
 ): Promise<ChatThread> {
   if (run.permissions.size || run.questions.size)
     throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
@@ -1667,6 +1744,23 @@ async function steerRun(
     };
     run.thread.messages.push(message);
     run.thread.updatedAt = Date.now();
+    const lease = run.thread.turn;
+    if (lease) {
+      if (origin && origin.kind !== "human") {
+        if (lease.origin !== "human") {
+          lease.origin = origin.kind;
+          if (origin.sessionId) lease.originSessionId = origin.sessionId;
+        }
+        if (origin.requestIds?.length)
+          lease.originRequestIds = [...(lease.originRequestIds ?? []), ...origin.requestIds].slice(
+            -20,
+          );
+      } else {
+        // A human steer makes the turn mixed; mixed turns count as human.
+        lease.origin = "human";
+        delete lease.originSessionId;
+      }
+    }
     try {
       store().save(run.thread);
     } catch (error) {
@@ -1687,6 +1781,7 @@ async function steerRun(
         });
       }
     };
+    if (sealed) saveDelivery();
     dispatched = true;
     try {
       await steer(expandChatInput(input, run.thread.projectId ?? null));
@@ -1977,7 +2072,12 @@ async function importTranscript(thread: ChatThread, source: NativeSource): Promi
     .reverse()
     .find((turn) => turn.role === "assistant" && turn.model)?.model;
   if (observedFromTranscript) thread.runtimeModel = observedFromTranscript;
-  thread.messages = chatHistory(recent, source.backend, thread.runtimeModel ?? thread.config.model);
+  thread.messages = chatHistory(
+    recent,
+    source.backend,
+    thread.runtimeModel ?? thread.config.model,
+    { threadId: thread.id, offset: turns.length - recent.length },
+  );
   thread.importedMessages = thread.messages.length;
   thread.historyBefore = turns.length > recent.length ? turns.length - recent.length : null;
   if (mark) thread.transcriptMark = mark;
@@ -2204,6 +2304,7 @@ app.openapi(
                   title: z.string(),
                   updatedAt: z.number(),
                   running: z.boolean(),
+                  assistantId: z.string().optional(),
                   workingChildren: z.number().int(),
                   waitingChildren: z.number().int(),
                   agent: z.string().nullable().optional(),
@@ -2268,10 +2369,11 @@ app.openapi(
       }),
     );
     return c.json({
-      threads: visible.map(({ resumed, backend, ...thread }) => {
+      threads: visible.map(({ resumed, backend, assistantId, ...thread }) => {
         const count = counts.get(thread.id);
         return {
           ...thread,
+          ...(assistantId ? { assistantId } : {}),
           title: sourceTitle({ ...thread, resumed }) || thread.title,
           running: !!threadRun(thread.id),
           workingChildren: count?.working ?? 0,
@@ -2540,6 +2642,8 @@ app.openapi(
               changed: z.boolean(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
+              backgroundRunId: z.uuid().optional(),
+              backgroundTasks: z.array(ChatLostBackgroundWorkItemSchema).optional(),
               workingChildren: z.number().int(),
               waitingChildren: z.number().int(),
               stopping: z.boolean(),
@@ -2594,6 +2698,17 @@ app.openapi(
       running,
       ...(thread.turn?.automation === "idle_compaction"
         ? { idleCompactionRunId: thread.turn.runId }
+        : {}),
+      ...(thread.turn?.origin === "system" && thread.turn.status !== "running"
+        ? { backgroundRunId: thread.turn.runId }
+        : {}),
+      ...(!running && thread.backend === "claude"
+        ? {
+            backgroundTasks:
+              thread.turn && ["completed", "failed"].includes(thread.turn.status)
+                ? (thread.turn.backgroundTasks ?? [])
+                : [],
+          }
         : {}),
       workingChildren: childWork.working,
       waitingChildren: childWork.waiting,
@@ -2749,7 +2864,10 @@ app.openapi(
     tags: ["Chat"],
     request: {
       params,
-      query: z.object({ before: z.coerce.number().int().positive().max(2147483647) }),
+      query: z.object({
+        before: z.coerce.number().int().positive().max(2147483647),
+        view: z.literal("inventory").optional(),
+      }),
     },
     responses: {
       200: {
@@ -2760,7 +2878,7 @@ app.openapi(
   }),
   async (c) => {
     const thread = requireThread(c.req.valid("param").id);
-    const { before } = c.req.valid("query");
+    const { before, view } = c.req.valid("query");
     if (before > (thread.historyBefore ?? 0))
       throw new ValidationError("No older history is available at this position.");
     const source = await nativeSource(thread);
@@ -2796,8 +2914,23 @@ app.openapi(
       throw new ConflictError(
         "The native transcript changed. Reopen the session to load its history.",
       );
+    const messages = chatHistory(
+      page.turns,
+      source.backend,
+      thread.runtimeModel ?? thread.config.model,
+      { threadId: thread.id, offset },
+    );
     return c.json({
-      messages: chatHistory(page.turns, source.backend, thread.runtimeModel ?? thread.config.model),
+      messages:
+        view === "inventory"
+          ? messages.filter(
+              (message) =>
+                /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
+                message.activity?.some(
+                  (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
+                ),
+            )
+          : messages,
       before: offset > 0 ? offset : null,
     });
   },
@@ -3526,6 +3659,11 @@ async function openChat(
     if (text.startsWith("/") && text !== "/compact")
       throw new ValidationError("The Assistant supports only the /compact command.");
     const latest = store().latestAssistant(instanceId);
+    // A stale tab may follow its own automatic handoff, never a different conversation.
+    if (!latest || !store().assistantChainIncludes(instanceId, latest.id, body.threadId))
+      throw new ConflictError(
+        "Another conversation is active. Resume this session before sending.",
+      );
     if (text === "/compact" && latest?.assistant?.handoff)
       throw new ValidationError(
         "This session already wrote its handoff; your next message starts a new session.",
@@ -3574,7 +3712,18 @@ async function openChat(
     thread = await settleBusyTurn(thread, body.confirmBusy);
   }
   if (!body.threadId && spawnedBy) {
-    thread.spawnedBy = spawnedBy;
+    const mails = new SessionMessageStore(getSqlite());
+    const spawnMessage = mails.spawnRequest({
+      target: {
+        id: thread.id,
+        projectId: thread.projectId ?? null,
+        backend: thread.backend,
+        runtimeId: thread.runtimeId,
+      },
+      parent: mails.resolveSender(spawnedBy.sessionId),
+      body: [...body.messages].reverse().find((message) => message.role === "user")?.content ?? "",
+    });
+    thread.spawnedBy = { ...spawnedBy, messageId: spawnMessage.id };
     if (body.system) applyInventoryInstructions(thread, body.system);
   }
   if (!body.threadId && toolAllowlist) thread.toolAllowlist = toolAllowlist;
@@ -3715,13 +3864,36 @@ async function openChat(
         )
       : [];
   const notes = {
-    text: claimed.length ? sessionMessageContext(claimed) : "",
+    text: claimed.length
+      ? sessionMessageContext(claimed, {
+          relationshipOf: (message) => sessionRelationship(thread.id, message.sender_session_id),
+        })
+      : "",
     ids: claimed.map((message) => message.id),
   };
 
-  const started = beginTurn(thread, input, {
+  const spawnRequestId = thread.spawnedBy?.messageId ?? spawnedBy?.requestId;
+  const agentInput =
+    spawnedBy && !body.threadId
+      ? `${spawnDirectionalPreamble({
+          parentSessionId: spawnedBy.sessionId,
+          parentTitle: store().get(spawnedBy.sessionId)?.title,
+          reportToParent: spawnedBy.reportToParent,
+          notify: spawnedBy.notify,
+          requestId: spawnRequestId,
+        })}\n\n${input}`
+      : input;
+  const started = beginTurn(thread, agentInput, {
     context: body.context,
     messageId: body.clientMessageId,
+    title: input,
+    ...(spawnedBy
+      ? {
+          origin: "spawn" as const,
+          originSessionId: spawnedBy.sessionId,
+          ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
+        }
+      : {}),
     continuation,
     notes: notes.text
       ? `${notes.text}\n\nEnd of delivered messages. Everything after this line is the user's own message.`
@@ -3765,10 +3937,17 @@ type TurnSetup = {
   /** The turn continues on a fresh session and must say so in the transcript. */
   recoveryNotice?: boolean | undefined;
   deliveries?: SessionDelivery[] | undefined;
+  /** Who started this turn; recorded on the lease so the forward decision cannot be spoofed. */
+  origin?: SessionTurnOrigin | undefined;
+  originSessionId?: string | null | undefined;
+  originRequestIds?: string[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
   idleCompaction?: IdleCompactionAttempt;
+  background?: ResidentSessionEntry;
   handoff?: boolean;
   notes?: string | undefined;
+  /** Title for a new thread; the raw prompt when a wrapper precedes the agent input. */
+  title?: string | undefined;
   onSent?: ((sent: boolean) => void) | undefined;
 };
 
@@ -3793,7 +3972,7 @@ async function beginTurn(
     );
     assistantInstructionsText = instructions;
     if (thread.assistant.launch !== launch) {
-      if (setup.idleCompaction || setup.handoff || input.trim() === "/compact")
+      if (setup.background || setup.idleCompaction || setup.handoff || input.trim() === "/compact")
         throw new ConflictError("Send a message to apply the updated Assistant settings first.");
       if (thread.runtimeId) {
         setup.continuation = [continuationPrompt(thread.messages, "relaunch"), setup.continuation]
@@ -3961,7 +4140,7 @@ async function beginTurn(
   };
   runs.set(runId, run);
   try {
-    if (!setup.idleCompaction) await prepareTurn();
+    if (!setup.idleCompaction && !setup.background) await prepareTurn();
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -3969,19 +4148,20 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
-  thread.messages.push({
-    id: setup.messageId ?? crypto.randomUUID(),
-    role: "user",
-    content: input,
-    ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
-    ...(setup.handoff ? { automation: "handoff" as const } : {}),
-    ...(attachments.length ? { attachments } : {}),
-    ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
-    timestamp: Date.now(),
-  });
-  if (thread.title === "New chat") {
+  if (!setup.background)
+    thread.messages.push({
+      id: setup.messageId ?? crypto.randomUUID(),
+      role: "user",
+      content: input,
+      ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
+      ...(setup.handoff ? { automation: "handoff" as const } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
+      timestamp: Date.now(),
+    });
+  if (!setup.background && thread.title === "New chat") {
     const firstDelivery = setup.deliveries?.[0];
-    thread.title = (firstDelivery ? firstDelivery.title : input).slice(0, 100);
+    thread.title = (firstDelivery ? firstDelivery.title : (setup.title ?? input)).slice(0, 100);
   }
   const startedAt = Date.now();
   run.startedAt = startedAt;
@@ -4031,6 +4211,7 @@ async function beginTurn(
     if (sealedAt >= 0) sealedSegments.splice(sealedAt, 1);
     assistant.content = sealed.content + (assistant.content ? `\n\n${assistant.content}` : "");
     assistant.activity = [...(sealed.activity ?? []), ...(assistant.activity ?? [])].slice(-200);
+    run.checkpoint?.();
   };
   // The lease claims the turn durably before any provider work starts: a crash
   // from here on is reconciled to `interrupted` at the next boot, never lost.
@@ -4044,6 +4225,7 @@ async function beginTurn(
   // compare-and-set against exactly this value, so a competing request that
   // lands first wins and this one starts no turn. A lease still recorded as
   // `running` here is a leftover the busy check found no live owner for.
+  const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
   try {
@@ -4054,6 +4236,11 @@ async function beginTurn(
         runId,
         startedAt,
         status: "running",
+        origin: setup.origin ?? "human",
+        ...(setup.originSessionId ? { originSessionId: setup.originSessionId } : {}),
+        ...(setup.originRequestIds?.length
+          ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
+          : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
         host: hostname(),
@@ -4076,6 +4263,11 @@ async function beginTurn(
   let noResumableSession = false;
   let agentDurationMs: number | undefined;
   let agentOutcome: "completed" | "stopped" | "failed" | "interrupted" | undefined;
+  if (setup.background) {
+    setup.background.unsubExit();
+    residentSessions.delete(thread.id);
+    run.session = setup.background.session;
+  }
   let sessionFingerprint: string | null = null;
   /** This turn continued on a fresh session because the old one was gone. */
   let handedOff = false;
@@ -4090,6 +4282,7 @@ async function beginTurn(
     let timedOut = false;
     let receivedResult = false;
     let commandTurn = false;
+    let preserveResidentWork = false;
     let toolsPending = 0;
     const subagents = new Map<string, string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4134,6 +4327,20 @@ async function beginTurn(
     // Tracks whether a tool call interrupted the prose, so the next text starts a
     // new paragraph instead of running into the previous remark.
     let proseInterrupted = false;
+    let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
+    let checkpointId: string | undefined;
+    const checkpoint = () => {
+      clearTimeout(checkpointTimer);
+      checkpointTimer = undefined;
+      if (!assistant.content) return;
+      try {
+        checkpointId = assistant.id;
+        store().checkpointReply(thread.id, runId, leaseEpoch, assistant);
+      } catch (error) {
+        logger.warn("Could not checkpoint the live reply", { threadId: thread.id, error });
+      }
+    };
+    run.checkpoint = checkpoint;
     const emit = async (event: ChatEvent) => {
       if (
         event.type !== "thread" &&
@@ -4150,11 +4357,16 @@ async function beginTurn(
         const text = proseInterrupted && assistant.content ? `\n\n${event.text}` : event.text;
         proseInterrupted = false;
         assistant.content += text;
+        if (checkpointId !== assistant.id) checkpoint();
+        else checkpointTimer ??= setTimeout(checkpoint, 3000);
         // The break travels with the text event so the live stream and the stored
         // message stay identical.
         event = { ...event, text };
       }
-      if (event.type === "tool_use") proseInterrupted = true;
+      if (event.type === "tool_use") {
+        if (checkpointTimer) checkpoint();
+        proseInterrupted = true;
+      }
       if (event.type === "error") failure ??= event.message;
       // Stateful updates belong to the segment that owns the entry: a seal must not
       // orphan a running tool call, plan or subagent in the prose above the interjection.
@@ -4208,6 +4420,7 @@ async function beginTurn(
       proseInterrupted = true;
     };
     run.settleHeld = settleHeld;
+    let endManagerTurn: ReturnType<typeof beginManagerTurn> | undefined;
     try {
       // Slim event: metadata plus the just-pushed user message only. The full
       // transcript stays on GET /chat/threads/{id}; /live replays this on every
@@ -4291,8 +4504,8 @@ async function beginTurn(
               : undefined,
           resident: thread.backend === "claude",
         };
-        sessionFingerprint = residentFingerprint(thread, opts);
-        if (thread.sourceId) {
+        sessionFingerprint = setup.background?.fingerprint ?? residentFingerprint(thread, opts);
+        if (thread.sourceId && !setup.background) {
           await getHandoffService().verifyResume(thread.sourceId);
           const source = await getDb().query.gateway_sessions.findFirst({
             where: and(
@@ -4396,6 +4609,8 @@ async function beginTurn(
                 setup.idleCompaction?.entry,
               )
             : null;
+          if (thread.assistant)
+            endManagerTurn = beginManagerTurn(thread.id, thread.assistant.id, pooled);
           if (pooled) {
             run.session = pooled;
           } else {
@@ -4453,7 +4668,7 @@ async function beginTurn(
         const recoveryNote = !AGENT_COMMAND_PATTERN.test(turn)
           ? lostBackgroundWorkPromptNote(thread)
           : null;
-        if (recoveryNote) delete thread.lostBackgroundWork;
+        if (recoveryNote && !setup.background) delete thread.lostBackgroundWork;
         const withRecovery = recoveryNote ? `${recoveryNote}\n\n${message}` : message;
         const prefix = [setup.continuation, setup.notes].filter(Boolean).join("\n\n");
         const sent =
@@ -4473,7 +4688,7 @@ async function beginTurn(
               throw new ConflictError("Idle compaction is no longer eligible.");
             run.idleCompactionPending = false;
           }
-          await run.session?.send(promptToSend);
+          if (!setup.background) await run.session?.send(promptToSend);
           setup.onSent?.(true);
           delete setup.onSent;
           let outputBytes = 0;
@@ -4569,7 +4784,7 @@ async function beginTurn(
             if (event.type === "background_task") {
               run.backgroundTasks.set(event.data.id, event.data);
               if (thread.turn?.runId === runId && thread.turn.status === "running") {
-                const bgItems = activeBackgroundItems(run);
+                const bgItems = activeBackgroundItems(run.backgroundTasks.values());
                 thread.turn.backgroundTasks = bgItems.length ? bgItems : undefined;
                 try {
                   store().setTurnBackgroundTasks(thread.id, runId, leaseEpoch, bgItems);
@@ -4645,15 +4860,26 @@ async function beginTurn(
 
         const isEmptyTurn = () =>
           receivedResult &&
+          !setup.background &&
           !stopped &&
           !commandTurn &&
+          !compacted &&
+          agentOutcome !== "interrupted" &&
           failure === null &&
           !assistant.content.trim() &&
-          !(assistant.activity ?? []).some((item) => item.type !== "status") &&
+          !(assistant.activity ?? []).some(
+            (item) => item.type !== "status" && item.type !== "thinking",
+          ) &&
           sealedSegments.length === 0 &&
-          run.backgroundTasks.size === 0;
+          [...run.backgroundTasks.keys()].every((id) => inheritedTasks.has(id));
 
-        if (isEmptyTurn() && runtimeIdAtStart && !handedOff && !setup.idleCompaction) {
+        if (
+          isEmptyTurn() &&
+          !run.backgroundTasks.size &&
+          runtimeIdAtStart &&
+          !handedOff &&
+          !setup.idleCompaction
+        ) {
           logger.warn(
             "Resumed turn completed with empty output; retrying once via transcript handoff",
             {
@@ -4685,9 +4911,9 @@ async function beginTurn(
           await consumeSessionEvents(`${handoffPrefix}\n\n${withRecovery}`);
         }
 
-        if (isEmptyTurn() && setup.deliveries?.length) {
-          failure =
-            "The agent completed the turn with an empty response and no tool or background activity.";
+        if (isEmptyTurn() && !setup.idleCompaction) {
+          preserveResidentWork = !!run.session?.runningBackgroundTasks?.().length;
+          failure = "The agent returned an empty response. Check the session before sending again.";
           await emit({ type: "error", message: failure });
         }
         if (!receivedResult && !stopped && failure === null)
@@ -4704,7 +4930,8 @@ async function beginTurn(
         // A backend may explicitly finish with no resumable native session (Pi only
         // persists a session once its transcript has a message). That is a valid
         // completion: there is no native history to lose, so the next send starts fresh.
-        completed = receivedResult && (!!thread.runtimeId || noResumableSession) && !stopped;
+        completed =
+          receivedResult && !failure && (!!thread.runtimeId || noResumableSession) && !stopped;
         if (setup.idleCompaction && completed && !compacted) {
           await emit({ type: "error", message: "Claude did not confirm idle compaction." });
         }
@@ -4730,15 +4957,18 @@ async function beginTurn(
       failure ??= message;
       if (!stopped) await emit({ type: "error", message }).catch(() => {});
     } finally {
+      endManagerTurn?.(run.session);
       // The turn's ordering boundary closes as soon as the event stream is over:
       // a steer or answer arriving during usage capture or transport close must
       // not seal the finished reply. Late records append below the final segment.
       run.ended = true;
       delete run.sealAssistant;
       delete run.unsealAssistant;
+      delete run.checkpoint;
       delete run.settleHeld;
       clearTimeout(timer);
       clearTimeout(stopFallback);
+      if (checkpointTimer) checkpoint();
       if (timedOut) {
         // The stop path is otherwise silent; without this the chat shows a
         // stopped turn with no explanation of why the agent went quiet. The
@@ -4852,11 +5082,13 @@ async function beginTurn(
         Boolean(run.session?.reusable) &&
         run.session?.alive() === true &&
         Boolean(sessionFingerprint) &&
-        !failure &&
+        (!failure || preserveResidentWork) &&
         !timedOut &&
         !noResumableSession &&
         !drainingChatTurns &&
-        (turnOutcome === "completed" || (stopped && run.idleCompactionPending));
+        (turnOutcome === "completed" ||
+          preserveResidentWork ||
+          (stopped && run.idleCompactionPending));
       if (canParkResident && run.session && sessionFingerprint) {
         parkResidentSession(thread.id, run.session, sessionFingerprint, turnModel ?? "");
       } else {
@@ -4894,6 +5126,10 @@ async function beginTurn(
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
+        if (canParkResident && run.session?.runningBackgroundTasks && thread.turn) {
+          const items = activeBackgroundItems(run.session.runningBackgroundTasks());
+          thread.turn.backgroundTasks = items.length ? items : undefined;
+        } else if (thread.turn) delete thread.turn.backgroundTasks;
         store().saveTurn(thread, leaseEpoch);
         if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
@@ -4948,7 +5184,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
-        if (setup.idleCompaction) changes.publish("sessions");
+        if (setup.idleCompaction || setup.background) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });
@@ -5188,7 +5424,8 @@ async function startChild(
   const spawnedBy: ChatSpawn = {
     sessionId: parentId,
     at: Date.now(),
-    notify: input.notify,
+    notify: input.notify ?? config.preferences.chat?.spawnNotify ?? DEFAULT_SESSION_NOTIFY,
+    reportToParent: input.report_to_parent,
     ...(input.request_id ? { requestId: input.request_id } : {}),
   };
   if (runs.size >= 4) return queueChild(body, input, spawnedBy, childAllowlist);
@@ -5250,7 +5487,18 @@ async function queueChild(
       throw new ValidationError("Choose a Git repository folder to create a worktree.");
     thread.cwd = cwd;
   }
-  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt };
+  const mails = new SessionMessageStore(getSqlite());
+  const spawnMessage = mails.spawnRequest({
+    target: {
+      id: thread.id,
+      projectId: thread.projectId ?? null,
+      backend: thread.backend,
+      runtimeId: thread.runtimeId,
+    },
+    parent: mails.resolveSender(spawnedBy.sessionId),
+    body: input.prompt,
+  });
+  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt, messageId: spawnMessage.id };
   thread.updatedAt = Date.now();
   store().save(thread);
   spawnsPending = true;
@@ -5308,10 +5556,24 @@ function startPendingChildren(): void {
   spawnsPending = pending.length > 0;
   for (const thread of pending) {
     if (runs.size >= 4) return;
-    const prompt = thread.spawnedBy?.prompt;
-    if (!prompt || !thread.spawnedBy || threadRun(thread.id)) continue;
-    delete thread.spawnedBy.prompt;
-    beginTurn(thread, prompt).catch((error) => {
+    const spawn = thread.spawnedBy;
+    const prompt = spawn?.prompt;
+    if (!prompt || !spawn || threadRun(thread.id)) continue;
+    delete spawn.prompt;
+    const spawnRequestId = spawn.messageId ?? spawn.requestId;
+    const wrapped = `${spawnDirectionalPreamble({
+      parentSessionId: spawn.sessionId,
+      parentTitle: store().get(spawn.sessionId)?.title,
+      reportToParent: spawn.reportToParent,
+      notify: spawn.notify,
+      requestId: spawnRequestId,
+    })}\n\n${prompt}`;
+    beginTurn(thread, wrapped, {
+      title: prompt,
+      origin: "spawn",
+      originSessionId: spawn.sessionId,
+      ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
+    }).catch((error) => {
       logger.warn("A queued child session could not start", { error, threadId: thread.id });
       const saved = store().get(thread.id);
       if (!saved?.spawnedBy) return;
@@ -5388,7 +5650,7 @@ function flushTurnForShutdown(run: ChatRun): void {
       });
       thread.runtimeId = pinned;
     }
-    const bgItems = activeBackgroundItems(run);
+    const bgItems = activeBackgroundItems(run.backgroundTasks.values());
     thread.turn = {
       ...thread.turn,
       lastHeartbeatAt: Date.now(),
@@ -5449,8 +5711,13 @@ export function stopChat(id: string, cascade: boolean, by: string | null): strin
       if (quiet || queued) quietStops.add(target);
       run.stop();
     }
+    const parked = !run && residentSessions.has(target) && thread.turn?.backgroundTasks?.length;
+    if (parked && thread.turn) {
+      delete thread.turn.backgroundTasks;
+      store().saveTurn(thread, thread.turn.epoch ?? 0);
+    }
     void evictResidentSession(target, true);
-    if (run || queued) stopped.push(target);
+    if (run || queued || parked) stopped.push(target);
   }
   if (stopped.length) changes.publish("sessions");
   return stopped;
@@ -5523,17 +5790,18 @@ export function chatStatus(id: string): SessionStatus {
           : "The previous turn was interrupted.")
       : null;
     const now = Date.now();
-    const backgroundTasks = run
-      ? [...run.backgroundTasks.values()].map((task) => ({
-          id: task.id,
-          kind: task.kind,
-          description: task.description,
-          ...(task.command ? { command: task.command } : {}),
-          started_at: task.startedAt,
-          elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
-          status: task.status,
-        }))
-      : [];
+    const tasks = run
+      ? [...run.backgroundTasks.values()]
+      : (residentSessions.get(thread.id)?.session.runningBackgroundTasks?.() ?? []);
+    const backgroundTasks = tasks.map((task) => ({
+      id: task.id,
+      kind: task.kind,
+      description: task.description,
+      ...(task.command ? { command: task.command } : {}),
+      started_at: task.startedAt,
+      elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
+      status: task.status,
+    }));
     const lastActivityAt =
       run?.lastActivityAt ??
       thread.turn?.lastHeartbeatAt ??
@@ -5787,15 +6055,24 @@ registerChatControl({
         : store()
             .byRuntime(target.backend, target.host, target.runtimeId)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (addressed?.assistant) {
+      const instance = addressed.assistant.id;
+      const head = store().latestAssistant(instance);
+      if (!head || !store().assistantChainIncludes(instance, head.id, addressed.id)) return null;
+    }
     const thread = addressed?.assistant ? currentAssistant(addressed.assistant.id) : addressed;
     if (!thread || thread.spawnedBy?.prompt || threadRun(thread.id) || runs.size >= 4) return null;
     if (thread.assistant) {
       clearTimeout(assistantHandoffTimers.get(thread.id));
       assistantHandoffTimers.delete(thread.id);
     }
-    return beginTurn(thread, prompt, { reserved: true, deliveries: options?.deliveries }).then(
-      ({ done }) => done,
-    );
+    return beginTurn(thread, prompt, {
+      reserved: true,
+      deliveries: options?.deliveries,
+      origin: options?.origin,
+      originSessionId: options?.originSessionId,
+      originRequestIds: options?.originRequestIds,
+    }).then(({ done }) => done);
   },
   canSteer: (target) => {
     const run = nativeRun(target)?.[1];
@@ -5804,7 +6081,23 @@ registerChatControl({
   steer: async (target, text, options) => {
     const run = nativeRun(target)?.[1];
     if (!steerable(run) || run.steering.size >= STEER_LIMIT) return false;
-    await steerRun(run, text, crypto.randomUUID(), options?.deliveries);
+    await steerRun(
+      run,
+      text,
+      crypto.randomUUID(),
+      options?.deliveries,
+      options?.origin
+        ? {
+            kind: options.origin,
+            ...(options.originSessionId !== undefined
+              ? { sessionId: options.originSessionId }
+              : {}),
+            ...(options.originRequestIds !== undefined
+              ? { requestIds: options.originRequestIds }
+              : {}),
+          }
+        : undefined,
+    );
     return true;
   },
   stop: (threadId) => {
@@ -5856,6 +6149,10 @@ registerChatControl({
     if (patch.send_while_running !== undefined) {
       updated.config.sendWhileRunning = patch.send_while_running;
     }
+    if (patch.notify !== undefined) {
+      if (!updated.spawnedBy) throw new ValidationError("This session has no parent to notify.");
+      updated.spawnedBy = { ...updated.spawnedBy, notify: patch.notify };
+    }
     const run = threadRun(thread.id)?.[1];
     if (patch.permission_mode !== undefined) {
       if (!createBackend(updated.backend).capabilities?.permissionModes) {
@@ -5883,6 +6180,7 @@ registerChatControl({
       run.thread.hidden = updated.hidden;
       if (patch.project_id !== undefined) run.thread.projectId = updated.projectId;
       run.thread.config = updated.config;
+      if (patch.notify !== undefined) run.thread.spawnedBy = updated.spawnedBy;
       run.thread.updatedAt = updated.updatedAt;
     }
     return updated;

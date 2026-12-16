@@ -1,4 +1,4 @@
-import { createOrcClient } from "@orc/sdk/client";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
 import { isJson, jsonErr, jsonOut } from "../output.js";
 import { listAllJobs } from "./job.js";

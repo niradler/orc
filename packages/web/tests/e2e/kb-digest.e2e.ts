@@ -1,5 +1,15 @@
 import { expect, type Page, test } from "@playwright/test";
-import { API_BASE, AUTH_HEADERS, apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
+import { openFinalFormStep } from "./_form-ui";
+import {
+  API_BASE,
+  AUTH_HEADERS,
+  apiDelete,
+  apiGet,
+  apiPost,
+  gotoView,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
 import { openKbContext, selectKnowledgeBase } from "./_knowledge-ui";
 
 type Kb = { id: string; name: string };
@@ -41,6 +51,74 @@ async function digestBackends(request: Parameters<typeof apiGet>[0]): Promise<Ba
 }
 
 test.describe("Knowledge base digest", () => {
+  test("project Learnings requires opt-in and enables one daily digest", async ({
+    page,
+    request,
+  }) => {
+    const name = tid("Studio");
+    const project = await apiPost<{ id: string }>(request, "/projects", { name });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoView(page, "projects");
+    const row = page.locator(`[data-testid="project-row"][data-project-name="${name}"]`);
+    await row.getByRole("button", { name: `Edit project: ${name}`, exact: true }).click();
+    await page.getByTestId("form-step-configuration").click();
+    const optIn = page.getByTestId("project-learnings-enabled");
+    await expect(optIn).not.toBeChecked();
+    await optIn.check();
+    const help = page.getByTestId("project-learnings-help");
+    const helpText = page.getByTestId("project-learnings-help-content");
+    await help.hover();
+    await expect(helpText).toBeVisible();
+    await page.keyboard.press("Escape");
+    await optIn.focus();
+    await page.keyboard.press("Tab");
+    await expect(help).toBeFocused();
+    await expect(helpText).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(helpText).toBeHidden();
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-dark.png"),
+    });
+    await toggleThemeInPlace(page);
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-light.png"),
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await optIn.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-phone.png"),
+    });
+    await help.click();
+    await expect(helpText).toBeVisible();
+    await help.click();
+    await expect(helpText).toBeHidden();
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).toHaveCount(0);
+    const data = await apiGet<{ knowledge_bases: Kb[] }>(
+      request,
+      `/kb/bases?project_id=${project.id}`,
+    );
+    const kb = data.knowledge_bases.find((item) => item.name === `${name} learnings`);
+    if (!kb) throw new Error("Learnings missing");
+    const saved = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+    expect(saved.digest).toMatchObject({
+      enabled: true,
+      schedule: { type: "cron", cron: "0 3 * * *" },
+    });
+    await row.getByTestId("project-open").click();
+    await page.getByTestId("form-step-configuration").click();
+    await expect(optIn).toBeChecked();
+    await optIn.uncheck();
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).toHaveCount(0);
+    const paused = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+    expect(paused.digest.enabled).toBe(false);
+  });
   test("add a digest from the template, edit it and remove it", async ({ page, request }) => {
     const kb = await createKb(request, tid("pw-kb-digest"));
     try {
@@ -136,6 +214,8 @@ test.describe("Knowledge base digest", () => {
       await dialog.getByTestId("kb-digest-save").click();
       await expect(dialog).toHaveCount(0);
       await expect(section.getByTestId("kb-digest-summary")).toContainText("Mondays at 04:00");
+      await expect(section.getByTestId("kb-digest-enabled")).toHaveText("Paused");
+      await section.getByTestId("kb-digest-toggle").click();
       await expect(section.getByTestId("kb-digest-next-run")).toContainText("next run");
       await expect(section.getByTestId("kb-digest-enabled")).toHaveText("On");
       await expect(section.getByTestId("kb-digest-toggle")).toHaveText("Pause schedule");

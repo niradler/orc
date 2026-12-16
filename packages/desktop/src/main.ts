@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { configuredApiSecret, globalConfigPath } from "@orc/core/config";
-import { daemonHome } from "@orc/core/daemon-runtime";
-import { userHome } from "@orc/core/home";
+import { configuredApiSecret, globalConfigPath } from "@orcai/core/config";
+import { daemonHome } from "@orcai/core/daemon-runtime";
+import { userHome } from "@orcai/core/home";
 import {
   app,
   BrowserWindow,

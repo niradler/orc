@@ -1,5 +1,5 @@
-import { getDb } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
+import { getDb } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
 import { like } from "drizzle-orm";
 
 type TaskRow = typeof tasks.$inferSelect;

@@ -1,15 +1,15 @@
 {
-  "name": "@orc/task-service",
-  "version": "0.1.78",
+  "name": "@orcai/task-service",
+  "version": "0.1.82",
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/runner": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/runner": "workspace:*",
     "drizzle-orm": "^0.45.4"
   }
 }

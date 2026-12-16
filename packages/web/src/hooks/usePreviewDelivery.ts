@@ -1,4 +1,4 @@
-import type { PreviewRequest } from "@orc/core/desktop-preview";
+import type { PreviewRequest } from "@orcai/core/desktop-preview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, apiFetch } from "@/api/client";
 import { type PreviewCompletion, PreviewExecutionLedger } from "@/lib/preview-delivery";

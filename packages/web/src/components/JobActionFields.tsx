@@ -1,4 +1,4 @@
-import type { JobAction } from "@orc/core/job-actions";
+import type { JobAction } from "@orcai/core/job-actions";
 import { type ReactElement, useId } from "react";
 import { AgentRunAccessFields } from "@/components/AgentRunEditor";
 import { HelpPopover } from "@/components/HelpPopover";

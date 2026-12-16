@@ -1,22 +1,24 @@
-import { permissionModeRank } from "@orc/core/agent-run";
-import { changes } from "@orc/core/changes";
+import { permissionModeRank } from "@orcai/core/agent-run";
+import { changes } from "@orcai/core/changes";
 import {
   AgentInstanceIdSchema,
   ASSISTANT_ID,
   type ChatThread,
   nativeChatAgent,
-} from "@orc/core/chat";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/chat";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import { createLogger } from "@orcai/core/logger";
 import {
   childOutcomeSummary,
+  DEFAULT_SESSION_NOTIFY,
   deliverySummary,
   SESSION_MESSAGE_MAX_BODY,
   type SessionDelivery,
   type SessionLineage,
   type SessionMessage,
   type SessionMessageCreate,
+  type SessionMessageRelationship,
   type SessionMessageResult,
   type SessionMessageSender,
   type SessionSubagents,
@@ -25,15 +27,15 @@ import {
   sessionMessageContext,
   sessionMessageHookSupported,
   sessionMessageReceipt,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { sessionWaitingForHuman } from "../session-watcher.js";
 import { assistantDefinition, assistantSettings } from "./assistant.js";
 import { isCoordinatorThread } from "./coordinator.js";
 import { subagentToolCalls } from "./subagent-links.js";
-import { chatControl } from "./turns.js";
+import { activeTurns, chatControl, turnKey } from "./turns.js";
 
 const logger = createLogger("session-control");
 const LINEAGE_DEPTH = 8;
@@ -57,6 +59,26 @@ export function spawnChain(threadId: string): string[] {
   return chain;
 }
 
+/** The recipient's view of the sender, resolved server-side from the spawn lineage. */
+export function sessionRelationship(
+  targetId: string,
+  senderId: string | null | undefined,
+): SessionMessageRelationship | undefined {
+  if (!senderId || senderId === targetId) return undefined;
+  if (spawnChain(targetId).includes(senderId)) return "parent";
+  if (spawnChain(senderId).includes(targetId)) return "child";
+  const sqlite = getSqlite();
+  const parentOf = (id: string) =>
+    sqlite
+      .query<{ spawned_from_session_id: string | null }, [string]>(
+        "SELECT spawned_from_session_id FROM gateway_sessions WHERE id=?",
+      )
+      .get(id)?.spawned_from_session_id ?? null;
+  if (parentOf(targetId) === senderId) return "parent";
+  if (parentOf(senderId) === targetId) return "child";
+  return "peer";
+}
+
 export function requireAncestor(sender: SessionMessageSender, targetId: string): void {
   if (sender.kind !== "session") return;
   if (!sender.session_id || !spawnChain(targetId).includes(sender.session_id))
@@ -77,8 +99,16 @@ async function steerQueuedMessage(
   try {
     const steered = await chatControl().steer(
       { threadId: message.target_session_id },
-      sessionMessageContext([message]),
-      { deliveries: [sessionDeliveryFromMessage(message)] },
+      sessionMessageContext([message], {
+        relationshipOf: () =>
+          sessionRelationship(message.target_session_id, message.sender_session_id),
+      }),
+      {
+        deliveries: [sessionDeliveryFromMessage(message)],
+        origin: "session",
+        originSessionId: message.sender_session_id,
+        originRequestIds: [message.id],
+      },
     );
     if (!steered) {
       mails.release(message.id);
@@ -129,31 +159,52 @@ export async function sendToSession(
   request: SessionMessageCreate,
   sender: SessionMessageSender,
   structuredDelivery?: SessionDelivery | null,
+  fallbackRequests?: readonly string[],
 ): Promise<SessionMessageResult> {
   const mails = new SessionMessageStore(getSqlite());
   const chats = new ChatStore(getSqlite());
   const { title, summary, links, ...messageInput } = request;
   const explicitMode = messageInput.mode !== undefined;
+  const notify = messageInput.mode === "notify";
   let mode = messageInput.mode ?? "steer";
-  const notify = mode === "notify";
   if (!notify && (title || summary || links))
     throw new ValidationError("title, summary and links are only for mode notify");
+  if (!messageInput.session_id && !messageInput.reply_to)
+    throw new ValidationError("session_id or reply_to is required");
   const alias =
-    request.session_id === ASSISTANT_ID
+    messageInput.session_id === ASSISTANT_ID
       ? ASSISTANT_ID
-      : request.session_id.startsWith("agent:")
-        ? AgentInstanceIdSchema.parse(request.session_id.slice(6))
+      : messageInput.session_id?.startsWith("agent:")
+        ? AgentInstanceIdSchema.parse(messageInput.session_id.slice(6))
         : undefined;
   if (alias && !notify) requireAgentWake(alias, sender);
-  const sessionId = alias
-    ? (chats.latestAssistant(alias)?.id ??
-      (alias === ASSISTANT_ID ? undefined : chatControl().currentAssistant?.(alias).id))
-    : request.session_id;
+  let sessionId: string | undefined;
+  if (messageInput.reply_to) {
+    // Destination is the verified sender of the request, never caller-supplied.
+    const source = mails.get(messageInput.reply_to);
+    const addressed =
+      sender.kind === "session" &&
+      sender.session_id != null &&
+      (source.target_session_id === sender.session_id ||
+        source.target_native_id === sender.session_id);
+    if (!addressed)
+      throw new ForbiddenError("reply_to must name a message delivered to this session");
+    if (source.sender_kind !== "session" || !source.sender_session_id)
+      throw new ValidationError("That request has no session sender to reply to");
+    sessionId = source.sender_session_id;
+  } else {
+    sessionId = alias
+      ? (chats.latestAssistant(alias)?.id ??
+        (alias === ASSISTANT_ID ? undefined : chatControl().currentAssistant?.(alias).id))
+      : messageInput.session_id;
+  }
   if (!sessionId)
     throw new NotFoundError("Session", "assistant. Open the ORC Assistant once, then retry");
   const input = { ...messageInput, session_id: sessionId };
   let target = mails.target(input.session_id);
   let chat = target.status === "chat";
+  // An omitted mode follows the target chat's while-running setting (default steer).
+  if (!explicitMode && chat) mode = chats.get(target.id)?.config.sendWhileRunning ?? "steer";
   if (mode !== "queue" && !notify) {
     try {
       requireAncestor(sender, target.id);
@@ -173,11 +224,34 @@ export async function sendToSession(
       effectiveInput = { ...input, session_id: adopted.id };
       target = mails.target(adopted.id);
       chat = true;
+      if (!explicitMode && mode !== "queue")
+        mode = chats.get(target.id)?.config.sendWhileRunning ?? "steer";
     }
   }
   if (notify && !chat)
     throw new ConflictError("mode notify only reaches ORC chat sessions; use mode queue");
-  const message = mails.create(
+  // An uncorrelated send continues the chain that triggered the sender's turn.
+  // A reply derives its depth from the request it answers inside the store.
+  let triggerHop = 0;
+  if (!effectiveInput.reply_to && sender.kind === "session" && sender.session_id) {
+    const thread = chats.get(sender.session_id);
+    if (thread) {
+      const lease = thread.turn;
+      if (lease?.status === "running") {
+        // Hook deliveries can join an active turn after its lease was claimed.
+        triggerHop = Math.max(
+          mails.triggerHopForRequests(lease.originRequestIds ?? []),
+          mails.triggerHopForTarget(sender.session_id, lease.startedAt),
+        );
+      }
+    } else {
+      triggerHop = mails.triggerHopForTarget(
+        sender.session_id,
+        nativeObservations.get(sender.session_id)?.turnStart ?? null,
+      );
+    }
+  }
+  const { message, created } = mails.enqueue(
     effectiveInput,
     sender,
     notify
@@ -190,6 +264,8 @@ export async function sendToSession(
           ...(links?.length ? { links } : {}),
         }
       : (structuredDelivery ?? null),
+    fallbackRequests,
+    triggerHop,
   );
   let delivery: SessionMessageResult["target"]["delivery"] = chat
     ? "chat"
@@ -198,11 +274,11 @@ export async function sendToSession(
       : sessionMessageHookSupported(target.backend)
         ? "hook"
         : "unsupported";
-  if (chat && mode === "steer" && message.state === "queued") {
+  if (created && chat && mode === "steer" && message.state === "queued") {
     const outcome = await steerQueuedMessage(mails, message);
     if (outcome.status === "steered") delivery = "steer";
   }
-  if (chat && mode === "interrupt") chatControl().stop(target.id);
+  if (created && chat && mode === "interrupt") chatControl().stop(target.id);
   changes.publish("session-messages", "sessions");
   const saved = mails.get(message.id);
   if (saved.delivered_via === "steer") delivery = "steer";
@@ -433,39 +509,64 @@ function outcomeText(outcome: ChildOutcome): string {
   return outcome;
 }
 
+/** Whether this turn was started by the spawn request or by a parent/ancestor session. */
+function turnStartedByParent(thread: ChatThread): boolean {
+  const lease = thread.turn;
+  // A turn that predates origin tracking keeps the old forwarding behavior.
+  if (!lease?.origin) return true;
+  if (lease.origin === "spawn") return true;
+  if (lease.origin !== "session") return false;
+  const sender = lease.originSessionId;
+  if (!sender) return false;
+  const parent = thread.spawnedBy?.sessionId;
+  return sender === parent || spawnChain(thread.id).includes(sender);
+}
+
 export function notifySpawner(thread: ChatThread, eventId: string, outcome: ChildOutcome): void {
   const spawn = thread.spawnedBy;
-  if (!spawn?.notify) return;
-  const head = `[orc child-session id=${thread.id} outcome=${outcome}]\nChild session "${thread.title}" ${outcomeText(outcome)}.`;
-  const tail = `Read more with session_status {"session_id":"${thread.id}"}; reply with session_send.`;
-  const room = SESSION_MESSAGE_MAX_BODY - head.length - tail.length - 40;
-  const reply = outcome === "question" || outcome === "approval" ? "" : lastReply(thread);
-  const trimmedReply = reply
-    ? reply.length > room
-      ? `${reply.slice(0, room)}\n[truncated]`
-      : reply
-    : "";
-  const body = [head, trimmedReply ? `Last reply:\n${trimmedReply}` : "", tail]
-    .filter(Boolean)
-    .join("\n\n");
-  const normalizedOutcome = outcome === "question" || outcome === "approval" ? "waiting" : outcome;
-  const waitingFor = outcome === "question" || outcome === "approval" ? outcome : undefined;
-  const safeTitle = (thread.title.trim() || thread.id).slice(0, 200);
-  const structuredDelivery: SessionDelivery = {
-    kind: "child_outcome",
-    session_id: thread.id,
-    title: safeTitle,
-    outcome: normalizedOutcome,
-    ...(waitingFor ? { waiting_for: waitingFor } : {}),
-    summary: childOutcomeSummary(normalizedOutcome, reply, waitingFor),
-    body: trimmedReply || body,
-  };
+  if (!spawn) return;
+  const policy = spawn.notify ?? DEFAULT_SESSION_NOTIFY;
+  if (policy === "none") return;
+  const waiting = outcome === "question" || outcome === "approval";
+  // `final` reports once, at session termination. Completing an ordinary turn
+  // (`finished`) is not termination; only a failure, stop or interruption is.
+  const terminal = outcome === "failed" || outcome === "stopped" || outcome === "interrupted";
+  const parentStarted = turnStartedByParent(thread);
+  // Human-started finished turns are never forwarded.
+  if (policy === "auto" && outcome === "finished" && !parentStarted) return;
+  // final reports only the terminal session outcome, once.
+  if (policy === "final" && !terminal) return;
+  // A finished result that already has a delivered (or queued) answer must not
+  // be forwarded again. Failure, stop and waiting cards always reach the parent.
+  const triggers = thread.turn?.originRequestIds ?? [];
+  let reserve: string[] = [];
+  if (policy !== "final" && outcome === "finished" && parentStarted && triggers.length > 0) {
+    reserve = new SessionMessageStore(getSqlite()).openRequestIds({
+      senderSessionId: thread.id,
+      targetSessionId: spawn.sessionId,
+      requestIds: triggers,
+    });
+    if (!reserve.length) return;
+  }
+  // auto: excerpts only for parent-started turns. all: today's behavior. final: compact.
+  const includeReply =
+    policy === "all" ? !waiting : policy === "final" ? false : parentStarted && !waiting;
+  const card = childOutcomeCard({
+    childId: thread.id,
+    title: thread.title,
+    outcome,
+    reply: includeReply ? lastReply(thread) : "",
+  });
   sendToSession(
     {
       session_id: spawn.sessionId,
-      body,
+      body: card.body,
       mode: "queue",
-      request_id: `child:${thread.id}:${eventId}`.slice(0, 128),
+      // `final` sends one report per child; a stable request id dedupes later turns.
+      request_id:
+        policy === "final"
+          ? `child:${thread.id}:final`.slice(0, 128)
+          : `child:${thread.id}:${eventId}`.slice(0, 128),
     },
     {
       kind: "system",
@@ -474,11 +575,214 @@ export function notifySpawner(thread: ChatThread, eventId: string, outcome: Chil
       backend: sessionMessageBackend(thread.backend),
       label: `child session ${thread.title}`.slice(0, 200),
     },
-    structuredDelivery,
+    card.delivery,
+    reserve.length ? reserve : undefined,
   ).catch((error) =>
     logger.warn("Could not notify the parent session", {
       child: thread.id,
       parent: spawn.sessionId,
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  );
+}
+
+function childOutcomeCard(input: {
+  childId: string;
+  title: string;
+  outcome: ChildOutcome;
+  reply: string;
+}): { body: string; delivery: SessionDelivery } {
+  const { childId, outcome, reply } = input;
+  const waiting = outcome === "question" || outcome === "approval";
+  const head = `[orc child-session id=${childId} outcome=${outcome}]\nChild session "${input.title}" ${outcomeText(outcome)}.`;
+  const tail = `Read more with session_status {"session_id":"${childId}"}.`;
+  const room = SESSION_MESSAGE_MAX_BODY - head.length - tail.length - 40;
+  const trimmedReply = reply
+    ? reply.length > room
+      ? `${reply.slice(0, room)}\n[truncated]`
+      : reply
+    : "";
+  const body = [head, trimmedReply ? `Last reply:\n${trimmedReply}` : "", tail]
+    .filter(Boolean)
+    .join("\n\n");
+  const normalizedOutcome = waiting ? "waiting" : outcome;
+  const waitingFor = waiting ? (outcome as "question" | "approval") : undefined;
+  return {
+    body,
+    delivery: {
+      kind: "child_outcome",
+      session_id: childId,
+      title: (input.title.trim() || childId).slice(0, 200),
+      outcome: normalizedOutcome,
+      ...(waitingFor ? { waiting_for: waitingFor } : {}),
+      summary: childOutcomeSummary(normalizedOutcome, reply, waitingFor),
+      body: trimmedReply || body,
+    },
+  };
+}
+
+/**
+ * Per-native session observation, so turn attribution can fail closed. A turn is
+ * only attributed when this process saw the non-running boundary it started from;
+ * after a restart or a gap the window is unknown and the turn stays status-only.
+ */
+const nativeObservations = new Map<
+  string,
+  { lastStatus: string; turnStart: number | null; lastNonRunningAt: number | null }
+>();
+
+/**
+ * D4 native reader: a gateway child's notify policy is consumed here, on the
+ * watcher's observed status/waiting transitions, and reports to its ORC parent.
+ */
+export function notifyNativeParent(
+  row: {
+    id: string;
+    backend: string;
+    runtime_session_id: string | null;
+    execution_host?: string | null;
+    title: string | null;
+    summary?: string | null;
+    spawned_from_session_id?: string | null;
+    notify?: string | null;
+  },
+  transition: {
+    previous: string | null;
+    status: string;
+    waiting: boolean;
+    wasWaiting: boolean;
+    waitingReason?: "question" | "permission" | "dialog" | null;
+  },
+): void {
+  const observed = nativeObservations.get(row.id);
+  // A running turn's window starts only if this process observed the non-running
+  // boundary it came from. Anything else (first sight, restart, dropped event)
+  // is unattributable and must not read as parent-started.
+  const boundaryObserved =
+    observed !== undefined &&
+    transition.previous !== null &&
+    observed.lastStatus === transition.previous;
+  const now = Date.now();
+  let turnStart: number | null = null;
+  if (transition.status === "running")
+    turnStart =
+      transition.previous === "running"
+        ? (observed?.turnStart ?? null)
+        : boundaryObserved
+          ? // Start where the turn really began: the last observed non-running
+            // boundary, not the moment we noticed it running. Requests delivered
+            // between the real turn start and this observation (e.g. the human
+            // relay that woke the turn) stay inside the attribution window, so a
+            // mixed batch is still read as human and stays private.
+            (observed?.lastNonRunningAt ?? now)
+          : null;
+  else if (transition.previous === "running") turnStart = observed?.turnStart ?? null;
+  if (transition.status === "stopped") nativeObservations.delete(row.id);
+  else
+    nativeObservations.set(row.id, {
+      lastStatus: transition.status,
+      turnStart: transition.status === "running" ? turnStart : null,
+      lastNonRunningAt:
+        transition.status !== "running" ? now : (observed?.lastNonRunningAt ?? null),
+    });
+  // Only the ORC spawn marker counts; native process parentage is not a spawn.
+  const parent = row.spawned_from_session_id;
+  if (!parent) return;
+  const policy =
+    row.notify === "all" || row.notify === "final" || row.notify === "none"
+      ? row.notify
+      : DEFAULT_SESSION_NOTIFY;
+  if (policy === "none") return;
+  const host = row.execution_host ?? null;
+  const nativeId = row.runtime_session_id;
+  // An ORC chat turn on this native session reports through notifySpawner instead.
+  const backends =
+    row.backend === "codex" || row.backend === "codex-cli" ? ["codex", "codex-cli"] : [row.backend];
+  const chats = new ChatStore(getSqlite());
+  const managed = backends.some(
+    (backend) =>
+      (nativeId && activeTurns.has(turnKey(host, backend, nativeId))) ||
+      (nativeId
+        ? chats.byRuntime(backend, host, nativeId).some((thread) => activeTurns.has(thread.id))
+        : false),
+  );
+  if (managed) return;
+  const waiting = transition.waiting;
+  let outcome: ChildOutcome;
+  // The adapter's SessionStatus is running|idle|stopped; a gateway "error" status
+  // never reaches this classifier, so there is no error outcome to restore.
+  if (transition.status === "stopped" && transition.previous !== "stopped") outcome = "stopped";
+  else if (waiting && !transition.wasWaiting)
+    outcome = transition.waitingReason === "permission" ? "approval" : "question";
+  else if (transition.previous === "running" && transition.status !== "running" && !waiting)
+    outcome = "finished";
+  else return;
+  const mails = new SessionMessageStore(getSqlite());
+  // Without a provable turn window no request is parent-started, so private
+  // human text stays private (fail closed).
+  const requests =
+    turnStart === null
+      ? []
+      : mails.deliveredRequests({ sessionId: row.id, nativeId, since: turnStart });
+  // A batch that carries any human input belongs to the human: even a parent
+  // request alongside it must not make the turn parent-started (AC9).
+  const mixed = requests.some((request) => request.sender_kind !== "session");
+  const fromParent = mixed
+    ? []
+    : requests.filter(
+        (request) =>
+          request.sender_session_id &&
+          (request.sender_session_id === parent ||
+            spawnChain(parent).includes(request.sender_session_id) ||
+            sessionRelationship(row.id, request.sender_session_id) === "parent"),
+      );
+  const parentStarted = fromParent.length > 0;
+  if (policy === "auto" && outcome === "finished" && !parentStarted) return;
+  // `final` reports once, at session termination. A native session returning to
+  // idle after a turn (`finished`) is an ordinary turn boundary, not termination.
+  const terminal = outcome === "stopped";
+  if (policy === "final" && !terminal) return;
+  const triggers = fromParent.map((request) => request.id);
+  let reserve: string[] = [];
+  if (policy !== "final" && outcome === "finished" && parentStarted && triggers.length > 0) {
+    reserve = mails.openRequestIds({
+      senderSessionId: row.id,
+      targetSessionId: parent,
+      requestIds: triggers,
+    });
+    if (!reserve.length) return;
+  }
+  const includeReply =
+    policy === "all" ? !waiting : policy === "final" ? false : parentStarted && !waiting;
+  const card = childOutcomeCard({
+    childId: row.id,
+    title: row.title ?? row.id,
+    outcome,
+    reply: includeReply ? (row.summary ?? "") : "",
+  });
+  sendToSession(
+    {
+      session_id: parent,
+      body: card.body,
+      mode: "queue",
+      request_id:
+        policy === "final"
+          ? `child-final:${row.id}`.slice(0, 128)
+          : `child:${row.id}:${outcome}:${turnStart ?? 0}`.slice(0, 128),
+    },
+    {
+      kind: "system",
+      session_id: row.id,
+      native_id: nativeId,
+      backend: sessionMessageBackend(row.backend),
+      label: `child session ${row.title ?? row.id}`.slice(0, 200),
+    },
+    card.delivery,
+    reserve.length ? reserve : undefined,
+  ).catch((error) =>
+    logger.warn("Could not notify the parent session", {
+      child: row.id,
+      parent,
       error: error instanceof Error ? error.message : String(error),
     }),
   );

@@ -1,7 +1,7 @@
 {
-  "name": "@orc/desktop",
+  "name": "@orcai/desktop",
   "productName": "orc",
-  "version": "0.1.78",
+  "version": "0.1.82",
   "private": true,
   "type": "module",
   "description": "orc desktop app - Electron shell around the orc daemon",
@@ -21,7 +21,7 @@
     "clean": "rm -rf dist release"
   },
   "devDependencies": {
-    "@orc/core": "workspace:*",
+    "@orcai/core": "workspace:*",
     "electron": "45.0.0",
     "electron-builder": "^26.18.1"
   },

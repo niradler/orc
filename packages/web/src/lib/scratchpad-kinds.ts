@@ -1,4 +1,4 @@
-import type { ScratchpadKind } from "@orc/core/scratchpad";
+import type { ScratchpadKind } from "@orcai/core/scratchpad";
 import { Code2, FileText, type LucideIcon, Shapes } from "lucide-react";
 
 export const KIND_META: Record<ScratchpadKind, { label: string; icon: LucideIcon; hint: string }> =

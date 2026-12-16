@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { API_SECRET, repoRoot } from "./_helpers";
 

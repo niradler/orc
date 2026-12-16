@@ -1,8 +1,8 @@
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { type ExecHost, execHostFor } from "@orc/core/exec-host";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { gateway_sessions } from "@orc/db/schema";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, execHostFor } from "@orcai/core/exec-host";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { gateway_sessions } from "@orcai/db/schema";
 import { eq, or } from "drizzle-orm";
 
 export async function previewSession(

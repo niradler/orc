@@ -11,9 +11,25 @@ import {
   run,
   TARGETS,
 } from "./release-lib.js";
-import { desktopLaunchEnv } from "./update-desktop.js";
+import { desktopLaunchEnv, windowsDesktopPath } from "./update-desktop.js";
 
 describe("release safety", () => {
+  test("should default to the scoped Windows desktop and find older installs", () => {
+    const local = mkdtempSync(join(tmpdir(), "orc-desktop-path-"));
+    try {
+      expect(windowsDesktopPath(local)).toBe(join(local, "Programs/@orcaidesktop/orc.exe"));
+      for (const folder of ["orc", "@orcdesktop", "@orcaidesktop"]) {
+        const dir = join(local, "Programs", folder);
+        mkdirSync(dir, { recursive: true });
+        const app = join(dir, "orc.exe");
+        writeFileSync(app, "");
+        expect(windowsDesktopPath(local)).toBe(app);
+      }
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
+  });
+
   test("should keep the default invocation read-only even with uncommitted changes", () => {
     const manifest = resolve(import.meta.dir, "../package.json");
     const before = readFileSync(manifest, "utf8");

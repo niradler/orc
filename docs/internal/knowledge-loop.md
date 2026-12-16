@@ -4,7 +4,7 @@ ORC records short project memories, keeps knowledge bases (KBs) current with dig
 
 ## During and after work
 
-A memory is a short project fact (ports, conventions, gotchas, decisions) identified by `(project, name)`, with a description saying when it matters, content up to `memory.max_content_chars` (default 800) and an optional priority 0-100. Agents check `memory_list` before `memory_create` and `memory_update` an existing memory instead of duplicating it; procedures and long guidance become skills. Every create, update, delete and revert is recorded in `memory_changes` (before/after snapshots, reason, author, native session id) and in the central audit log within one transaction. `memory_history` lists the changes and `memory_revert` restores an earlier state.
+A memory is a short project or explicitly shared global fact (ports, conventions, gotchas, decisions) identified by `(project, name)`, with a description saying when it matters, content up to `memory.max_content_chars` (default 800) and an optional priority 0-100. Agents check `memory_list` before `memory_create` and `memory_update` an existing memory instead of duplicating it; procedures and long guidance become skills. Every create, update, delete and revert is recorded in `memory_changes` (before/after snapshots, reason, author, native session id) and in the central audit log within one transaction. `memory_history` lists the changes and `memory_revert` restores an earlier state.
 
 At work-unit completion, `orc-sdlc` directs the agent to the delivery section of `references/review-and-delivery.md`. It reviews actual memory changes, corrects contradictions within scope, and records verified reusable lessons in the relevant KB or maintained documentation. No durable learning means no new write. `orc-platform` supplies memory operations in `references/memory.md` and knowledge, embedding and document operations in `references/knowledge.md`. This is agent workflow guidance, not guaranteed review of every session from an external client.
 
@@ -15,6 +15,24 @@ At work-unit completion, `orc-sdlc` directs the agent to the delivery section of
 - `skill_read` and the API/SDK's ordinary skill reads return effective edited instructions for the selected scope. The runner's existing skill injection uses those same effective reads.
 
 MCP uses readable `project` names, defaulting to configured activeProject. `scope: "global"` explicitly selects shared instructions. REST uses `project_id`; absent scope is global. A project skill instruction edit overrides a global edit. Unknown projects fail closed.
+
+## Knowledge toolbar
+
+Use **Add** (the plus icon on phones) to write a document, upload files or add a folder. Open the adjacent **Trash** icon to restore deleted documents with their revision history. Only editable knowledge bases show Trash.
+
+## Document Trash migration
+
+The catalog installer adds nullable deletion time, actor and purge start columns and a partial
+Trash index. Existing documents stay active. The index keeps chunks but withdraws full-text
+rows and vectors. A restore schedules indexing for the unchanged revision.
+
+For offline downgrade, first restore all Trash entries or finish already-authorized purges.
+Stop ORC and back up both the database and knowledge root together. Run
+`downgradeKbTrash(sqlite)` from `@orcai/db/kb` against the offline database before starting
+the earlier release. It refuses outstanding deletions, removes the column-specific update
+trigger, index and columns in one transaction. The previous release reinstalls change
+tracking on startup. Rebuild the derived search index from the active catalog and verify
+document counts and citations. Downgrade cannot recover purged content.
 
 ## Knowledge base writes and comments
 
@@ -34,7 +52,11 @@ Markdown uses a shared Read / Edit / Split workspace with readable rendering, so
 
 Any KB can have a digest: instructions stored with the KB, an agent backend and a schedule. A digest asks its backend to run with an explicit tool allowlist; `claude` and `claude-cli` enforce it, while other backends ignore it and run the digest with their own tools. Choosing such a backend is valid — the dashboard, the job page and the run output warn that the digest runs without the whitelist, and a capable backend can be chosen at any time. The schedule is an ordinary ORC job (`__orc_kb_digest__:<kbId>`, cron or manual) with normal run history. Set it up in the dashboard with **Add digest**, which starts from a generic template and suggests a backend that enforces the whitelist, or with `kb_digest` / `orc kb digest set`. **Run now** (`kb_digest run`, `orc kb digest run`) always runs. Enabling a paused digest job from the jobs page (`PATCH /api/jobs/{id}`) is allowed for any backend and logs the same warning.
 
-Each active project gets a starter **Learnings** KB with the template and a daily `0 3 * * *` digest (03:00 in the scheduler host's time zone) on the default backend. When that default cannot enforce the whitelist the digest still runs on it, without the whitelist; **Set up** shows the warning and suggests a capable backend. A starter KB the user deleted is not recreated. Run the source daemon (`bun run --filter orc-ai dev-daemon:start`) to run the scheduler during development; an API-only process does not execute scheduled jobs.
+Project Learnings is off by default. Enable it under **Projects → Configuration → Enable Learnings**, through the `learnings_enabled` project field or with `kb_manage` action `enable_learnings`. ORC creates or reuses the project's KB and enables its digest. A new project digest runs daily at 03:00 in the scheduler host's time zone on the default backend. Other new schedules default to paused. Disabling Learnings pauses future runs and keeps the documents.
+
+On upgrade, ORC renames recognized automatic Learnings KBs after their projects and pauses untouched starter schedules once. It preserves user changes and keeps the project association so re-enabling can reuse the same KB and job.
+
+Run the source daemon (`bun run --filter orc-ai dev-daemon:start`) to run the scheduler during development; an API-only process does not execute scheduled jobs.
 
 A scheduled run is skipped when the digest has completed before and nothing new happened since: no open comments, no memory audit entries and no session summaries in the KB's project. Before opening a session a run checks the backend it would actually get, not just the stored name: `claude` resolves to acpx when its preflight fails, and acpx cannot enforce the list. That is not an error; the run logs and records a warning naming the resolved backend, then continues without the whitelist.
 

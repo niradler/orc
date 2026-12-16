@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { changes } from "@orc/core/changes";
-import { OrcError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import { OrcError } from "@orcai/core/errors";
 import {
   CLAUDE_TOKENS_VERSION,
   USAGE_EVENT_VERSION,
   USAGE_RAW_RETENTION_DAYS,
   UsageHistorySchema,
   UsageReportSchema,
-} from "@orc/core/usage";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+} from "@orcai/core/usage";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { Hono } from "hono";
 import { bearerAuth } from "../middleware/auth";
 import { usageRouter } from "../routes/usage";

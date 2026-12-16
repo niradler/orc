@@ -5,7 +5,7 @@ import {
   type SessionSendRequest,
   SessionSendSchema,
   SessionSendToRemoteHostSchema,
-} from "@orc/core/session-send";
+} from "@orcai/core/session-send";
 import { listSends, sendDto, sendPreview, sendSession } from "../handoffs/send.js";
 import { createRouter } from "../lib/router.js";
 import { findRemoteHost } from "../remote-hosts.js";

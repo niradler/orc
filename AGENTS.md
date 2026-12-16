@@ -23,8 +23,8 @@ extra agents, production changes, publication, or imply hook enforcement.
 ## Working in this repository
 
 - Use Bun workspaces (`bun install`), TypeScript strict/ESM, and Biome. Shared
-  contracts use Zod; shared types live in `@orc/core/types` and IDs use
-  `ulid()` from `@orc/core/ids`. Avoid barrel re-exports and comments that do
+  contracts use Zod; shared types live in `@orcai/core/types` and IDs use
+  `ulid()` from `@orcai/core/ids`. Avoid barrel re-exports and comments that do
   not explain non-obvious intent.
 - Define MCP input constraints in each tool's Zod schema. Use Zod field
   validators and refinements for rules about the input itself. Declare
@@ -34,6 +34,9 @@ extra agents, production changes, publication, or imply hook enforcement.
 - Test through interfaces: user-flow e2e, then API/CLI/MCP integration. Unit tests only for
   core or shared capability (parsing, migrations, auth, path safety). What gets a test:
   [orc-build verify.md](.agents/skills/orc-build/verify.md#what-gets-a-test).
+- Always use a low-cost model such as Terra, Luna or a comparable option for live
+  session tests. Select it explicitly so checks do not inherit an expensive default.
+  Use fixtures or catalog reads for model discovery and picker tests.
 - Tests are scoped to the change; never run the whole suite while iterating.
   `bun run ci:pr` (pre-push hook and the PR CI job) diffs against `origin/master` and runs:
   the full suite of each changed package, only the dependent-package test files whose
@@ -115,14 +118,23 @@ records) is kept in the repo but not published.
 - A change to user-visible behavior, a CLI command or flag, an MCP tool, a REST
   route, a config key or env var, or install and deploy steps updates the matching
   `docs/docs/` page in the same PR. Verify every name against the code.
+- Before adding a paragraph ask "What will the reader do differently or understand better?"
+  Write the product name as ORC. Preserve literal commands, paths and identifiers.
+  Lead with a desktop action and its visible result. Keep the README text-only. Keep the
+  feature index and `docs/public/llms.txt` aligned with the sidebar. Keep internals,
+  timings and test evidence in PRs or internal docs. Put contracts in the reference.
+  Apply the same readability check to references. Show one working example first,
+  then separate choices, limits and recovery steps. Check rendered tables and anchors.
 - Customer docs explain how to use ORC. Update them for changes to supported
   usage or to correct inaccurate instructions. A bug fix that restores intended
   behavior belongs in the PR and regression tests.
 - A new page is added to the sidebar in `docs/.vitepress/config.ts`. Link pages
   relatively (`./cli.md`); `bun run docs:build` fails on dead links.
 - Screenshots live in `docs/public/screens/` and are captured from a dev server
-  with demo data, never from a real workspace. Recapture the ones a UI change makes
-  stale.
+  with demo data, never from a real workspace. When changing chat, Inspector, task graphs, approvals, knowledge search or
+  terminal panes, run `bun docs/refresh-tour.ts` automatically as part of the change.
+  Inspect every affected still and GIF frame at page size, fix demo errors and include
+  changed visuals in the PR. Ask before expanding the approved set of five.
 
 For task flows, node outcomes and managed status, see
 [docs/docs/task-flows.md](docs/docs/task-flows.md). For API and SDK changes, inspect the

@@ -4,17 +4,17 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChannelConnectionSchema } from "@orc/core/channels";
+import { ChannelConnectionSchema } from "@orcai/core/channels";
 import {
   NotificationFilterSchema,
   NotificationForwardingPolicySchema,
   notificationMatches,
-} from "@orc/core/notifications";
-import { ChannelStore } from "@orc/db/channels";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
-import { publishJobNotification } from "@orc/db/notification-producers";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/notifications";
+import { ChannelStore } from "@orcai/db/channels";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
+import { publishJobNotification } from "@orcai/db/notification-producers";
+import { NotificationStore } from "@orcai/db/notifications";
 import { forwardChannelNotifications } from "./notifications.js";
 import { type ChannelTransport, ProviderFailure } from "./providers/base.js";
 import { ChannelService } from "./service.js";

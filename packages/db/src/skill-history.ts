@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
-import { skillVisibility } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { editSkillFile } from "@orc/core/skill-edit";
+import { skillVisibility } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { editSkillFile } from "@orcai/core/skill-edit";
 import {
   type ListSkillsOpts,
   legacySkillNames,
@@ -15,8 +15,8 @@ import {
   type SkillRefContent,
   skillCatalogName,
   validateAuthoredSkillDescription,
-} from "@orc/core/skill-service";
-import { type SkillUpdate, SkillUpdateSchema } from "@orc/core/skill-update";
+} from "@orcai/core/skill-service";
+import { type SkillUpdate, SkillUpdateSchema } from "@orcai/core/skill-update";
 import { AuditLog } from "./audit.js";
 import {
   addReads,

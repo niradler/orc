@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -8,15 +8,15 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import {
   providerExecutable,
   providerForAgent,
   providerProcessEnvironment,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { CODEX_CAPABILITIES, CODEX_EXEC_CAPABILITIES } from "./capabilities.js";
 import { CodexAppSession } from "./codex-app.js";
 import { sessionExecHost } from "./execution-host.js";
@@ -199,6 +199,10 @@ export class CodexSession implements AgentSession {
       args.push("-c", `${mcpKey}.url=${JSON.stringify(mcp.url)}`);
       args.push("-c", `${mcpKey}.required=true`);
       if (opts.autoApprove) args.push("-c", `${mcpKey}.default_tools_approval_mode="approve"`);
+      if (mcp.headers?.["X-ORC-Turn"]) {
+        env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+        args.push("-c", `${mcpKey}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+      }
       if (mcp.headers?.Authorization)
         args.push("-c", `${mcpKey}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
     }
@@ -211,7 +215,7 @@ export class CodexSession implements AgentSession {
       stdout: "pipe",
       stderr: "pipe",
       env,
-      passEnv: ["ORC_CODEX_MCP_TOKEN", ...Object.keys(this.opts.env ?? {})],
+      passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
     });
     this.proc = handle.proc;
     this.killProc = handle.kill;

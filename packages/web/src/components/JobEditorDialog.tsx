@@ -1,16 +1,16 @@
-import { ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type JobAction,
   JobActionSchema,
   PICKUP_COMMAND,
   type WebhookSubscription,
-} from "@orc/core/job-actions";
+} from "@orcai/core/job-actions";
 import {
   type JobEnvironment,
   JobEnvironmentSchema,
   type JobSettings,
   JobSettingsSchema,
-} from "@orc/core/job-settings";
+} from "@orcai/core/job-settings";
 import { useRef, useState } from "react";
 import type { CreateJobInput, Job, JobTriggerType } from "@/api/client";
 import { FormDialog } from "@/components/FormDialog";

@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostRuntime, LOCAL_HOST, SshError } from "@orc/core/exec-host";
-import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+import { hostRuntime, LOCAL_HOST, SshError } from "@orcai/core/exec-host";
+import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, startSessionWatcher, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter, registryRecord } from "../sessions/claude.js";
@@ -59,8 +59,8 @@ const storedStatus = (sessionId: string) =>
     )
     .get(sessionId)?.status;
 
-async function live(opts: { active?: boolean; agent?: string } = {}) {
-  const q = `active=${opts.active ?? true}${opts.agent ? `&agent=${opts.agent}` : ""}&limit=1000`;
+async function live(opts: { active?: boolean; agent?: string; children?: boolean } = {}) {
+  const q = `active=${opts.active ?? true}${opts.agent ? `&agent=${opts.agent}` : ""}${opts.children ? "&include_children=true" : ""}&limit=1000`;
   const res = await req(app, "GET", `/sessions/live?${q}`);
   expect(res.status).toBe(200);
   return (await res.json()).sessions as Row[];
@@ -237,16 +237,19 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
       { force: true },
     );
 
-    const all = await live({ active: false });
+    const all = await live({ active: false, children: true });
     const idOf = (cliId: string) => all.find((r) => r.session_id === cliId)?.id;
+    const nativeParent = (cliId: string) => all.find((r) => r.session_id === cliId)?.parent_id;
     const spawnedFrom = (cliId: string) => all.find((r) => r.session_id === cliId)?.spawned_from_id;
     expect(idOf("spawn-root")).toBeDefined();
-    expect(spawnedFrom("spawn-root")).toBeNull();
-    expect(spawnedFrom("spawn-child")).toBe(idOf("spawn-root"));
-    expect(spawnedFrom("spawn-grand")).toBe(idOf("spawn-child"));
-    expect(spawnedFrom("spawn-orphan")).toBeNull();
-    expect(spawnedFrom("spawn-bad")).toBeNull();
-    expect(all.find((r) => r.session_id === "spawn-child")?.parent_id).toBeNull();
+    // Claude desktop spawn links are native parentage, never the ORC spawn marker.
+    expect(nativeParent("spawn-root")).toBeNull();
+    expect(nativeParent("spawn-child")).toBe(idOf("spawn-root"));
+    expect(nativeParent("spawn-grand")).toBe(idOf("spawn-child"));
+    expect(nativeParent("spawn-orphan")).toBeNull();
+    expect(nativeParent("spawn-bad")).toBeNull();
+    expect(spawnedFrom("spawn-child")).toBeNull();
+    expect(spawnedFrom("spawn-grand")).toBeNull();
   });
 
   test("desktop metadata becomes an ended session with summary and de-duplicated tokens", async () => {

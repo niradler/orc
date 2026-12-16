@@ -1,4 +1,4 @@
-import type { ScopeQuery } from "@orc/sdk/types";
+import type { ScopeQuery } from "@orcai/sdk/types";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,

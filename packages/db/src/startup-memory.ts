@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { MemoryStore } from "./memories.js";
+import { GLOBAL_MEMORY, MemoryStore } from "./memories.js";
 
 const PROFILE_MEMORIES = ["user-profile", "agent-notes"];
 const FOCUS_STATUSES = ["doing", "review", "blocked"];
@@ -49,16 +49,22 @@ export function startupMemory(
   options: { projectId: string; sessionIds?: string[]; previousId?: string | undefined },
 ): string {
   const store = new MemoryStore(sqlite);
-  const all = store.list(options.projectId, { sort: "priority" });
+  const all = store.effective([options.projectId], { sort: "priority" });
   const profile = PROFILE_MEMORIES.flatMap((name) => {
-    if (!all.some((memory) => memory.name === name)) return [];
-    const memory = store.read(options.projectId, name, "api");
-    return [`### ${name}\n${quoted(memory.content.replace(/</g, "‹"))}`];
+    const item = all.find((row) => row.name === name);
+    if (!item) return [];
+    const memory = store.read(item.project_id, name, "api");
+    return [
+      `### ${name}${item.project_id === GLOBAL_MEMORY ? " [global]" : ""}\n${quoted(memory.content.replace(/</g, "‹"))}`,
+    ];
   });
   const rest = all.filter((memory) => !PROFILE_MEMORIES.includes(memory.name));
   const index = rest
     .slice(0, INDEX_LIMIT)
-    .map((memory) => `> - ${line(memory.name)}: ${line(memory.description)}`);
+    .map(
+      (memory) =>
+        `> - ${line(memory.name)}${memory.project_id === GLOBAL_MEMORY ? " [global]" : ""}: ${line(memory.description)}`,
+    );
   if (rest.length > INDEX_LIMIT)
     index.push(`+${rest.length - INDEX_LIMIT} more: use memory_list to see them.`);
   const focus = focusTasks(sqlite, options.sessionIds ?? []).map(

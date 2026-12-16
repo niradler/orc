@@ -1,5 +1,5 @@
-import { ChatModelSchema } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
+import { ChatModelSchema } from "@orcai/core/chat";
+import { agentLabel } from "@orcai/core/coding-agents";
 import { Check, ChevronDown, Settings, Star } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { AgentIcon } from "@/components/AgentIcon";
@@ -241,12 +241,17 @@ export function AgentModelPicker({
   const effortChoices = efforts ?? [];
   const shown = tab === "effort" && !effortChoices.length ? "model" : tab;
   const effortLabel = effortChoices.find((choice) => choice.value === (effort ?? ""))?.label;
+  const search = query.trim().toLowerCase();
+  // Accept names like "Astra6.3" even when the CLI puts the version first.
+  const terms = search.split(/\s+|(?<=[a-z])(?=\d)/);
   const modelRows = [["", defaultModelLabel] as const, ...choices]
-    .filter(([id, label]) =>
-      `${id} ${label} ${descriptions?.get(id) ?? ""}`
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-    )
+    .filter(([id, label]) => {
+      const name = `${id} ${label}`.toLowerCase();
+      return (
+        terms.every((term) => name.includes(term)) ||
+        descriptions?.get(id)?.toLowerCase().includes(search)
+      );
+    })
     .sort(([a], [b]) => Number(!!favorites?.has(b)) - Number(!!favorites?.has(a)));
   function reset(): void {
     setCustom(false);
@@ -490,7 +495,7 @@ export function AgentModelPicker({
               )}
             >
               {!phone && <p className={chipHeading}>Model</p>}
-              {choices.size > 6 && (
+              {(choices.size > 6 || query) && (
                 <Input
                   data-testid={`${testIdPrefix}-model-search`}
                   aria-label="Search models"

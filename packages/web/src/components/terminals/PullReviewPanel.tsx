@@ -1,4 +1,4 @@
-import type { LinkedPullStatus } from "@orc/sdk/types";
+import type { LinkedPullStatus } from "@orcai/sdk/types";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Columns2, ExternalLink, List, MessageSquarePlus, RefreshCw, X } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";

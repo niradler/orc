@@ -1,4 +1,4 @@
-import type { KbDocumentListing } from "@orc/core/kb";
+import type { KbDocumentListing } from "@orcai/core/kb";
 import { ArrowLeft, Pencil, Tag, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/api/client";

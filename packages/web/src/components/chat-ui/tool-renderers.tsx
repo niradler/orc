@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatItem } from "@orc/core/chat";
+import type { ChatActivity, ChatItem } from "@orcai/core/chat";
 import {
   Bot,
   Brain,

@@ -9,12 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getUserAgentsDir } from "@orc/core/agent-service";
-import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
-import { ConflictError } from "@orc/core/errors";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
-import { shortId, ulid } from "@orc/core/ids";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { getUserAgentsDir } from "@orcai/core/agent-service";
+import { globalConfigPath, loadConfig, resetConfig } from "@orcai/core/config";
+import { ConflictError } from "@orcai/core/errors";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { shortId, ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { toolListing } from "./server.js";
 import { executeTool, toolDefinitions } from "./tools.js";
 
@@ -174,9 +174,9 @@ describe("MCP job tools", () => {
   });
 
   test("job_run triggers and executes a job", async () => {
-    const { getDb } = await import("@orc/db/client");
-    const { jobs } = await import("@orc/db/schema");
-    const { ulid } = await import("@orc/core/ids");
+    const { getDb } = await import("@orcai/db/client");
+    const { jobs } = await import("@orcai/db/schema");
+    const { ulid } = await import("@orcai/core/ids");
     const db = getDb();
     const jobId = ulid();
     const now = new Date();
@@ -370,8 +370,8 @@ describe("MCP project_create tool", () => {
 
   afterAll(async () => {
     if (created.length === 0) return;
-    const { getDb } = await import("@orc/db/client");
-    const { projects } = await import("@orc/db/schema");
+    const { getDb } = await import("@orcai/db/client");
+    const { projects } = await import("@orcai/db/schema");
     const { inArray } = await import("drizzle-orm");
     await getDb().delete(projects).where(inArray(projects.name, created));
   });
@@ -388,8 +388,8 @@ describe("MCP project_create tool", () => {
     expect(result).toContain(`Created project ${name}`);
     expect(id).toBeDefined();
     expect(result).toContain(`link: https://orc.example/tasks?project=${name}`);
-    const { getDb } = await import("@orc/db/client");
-    const { projects } = await import("@orc/db/schema");
+    const { getDb } = await import("@orcai/db/client");
+    const { projects } = await import("@orcai/db/schema");
     const { eq } = await import("drizzle-orm");
     const row = await getDb().query.projects.findFirst({ where: eq(projects.name, name) });
     expect(row?.id).toBe(id);
@@ -431,7 +431,7 @@ describe("MCP project_create tool", () => {
       expect((error as ConflictError).message).toContain(`[id: ${id}]`);
       expect((error as ConflictError).message).toContain("no duplicate was created");
     }
-    const { getSqlite } = await import("@orc/db/client");
+    const { getSqlite } = await import("@orcai/db/client");
     const count = getSqlite()
       .query<{ n: number }, [string]>(
         "SELECT COUNT(*) AS n FROM projects WHERE name = ? COLLATE NOCASE",
@@ -516,13 +516,13 @@ describe("MCP /mcp/tool HTTP endpoint", () => {
   };
 
   beforeAll(async () => {
-    const { createApp } = await import("@orc/api/server");
+    const { createApp } = await import("@orcai/api/server");
     app = createApp();
   });
 
   test("POST /mcp/tool executes memory_create via API", async () => {
-    const { getDb } = await import("@orc/db/client");
-    const { projects } = await import("@orc/db/schema");
+    const { getDb } = await import("@orcai/db/client");
+    const { projects } = await import("@orcai/db/schema");
     await getDb().insert(projects).values({ id: "mcp-http-project", name: "mcp-http-project" });
     const res = await app.request("/api/mcp/tool", {
       method: "POST",

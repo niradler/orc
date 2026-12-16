@@ -1,11 +1,13 @@
-import { ValidationError } from "@orc/core/errors";
-import { factorySignal, factoryStart } from "@orc/core/factory";
-import type { JobAction } from "@orc/core/job-actions";
-import { AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
-import { publishJobNotification } from "@orc/db/notification-producers";
-import type { Job } from "@orc/db/schema";
+import { ValidationError } from "@orcai/core/errors";
+import { factorySignal, factoryStart } from "@orcai/core/factory";
+import type { JobAction } from "@orcai/core/job-actions";
+import { AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
+import { publishJobNotification } from "@orcai/db/notification-producers";
+import type { Job } from "@orcai/db/schema";
 import { signalFactoryEvent, startFactoryRun } from "./factory.js";
+
+import { checkLearning, startLearning } from "./learning.js";
 
 type FlowTarget = Extract<JobAction, { type: "flow" }>;
 type SourceJob = Pick<Job, "id" | "project_id">;
@@ -35,6 +37,7 @@ export function assertFactoryJobTarget(
       .get(action.flow_id, projectId)
   )
     throw new ValidationError("Choose a saved flow in this job's project");
+  checkLearning(action, projectId, trigger);
   if ((action.event || action.correlation) && trigger !== "webhook")
     throw new ValidationError("A correlated flow job requires a webhook trigger");
 }
@@ -69,6 +72,7 @@ function dispatchFlowJob(
 ): string {
   const project_id = job.project_id;
   if (!project_id) throw new ValidationError("Flow targets require a project");
+  if (action.learning) return startLearning(project_id, job.id, action, runId);
   const flow_id = action.flow_id;
   const correlation = action.correlation
     ? correlationValue(webhook, action.correlation)
@@ -120,7 +124,11 @@ export function dispatchFlowTarget(
       "SELECT enabled FROM jobs WHERE id=? AND project_id=? AND action=? AND trigger_type=?",
     )
     .get(job.id, job.project_id, JSON.stringify(job.action), job.trigger_type);
-  if (!actual || ((options.payload || options.scheduled || options.taskId) && !actual.enabled))
+  if (
+    !actual ||
+    ((options.payload || options.scheduled || options.taskId || job.action.learning) &&
+      !actual.enabled)
+  )
     throw new ValidationError("Flow job changed during delivery");
   if ((job.trigger_type === "task") !== Boolean(options.taskId))
     throw new ValidationError("A task trigger needs an eligible task");

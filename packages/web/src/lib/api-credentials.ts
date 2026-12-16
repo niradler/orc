@@ -3,9 +3,9 @@ import type {
   ComposerProfile,
   FavoriteModel,
   IdleCompactionPolicy,
-} from "@orc/core/chat";
-import type { ProviderPaths } from "@orc/core/coding-agents";
-import type { ModelPricingMap } from "@orc/core/usage";
+} from "@orcai/core/chat";
+import type { ProviderPaths } from "@orcai/core/coding-agents";
+import type { ModelPricingMap } from "@orcai/core/usage";
 import { activeApiHeaders } from "./api-hosts";
 
 export const API_ACCESS_CHANGED = "orc-api-access-changed";

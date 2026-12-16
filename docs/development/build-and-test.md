@@ -35,7 +35,7 @@ A domain is a workspace package. `scripts/ci-domains.ts` reads each `packages/*/
 | Depends on a changed package, directly or transitively | Only its test files whose static import graph reaches a changed file (`affectedTestFiles` in `scripts/ci-domains.ts`); none if no test imports the change |
 | Depends on a package that changed a non-source file (`package.json`, `.sql`, `.md`, fixtures) | Its whole `test` script, since imports cannot see that file |
 
-Typecheck covers the same selected packages, one `tsc` at a time; a run-all change typechecks every package sequentially. Parallel `tsc` across all packages was killed for memory (exit 137) on the homelab runner. `bun test --changed` is not used: it does not follow workspace imports, so a `@orc/core` change selects no tests in its dependents. The import graph misses tests that reach a dependency only through a spawned process or a computed `import()` path; the pre-release `ci:full` covers those. `@orc/web` unit tests are `test:unit`. Its units follow the same two tiers; the browser gate always runs the small sanity suite. Use `bun scripts/ci-local.ts --changed --e2e` to additionally run the full web browser suite when web is affected.
+Typecheck covers the same selected packages, one `tsc` at a time; a run-all change typechecks every package sequentially. Parallel `tsc` across all packages was killed for memory (exit 137) on the homelab runner. `bun test --changed` is not used: it does not follow workspace imports, so a `@orcai/core` change selects no tests in its dependents. The import graph misses tests that reach a dependency only through a spawned process or a computed `import()` path; the pre-release `ci:full` covers those. `@orcai/web` unit tests are `test:unit`. Its units follow the same two tiers; the browser gate always runs the small sanity suite. Use `bun scripts/ci-local.ts --changed --e2e` to additionally run the full web browser suite when web is affected.
 
 `scripts/ci-domains.test.ts` fails if a source or test file is not under a package, `scripts/`, or `docs/`. Adding a package with a `package.json` name and a `test` script is enough; there is no second list to edit. Vendored trees (`.examples`, `.demo`) and generated docs output are outside that check.
 
@@ -90,7 +90,7 @@ Every checked-in workflow job, including Desktop, Docs and tag-release builds, r
 ## Tests
 
 ```bash
-bun run --filter @orc/api test                           # one package
+bun run --filter @orcai/api test                           # one package
 cd packages/api && bun test src/__tests__/projects.test.ts  # one file
 ```
 
@@ -98,13 +98,13 @@ Tests use real SQLite and real processes, not mocks of the code under test. A te
 
 ### Production port isolation
 
-Tests must never dial the production API port (the config default, `7700`). `setupTestApp` serves the app in-process, but outbound dialers — human-request waiters, built-in rule actions, spec discovery, MCP connections — resolve `ORC_API_BASE` and would otherwise fall back to that default. The `@orc/api` and `@orc/mcp` suites therefore preload an isolated base through their `bunfig.toml` (`src/__tests__/_api-isolation.ts`): a loopback probe that always answers 404 (api) or 503 (mcp), so these calls fail fast instead of retrying. A test that needs a live API sets `ORC_API_BASE` to its own fixture server and restores the previous value afterwards.
+Tests must never dial the production API port (the config default, `7700`). `setupTestApp` serves the app in-process, but outbound dialers — human-request waiters, built-in rule actions, spec discovery, MCP connections — resolve `ORC_API_BASE` and would otherwise fall back to that default. The `@orcai/api` and `@orcai/mcp` suites therefore preload an isolated base through their `bunfig.toml` (`src/__tests__/_api-isolation.ts`): a loopback probe that always answers 404 (api) or 503 (mcp), so these calls fail fast instead of retrying. A test that needs a live API sets `ORC_API_BASE` to its own fixture server and restores the previous value afterwards.
 
 This is not hypothetical. While the daemon is down, stray dials hit whatever else owns the prod port; local forwarding rules can amplify each dial into many sockets, exhausting the Windows ephemeral port range (~16k ports, held ~2 minutes in `TIME_WAIT`) so the suites running afterwards fail on unrelated connects. With the daemon up, the same dials would create real human requests and run real rule actions against production.
 
 Two related rules follow from the same shared-state hazard:
 
-- The `@orc/mcp` suite runs with one isolated worker (`bun test --parallel=1 --max-concurrency=1`). File isolation keeps fixtures that set `ORC_API_BASE` separate. One worker keeps database setup and reopen tests from competing for runner resources.
+- The `@orcai/mcp` suite runs with one isolated worker (`bun test --parallel=1 --max-concurrency=1`). File isolation keeps fixtures that set `ORC_API_BASE` separate. One worker keeps database setup and reopen tests from competing for runner resources.
 - Workspace port-block tests inject `setWorkspacePortProber` (the `setTerminalManager` pattern) instead of probing live host ports. Their boundary blocks sit at the top of the OS ephemeral range, where the suite's own sockets land; Windows allocates ephemeral ports roughly sequentially, so a live probe fails whenever the suite's socket churn sweeps past the block. Production keeps the real bind probe.
 
 Every package with unit tests also preloads `scripts/test-home-isolation.ts` through its `bunfig.toml`: a direct `bun test` run gets a throwaway `HOME` (and Windows profile variables) under the temp root unless it is already isolated, so no test can open or rewrite the live `~/.orc/orc.db`. The preload is wired per package, so it covers runs from a package directory (`bun test --cwd packages/<name>`); a root-level `bun test` does not load it. The gates isolate `HOME` per test step already; `scripts/test-home-isolation.test.ts` proves the guard trips and runs as its own gate step. The throwaway home is removed when the run ends: an `afterAll`/exit fast path, a detached cleaner that waits for the test process to die and abandons the home if the process outlives its 60-second deadline (fixtures can hold files open past `afterAll`, and the bun test runner fires no process exit hooks), and a sweep at the next preload that reaps homes whose owner pid is gone — the sweep is the guarantee on Windows, where the `bun run` wrapper's process job kills the cleaner and endpoint policy can block non-bun children.
@@ -141,7 +141,7 @@ that GitHub reports a successful analysis for each language before closing the s
 bun run build                               # every package
 bun run --filter orc-ai build               # CLI bundle with the web dashboard embedded
 cd packages/cli && bun run build:bin        # standalone binaries
-bun run --filter @orc/desktop dist          # desktop installer for this machine
+bun run --filter @orcai/desktop dist          # desktop installer for this machine
 ```
 
 The CLI build builds the web app first and copies `packages/web/dist` into `packages/cli/dist/web`, so the daemon serves the dashboard from the same port as the API.

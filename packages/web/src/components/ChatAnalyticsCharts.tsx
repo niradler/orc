@@ -1,4 +1,4 @@
-import type { ChatContextAnalytics, ChatToolStat, ChatTurnStat } from "@orc/core/chat-analytics";
+import type { ChatContextAnalytics, ChatToolStat, ChatTurnStat } from "@orcai/core/chat-analytics";
 import {
   Area,
   AreaChart,

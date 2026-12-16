@@ -11,11 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OrcConfigSchema } from "@orc/core/config";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import type { KbCallContext } from "@orc/core/kb";
-import { createTestDb, getSqlite } from "@orc/db";
-import { projectKbCount } from "@orc/db/kb";
+import { OrcConfigSchema } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
+import type { KbCallContext } from "@orcai/core/kb";
+import { createTestDb, getSqlite } from "@orcai/db";
+import { projectKbCount } from "@orcai/db/kb";
 import { chunkBlocks } from "../chunker.js";
 import { createEmbeddingProvider, type EmbeddingProvider } from "../embeddings.js";
 import type { KnowledgeConfig } from "../engine.js";
@@ -74,6 +74,74 @@ afterEach(async () => {
   await svc.stop();
   svc.close();
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("document trash", () => {
+  test("preserves links, storage, chunks and history, excludes retrieval, then purges after retention", async () => {
+    await svc.stop();
+    svc.close();
+    const embedder = fakeEmbedder();
+    svc = await open(embedder);
+    const kb = svc.createKb(human(), { name: "Trash test", project_id: null });
+    const doc = svc.createDocument(human(), kb.id, { title: "Kingfisher", content: "First" });
+    const other = svc.createDocument(human(), kb.id, { title: "Index", content: "[[Kingfisher]]" });
+    svc.updateDocument(human(), doc.id, { expected_revision: 1, content: "plumageunique" });
+    await svc.jobs.idle();
+    const history = svc.revisions(doc.id);
+    const path = join(root, "documents", kb.id, `${doc.id}.md`);
+    const hits = async () =>
+      (await svc.search(human(), { query: "plumageunique" })).hits.map((h) => h.document_id);
+    expect(await hits()).toContain(doc.id);
+    svc.deleteDocument(agent(), doc.id);
+    expect(existsSync(path)).toBe(true);
+    expect(svc.listDocuments(kb.id).documents.map((d) => d.id)).toEqual([other.id]);
+    expect(() => svc.getDocument(human(), doc.id)).toThrow();
+    expect(() => svc.revisions(doc.id)).toThrow();
+    expect(svc.getDocument(human(), other.id).links[0]?.document_id).toBeNull();
+    expect(await hits()).not.toContain(doc.id);
+    expect(svc.engine.idx.documentChunkCounts().get(doc.id)).toBeGreaterThan(0);
+    expect(svc.engine.idx.documentChunks(doc.id)).toEqual([]);
+    expect(svc.engine.idx.pendingEmbeddingCount(embedder.profile)).toBe(0);
+    expect(() =>
+      svc.createDocument(human(), kb.id, { title: "X", path: doc.path, content: "other" }),
+    ).toThrow();
+    expect(svc.undeleteDocument(agent(), doc.id).revision).toBe(2);
+    await svc.jobs.idle();
+    expect(svc.revisions(doc.id)).toEqual(history);
+    expect(svc.getDocument(human(), doc.id).backlinks[0]?.document_id).toBe(other.id);
+    expect(await hits()).toContain(doc.id);
+    svc.deleteDocument(human(), doc.id);
+    const item = svc.listTrash(human(), kb.id)[0];
+    if (!item) throw new Error("Missing deleted document");
+    expect(() =>
+      svc.purgeDocument(human(), doc.id, { confirm: doc.path, deleted_at: item.deleted_at }),
+    ).toThrow("30 days");
+    const deleted_at = Date.now() - 31 * 86400000;
+    db.run("UPDATE kb_documents SET deleted_at=? WHERE id=?", [deleted_at, doc.id]);
+    const input = { confirm: doc.path, deleted_at };
+    expect(() => svc.purgeDocument(agent(), doc.id, input)).toThrow(ForbiddenError);
+    expect(() => svc.purgeDocument(human(), doc.id, { ...input, confirm: "wrong" })).toThrow(
+      ConflictError,
+    );
+    const remove = svc.engine.storage.removeDocument;
+    svc.engine.storage.removeDocument = () => {
+      throw new Error("disk unavailable");
+    };
+    try {
+      expect(() => svc.purgeDocument(human(), doc.id, input)).toThrow("disk unavailable");
+    } finally {
+      svc.engine.storage.removeDocument = remove;
+    }
+    expect(() => svc.undeleteDocument(human(), doc.id)).toThrow("Purge");
+    svc.purgeDocument(human(), doc.id, input);
+    expect(svc.engine.idx.documentChunkCounts().has(doc.id)).toBe(false);
+    expect(existsSync(path)).toBe(false);
+    expect(svc.listTrash(human(), kb.id)).toEqual([]);
+    expect(svc.engine.idx.documentChunks(doc.id)).toEqual([]);
+    expect(
+      db.query("SELECT 1 FROM kb_document_revisions WHERE document_id=?").get(doc.id),
+    ).toBeNull();
+  });
 });
 
 describe("knowledge bases", () => {
@@ -673,5 +741,77 @@ describe("storage", () => {
     expect(() =>
       svc.engine.storage.putOriginal("../k", "d", 1, "pdf", new Uint8Array([1])),
     ).toThrow();
+  });
+});
+
+describe("project transfers", () => {
+  function pair() {
+    db.run("INSERT INTO projects(id,name) VALUES ('pa','Alpha'),('pb','Beta')");
+    const a = svc.createKb(human(), { name: "Handbook", project_id: "pa" });
+    const b = svc.createKb(human(), { name: "Handbook", project_id: "pb" });
+    return { a, b };
+  }
+  test("retains citations, originals and history while stale chunks cannot match the source", async () => {
+    const { a, b } = pair();
+    const doc = svc.createDocument(agent(), a.id, { title: "Handbook", content: "lodestar" });
+    const file = svc.upload(human(), a.id, {
+      name: "report.html",
+      bytes: new TextEncoder().encode("<h1>Sample</h1><p>milestone</p>"),
+    });
+    await svc.jobs.idle();
+    const query = { query: "lodestar" };
+    const before = await svc.search({ ...agent(), project_id: "pa" }, query);
+    expect(before.hits[0]?.document_id).toBe(doc.id);
+    const preview = svc.previewMove(agent(), a.id, b.id, [doc.id, file.id]);
+    expect(svc.getDocument(agent(), doc.id).kb_id).toBe(a.id);
+    await svc.stop();
+    svc.moveDocuments(agent(), preview);
+    expect((await svc.search({ ...agent(), project_id: "pa" }, query)).hits).toEqual([]);
+    expect(existsSync(join(root, "documents", a.id, `${doc.id}.md`))).toBe(false);
+    expect(existsSync(join(root, "documents", b.id, `${doc.id}.md`))).toBe(true);
+    expect(existsSync(join(root, "originals", b.id, file.id))).toBe(true);
+    svc.start();
+    await svc.jobs.idle();
+    expect(
+      (await svc.search({ ...agent(), project_id: "pb" }, query)).hits[0]?.passages[0]?.citation,
+    ).toBe(before.hits[0]?.passages[0]?.citation);
+    expect(svc.readCitation(agent(), doc.id, 1, 0).content).toContain("lodestar");
+    expect((await svc.search({ ...agent(), project_id: "pa" }, query)).hits).toEqual([]);
+  });
+  test("a late storage conflict restores earlier files and catalog ownership", async () => {
+    const { a, b } = pair();
+    const first = svc.createDocument(agent(), a.id, { title: "Left", content: "left" });
+    const second = svc.createDocument(agent(), a.id, { title: "Right", content: "right" });
+    await svc.jobs.idle();
+    const plan = svc.previewMove(agent(), a.id, b.id, [first.id, second.id]);
+    svc.engine.storage.putProjection(b.id, second.id, "occupied");
+    expect(() => svc.moveDocuments(agent(), plan)).toThrow("storage conflict");
+    expect(svc.engine.storage.hasProjection(a.id, first.id)).toBe(true);
+    expect(svc.engine.storage.hasProjection(b.id, first.id)).toBe(false);
+    expect(svc.getDocument(human(), first.id).kb_id).toBe(a.id);
+    expect(svc.getDocument(human(), second.id).kb_id).toBe(a.id);
+  });
+  test("stale preview, conflict, dependencies and lost edit rights leave the entire batch in place", async () => {
+    const { a, b } = pair();
+    const first = svc.createDocument(agent(), a.id, { title: "First", content: "original" });
+    const second = svc.createDocument(agent(), a.id, {
+      title: "Second",
+      content: "derived",
+      derived_from: [first.id],
+    });
+    await svc.jobs.idle();
+    const plan = () => svc.previewMove(agent(), a.id, b.id, [first.id, second.id]);
+    expect(() => svc.previewMove(agent(), a.id, b.id, [first.id])).toThrow("dependent");
+    const before = plan();
+    svc.updateDocument(agent(), second.id, { expected_revision: 1, content: "revised" });
+    await svc.jobs.idle();
+    expect(() => svc.moveDocuments(agent(), before)).toThrow(ConflictError);
+    const next = plan();
+    svc.createDocument(agent(), b.id, { title: "Second", content: "collision" });
+    expect(() => svc.moveDocuments(agent(), next)).toThrow(ConflictError);
+    svc.updateKb(human(), b.id, { editable_by: ["ui"] });
+    expect(() => svc.moveDocuments(agent(), next)).toThrow(ForbiddenError);
+    expect(svc.getDocument(agent(), first.id).kb_id).toBe(a.id);
+    expect(svc.getDocument(agent(), second.id).kb_id).toBe(a.id);
   });
 });

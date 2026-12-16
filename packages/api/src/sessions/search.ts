@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { agentHomes } from "@orc/core/provider-service";
-import { getDb } from "@orc/db/client";
-import { gateway_sessions } from "@orc/db/schema";
+import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { agentHomes } from "@orcai/core/provider-service";
+import { getDb } from "@orcai/db/client";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { LIVE_CHAT_ID, oneLine } from "./common.js";
 import { piSessionRoots } from "./pi.js";

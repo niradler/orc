@@ -1,13 +1,13 @@
-import type { ChatSettings } from "@orc/core/chat";
+import type { ChatSettings } from "@orcai/core/chat";
 import {
   agentEffortValues,
   type ChatAgentOptions,
   chatRuntime,
   withChatEffort,
-} from "@orc/core/chat-options";
-import { agentForSessionBackend, codingAgent } from "@orc/core/coding-agents";
-import { pathLabel } from "@orc/core/display-path";
-import type { AgentCapabilities } from "@orc/core/types";
+} from "@orcai/core/chat-options";
+import { agentForSessionBackend, codingAgent } from "@orcai/core/coding-agents";
+import { pathLabel } from "@orcai/core/display-path";
+import type { AgentCapabilities } from "@orcai/core/types";
 
 export type PermissionMode = NonNullable<ChatSettings["permissionMode"]>;
 export type ComposerWorktree = {
@@ -158,6 +158,7 @@ const EFFORT_LABELS: Record<string, string> = {
   xhigh: "Extra high",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 /** Effort values each adapter accepts, in increasing order. */
 const CODEX_EFFORT_KEY = "model_reasoning_effort";

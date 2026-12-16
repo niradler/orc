@@ -29,11 +29,11 @@ import {
   ChatQuestionSchema,
   type ChatSubagentActivity,
   type ChatSubagentPayload,
-} from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { type HostProcess, hostBinary, hostIsDirectory, hostSpawn } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import type { AgentCapabilities } from "@orc/core/types";
+} from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { type HostProcess, hostBinary, hostIsDirectory, hostSpawn } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { z } from "zod";
 import { createAcpxParser } from "./acpx.js";
 import { ACP_CAPABILITIES, CURSOR_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";

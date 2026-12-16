@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostSpawn } from "@orc/core/exec-host";
+import { hostSpawn } from "@orcai/core/exec-host";
 import { CodexAppSession } from "../codex-app.js";
 import { type AgentEvent, NativeSessionUnavailableError } from "../types.js";
 
@@ -354,4 +354,23 @@ test("classifies a missing saved thread before submitting a turn", async () => {
     "initialized",
     "thread/resume",
   ]);
+});
+
+test("terminal Codex snapshots restore missing text once and ignore earlier turn snapshots", async () => {
+  const { session } = fixture(`if(m.method==='turn/start') {
+ emit({id:m.id,result:{turn:{id:'current'}}});
+ const item={type:'agentMessage',id:'a',text:'one reply'};
+ notify('item/agentMessage/delta',{turnId:'current',itemId:'a',delta:'one'});
+ notify('item/completed',{turnId:'current',item});
+ notify('turn/completed',{turn:{id:'stale',status:'completed',items:[{...item,id:'x',text:'stale'}]}});
+ notify('turn/completed',{turn:{id:'current',status:'completed',items:[item,{...item,id:'b',text:'final answer'}]}});
+ }`);
+  await session.send("hello");
+  const events = await collect(session);
+  expect(
+    events
+      .filter((e) => e.type === "text")
+      .map((e) => e.data)
+      .join(""),
+  ).toBe("one reply\n\nfinal answer");
 });

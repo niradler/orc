@@ -1,4 +1,4 @@
-import type { OrcConfig } from "@orc/core/config";
+import type { OrcConfig } from "@orcai/core/config";
 
 export type SpeechAudio = { audio: Uint8Array; format: string };
 export type SynthesizedSpeech = { audio: Uint8Array; format: "ogg" | "wav" };

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import { setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof setupTestApp>;

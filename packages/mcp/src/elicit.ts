@@ -1,8 +1,8 @@
-import { changes } from "@orc/core/changes";
-import type { HumanResponse } from "@orc/core/human-requests";
-import { ulid } from "@orc/core/ids";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { changes } from "@orcai/core/changes";
+import type { HumanResponse } from "@orcai/core/human-requests";
+import { ulid } from "@orcai/core/ids";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import type { ElicitFn } from "./code-mode.js";
 
 const POLL_MS = 500;

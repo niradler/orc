@@ -187,6 +187,10 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
       yield cache(2000);
       yield start; yield delta("Done");
       yield assistant([{ type: "text", text: "Done" }]);
+      yield start;
+      yield assistant([{ type: "text", text: "Missing deltas" }]);
+      yield start; yield delta("Partial");
+      yield assistant([{ type: "text", text: "Partial text" }]);
       yield cache(25, "child-tool");
       yield {type:"result",subtype:"success",session_id:"stream-fixture",is_error:false,usage:{},duration_ms:1};
     })();
@@ -230,6 +234,11 @@ try {
     "lo",
     "\n\n",
     "Done",
+    "\n\n",
+    "Missing deltas",
+    "\n\n",
+    "Partial",
+    " text",
   ]);
 });
 
@@ -298,8 +307,8 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     return { [Symbol.asyncIterator]: () => stream, close: () => {}, return: async () => stream.return() };
   },
 }));
-const {createTestDb, closeDb, getSqlite} = await import("@orc/db/client");
-const {SessionMessageStore} = await import("@orc/db/session-messages");
+const {createTestDb, closeDb, getSqlite} = await import("@orcai/db/client");
+const {SessionMessageStore} = await import("@orcai/db/session-messages");
 createTestDb();
 const sqlite = getSqlite();
 sqlite.run("INSERT INTO bridge_chats (id, platform, chat_id) VALUES ('fixture-chat', 'test', 'fixture-chat')");

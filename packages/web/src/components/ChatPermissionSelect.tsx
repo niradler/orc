@@ -1,5 +1,5 @@
-import type { ChatSettings } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
+import type { ChatSettings } from "@orcai/core/chat";
+import { agentLabel } from "@orcai/core/coding-agents";
 import { Check, ChevronDown } from "lucide-react";
 import { useRef, useState } from "react";
 import {

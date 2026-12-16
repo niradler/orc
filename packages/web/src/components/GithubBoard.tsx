@@ -1,5 +1,5 @@
-import { GithubIssueUrlSchema } from "@orc/core/github-sync";
-import type { GithubIssueCreated } from "@orc/sdk/types";
+import { GithubIssueUrlSchema } from "@orcai/core/github-sync";
+import type { GithubIssueCreated } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CircleDot,

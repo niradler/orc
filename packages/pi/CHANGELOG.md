@@ -2,7 +2,7 @@
 
 ## [0.1.62]
 
-Initial release of `@orc/pi` (porc).
+Initial release of `@orcai/pi` (porc).
 
 - Adds the `orc` tool for context, memories, skills, project listing and arbitrary ORC
   tool calls.

@@ -7,10 +7,10 @@ import {
   registerBackend,
   type SessionOpts,
   UNKNOWN_CAPABILITIES,
-} from "@orc/agent-runtime";
-import { ChatSettingsSchema, type ChatThread, ChatThreadSchema } from "@orc/core/chat";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/agent-runtime";
+import { ChatSettingsSchema, type ChatThread, ChatThreadSchema } from "@orcai/core/chat";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { activeTurns, turnKey } from "../sessions/turns.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

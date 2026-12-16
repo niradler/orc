@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { pathLabel } from "@orc/core/display-path";
-import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { pathLabel } from "@orcai/core/display-path";
+import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import {
   activityAdvanced,
@@ -17,7 +17,10 @@ import { TranscriptScans } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord, SessionWaiting } from "./types.js";
 import { claudeUsageScanner, lifetimeUsage } from "./usage-parsers.js";
 
-export const CLAUDE_REGISTRY_DIR = join(userHome(), ".claude", "sessions");
+// Resolved per call so a changed HOME (tests, provider homes) is honored.
+export function claudeRegistryDir(): string {
+  return join(userHome(), ".claude", "sessions");
+}
 export const CLAUDE_DESKTOP_DIR = join(
   userHome(),
   "Library",
@@ -84,6 +87,27 @@ function registryRunState(
     };
   if (entry.status === "busy") return { status: "running", pendingHuman: false };
   return { status: "idle", pendingHuman: false, background: entry.status === "shell" };
+}
+
+/**
+ * Live idle signal for one Claude CLI session, read from its registry file.
+ * Registry filenames are not guaranteed to be the session id, so match the
+ * sessionId inside each entry. Null when absent, so callers never guess from stale status.
+ */
+export function registryIdle(runtimeId: string, dir: string = claudeRegistryDir()): boolean | null {
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    const entry = readRegistryFile(join(dir, file));
+    if (entry?.sessionId !== runtimeId) continue;
+    return registryRunState(entry, isAlive(entry.pid)).status === "idle";
+  }
+  return null;
 }
 
 export function registryRecord(entry: RegistryEntry): SessionRecord {

@@ -6,8 +6,8 @@ import {
   listBackgroundJobs,
   readBackgroundJobLog,
   stopBackgroundJob,
-} from "@orc/core/background-jobs";
-import { NotFoundError } from "@orc/core/errors";
+} from "@orcai/core/background-jobs";
+import { NotFoundError } from "@orcai/core/errors";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();

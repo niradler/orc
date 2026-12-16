@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { type ChatEvent, ChatSettingsSchema, ChatThreadSchema } from "@orc/core/chat";
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { NotificationPage, OrcNotification } from "@orc/core/notifications";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { publishJobNotification, publishNotification } from "@orc/db/notification-producers";
-import { NotificationStore } from "@orc/db/notifications";
-import { executeJob } from "@orc/runner/executor";
+import { type ChatEvent, ChatSettingsSchema, ChatThreadSchema } from "@orcai/core/chat";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { NotificationPage, OrcNotification } from "@orcai/core/notifications";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { publishJobNotification, publishNotification } from "@orcai/db/notification-producers";
+import { NotificationStore } from "@orcai/db/notifications";
+import { executeJob } from "@orcai/runner/executor";
 import {
   maintainNotifications,
   recordChatNotification,

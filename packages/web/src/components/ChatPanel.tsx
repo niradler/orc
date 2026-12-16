@@ -1,12 +1,12 @@
 import { MessagePrimitive, ThreadPrimitive } from "@assistant-ui/react";
-import { ChatTurnSchema } from "@orc/core/chat";
-import { agentLabel, supportsManualCompaction } from "@orc/core/coding-agents";
+import { ChatTurnSchema } from "@orcai/core/chat";
+import { agentLabel, supportsManualCompaction } from "@orcai/core/coding-agents";
 import {
   parseSessionDeliveryEnvelope,
   type SessionDelivery,
   type SessionMessage,
   sessionMessageHookSupported,
-} from "@orc/core/session-messages";
+} from "@orcai/core/session-messages";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -34,6 +34,7 @@ import {
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -50,6 +51,7 @@ import {
   AssistantHandoffReply,
   handoffReplyIds,
 } from "@/components/AssistantHandoff";
+import { AssistantSessionContext } from "@/components/AssistantSessions";
 import { ChatActivityList } from "@/components/ChatActivityList";
 import { ChatAgentModelPicker } from "@/components/ChatAgentModelPicker";
 import { ChatPermissionPrompt, ChatPlanReview } from "@/components/ChatApprovalCard";
@@ -112,6 +114,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM, useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
+import { useInventoryJump } from "@/hooks/useInventoryJump";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
@@ -215,6 +218,7 @@ interface ChatPanelProps {
   onToggleFullscreen?: () => void;
   onSidePanel?: () => void;
   historyStart?: ReactNode;
+  onBackToChat?: () => void;
 }
 const iconButton =
   "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40";
@@ -339,10 +343,12 @@ export function ChatPanel({
   onToggleFullscreen,
   onSidePanel,
   historyStart,
+  onBackToChat,
 }: ChatPanelProps) {
   const {
     surface,
     messages,
+    streamingId,
     streaming,
     reconnecting,
     refreshing,
@@ -391,6 +397,7 @@ export function ChatPanel({
     projectId,
     openThread,
   } = useChat();
+  const assistantSessions = useContext(AssistantSessionContext);
   const assistant = !!thread?.assistant;
   const namedInstance =
     thread?.assistant && thread.assistant.id !== "assistant" ? thread.assistant.id : undefined;
@@ -525,11 +532,11 @@ export function ChatPanel({
     if (!session.data?.running) followedSession.current = null;
     if (!runElsewhere || !thread || followedSession.current === thread.id) return;
     followedSession.current = thread.id;
-    void refresh().finally(() => session.refetch());
+    void refresh(false, true).finally(() => session.refetch());
   }, [runElsewhere, refresh, thread, session.data?.running, session.refetch]);
-  const followedIdleCompaction = useRef<string | null>(null);
+  const followedAutomaticTurn = useRef<string | null>(null);
   useEffect(() => {
-    const runId = session.data?.idleCompactionRunId;
+    const runId = session.data?.backgroundRunId ?? session.data?.idleCompactionRunId;
     if (
       !thread ||
       !runId ||
@@ -537,15 +544,16 @@ export function ChatPanel({
       refreshing ||
       streaming ||
       runId === thread.turn?.runId ||
-      runId === followedIdleCompaction.current
+      runId === followedAutomaticTurn.current
     )
       return;
-    followedIdleCompaction.current = runId;
-    void refresh();
+    followedAutomaticTurn.current = runId;
+    void refresh(false, true);
   }, [
     refresh,
     refreshing,
     session.data?.idleCompactionRunId,
+    session.data?.backgroundRunId,
     session.data?.running,
     streaming,
     thread,
@@ -562,6 +570,7 @@ export function ChatPanel({
     children.data ?? [],
     subagents.data ?? [],
     streaming,
+    session.data?.backgroundTasks,
   );
   const queryClient = useQueryClient();
   const wakeSnoozedRequest = useMutation({
@@ -852,6 +861,14 @@ export function ChatPanel({
     resetKey: `${activeKey}:${thread?.id ?? ""}`,
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
+  });
+  useInventoryJump(scroll.element, {
+    thread,
+    messages,
+    loadingHistory,
+    loadOlder,
+    historyBefore,
+    error,
   });
   const sendLabel = agentInbox
     ? "Queue for its next safe point"
@@ -1157,7 +1174,7 @@ export function ChatPanel({
           {...panel.handleProps}
         />
       )}
-      {!persistentSide && !(fullscreen && phone) && (
+      {!(fullscreen && phone) && (
         <ChatSessionPicker
           enabled={open}
           docked={docked}
@@ -1177,9 +1194,22 @@ export function ChatPanel({
               phone
                 ? "flex items-center px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
-              !persistentSide && !docked && !rail && !phone && "pl-40",
+              !docked && !rail && !phone && (persistentSide ? "pl-20" : "pl-40"),
             )}
           >
+            {onBackToChat && (
+              <button
+                type="button"
+                data-testid="assistant-back-to-chat"
+                aria-label="Back to chat"
+                title="Back to chat"
+                onClick={onBackToChat}
+                className={cn(iconButton, "mr-2 shrink-0 gap-1", phone && "min-h-11 min-w-11")}
+              >
+                <ArrowLeft size={17} />
+                {headerWide && <span className="text-sm">Back to chat</span>}
+              </button>
+            )}
             {!phone && terminalBack}
             {parentSession && (
               <ActionHelp label={`Back to ${parentSession.title}`}>
@@ -1213,16 +1243,21 @@ export function ChatPanel({
                   data-testid="chat-clear-button"
                   aria-label="New session"
                   title="New session"
-                  disabled={tabs.some(
-                    (tab) =>
-                      tab.key !== activeKey &&
-                      (tab.permissions.length ||
-                        tab.questions.length ||
-                        tab.attention ||
-                        tab.error),
-                  )}
+                  disabled={
+                    assistantSessions
+                      ? assistantSessions.disabled
+                      : tabs.some(
+                          (tab) =>
+                            tab.key !== activeKey &&
+                            (tab.permissions.length ||
+                              tab.questions.length ||
+                              tab.attention ||
+                              tab.error),
+                        )
+                  }
                   className={cn(iconButton, "min-h-11 min-w-11")}
                   onClick={() => {
+                    if (assistantSessions) return assistantSessions.choose({ action: "new" });
                     leaveAssistant();
                     newTab();
                     if (ownsSessionHome) home.go({ terminalId: null });
@@ -1295,14 +1330,11 @@ export function ChatPanel({
                 className="flex min-w-0 shrink items-center gap-1.5 text-sm font-medium"
                 title={fullscreen ? `${projectName} / ${title ?? "New session"}` : title}
               >
-                {fullscreen && (
+                {fullscreen && !assistant && (
                   <>
                     <span
                       data-testid="session-project-breadcrumb"
-                      className={cn(
-                        assistant ? "max-w-[12rem]" : "max-w-[40%]",
-                        "truncate text-muted-foreground",
-                      )}
+                      className={cn("max-w-[40%]", "truncate text-muted-foreground")}
                     >
                       {projectName}
                     </span>
@@ -1434,6 +1466,11 @@ export function ChatPanel({
               </ActionHelp>
             )}
           </header>
+          {assistantSessions?.error && (
+            <p role="alert" className="px-4 text-sm text-error">
+              {assistantSessions.error}
+            </p>
+          )}
           {(linkError || parentError) && (
             <p role="alert" className="px-4 py-1 text-xs text-error">
               {linkError ?? parentError}
@@ -1643,7 +1680,7 @@ export function ChatPanel({
                                 !!stored?.model ||
                                 !!usage?.input_tokens) && (
                                 <ChatMessageActions
-                                  threadId={thread?.id}
+                                  threadId={message.id === streamingId ? undefined : thread?.id}
                                   messageId={message.id}
                                   role={message.role === "user" ? "user" : "assistant"}
                                   content={content}

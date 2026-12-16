@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError } from "@orc/core/errors";
-import { GoalSpecSchema } from "@orc/core/goal";
-import { createGoal, getGoal, getTaskGoal, listGoals, stopGoal } from "@orc/runner/goal-service";
+import { NotFoundError } from "@orcai/core/errors";
+import { GoalSpecSchema } from "@orcai/core/goal";
+import { createGoal, getGoal, getTaskGoal, listGoals, stopGoal } from "@orcai/runner/goal-service";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();

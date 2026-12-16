@@ -21,4 +21,7 @@ test("keeps custom instructions and only injects the component catalog in webcha
   expect(channel).not.toContain("# ORC chat UI components");
   expect(webchat.startsWith(channel)).toBe(true);
   expect(webchat).toContain("# ORC chat UI components");
+  expect(webchat).toContain("Prefer native ORC components");
+  expect(webchat).toContain("Html only if needed");
+  expect(webchat).toContain("Mermaid for diagrams");
 });

@@ -1,7 +1,7 @@
 /**
  * Knowledge base contracts: Project or Global -> Knowledge base -> Documents.
  *
- * Browser-safe (zod + types only). The service lives in @orc/knowledge; REST, SDK, MCP, CLI
+ * Browser-safe (zod + types only). The service lives in @orcai/knowledge; REST, SDK, MCP, CLI
  * and the web UI are thin transports over it, so they share these shapes.
  */
 import { z } from "zod";
@@ -57,6 +57,9 @@ const editableBySchema = z
   .max(KB_CALL_SOURCES.length)
   .transform((s) => KB_CALL_SOURCES.filter((x) => s.includes(x)));
 
+export const LEARNINGS_DESCRIPTION =
+  "Lessons, procedures and decisions learned in this project, kept current by its digest";
+export const learningsName = (project: string) => `${project.slice(0, 110)} learnings`;
 export const KbCreateSchema = z
   .object({
     name: nameSchema,
@@ -163,6 +166,32 @@ export const KbDocumentUpdateSchema = z
   .strict();
 export type KbDocumentUpdate = z.input<typeof KbDocumentUpdateSchema>;
 
+/** A web page fetched into a KB as an immutable cited source; a known URL is refetched instead. */
+export const KbUrlAddSchema = KbDocumentUpdateSchema.pick({
+  title: true,
+  path: true,
+  description: true,
+  labels: true,
+  note: true,
+})
+  .extend({
+    url: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .refine((v) => {
+        try {
+          const u = new URL(v);
+          return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password;
+        } catch {
+          return false;
+        }
+      }, "Use an absolute http:// or https:// URL without embedded credentials"),
+  })
+  .strict();
+export type KbUrlAdd = z.input<typeof KbUrlAddSchema>;
+
 export type KbParserProvenance = { id: string; version: string; options_hash: string };
 
 export type KbDocument = {
@@ -185,6 +214,9 @@ export type KbDocument = {
   warnings: string[];
   /** External copies: `following` the folder file, or `detached` after an edit in ORC. */
   folder_sync: "following" | "detached" | null;
+  /** URL sources: the page this document was fetched from, and when it was last fetched. */
+  source_url: string | null;
+  fetched_at: number | null;
   /** Agent-derived documents become stale when a recorded source changes. */
   stale: boolean;
   derived_from: string[];
@@ -403,6 +435,22 @@ export type KbLabelIndex = {
   reads: number;
   updated_at: number;
 };
+
+export const KB_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const KbPurgeSchema = z
+  .object({ confirm: z.string().min(1), deleted_at: z.number().int().positive() })
+  .strict();
+export const KbTrashItemSchema = z.object({
+  id: z.string(),
+  path: z.string(),
+  title: z.string(),
+  revision: z.number(),
+  deleted_at: z.number(),
+  deleted_by: z.string(),
+  purge_started_at: z.number().nullable(),
+  purge_after: z.number(),
+});
+export type KbTrashItem = z.infer<typeof KbTrashItemSchema>;
 
 export type KbDocumentListing = {
   documents: (KbDocument & { reads: number; reads_by_source: Record<string, number> })[];

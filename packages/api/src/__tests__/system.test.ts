@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { HealthResponse, RestartResponse, SystemAbout } from "@orc/sdk/types";
+import type { HealthResponse, RestartResponse, SystemAbout } from "@orcai/sdk/types";
 import { registerRestartHandler, registerShutdownHandler } from "../lifecycle.js";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

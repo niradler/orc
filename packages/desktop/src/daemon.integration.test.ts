@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { activeDaemonPid, readDaemonRuntime } from "@orc/core/daemon-runtime";
-import { ORC_VERSION } from "@orc/core/version";
+import { activeDaemonPid, readDaemonRuntime } from "@orcai/core/daemon-runtime";
+import { ORC_VERSION } from "@orcai/core/version";
 import { type Daemon, ensureDaemon } from "./daemon.js";
 
 test("should start the actual CLI daemon on an OS-selected port and reuse it securely", async () => {

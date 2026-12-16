@@ -1,6 +1,6 @@
 {
-  "name": "@orc/pi",
-  "version": "0.1.78",
+  "name": "@orcai/pi",
+  "version": "0.1.82",
   "description": "porc - one-stop ORC integration for the Pi coding agent: context, memories, skills, jobs, enforced rules and the ORC theme",
   "type": "module",
   "keywords": [
@@ -56,7 +56,7 @@
   "dependencies": {
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
-    "@orc/rule-client": "workspace:*",
+    "@orcai/rule-client": "workspace:*",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
@@ -70,7 +70,7 @@
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
-    "@orc/core": "workspace:*",
+    "@orcai/core": "workspace:*",
     "bun-types": "^1.4.4",
     "typebox": "^1.4.6",
     "typescript": "^7.0.2"

@@ -1,8 +1,8 @@
 // Writes the API's OpenAPI document from this checkout, without a running daemon.
 // Usage: bun scripts/dump-openapi.ts <out.json>
 import { writeFileSync } from "node:fs";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { createApp } from "../src/server.js";
 
 const out = process.argv[2];

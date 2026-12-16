@@ -1,4 +1,4 @@
-import { MCP_MODES, type McpSettings } from "@orc/core/mcp-settings";
+import { MCP_MODES, type McpSettings } from "@orcai/core/mcp-settings";
 import { z } from "zod";
 import {
   discoverSpecTools,

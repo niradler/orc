@@ -1,5 +1,5 @@
-import { type ChatActivity, type ChatMessage, readChatActivity } from "@orc/core/chat";
-import type { SessionFile } from "@orc/core/session-file-types";
+import { type ChatActivity, type ChatMessage, readChatActivity } from "@orcai/core/chat";
+import type { SessionFile } from "@orcai/core/session-file-types";
 import { structuredPatch } from "diff";
 
 export type ChatTool = Extract<ChatActivity, { type: "tool" }>;

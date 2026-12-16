@@ -1,10 +1,15 @@
 import { dirname, join, posix } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
-import { displayPath, pathLabel } from "@orc/core/display-path";
-import { type HostFileInfo, type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { createLogger } from "@orc/core/logger";
-import { USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { displayPath, pathLabel } from "@orcai/core/display-path";
+import {
+  type HostFileInfo,
+  type HostRuntime,
+  hostRuntime,
+  LOCAL_HOST,
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { createLogger } from "@orcai/core/logger";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { readCodexQuestionPending } from "./codex-attention.js";
 import { activityAdvanced, oneLine, promptText, statusFromMtime } from "./common.js";
 import { hasWriter, remoteWriters } from "./ownership.js";

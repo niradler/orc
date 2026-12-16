@@ -1,6 +1,6 @@
-import type { PromptCacheObservation } from "@orc/agent-runtime";
-import { type ChatThread, IDLE_COMPACTION_DEFAULTS } from "@orc/core/chat";
-import type { OrcConfig } from "@orc/core/config";
+import type { PromptCacheObservation } from "@orcai/agent-runtime";
+import { type ChatThread, IDLE_COMPACTION_DEFAULTS } from "@orcai/core/chat";
+import type { OrcConfig } from "@orcai/core/config";
 
 export const IDLE_COMPACTION_DISPATCH_MARGIN_MS = 10_000;
 

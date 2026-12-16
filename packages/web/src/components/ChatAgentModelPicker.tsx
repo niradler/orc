@@ -1,6 +1,6 @@
-import type { ComposerProfile } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
-import { ulid } from "@orc/core/ids";
+import type { ComposerProfile } from "@orcai/core/chat";
+import { agentLabel } from "@orcai/core/coding-agents";
+import { ulid } from "@orcai/core/ids";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -389,7 +389,7 @@ export function ChatAgentModelPicker() {
       modelsDisabled={modelsDisabled}
       defaultModelLabel={defaultModelLabel}
       onOpen={() => {
-        if (catalog.data?.warning) void catalog.refetch();
+        if (!catalog.isFetching && (catalog.isStale || catalog.isError)) void catalog.refetch();
       }}
       fetching={catalog.isFetching || catalog.data?.refreshing === true}
       warning={warning}

@@ -14,6 +14,26 @@ import type { DarkBackground, Theme } from "./theme";
 export const ORC_KIT_META_NAME = "orc-kit";
 export const ORC_KIT_VERSION = 3;
 
+// Additive aliases for every kit version. Dashboard color channels need rgb() in authored CSS.
+const colorAliases = `:root {
+  --orc-bg: rgb(var(--background));
+  --orc-surface: rgb(var(--surface));
+  --orc-fg: rgb(var(--foreground));
+  --orc-muted: rgb(var(--muted-foreground));
+  --orc-border: rgb(var(--border));
+  --orc-accent: rgb(var(--primary));
+  --orc-success: rgb(var(--success));
+  --orc-progress: rgb(var(--progress));
+  --orc-warning: rgb(var(--warning));
+  --orc-error: rgb(var(--error));
+  --orc-series-1: light-dark(#2a78d6, #3987e5);
+  --orc-series-2: light-dark(#eb6834, #d95926);
+  --orc-series-3: light-dark(#1baf7a, #199e70);
+  --orc-series-4: light-dark(#eda100, #c98500);
+  --orc-series-5: light-dark(#7c5cd6, #9b7ce8);
+  --orc-series-6: light-dark(#6b7280, #9ca3af);
+}`;
+
 const ORC_KIT_1_CSS = `
 :root {
   --background: 250 250 250;
@@ -348,7 +368,7 @@ export function withOrcKit(
       ? `document.documentElement.classList.add("dark");document.documentElement.dataset.darkBackground=${JSON.stringify(darkBackground)};`
       : "";
   const tags =
-    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}</style>` +
+    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}${colorAliases}</style>` +
     `<script id="orc-kit-js">${dark}${ORC_KIT_JS}</script>`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   return doctype ? `${doctype[0]}${tags}${html.slice(doctype[0].length)}` : `${tags}${html}`;

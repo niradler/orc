@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ConflictError, OrcError } from "@orc/core/errors";
-import { userHome } from "@orc/core/home";
+import { ConflictError, OrcError } from "@orcai/core/errors";
+import { userHome } from "@orcai/core/home";
 import {
   createSpecClient,
   formatPromptName,

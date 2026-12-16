@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { worktreeDir } from "@orc/core/workspace-settings";
-import { getSqlite } from "@orc/db/client";
-import { listWorkspaceEnvironments, workspaceEnvironmentByPath } from "@orc/db/workspaces";
+import { worktreeDir } from "@orcai/core/workspace-settings";
+import { getSqlite } from "@orcai/db/client";
+import { listWorkspaceEnvironments, workspaceEnvironmentByPath } from "@orcai/db/workspaces";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();

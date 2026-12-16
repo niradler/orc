@@ -1,6 +1,6 @@
 {
   "name": "orc",
-  "version": "0.1.78",
+  "version": "0.1.82",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -9,8 +9,8 @@
   "scripts": {
     "release": "bun scripts/release.ts",
     "dev:desktop": "bun scripts/dev-desktop.ts",
-    "dev": "bun run --filter @orc/api dev & bun run --filter orc-ai dev & bun run --filter @orc/web dev",
-    "dev-daemon": "bun run --filter orc-ai dev-daemon:start & bun run --filter @orc/web dev",
+    "dev": "bun run --filter @orcai/api dev & bun run --filter orc-ai dev & bun run --filter @orcai/web dev",
+    "dev-daemon": "bun run --filter orc-ai dev-daemon:start & bun run --filter @orcai/web dev",
     "build": "bun run --sequential --filter '*' build",
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "biome lint ./packages",
@@ -18,10 +18,10 @@
     "check": "biome check --write ./packages",
     "knip": "knip",
     "knip:deps": "knip --include dependencies,devDependencies,optionalPeerDependencies,unlisted,binaries,unresolved",
-    "db:generate": "bun run --filter @orc/db generate",
-    "db:push": "bun run --filter @orc/db push",
-    "db:studio": "bun run --filter @orc/db studio",
-    "sdk:generate": "bun run --filter @orc/sdk generate",
+    "db:generate": "bun run --filter @orcai/db generate",
+    "db:push": "bun run --filter @orcai/db push",
+    "db:studio": "bun run --filter @orcai/db studio",
+    "sdk:generate": "bun run --filter @orcai/sdk generate",
     "test": "bun run --filter '*' test",
     "ci": "bun scripts/ci-local.ts",
     "ci:changed": "bun scripts/ci-local.ts --changed",
@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.3",
-    "@orc/db": "workspace:*",
+    "@orcai/db": "workspace:*",
     "bun": "1.4.4",
     "bun-types": "^1.4.4",
     "knip": "^6.45.1",

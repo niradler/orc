@@ -1,4 +1,4 @@
-import type { Monitor } from "@orc/core/monitors";
+import type { Monitor } from "@orcai/core/monitors";
 import { expect, type Page, test } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
@@ -192,6 +192,7 @@ for (const [width, theme] of [
     const inspector = page.getByTestId("session-inspector");
     if (width === 390)
       await expect(inspector.getByTestId("session-inspector-tab-files")).toBeDisabled();
+    await page.getByTestId("inventory-grouped").click();
     const prs = inspector.getByTestId("session-inspector-linked-prs");
     const prToggle = prs.getByTestId("session-inspector-linked-prs-toggle");
     await expect(prToggle).toHaveText("Pull requests1");

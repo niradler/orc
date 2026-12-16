@@ -1,6 +1,6 @@
-import type { GithubTaskSync } from "@orc/core/github-sync";
-import { shortId } from "@orc/core/ids";
-import { createOrcClient } from "@orc/sdk/client";
+import type { GithubTaskSync } from "@orcai/core/github-sync";
+import { shortId } from "@orcai/core/ids";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
 import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";

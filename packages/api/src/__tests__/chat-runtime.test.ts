@@ -19,7 +19,7 @@ import {
   registerBackend,
   type SessionOpts,
   SteerNotConsumedError,
-} from "@orc/agent-runtime";
+} from "@orcai/agent-runtime";
 import {
   CHAT_QUESTION_DISMISS_ANSWER,
   type ChatEvent,
@@ -28,15 +28,15 @@ import {
   ChatSettingsSchema,
   type ChatThread,
   ChatThreadSchema,
-} from "@orc/core/chat";
-import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
-import { userHome } from "@orc/core/home";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/chat";
+import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { reconcileChatTurnLeases } from "../chat-recovery";
 import { drainChatTurns, setChatTurnLimits } from "../routes/chat";
@@ -1499,7 +1499,7 @@ describe("native chat runtime", () => {
             content: [
               {
                 type: index % 2 ? "output_text" : "input_text",
-                text: `history-${index}: ${index >= 605 ? "x".repeat(11000) : "earlier"}`,
+                text: `history-${index}: ${index >= 605 ? "x".repeat(11000) : index === 127 ? "https://example.org/notes" : "earlier"}`,
               },
             ],
           },
@@ -1536,6 +1536,13 @@ describe("native chat runtime", () => {
       await (await request(`${historyUrl}?before=605`)).json(),
     );
     expect(older.messages).toHaveLength(500);
+    const inventory = ChatHistoryPageSchema.parse(
+      await (await request(`${historyUrl}?before=605&view=inventory`)).json(),
+    );
+    expect(inventory.before).toBe(older.before);
+    expect(inventory.messages).toHaveLength(1);
+    expect(inventory.messages[0]?.id).toBe(older.messages[22]?.id);
+    expect((await request(`${historyUrl}?before=605&view=invalid`)).status).toBe(400);
     expect(older.messages[0]?.content).toStartWith("history-105:");
     expect(older.messages.at(-1)?.content).toStartWith("history-604:");
     expect(older.before).toBe(105);

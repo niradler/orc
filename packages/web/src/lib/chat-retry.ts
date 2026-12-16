@@ -1,4 +1,4 @@
-import type { ChatMessage } from "@orc/core/chat";
+import type { ChatMessage } from "@orcai/core/chat";
 
 export type ChatRetry = {
   /** The prompt to send again. */

@@ -1,4 +1,4 @@
-import type { SessionAssociation } from "@orc/core/session-messages";
+import type { SessionAssociation } from "@orcai/core/session-messages";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type TranscriptPage } from "@/api/client";
 

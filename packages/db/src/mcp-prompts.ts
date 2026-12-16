@@ -1,19 +1,44 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync } from "node:fs";
-import { globalConfigPath, updateGlobalConfig } from "@orc/core/config";
+import { globalConfigPath, updateGlobalConfig } from "@orcai/core/config";
 import {
   DEFAULT_MCP_PROMPTS,
   type McpPrompt,
   McpPromptListSchema,
   McpPromptSchema,
-} from "@orc/core/mcp-prompts";
+} from "@orcai/core/mcp-prompts";
 
 /** Built-ins are seeded only when the table is first created, so deleting one sticks. */
 export function installMcpPrompts(sqlite: Database): void {
   const exists = sqlite
     .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_prompts'")
     .get();
-  if (exists) return;
+  if (exists) {
+    // Match all editable fields of the shipped rows. Preserve order, deletions and customizations.
+    const previous: Record<string, string> = {
+      memory: "dd341ed2f6c901c611c650dbb915440bee1ed4acb8714e742972d1f0c15f9808",
+      kb: "0678fdb0b4328fb9392016c831e533a132ba9ee787768e458c8f81065568e70a",
+      skill: "15c72dd14c7275f038b4f0cf1307745cc89c72ff93cd808935ccd3248cc129ca",
+    };
+    sqlite
+      .transaction(() => {
+        const store = new McpPromptStore(sqlite);
+        for (const prompt of DEFAULT_MCP_PROMPTS) {
+          const row = store.get(prompt.name);
+          if (
+            row &&
+            previous[row.name] ===
+              Bun.SHA256.hash(JSON.stringify([row.title, row.description, row.content]), "hex")
+          )
+            sqlite.run("UPDATE mcp_prompts SET content=?, updated_at=unixepoch() WHERE name=?", [
+              prompt.content,
+              row.name,
+            ]);
+        }
+      })
+      .immediate();
+    return;
+  }
   sqlite.transaction(() => {
     sqlite.exec(`
       CREATE TABLE mcp_prompts (

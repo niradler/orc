@@ -1,9 +1,9 @@
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { factoryAnswer, factorySignal, factoryStart } from "@orc/core/factory";
-import { declaredOutcomes } from "@orc/core/flow";
-import { ulid } from "@orc/core/ids";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { factoryAnswer, factorySignal, factoryStart } from "@orcai/core/factory";
+import { declaredOutcomes } from "@orcai/core/flow";
+import { ulid } from "@orcai/core/ids";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { getFactoryFlow, projectForFactory, snapshotFactory } from "./factory-catalog.js";
 import {
   atomic,
@@ -18,7 +18,7 @@ import {
   viewRun,
 } from "./factory-ledger.js";
 
-export function startFactoryRun(raw: unknown) {
+export function startFactoryRun(raw: unknown, resumeAfter?: string) {
   const input = factoryStart.parse(raw);
   return atomic((effects) => {
     const db = getSqlite();
@@ -37,6 +37,22 @@ export function startFactoryRun(raw: unknown) {
     const frozen = snapshotFactory(flow, errors);
     const selected = frozen[flow.id];
     if (errors.length || !selected) throw new ValidationError(errors.join("\n"));
+    for (const item of Object.values(frozen))
+      for (const node of Object.values(item.definition.nodes)) {
+        if (node.kind === "agent" && node.inputs?.resume_from !== undefined) {
+          const { resume_from, ...inputs } = node.inputs;
+          node.inputs = inputs;
+        }
+      }
+    if (resumeAfter) {
+      const next = selected.definition.edges.filter(
+        (e) => e.from === resumeAfter && selected.definition.nodes[e.to]?.kind === "agent",
+      );
+      const edge = next.length === 1 ? next[0] : undefined;
+      const target = edge && selected.definition.nodes[edge.to];
+      if (target && target.role !== "reviewer" && !target.outcomes?.includes("proposed"))
+        target.inputs = { ...target.inputs, resume_from: resumeAfter };
+    }
     if (input.budget?.seconds)
       selected.definition.limits.execution_timeout_secs = input.budget.seconds;
     if (input.budget?.tokens) selected.definition.limits.max_tokens = input.budget.tokens;

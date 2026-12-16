@@ -1,14 +1,15 @@
-import { type AgentSession, openAgentSession } from "@orc/agent-runtime";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor } from "@orc/core/exec-host";
-import type { FactoryContext, FactoryResult } from "@orc/core/factory";
-import { FactoryVerdictSchema } from "@orc/core/factory-report";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { resultUsageTokens } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+import { type AgentSession, openAgentSession } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor } from "@orcai/core/exec-host";
+import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
+import { FactoryVerdictSchema } from "@orcai/core/factory-report";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { resultUsageTokens } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import {
   assertOwner,
   bindTurn,
+  compatiblePredecessor,
   finishTurn,
   heartbeat,
   previousTurn,
@@ -188,7 +189,24 @@ async function runTurn(
       const providerId = session.getRuntimeSessionId?.();
       if (event.type === "result") {
         const tokens = resultUsageTokens(event.data.usage);
-        if (tokens) ctx.usage(tokens);
+        if (tokens) {
+          const usage = event.data.usage as Record<string, unknown>;
+          const count = (n: unknown) =>
+            typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+          const read = count(usage.cache_read_input_tokens ?? usage.cacheRead);
+          const write = count(usage.cache_creation_input_tokens ?? usage.cacheWrite);
+          // Anthropic reports cache work separately from input and output.
+          const extra =
+            usage.input_tokens !== undefined &&
+            usage.total_tokens === undefined &&
+            usage.totalTokens === undefined
+              ? (read ?? 0) + (write ?? 0)
+              : 0;
+          ctx.usage(tokens + extra);
+          getSqlite()
+            .query("UPDATE factory_usage SET cache_read=?,cache_write=? WHERE session_id=?")
+            .run(read, write, id);
+        }
         check();
         heartbeat(ctx, id, phase, activity(), event.data.runtimeSessionId ?? providerId);
         if (problem) throw new Error(problem);
@@ -249,6 +267,10 @@ async function runTurn(
 export async function runFactoryWorker(ctx: FactoryContext): Promise<FactoryResult> {
   const worker = resolveFactoryAgent(ctx.node, ctx.project_id, ctx.cwd);
   let prior = previousTurn(ctx);
+  const predecessor =
+    !prior && worker.assistant && worker.backend === "claude"
+      ? compatiblePredecessor(ctx, worker.hash)
+      : undefined;
   let reminder = prior?.step_id === ctx.step_id && prior.phase !== "opening";
   if (reminder && prior?.diagnostic)
     throw new Error("Report recovery already attempted. Inspect the interrupted agent.");
@@ -257,7 +279,7 @@ export async function runFactoryWorker(ctx: FactoryContext): Promise<FactoryResu
       prior &&
       prior.cwd === ctx.cwd &&
       (prior.step_id === ctx.step_id || !ctx.node.reset_on_revisit);
-    const native = resume ? (prior?.runtime_session_id ?? undefined) : undefined;
+    const native = resume ? (prior?.runtime_session_id ?? undefined) : predecessor;
     if (reminder && !native)
       throw new Error(
         "Interrupted worker has no resumable session. Inspect its work before retrying.",

@@ -1,5 +1,5 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
-import { DEFAULT_ENABLED_AGENTS } from "@orc/core/coding-agents";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { DEFAULT_ENABLED_AGENTS } from "@orcai/core/coding-agents";
 import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";

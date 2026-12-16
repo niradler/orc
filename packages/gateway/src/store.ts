@@ -1,14 +1,14 @@
-import { hostAlias, resolveExecHost } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import type { GatewayMode, GatewayPlatform } from "@orc/core/types";
-import { getDb } from "@orc/db/client";
+import { hostAlias, resolveExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import type { GatewayMode, GatewayPlatform } from "@orcai/core/types";
+import { getDb } from "@orcai/db/client";
 import {
   bridge_chats,
   bridge_messages,
   bridge_permissions,
   gateway_sessions,
   job_runs,
-} from "@orc/db/schema";
+} from "@orcai/db/schema";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 export async function getOrCreateChat(input: {

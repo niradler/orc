@@ -1,4 +1,4 @@
-import type { SetupAgent, SetupProjectSuggestion } from "@orc/sdk/types";
+import type { SetupAgent, SetupProjectSuggestion } from "@orcai/sdk/types";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Circle, Copy, Smartphone, X } from "lucide-react";
 import { useState } from "react";

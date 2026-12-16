@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { writeRegistration } from "@orc/core/live-session";
-import { getSqlite } from "@orc/db/client";
+import { hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { writeRegistration } from "@orcai/core/live-session";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";

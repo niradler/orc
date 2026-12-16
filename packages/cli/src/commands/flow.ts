@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { createOrcClient } from "@orc/sdk/client";
-import type { FlowRun } from "@orc/sdk/types";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { FlowRun } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
 

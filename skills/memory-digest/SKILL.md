@@ -1,6 +1,6 @@
 ---
 name: memory-digest
-description: "Keep one project's memory small and correct: merge duplicates, reconcile corrections, move settled, oversized or long-unread memories into the project's KB topic doc, and turn repeated procedures into skills. Run by the memory digest job; skips when nothing changed."
+description: "Keep one project's memory small and correct: merge duplicates, reconcile corrections, move settled, oversized or long-unread memories into the project's KB topic doc, and propose skills for repeated procedures. Run by the memory digest job; skips when nothing changed."
 ---
 
 # Memory digest
@@ -29,14 +29,15 @@ has `updated_at`, `last_read_at` and `read_count`. Read candidates with `memory_
 - **Promote** a memory when any holds: it is settled (a decision or convention no longer
   changing), it is oversized (near the content cap), or it is unread for `stale_days`
   (`last_read_at`, else `updated_at`, older than that).
-- **Procedures:** a reusable how-to seen in two or more memories becomes a skill (step 4).
+- **Procedures:** a reusable how-to seen in two or more memories warrants a proposal (step 4).
 
 Never promote `user-profile` or `agent-notes`.
 
 ## 3. Promote: KB first, verify, then delete
 
-1. `kb_list` for the project; pick the editable KB (the starter `Learnings` KB if
-   present). `kb_search` for the topic doc titled `Project knowledge`; create it with
+1. Use `kb_list` for the project. Prefer its Learnings KB if editable. If there is
+   no authorized, editable project KB, keep the memory and skip promotion.
+   `kb_search` for the topic doc titled `Project knowledge`; create it with
    `kb_write` with headings `## Decisions`, `## Conventions`, `## Lessons` when missing.
 2. `kb_read` it, then `kb_document` action `edit` with `expected_revision` to add the
    fact under the matching heading as one dated line. Do not duplicate a line already
@@ -46,14 +47,9 @@ Never promote `user-profile` or `agent-notes`.
 
 Procedures do not go to the KB.
 
-## 4. Procedures: skill first, verify, then delete
+## 4. Propose procedures
 
-1. `skill_list` with `q`. If a skill with that name exists, leave it and the memories,
-   and name it in the summary.
-2. `skill_create` with a `name`, the steps as `content` (SKILL.md with frontmatter) and
-   `project` when the procedure is specific to this project, else `scope: "global"`.
-3. `skill_read` it and confirm the steps are present.
-4. Only then `memory_delete` each source memory with reason `promoted to skill <name>`.
+Check skill_list and skill_read. Recommend a specific amendment or new skill with source IDs, changed steps and an acceptance example. Leave the sources intact. Never apply skill, script or agent instruction changes.
 
 ## 5. Record and report
 
@@ -63,4 +59,4 @@ Write the marker last. Take `created_at` of the newest entry from `audit_list` w
 `ttl`, with `project`) with content `last_digest_at: <that created_at>`. With no memory
 audit entries at all, write nothing.
 
-Finish with one line: `memory-digest: merged N, corrected N, promoted N to KB, N to skills`.
+Finish with one line: `memory-digest: merged N, corrected N, promoted N to KB, N skill proposals`.

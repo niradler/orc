@@ -1,10 +1,10 @@
-import type { ChannelTarget } from "@orc/core/channels";
+import type { ChannelTarget } from "@orcai/core/channels";
 import {
   NOTIFICATION_TYPES,
   type NotificationFilter,
   NotificationFilterSchema,
   type NotificationForwardingPolicy,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { api } from "@/api/client";

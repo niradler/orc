@@ -1,4 +1,4 @@
-import { displayPath } from "@orc/core/display-path";
+import { displayPath } from "@orcai/core/display-path";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,

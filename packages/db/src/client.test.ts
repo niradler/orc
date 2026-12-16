@@ -3,8 +3,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KB_DIGEST_TEMPLATE, LEARNINGS_DESCRIPTION } from "@orcai/core/kb";
 import { stopChangeTracking } from "./changes.js";
 import { createDb, getSqlite } from "./client.js";
+import { projectLearnings } from "./kb.js";
 import * as schema from "./schema.js";
 
 const tempDirs: string[] = [];
@@ -56,6 +58,56 @@ describe("createDb", () => {
             .get(),
         ).toEqual({ automatic: 1, hidden });
         db.exec("UPDATE gateway_sessions SET hidden_at=NULL WHERE id='session'");
+      } finally {
+        stopChangeTracking(db);
+        db.close();
+      }
+    }
+  });
+
+  test("upgrades legacy Learnings once and preserves a later re-enable on restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-kb-starters-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        ALTER TABLE kb_starters RENAME TO unused_starters;
+        CREATE TABLE kb_starters (scope_key TEXT PRIMARY KEY, kb_id TEXT, created_at INTEGER NOT NULL);
+      `);
+      for (const [id, created] of [
+        ["auto", 1001],
+        ["later", 90000],
+      ] as const) {
+        legacy.query("INSERT INTO projects(id,name) VALUES (?,?)").run(id, id);
+        legacy
+          .query(`INSERT INTO knowledge_bases(id,name,description,project_id,created_at,updated_at)
+          VALUES (?, 'Learnings', ?, ?, 1000, 1000)`)
+          .run(id, LEARNINGS_DESCRIPTION, id);
+        legacy.query("INSERT INTO kb_starters VALUES (?,?,1000)").run(id, id);
+        legacy
+          .query(`INSERT INTO jobs(id,project_id,name,description,command,trigger_type,cron_expr,enabled,timeout_secs,created_at,updated_at)
+          VALUES (?, ?, ?, 'Digest for knowledge base "Learnings"', ?, 'cron', '0 3 * * *', 1, 1800, ?, ?)`)
+          .run(id, id, `kb-digest:${id}`, `__orc_kb_digest__:${id}`, created, created);
+        legacy
+          .query(`INSERT INTO kb_digests(kb_id,instructions,backend,job_id,created_at,updated_at)
+          VALUES (?, ?, 'claude', ?, ?, ?)`)
+          .run(id, KB_DIGEST_TEMPLATE, id, created, created);
+      }
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    for (const enabled of [0, 1]) {
+      const db = getSqlite(createDb(path));
+      try {
+        expect(projectLearnings(db, "auto")).toEqual({ id: "auto", enabled });
+        expect(projectLearnings(db, "later")).toEqual({ id: "later", enabled: 1 });
+        expect(db.query("SELECT name FROM knowledge_bases ORDER BY id").all()).toEqual([
+          { name: "auto learnings" },
+          { name: "later learnings" },
+        ]);
+        if (!enabled) db.exec("UPDATE jobs SET enabled=1 WHERE id='auto'");
       } finally {
         stopChangeTracking(db);
         db.close();

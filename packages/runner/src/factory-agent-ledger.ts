@@ -1,9 +1,9 @@
-import type { FactoryContext, FactoryResult } from "@orc/core/factory";
-import { FactoryReportSchema, FactoryVerdictSchema } from "@orc/core/factory-report";
-import { declaredOutcomes, type FlowDefinition } from "@orc/core/flow";
-import { ulid } from "@orc/core/ids";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { getSqlite } from "@orc/db/client";
+import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
+import { FactoryReportSchema, FactoryVerdictSchema } from "@orcai/core/factory-report";
+import { declaredOutcomes, type FlowDefinition } from "@orcai/core/flow";
+import { ulid } from "@orcai/core/ids";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { getSqlite } from "@orcai/db/client";
 
 export type AgentReceipt = { ok: true } | { ok: false; error: string };
 
@@ -90,6 +90,36 @@ export function previousTurn(ctx: FactoryContext) {
     WHERE s.run_id=? AND s.node_id=? ORDER BY s.attempt DESC,a.rowid DESC LIMIT 1`,
     )
     .get(ctx.run_id, ctx.node_id);
+}
+
+// Only reuse a finished classifier on a direct, serial handoff. The verifier
+// always starts independently, even when synthesis resumes the intake transcript.
+export function compatiblePredecessor(ctx: FactoryContext, hash: string) {
+  const from = ctx.node.inputs?.resume_from;
+  if (typeof from !== "string" || ctx.node.role === "reviewer" || ctx.attempt !== 1) return;
+  const db = getSqlite();
+  const row = db
+    .query<{ definition: string; node_id: string; runtime: string }, [string, string, string]>(`
+ SELECT r.definition,s.node_id,g.runtime_session_id AS runtime FROM factory_runs r JOIN factory_steps s ON s.run_id=r.id
+ JOIN factory_agent_turns a ON a.step_id=s.id AND a.session_id=s.session_id
+ JOIN gateway_sessions g ON g.id=a.session_id
+ WHERE r.id=? AND r.project_id=? AND g.project_id=r.project_id AND g.cwd=?
+ AND s.status='succeeded' AND a.assistant=1 AND a.report IS NOT NULL
+ AND g.status='stopped' AND g.runtime_session_id IS NOT NULL
+ AND (SELECT count(*) FROM factory_steps x WHERE x.run_id=r.id AND x.status IN ('running','waiting','queued'))=1
+ ORDER BY s.rowid DESC LIMIT 1`)
+    .get(ctx.run_id, ctx.project_id, ctx.cwd);
+  if (!row || row.node_id !== from) return;
+  const graph: FlowDefinition = JSON.parse(row.definition);
+  const previous = graph.nodes[row.node_id];
+  if (
+    previous?.reference_hash !== hash ||
+    previous.routing === "all" ||
+    previous.agent !== "$assistant" ||
+    !graph.edges.some((e) => e.from === row.node_id && e.to === ctx.node_id)
+  )
+    return;
+  return row.runtime;
 }
 
 export function bindTurn(

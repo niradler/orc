@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from "node:fs";
-import { globalConfigPath, loadConfig } from "@orc/core/config";
-import { installationIdentity } from "@orc/core/installation";
-import { getLogFilePath } from "@orc/core/logger";
-import { ORC_VERSION } from "@orc/core/version";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
+import { installationIdentity } from "@orcai/core/installation";
+import { getLogFilePath } from "@orcai/core/logger";
+import { ORC_VERSION } from "@orcai/core/version";
 import { Command } from "commander";
 import { agentCommand, agentPackageCommand } from "./commands/agent.js";
 import { attentionCommand } from "./commands/attention.js";
@@ -101,7 +101,7 @@ program
   .command("api")
   .description("Start the API server (use --port / --host / --db / --secret to configure)")
   .action(async () => {
-    await import("@orc/api");
+    await import("@orcai/api");
     await new Promise(() => {});
   });
 
@@ -153,11 +153,11 @@ program
   .description("Start the MCP server (stdio)")
   .option("--mode <mode>", "override the configured tool mode: meta or full")
   .action(async (opts: { mode?: string }) => {
-    // Import the modules, not the @orc/mcp barrel: the bundled barrel does not await its
+    // Import the modules, not the @orcai/mcp barrel: the bundled barrel does not await its
     // async children, so the tool registry would still be undefined when clients call it.
     const [{ parseMcpMode }, { startStdioServer }] = await Promise.all([
-      import("@orc/mcp/meta-tools"),
-      import("@orc/mcp/server"),
+      import("@orcai/mcp/meta-tools"),
+      import("@orcai/mcp/server"),
     ]);
     await startStdioServer(opts.mode === undefined ? undefined : parseMcpMode(opts.mode));
   });

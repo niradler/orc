@@ -1,26 +1,26 @@
 import { basename, dirname } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ChatModelSchema, ChatPermissionModeSchema } from "@orc/core/chat";
-import { TERMINAL_LAUNCH_SUPPORT, terminalLaunchArgs } from "@orc/core/chat-options";
-import { agentForSessionBackend } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { ChatModelSchema, ChatPermissionModeSchema } from "@orcai/core/chat";
+import { TERMINAL_LAUNCH_SUPPORT } from "@orcai/core/chat-options";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   createHostFolder,
   execHostFor,
   LOCAL_HOST,
   listHostDirectories,
-} from "@orc/core/exec-host";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
-import { jobShellArgv } from "@orc/core/job-settings";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { SecretRefsMapSchema } from "@orc/core/project-secrets";
-import { ProviderIdSchema } from "@orc/core/providers";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
-import { getDb, getSqlite } from "@orc/db/client";
-import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/exec-host";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq } from "drizzle-orm";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
@@ -483,11 +483,13 @@ app.openapi(createTerminalRoute, async (c) => {
     const movedMode = handoff
       ? ChatPermissionModeSchema.safeParse(row.permission_mode).data
       : undefined;
-    if (movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode))
-      launch.argv.push(...terminalLaunchArgs(launch.kind, { permissionMode: movedMode }));
+    const permissionMode =
+      movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode)
+        ? movedMode
+        : undefined;
     const resumedLaunch = await launchOnHost(
       host,
-      configureProviderLaunch(launch, body.providerId ?? launch.kind, true),
+      configureProviderLaunch(launch, body.providerId ?? launch.kind, true, { permissionMode }),
     );
     const concurrent = forking ? null : manager.findByLiveSession(row.id);
     if (concurrent) {

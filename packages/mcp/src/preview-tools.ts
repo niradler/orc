@@ -2,9 +2,9 @@ import {
   BrowserActionSchema,
   BrowserSelectorSchema,
   type PreviewRequest,
-} from "@orc/core/desktop-preview";
-import { ValidationError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/desktop-preview";
+import { ValidationError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import type { ToolResult } from "./meta-tools.js";

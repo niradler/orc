@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { writeRegistration } from "@orc/core/live-session";
+import { writeRegistration } from "@orcai/core/live-session";
 
 const home = mkdtempSync(join(tmpdir(), "orc-cli-live-session-"));
 const database = join(home, "orc.db");

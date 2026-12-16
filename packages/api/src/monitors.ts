@@ -5,20 +5,20 @@ import {
   readBackgroundJobLog,
   startBackgroundJob,
   terminateManagedCommand,
-} from "@orc/core/background-jobs";
-import { changes } from "@orc/core/changes";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { githubPullReference } from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import type { Monitor, MonitorCreateSchema, MonitorSource } from "@orc/core/monitors";
-import { redactRegisteredSecrets } from "@orc/core/secret-redactor";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { type MonitorEvent, MonitorStore, type Observation } from "@orc/db/monitors";
-import { publishNotification } from "@orc/db/notification-producers";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/background-jobs";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { githubPullReference } from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import type { Monitor, MonitorCreateSchema, MonitorSource } from "@orcai/core/monitors";
+import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { type MonitorEvent, MonitorStore, type Observation } from "@orcai/db/monitors";
+import { publishNotification } from "@orcai/db/notification-producers";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import type { z } from "zod";
 import { observePull } from "./git/pull-monitor.js";
 import { linkedPullDeps } from "./git/pull-review.js";

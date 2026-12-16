@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import { readAgentModelCatalog } from "../models";
 import {
   providerSessionOptions,

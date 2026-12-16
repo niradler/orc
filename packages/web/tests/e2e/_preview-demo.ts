@@ -1,4 +1,4 @@
-import type { PreviewBrowserState } from "@orc/core/desktop-preview";
+import type { PreviewBrowserState } from "@orcai/core/desktop-preview";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 import { HOME } from "./_session-home-demo";

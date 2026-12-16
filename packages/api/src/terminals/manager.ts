@@ -1,11 +1,11 @@
 import { rmSync } from "node:fs";
-import { changes } from "@orc/core/changes";
-import { agentForSessionBackend } from "@orc/core/coding-agents";
-import { pathLabel } from "@orc/core/display-path";
-import { ConflictError, NotFoundError } from "@orc/core/errors";
-import { trackHostProcess } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { extractPreviewUrl } from "@orc/core/workspace-environment";
+import { changes } from "@orcai/core/changes";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
+import { pathLabel } from "@orcai/core/display-path";
+import { ConflictError, NotFoundError } from "@orcai/core/errors";
+import { trackHostProcess } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { extractPreviewUrl } from "@orcai/core/workspace-environment";
 import type { Launch, LaunchKind } from "./launch.js";
 import { buildPtyEnv } from "./pty-env.js";
 import { TerminalQueryResponder } from "./queries.js";

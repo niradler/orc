@@ -1,5 +1,5 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
-import type { FactoryRun } from "@orc/core/factory";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
+import type { FactoryRun } from "@orcai/core/factory";
 import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import { CHAT_DASHBOARD_HTML } from "../fixtures/chat-dashboard";
 import { chatUiGalleryMessage } from "../fixtures/chat-ui-gallery";
@@ -315,6 +315,7 @@ test("@sanity task flow preview reads the task graph and the active run ledger",
         await page.screenshot({ path: testInfo.outputPath("compact-phone.png") });
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+        await page.getByTestId("inventory-grouped").click();
         await page.getByTestId("session-inspector-flows-toggle").click();
         await expect(page.getByTestId("session-inspector-flows")).toContainText("kaop-local-demo");
         await page.screenshot({ path: testInfo.outputPath("compact-desktop.png") });
@@ -1379,6 +1380,125 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("live scratchpad refreshes native and custom visuals without replacing the frame", async ({
+  page,
+  request,
+}) => {
+  const { id } = await apiPost<{ id: string }>(request, "/scratchpads", {
+    kind: "doc",
+    title: "Release",
+    tags: ["chat-data"],
+    content: JSON.stringify({ stage: "Build", percent: 25 }),
+  });
+  try {
+    const spec = {
+      root: "all",
+      source: { padId: id },
+      elements: {
+        all: { type: "Stack", children: ["native", "html"] },
+        native: {
+          type: "Metric",
+          props: { label: { $state: "/stage" }, value: { $state: "/percent" } },
+        },
+        html: {
+          type: "Html",
+          props: {
+            html: `<style>output{color:var(--orc-progress)}</style><input aria-label="Draft"><output></output>
+      <script>addEventListener("orc-data",e=>document.querySelector("output").textContent=e.detail.stage + " " + e.detail.percent)</script>`,
+          },
+        },
+      },
+    };
+    await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const metric = page.getByTestId("chat-ui-metric");
+    const frame = page.frameLocator('[data-testid="chat-ui-html"]');
+    await expect(metric).toContainText("Build");
+    await expect(frame.locator("output")).toHaveText("Build 25");
+    await frame.getByLabel("Draft").fill("keep");
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { stage: "Test" } },
+    });
+    await expect(metric).toContainText("Test");
+    await expect(frame.locator("output")).toHaveText("Test 25");
+    await expect(frame.getByLabel("Draft")).toHaveValue("keep");
+    await expect(page.getByTestId("chat-ui-expand")).toHaveCount(0);
+    await frame.locator("body").evaluate((el) => {
+      el.style.height = "580px";
+    });
+    await page.getByTestId("chat-ui-expand").click();
+    await expect(page.getByTestId("chat-ui-expand")).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("chat-ui-fullscreen").click();
+    await expect(frame.locator("output")).toHaveText("Test 25");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { percent: 90 } },
+    });
+    await expect(frame.locator("output")).toHaveText("Test 90");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-ui-fullscreen-dialog")).toHaveCount(0);
+    await page.reload();
+    await expect(metric).toContainText("90");
+    await expect(frame.locator("output")).toHaveText("Test 90");
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    const inspector = page.getByTestId("session-inspector");
+    await inspector.getByTestId("inventory-open").first().click();
+    await expect(inspector.getByTestId("chat-ui-metric")).toContainText("90");
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { percent: 95 } },
+    });
+    await expect(inspector.getByTestId("chat-ui-metric")).toContainText("95");
+    await expect(page.getByTestId("chat-message").getByTestId("chat-ui-metric")).toContainText(
+      "95",
+    );
+  } finally {
+    await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
+  }
+});
+
+test("inline HTML fits a compact row, repairs pastel contrast and caps growth", async ({
+  page,
+}) => {
+  const html = `<style>body{background:white;color:black}
+    .b{background:#d9f2e3;padding:8px;height:48px;box-sizing:border-box}
+    small{color:#aaa}</style><div class="b">Step one <small>detail</small></div>`;
+  const spec = {
+    root: "row",
+    elements: { row: { type: "Html", props: { html, height: "short" } } },
+  };
+  await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Playwright media overrides also force the child frame, bypassing iframe color-scheme.
+  await page.emulateMedia({ colorScheme: null });
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("orc_theme", "dark");
+  });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const frame = page.getByTestId("chat-ui-html");
+  const row = frame.contentFrame().locator(".b");
+  await expect(frame.contentFrame().locator("body")).not.toHaveCSS(
+    "background-color",
+    "rgb(255, 255, 255)",
+  );
+  expect(await row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(true);
+  await expect(row).toHaveCSS("background-color", "rgb(217, 242, 227)");
+  await expect(row).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(row.locator("small")).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(frame).toHaveCSS("height", "48px");
+  await row.evaluate((el) => {
+    el.style.height = "800px";
+  });
+  await expect(frame).toHaveCSS("height", "240px");
+  await row.evaluate((el) => {
+    el.style.height = "60px";
+  });
+  await expect(frame).toHaveCSS("height", "60px");
+});
+
 test("inline HTML and unstyled SVG text follow the webchat theme in place", async ({
   page,
 }, testInfo) => {
@@ -1652,6 +1772,7 @@ test("long rollout keeps the inspector name and distinguishes rejection from a f
     const current = panel.locator('[aria-current="step"]');
     await expect(current).toHaveAttribute("data-node-id", verify);
     await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    await page.getByTestId("inventory-grouped").click();
     await page.getByTestId("session-inspector-flows-toggle").click();
     await advance(
       "pass",
@@ -1685,3 +1806,212 @@ test("long rollout keeps the inspector name and distinguishes rejection from a f
     await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`session inventory timeline and grouped references at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
+    const chart = {
+      root: "trend",
+      elements: {
+        trend: {
+          type: "Chart",
+          props: {
+            title: "Checkout latency · p95 (ms)",
+            kind: "area",
+            labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+            series: [{ name: "Checkout", values: [380, 310, 325, 242, 216, 188] }],
+          },
+        },
+      },
+    };
+    const content = [
+      "The new cache cut checkout latency by **51%**. Saturday was the first day below the 200 ms target.",
+      "",
+      "[Review the change](https://github.com/example/storefront/pull/418) · [Web Vitals](https://web.dev/articles/vitals)",
+      "",
+      "```orc-ui",
+      JSON.stringify(chart),
+      "```",
+    ].join("\n");
+    await mockApi(
+      page,
+      [],
+      content,
+      "How did checkout perform after [the cache rollout](https://github.com/example/storefront/pull/418)?",
+    );
+    await page.route("**/sessions/live/*/artifacts", (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [{ id: "t1", title: "Verify mobile checkout", status: "doing" }],
+          scratchpads: [{ id: "notes", title: "Rollout checklist" }],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    await expect(inspector.getByTestId("inventory-recents")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(inspector.getByText("2 references")).toBeVisible();
+    await expect(inspector.getByTestId("inventory-item")).toHaveCount(5);
+    await expect(inspector.getByText("Checkout latency · p95 (ms)")).toBeVisible();
+    if (width > 390) await expect(page.getByTestId("chat-ui-chart")).toBeVisible();
+    for (const theme of ["dark", "light"]) {
+      if (theme === "light") await toggleThemeInPlace(page);
+      await page.screenshot({
+        path: info.outputPath(`timeline-${theme}-${width}.png`),
+        animations: "disabled",
+      });
+    }
+    await inspector.getByTestId("inventory-open").first().click();
+    await expect(inspector.getByTestId("chat-ui-chart")).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`detail-${width}.png`), animations: "disabled" });
+    await inspector.getByTestId("inventory-fullscreen").click();
+    await expect(page.getByTestId("inventory-dialog").getByTestId("chat-ui-chart")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await inspector.getByTestId("inventory-back").click();
+    await inspector.getByTestId("inventory-grouped").click();
+    await inspector.getByText("Visuals", { exact: false }).first().click();
+    await page.screenshot({
+      path: info.outputPath(`grouped-${width}.png`),
+      animations: "disabled",
+    });
+    await page.reload();
+    await expect(inspector.getByTestId("inventory-grouped")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await inspector.getByTestId("inventory-recents").click();
+    await inspector.getByTestId("inventory-jump").first().click();
+    await expect(page).not.toHaveURL(/messageThread=/);
+    if (width === 390) await expect(inspector).toBeHidden();
+  });
+}
+
+test("inventory pins survive reload and older references load on demand", async ({ page }) => {
+  await mockApi(page, [], "This is the release recommendation.");
+  await page.route("**/sessions/live/*/artifacts", (route) =>
+    route.fulfill({
+      json: {
+        chat_thread_id: THREAD,
+        tasks: [],
+        scratchpads: [],
+        github_pulls: [],
+        github_issues: [],
+      },
+    }),
+  );
+  await page.route(`**/api/chat/threads/${THREAD}`, (route) =>
+    route.fulfill({
+      json: {
+        id: THREAD,
+        title: "Release review",
+        config: ChatSettingsSchema.parse({ agent: "codex" }),
+        updatedAt: Date.now(),
+        cwd: "/fixture",
+        host: null,
+        runtimeId: null,
+        sourceId: null,
+        backend: "codex-cli",
+        historyBefore: 20,
+        messages: [
+          {
+            id: "now",
+            role: "user",
+            timestamp: Date.now(),
+            content: "Keep the release notes here.",
+          },
+        ],
+      },
+    }),
+  );
+  const views: string[] = [];
+  await page.route(`**/api/chat/threads/${THREAD}/history?**`, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    views.push(query.get("view") ?? "chat");
+    return route.fulfill({
+      json: {
+        before: null,
+        messages: [
+          {
+            id: "earlier",
+            role: "assistant",
+            timestamp: Date.now() - 1000,
+            content: "[Release plan](https://example.org/plan)",
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+  const inspector = page.getByTestId("session-inspector");
+  await expect(inspector.getByText("Release plan")).toBeVisible();
+  expect(views).toEqual(["inventory"]);
+  await page.getByTestId("chat-message-selection-menu").last().click();
+  await page.getByTestId("chat-message-pin").click();
+  await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
+  await page.reload();
+  await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
+  await inspector
+    .getByTestId("inventory-item")
+    .filter({ hasText: "Release plan" })
+    .getByTestId("inventory-jump")
+    .click();
+  await expect(
+    page.getByTestId("chat-message").filter({ hasText: "Release plan" }),
+  ).toBeInViewport();
+  await expect(page).not.toHaveURL(/messageThread=/);
+  expect(views).toContain("chat");
+  await page.getByTestId("chat-message-selection-menu").last().click();
+  await page.getByTestId("chat-message-pin").click();
+  await expect(inspector.getByText("Keep the release notes here.")).toHaveCount(0);
+});
+
+for (const width of [390, 1440]) {
+  test(`inventory keeps its toggle visible through a long timeline at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await mockApi(
+      page,
+      [],
+      Array.from({ length: 42 }, (_, i) => `[Reference ${i}](https://example.org/ref/${i})`).join(
+        "\n",
+      ),
+    );
+    await page.route("**/sessions/live/*/artifacts", (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [
+            { id: "t1", title: "QA checklist", status: "doing", updated_at: Date.now() + 10000 },
+          ],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    const rows = inspector.getByTestId("inventory-item");
+    await expect(rows.first()).toContainText("QA checklist");
+    await expect(inspector.getByText("Session resources")).toHaveCount(0);
+    const modes = inspector.getByTestId("inventory-modes");
+    const top = (await modes.boundingBox())?.y;
+    await rows.nth(14).scrollIntoViewIfNeeded();
+    await rows.nth(29).scrollIntoViewIfNeeded();
+    await rows.nth(42).scrollIntoViewIfNeeded();
+    await expect(rows.last()).toContainText("Reference 0");
+    await expect(modes).toBeInViewport({ ratio: 1 });
+    expect(Math.abs(((await modes.boundingBox())?.y ?? 0) - (top ?? 0))).toBeLessThanOrEqual(8);
+    await modes.getByTestId("inventory-grouped").click();
+    await expect(inspector.getByTestId("session-inspector-tasks-toggle")).toBeVisible();
+  });
+}
