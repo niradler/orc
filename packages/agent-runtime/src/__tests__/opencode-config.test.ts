@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   isOpenCodePluginDir,
   OPENCODE_BASELINE_PERMISSIONS,
   OPENCODE_PLUGIN_ENV,
+  openCodeMajorVersion,
   openCodeSessionEnv,
   orcCommandLine,
   resolveOpenCodePluginDir,
@@ -48,6 +49,97 @@ describe("opencode session config", () => {
     });
     expect(parsed.permissions.slice(1)).toEqual([...OPENCODE_BASELINE_PERMISSIONS]);
     expect(parsed.permissions.at(-1)).toEqual(OPENCODE_BASELINE_PERMISSIONS.at(-1));
+  });
+
+  test("OpenCode 1.x gets the baseline as V1 permission rules after the user's", () => {
+    const parsed = JSON.parse(
+      buildOpenCodeConfigContent(
+        JSON.stringify({ permission: { bash: "allow", edit: "ask" }, theme: "dark" }),
+        undefined,
+        OPENCODE_BASELINE_PERMISSIONS,
+        1,
+      ),
+    );
+    expect(parsed.theme).toBe("dark");
+    expect(parsed.permissions).toBeUndefined();
+    expect(parsed.permission.edit).toBe("ask");
+    expect(parsed.permission.bash).toEqual({
+      "*": "allow",
+      ...Object.fromEntries(
+        OPENCODE_BASELINE_PERMISSIONS.map((rule) => [rule.resource, rule.effect]),
+      ),
+    });
+    expect(Object.keys(parsed.permission.bash).at(-1)).toBe(
+      OPENCODE_BASELINE_PERMISSIONS.at(-1)?.resource,
+    );
+  });
+
+  test("OpenCode 1.x moves a user's matching pattern behind the baseline and keeps a global action", () => {
+    const parsed = JSON.parse(
+      buildOpenCodeConfigContent(
+        JSON.stringify({ permission: "allow" }),
+        undefined,
+        [
+          { action: "shell", resource: "sudo *", effect: "ask" },
+          { action: "shell", resource: "kill *", effect: "ask" },
+        ],
+        1,
+      ),
+    );
+    expect(parsed.permission).toEqual({ "*": "allow", bash: { "sudo *": "ask", "kill *": "ask" } });
+    const moved = JSON.parse(
+      buildOpenCodeConfigContent(
+        JSON.stringify({ permission: { bash: { "sudo *": "allow", "*": "allow" } } }),
+        undefined,
+        [{ action: "shell", resource: "sudo *", effect: "ask" }],
+        1,
+      ),
+    );
+    expect(Object.entries(moved.permission.bash)).toEqual([
+      ["*", "allow"],
+      ["sudo *", "ask"],
+    ]);
+  });
+
+  test("OpenCode 1.x keeps ORC's bash rules after a user's later global action", () => {
+    const parsed = JSON.parse(
+      buildOpenCodeConfigContent(
+        JSON.stringify({ permission: { bash: "ask", "*": "allow" } }),
+        undefined,
+        [{ action: "shell", resource: "sudo *", effect: "ask" }],
+        1,
+      ),
+    );
+    expect(Object.keys(parsed.permission)).toEqual(["*", "bash"]);
+  });
+
+  test("OpenCode 1.x refuses a protected workspace instead of dropping the enforcement plugin", () => {
+    expect(() =>
+      openCodeSessionEnv({
+        policies: ["rev-1"],
+        pluginDir: pluginDir("v1-plugin"),
+        remote: false,
+        dbPath: join(root, "orc.db"),
+        openCodeMajor: 1,
+      }),
+    ).toThrow("OpenCode 2.x");
+  });
+
+  test("the OpenCode major version comes from the ACP command's --version", async () => {
+    const fake = (name: string, output: string) => {
+      const path = join(root, name);
+      writeFileSync(
+        path,
+        `#!/bin/sh\nfor arg; do [ "$arg" = "--version" ] && echo "${output}"; done\n`,
+      );
+      chmodSync(path, 0o755);
+      return path;
+    };
+    const host = { kind: "local" } as const;
+    expect(await openCodeMajorVersion(host, [fake("oc1", "1.19.5"), "acp"])).toBe(1);
+    expect(await openCodeMajorVersion(host, [fake("oc2", "2.3.0"), "acp"])).toBe(2);
+    expect(await openCodeMajorVersion(host, [fake("oc3", "2.1.0"), "acp", "--print-logs"])).toBe(2);
+    expect(await openCodeMajorVersion(host, [join(root, "missing-opencode"), "acp"])).toBe(1);
   });
 
   test("does not add the same plugin twice", () => {
