@@ -160,6 +160,7 @@ import { unbufferedSSE } from "../lib/sse.js";
 import { isDraining } from "../lifecycle.js";
 import {
   recordChatNotification,
+  answerChatNotification,
   resolveChatNotification,
   retireChatNotifications,
 } from "../notifications.js";
@@ -3319,7 +3320,7 @@ app.openapi(
     run.permissions.delete(requestId);
     run.pending.delete(requestId);
     run.resolved.add(requestId);
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true });
   },
@@ -3449,7 +3450,7 @@ app.openapi(
         message: "The answer was delivered, but it could not be saved to the conversation.",
       });
     }
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true, message });
   },
@@ -4499,6 +4500,9 @@ async function beginTurn(
           chatAgentOptions: thread.config.agentOptions[thread.config.agent],
           interactive: true,
           attentionContext: { chatThreadId: thread.id, sessionTitle: thread.title },
+          ...(thread.projectId
+            ? { humanRequestContext: { projectId: thread.projectId, notify: [] } }
+            : {}),
           cwd: thread.cwd,
           executionHost: thread.host,
           autoApprove: thread.config.autoApprove,

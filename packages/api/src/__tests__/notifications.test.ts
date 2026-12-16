@@ -7,7 +7,9 @@ import { getSqlite } from "@orcai/db/client";
 import { publishJobNotification, publishNotification } from "@orcai/db/notification-producers";
 import { NotificationStore } from "@orcai/db/notifications";
 import { executeJob } from "@orcai/runner/executor";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import {
+  answerChatNotification,
   maintainNotifications,
   recordChatNotification,
   recordObservedNotification,
@@ -640,4 +642,43 @@ test("should publish real job outcomes according to notify_on and deduplicate re
   expect(failed?.body).toMatch(/after \d+s, exit 1/);
   expect(failed?.body).toContain("Open the run for logs.");
   expect(failed?.path).toContain("run=");
+});
+
+test("answering a chat question marks its chat and request notifications read", () => {
+  const sqlite = getSqlite();
+  const threadId = crypto.randomUUID();
+  const requests = new HumanRequestStore(sqlite);
+  const request = requests.create({
+    kind: "question",
+    prompt: "Which color?",
+    choices: ["Blue", "Green"],
+    origin: {
+      backend: "claude",
+      session_id: "answer-fixture",
+      request_id: `answer-${threadId}`,
+      chat_thread_id: threadId,
+    },
+  });
+  const now = Date.now();
+  new NotificationStore(sqlite).publish({
+    type: "agent.question",
+    source_key: `chat:${threadId}:run:q1`,
+    source_id: threadId,
+    title: "Chat question",
+    level: "needs-you",
+    requires_action: true,
+    path: "/chat",
+    created_at: now,
+    expires_at: now + 60000,
+  });
+  requests.respond(request.id, request.version, { kind: "question", answer: "Blue" });
+  answerChatNotification(threadId, "run:q1");
+  const readAt = (key: string) =>
+    sqlite
+      .query<{ read_at: number | null }, [string]>(
+        "SELECT read_at FROM notifications WHERE source_key=?",
+      )
+      .get(key)?.read_at ?? null;
+  expect(readAt(`chat:${threadId}:run:q1`)).not.toBeNull();
+  expect(readAt(`human:${request.id}`)).not.toBeNull();
 });
