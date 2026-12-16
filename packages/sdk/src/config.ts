@@ -1,16 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { orcHome } from "@orcai/core/home";
 
 type ApiConfig = { host?: string; port?: number; secret?: string };
-
-function home(): string {
-  return (process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME) || homedir();
-}
-
-function orcHome(): string {
-  return process.env.ORC_HOME?.trim() || join(home(), ".orc");
-}
 
 function readApi(): ApiConfig {
   const path = join(orcHome(), "config.json");
