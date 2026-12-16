@@ -800,7 +800,12 @@ function EditTaskDialog({
                   flow. Detach it with <code>orc flow attach</code> to use a named flow instead.
                 </p>
               ) : (
-                <FlowPicker value={flowName} onChange={setFlowName} testId="edit-task-flow" />
+                <FlowPicker
+                  value={flowName}
+                  onChange={setFlowName}
+                  testId="edit-task-flow"
+                  projectId={projectId || undefined}
+                />
               )}
               {updateTask.error && (
                 <p role="alert" className="text-sm text-error md:col-span-2">

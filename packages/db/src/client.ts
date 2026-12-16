@@ -883,6 +883,15 @@ export function getSqlite(db?: OrcDb): Database {
   return (d as unknown as { $client: Database }).$client;
 }
 
+export function projectFolder(projectId: string | null | undefined): string | null {
+  if (!projectId) return null;
+  return (
+    getSqlite()
+      .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id = ?")
+      .get(projectId)?.scope ?? null
+  );
+}
+
 export type DbStorageStats = {
   path: string;
   database_bytes: number;

@@ -334,6 +334,7 @@ export default function Flows({ projectId }: { projectId: string }) {
       {selectedTask && !selectedTask.runs.length && (
         <FlowDetailSheet
           flowName={selectedTask.name}
+          projectId={allProjects ? undefined : projectId}
           open
           onClose={() => selectTaskFlow(undefined)}
           emptyRunHistory={!taskFlows.isFetching && !taskFlows.error}

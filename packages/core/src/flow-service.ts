@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { changes } from "./changes.js";
 import { FLOW_NAME_RE, type FlowDefinition, parseFlowDefinition } from "./flow.js";
 import { BUILTIN_FLOW_SOURCES } from "./flows/builtin.js";
-import { userHome } from "./home.js";
+import { orcHome } from "./home.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -30,6 +30,7 @@ export type ListFlowsOpts = {
   q?: string | undefined;
   source?: FlowSource | undefined;
   reload?: boolean | undefined;
+  projectDir?: string | null | undefined;
 };
 
 export type BrokenFlow = { name: string; path: string; errors: string[] };
@@ -62,19 +63,15 @@ export class FlowValidationError extends Error {
 // ---------------------------------------------------------------------------
 
 function userFlowsDir(): string {
-  return join(userHome(), ".orc", "flows");
-}
-
-function projectFlowsDir(): string {
-  return join(process.cwd(), ".orc", "flows");
+  return join(orcHome(), "flows");
 }
 
 export function getUserFlowsDir(): string {
   return userFlowsDir();
 }
 
-export function getProjectFlowsDir(): string {
-  return projectFlowsDir();
+export function getProjectFlowsDir(projectDir: string): string {
+  return join(projectDir, ".orc", "flows");
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +164,6 @@ function scanAll(): ScanResult {
   }
 
   scanDirectory(userFlowsDir(), "user", result);
-  scanDirectory(projectFlowsDir(), "project", result);
   return result;
 }
 
@@ -185,13 +181,21 @@ export function reloadFlows(): void {
   _cache = null;
 }
 
+function scanFor(projectDir?: string | null): ScanResult {
+  const base = ensureCache();
+  if (!projectDir) return base;
+  const result: ScanResult = { flows: new Map(base.flows), broken: [...base.broken] };
+  scanDirectory(getProjectFlowsDir(projectDir), "project", result);
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 export function listFlows(opts?: ListFlowsOpts): FlowMeta[] {
   if (opts?.reload) reloadFlows();
-  const cache = ensureCache();
+  const cache = scanFor(opts?.projectDir);
   let flows = [...cache.flows.values()].map(({ definition: _definition, ...meta }) => meta);
 
   if (opts?.source) flows = flows.filter((f) => f.source === opts.source);
@@ -204,16 +208,16 @@ export function listFlows(opts?: ListFlowsOpts): FlowMeta[] {
   return flows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function listBrokenFlows(): BrokenFlow[] {
-  return [...ensureCache().broken];
+export function listBrokenFlows(projectDir?: string | null): BrokenFlow[] {
+  return [...scanFor(projectDir).broken];
 }
 
-export function readFlow(name: string): FlowFull | null {
-  return ensureCache().flows.get(name) ?? null;
+export function readFlow(name: string, projectDir?: string | null): FlowFull | null {
+  return scanFor(projectDir).flows.get(name) ?? null;
 }
 
-export function flowExists(name: string): boolean {
-  return ensureCache().flows.has(name);
+export function flowExists(name: string, projectDir?: string | null): boolean {
+  return scanFor(projectDir).flows.has(name);
 }
 
 export function createFlow(
@@ -262,6 +266,7 @@ export function resolveFlowForTask(opts: {
   flowOverride?: unknown;
   flowName?: string | null | undefined;
   defaultFlowName: string;
+  projectDir?: string | null | undefined;
 }): { definition: FlowDefinition; source: FlowSource | "task"; name: string } | { error: string } {
   if (opts.flowOverride !== undefined && opts.flowOverride !== null) {
     const parsed = parseFlowDefinition(opts.flowOverride);
@@ -276,7 +281,7 @@ export function resolveFlowForTask(opts: {
   }
 
   const name = opts.flowName || opts.defaultFlowName;
-  const flow = readFlow(name);
+  const flow = readFlow(name, opts.projectDir);
   if (!flow) {
     const retired = [
       "orc-plan-build-verify",

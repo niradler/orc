@@ -216,3 +216,22 @@ describe("APM authored agents and packages", () => {
     expect(flow.definition.nodes.review?.agent).toBe(`${name}/review`);
   });
 });
+
+describe("ORC home", () => {
+  test("user agents and packages resolve under ORC_HOME, and under ~/.orc when it is unset", () => {
+    const saved = { home: process.env.ORC_HOME, packages: process.env.ORC_PACKAGES_DIR };
+    delete process.env.ORC_PACKAGES_DIR;
+    try {
+      delete process.env.ORC_HOME;
+      expect(getUserAgentsDir()).toBe(join(process.env.HOME ?? "", ".orc", "agents"));
+      expect(getPackagesDir()).toBe(join(process.env.HOME ?? "", ".orc", "packages"));
+      process.env.ORC_HOME = join(process.env.HOME ?? "", "scratch-orc-home");
+      expect(getUserAgentsDir()).toBe(join(process.env.ORC_HOME, "agents"));
+      expect(getPackagesDir()).toBe(join(process.env.ORC_HOME, "packages"));
+    } finally {
+      if (saved.home === undefined) delete process.env.ORC_HOME;
+      else process.env.ORC_HOME = saved.home;
+      if (saved.packages !== undefined) process.env.ORC_PACKAGES_DIR = saved.packages;
+    }
+  });
+});

@@ -18,7 +18,7 @@ import {
 } from "@orcai/core/job-settings";
 import { createLogger } from "@orcai/core/logger";
 import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orcai/core/types";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orcai/db/kb-digest";
 import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orcai/db/schema";
 import { AgentProjectAccess } from "@orcai/db/session-messages";
@@ -494,7 +494,11 @@ app.openapi(createRoute_, async (c) => {
   if (!action) throw new ValidationError("Choose a job action");
   assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
   assertAgentDestination(action, body.settings, body.environment);
-  if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
+  if (
+    action.type === "task" &&
+    action.flow_name &&
+    !readFlow(action.flow_name, projectFolder(body.project_id))
+  )
     throw new ValidationError("Configured task flow does not exist");
   if (body.command && (action.type !== "command" || action.command !== body.command))
     throw new ValidationError("Command conflicts with action configuration");
@@ -580,7 +584,14 @@ app.openapi(updateRoute, async (c) => {
   )
     throw new ValidationError("Command conflicts with action configuration");
   if (body.action?.type === "command") assertNotDigestCommand(body.action.command);
-  if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
+  if (
+    action.type === "task" &&
+    action.flow_name &&
+    !readFlow(
+      action.flow_name,
+      projectFolder(body.project_id !== undefined ? body.project_id : existing.project_id),
+    )
+  )
     throw new ValidationError("Configured task flow does not exist");
   assertAgentDestination(
     action,

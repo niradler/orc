@@ -965,7 +965,7 @@ export function createOrcClient(options?: OrcClientOptions) {
           `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
         ),
 
-      list: (params?: { q?: string; source?: FlowSource; reload?: boolean }) =>
+      list: (params?: { q?: string; source?: FlowSource; reload?: boolean; project_id?: string }) =>
         c<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
           "GET",
           "/flows",
@@ -973,7 +973,8 @@ export function createOrcClient(options?: OrcClientOptions) {
           params as Record<string, string | number | boolean | undefined>,
         ),
 
-      read: (name: string) => c<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`),
+      read: (name: string, project_id?: string) =>
+        c<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`, undefined, { project_id }),
 
       create: (input: CreateFlowInput) => c<FlowFull>("POST", "/flows", input),
 
