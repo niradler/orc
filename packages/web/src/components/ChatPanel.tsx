@@ -436,7 +436,10 @@ export function ChatPanel({
   const answers = session.data?.queued ?? [];
   const sessionChanged = !!session.data?.changed && !streaming && !refreshing;
   const agentRunning =
-    session.data?.live?.status === "running" && session.data.live.agent !== "codex" && !streaming;
+    session.data?.live?.status === "running" &&
+    session.data.live.agent !== "codex" &&
+    !session.data.running &&
+    !streaming;
   const agentInbox =
     agentRunning && session.data?.live && sessionMessageHookSupported(session.data.live.agent)
       ? session.data.live
@@ -772,7 +775,7 @@ export function ChatPanel({
     ? (context.terminal?.name ?? "Terminal")
     : viewId
       ? (viewed?.name ?? "Session")
-      : thread?.title;
+      : (session.data?.title ?? thread?.title);
   const headerState = viewId ? (viewed ? liveSessionState(viewed) : null) : sessionState;
   const dividers = useMemo(() => {
     const raw = chatDividers(messages, contextUsage.data?.compactions ?? []);

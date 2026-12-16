@@ -1105,6 +1105,7 @@ export const api = {
       req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/fork`, { messageId }),
     session: (id: string) =>
       req<{
+        title: string;
         changed: boolean;
         running: boolean;
         idleCompactionRunId?: string;

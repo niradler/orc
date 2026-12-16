@@ -193,11 +193,11 @@ test("assistant job templates parse and create through the jobs API", async () =
   expect(project.status).toBe(201);
   const { id } = (await project.json()) as { id: string };
   for (const template of [
-    memoryDigestJob(id, "assistant", "codex"),
-    morningBriefJob(id, "codex"),
+    memoryDigestJob(id, "assistant", "claude"),
+    morningBriefJob(id, "claude"),
   ]) {
     expect(template.action).toMatchObject({
-      agent: "codex",
+      agent: "claude",
       permissions: "read_only",
       mcp: "meta",
     });
@@ -208,7 +208,7 @@ test("assistant job templates parse and create through the jobs API", async () =
       name: template.name,
       cron_expr: template.cron_expr,
       project_id: id,
-      action: { type: "agent", agent: "codex", permissions: "read_only", mcp: "meta" },
+      action: { type: "agent", agent: "claude", permissions: "read_only", mcp: "meta" },
     });
   }
 });

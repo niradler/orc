@@ -1669,6 +1669,67 @@ describe("native chat runtime", () => {
     expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(404);
   });
 
+  test("opening a chat rebuilt from its transcript keeps its title in the list", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    const transcript = join(home, "titled-native.jsonl");
+    writeFileSync(
+      transcript,
+      ["user", "assistant"]
+        .map(
+          (role) =>
+            `${JSON.stringify({
+              type: "response_item",
+              payload: {
+                type: "message",
+                role,
+                content: [{ type: role === "user" ? "input_text" : "output_text", text: role }],
+              },
+            })}\n`,
+        )
+        .join(""),
+    );
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "source-titled",
+        backend: "codex",
+        mode: "direct",
+        status: "stopped",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "titled-native",
+        title: "New session",
+        cwd: home,
+        transcript_path: transcript,
+      })
+      .run();
+    const thread: ChatThread = {
+      id: crypto.randomUUID(),
+      title: "Fix the login flow",
+      config: ChatSettingsSchema.parse({ agent: "codex" }),
+      backend: "codex-cli",
+      runtimeId: "titled-native",
+      cwd: home,
+      host: null,
+      sourceId: "source-titled",
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    new ChatStore(getSqlite()).save(thread);
+    const listed = async () =>
+      (
+        (await (await request("/chat/threads")).json()) as {
+          threads: { id: string; title: string }[];
+        }
+      ).threads.find((item) => item.id === thread.id)?.title;
+    expect(await listed()).toBe("Fix the login flow");
+    expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(200);
+    expect(await listed()).toBe("Fix the login flow");
+  });
+
   test("should not flag an OpenCode session as changed when another session writes the shared database", async () => {
     getDb()
       .insert(bridge_chats)
@@ -1803,6 +1864,81 @@ describe("native chat runtime", () => {
     });
     expect(row?.status).toBe("stopped");
   });
+
+  for (const agent of ["claude", "opencode"] as const) {
+    test(`should not report a ${agent} session as running once its chat turn completed`, async () => {
+      const originalBackend = createBackend(agent);
+      registerBackend(agent, () => ({
+        ...originalBackend,
+        preflight: async () => ({ ok: true }),
+        startSession: async (opts) => session({ id: null, opts }),
+        resumeSession: async (id, opts) => session({ id, opts }),
+      }));
+      const nativeId = `turn-end-${agent}`;
+      resultIdentity = nativeId;
+      try {
+        const first = await turn({
+          agent,
+          messages: [{ role: "user", content: "Reply with exactly: alpha" }],
+        });
+        const opened = first.events.find((event) => event.type === "thread");
+        if (opened?.type !== "thread") throw new Error("Missing thread");
+        getDb()
+          .insert(gateway_sessions)
+          .values({
+            id: `source-turn-end-${agent}`,
+            backend: agent,
+            mode: "direct",
+            status: "running",
+            chat_id: LIVE_CHAT_ID,
+            runtime_session_id: nativeId,
+            cwd: home,
+            last_activity_at: new Date(Date.now() - 1_000),
+          })
+          .run();
+        const state = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { running: boolean; live: { status: string } | null };
+        expect(state.running).toBe(false);
+        expect(state.live?.status).not.toBe("running");
+        const followUp = await turn({
+          threadId: opened.thread.id,
+          messages: [{ role: "user", content: "Reply with exactly: beta" }],
+        });
+        expect(followUp.response.status).toBe(200);
+        const stored = ChatThreadSchema.parse(
+          await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+        );
+        const sent = stored.messages.filter((entry) => entry.role === "user");
+        expect(sent.map((entry) => entry.content)).toEqual([
+          "Reply with exactly: alpha",
+          "Reply with exactly: beta",
+        ]);
+        expect(sent.every((entry) => !entry.deliveries?.length)).toBe(true);
+        await Bun.sleep(1_100);
+        getDb()
+          .update(gateway_sessions)
+          .set({ status: "running", last_activity_at: new Date() })
+          .where(eq(gateway_sessions.id, `source-turn-end-${agent}`))
+          .run();
+        await Bun.sleep(1_100);
+        const configured = await app.request(`/api/chat/threads/${opened.thread.id}/config`, {
+          method: "PATCH",
+          headers: AUTH,
+          body: JSON.stringify({ agentOptions: {} }),
+        });
+        expect(configured.status).toBe(200);
+        const resumed = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { live: { status: string } | null };
+        expect(resumed.live?.status).toBe("running");
+      } finally {
+        registerBackend(agent, () => originalBackend);
+        resultIdentity = undefined;
+        calls.length = 0;
+      }
+    });
+  }
 
   test("should trust a fresh running claim without probing the native store", async () => {
     const registry = join(home, ".claude", "sessions");

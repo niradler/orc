@@ -145,12 +145,17 @@ export function AgentRunAccessFields({
   testId,
   help,
 }: {
-  value: Pick<Run, "profile" | "permissions">;
+  value: Pick<Run, "agent" | "profile" | "permissions">;
   onChange: (patch: Partial<Run>) => void;
   testId: string;
   help: string;
 }) {
   const profiles = useQuery({ queryKey: ["agents"], queryFn: () => api.agents.list() });
+  const { data: backends } = useBackends();
+  const backendName = value.agent === "default" ? backends?.default_backend : value.agent;
+  const readOnlyUnsupported =
+    !!backends &&
+    !backends.backends.find((backend) => backend.name === backendName)?.tool_allowlist;
   return (
     <>
       <Field label="Persona (agent profile)" id={`${testId}-profile`}>
@@ -187,8 +192,8 @@ export function AgentRunAccessFields({
           onChange={(e) => onChange({ permissions: e.target.value as AgentPermission })}
         >
           {Object.entries(permissionLabels).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
+            <option key={key} value={key} disabled={key === "read_only" && readOnlyUnsupported}>
+              {key === "read_only" && readOnlyUnsupported ? `${label} (unsupported)` : label}
             </option>
           ))}
         </select>

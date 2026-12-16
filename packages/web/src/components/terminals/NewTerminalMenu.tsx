@@ -605,7 +605,12 @@ export function NewTerminalMenu({
                       <button
                         type="button"
                         data-testid={`terminal-launch-${entry.id}`}
-                        disabled={busy}
+                        disabled={busy || (worktree && kind === "shell")}
+                        title={
+                          worktree && kind === "shell"
+                            ? "Shell can't open in a new worktree"
+                            : undefined
+                        }
                         onClick={() => void launch(kind, entry.providerId, name)}
                         className="flex-1 min-w-0 flex items-center gap-2 min-h-11 px-2 py-1.5 rounded-md font-label text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-50"
                       >

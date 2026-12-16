@@ -1,4 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { backendSupportsToolAllowlist } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
@@ -384,6 +386,19 @@ const runLogsRoute = createRoute({
   },
 });
 
+function assertReadOnlyEnforced(action: JobAction): void {
+  if (action.type !== "agent") return;
+  const config = loadConfig().agent_loop;
+  const agent = action.agent === "default" ? config.default_backend : action.agent;
+  if (
+    action.permissions === "read_only" &&
+    !backendSupportsToolAllowlist(config.acp_commands?.[agent] ? "acp" : agent)
+  )
+    throw new ValidationError(
+      `Backend ${agent} cannot enforce read-only tools. Choose another permission level or a backend that supports it.`,
+    );
+}
+
 function assertAgentDestination(
   action: JobAction,
   settings: JobSettings | null | undefined,
@@ -493,6 +508,7 @@ app.openapi(createRoute_, async (c) => {
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
   assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
+  assertReadOnlyEnforced(action);
   assertAgentDestination(action, body.settings, body.environment);
   if (
     action.type === "task" &&
@@ -593,6 +609,7 @@ app.openapi(updateRoute, async (c) => {
     )
   )
     throw new ValidationError("Configured task flow does not exist");
+  if (body.action !== undefined) assertReadOnlyEnforced(action);
   assertAgentDestination(
     action,
     body.settings ?? existing.settings,

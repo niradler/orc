@@ -107,6 +107,12 @@ test("slice 1 terminal menu, real shell and slice 2 worktree cleanup", async ({
   await expect(page.getByText("New git worktree", { exact: true })).toBeVisible();
   await expect(page.getByTestId("terminal-browse")).toBeVisible();
   await page.getByTestId("terminal-worktree").check();
+  await expect(page.getByTestId("terminal-launch-shell")).toBeDisabled();
+  await expect(page.getByTestId("terminal-launch-shell")).toHaveAttribute(
+    "title",
+    "Shell can't open in a new worktree",
+  );
+  await page.getByTestId("terminal-worktree").uncheck();
   await page.getByTestId("terminal-launch-shell").click();
   await expect(page.getByTestId("terminal-viewport")).toBeVisible();
 

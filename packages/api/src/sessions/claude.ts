@@ -256,7 +256,10 @@ export function isClaudeProcessName(title: string, cwd: string | null | undefine
   );
 }
 
-function storedTitle(title: string | undefined, cwd: string | null | undefined): string | null {
+export function storedTitle(
+  title: string | null | undefined,
+  cwd: string | null | undefined,
+): string | null {
   return title && title !== "New session" && !isClaudeProcessName(title, cwd) ? title : null;
 }
 
