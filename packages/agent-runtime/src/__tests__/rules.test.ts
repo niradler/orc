@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetConfig } from "@orcai/core/config";
@@ -223,11 +223,27 @@ test("sessions created before policy activation pick it up; unsupported adapters
   expect((await sessionRules("codex-cli", { cwd: root })).ruleGap).toBeUndefined();
 });
 
+const fakeOpenCodeCache = new Map<string, string>();
 function fakeOpenCode(version: string): string {
-  const path = join(root, `opencode-${version}`);
-  writeFileSync(path, `#!/bin/sh\n[ "$1" = "--version" ] && echo "${version}"\n`);
-  chmodSync(path, 0o755);
-  return path;
+  const cached = fakeOpenCodeCache.get(version);
+  if (cached) return cached;
+  // An extensionless sh script is not executable on Windows; compile a real
+  // binary there, matching the mock-peer fixtures.
+  const source = join(root, `opencode-${version}.ts`);
+  writeFileSync(
+    source,
+    `#!/usr/bin/env bun\nif (process.argv.includes("--version")) console.log(${JSON.stringify(version)});\n`,
+    { mode: 0o755 },
+  );
+  let executable = source;
+  if (process.platform === "win32") {
+    executable = join(root, `opencode-${version}.exe`);
+    Bun.spawnSync([process.execPath, "build", source, "--compile", "--outfile", executable], {
+      timeout: 30_000,
+    });
+  }
+  fakeOpenCodeCache.set(version, executable);
+  return executable;
 }
 
 test("opencode sessions get the baseline in the permission shape of the installed OpenCode", async () => {

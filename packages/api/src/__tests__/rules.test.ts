@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatThread } from "@orcai/core/chat";
@@ -232,9 +232,21 @@ test("protected opencode chat refuses to start when enforcement cannot run", asy
     store.history(userHome()).find((row) => row.current)?.id ?? null,
     "Protect the default opencode workspace",
   );
-  const openCode = join(root, "opencode-2");
-  writeFileSync(openCode, '#!/bin/sh\n[ "$1" = "--version" ] && echo "2.3.0"\n');
-  chmodSync(openCode, 0o755);
+  // An extensionless sh script is not executable on Windows; compile a real
+  // binary there so the version probe reads 2.x instead of falling back to 1.x.
+  const openCodeSource = join(root, "opencode-2.ts");
+  writeFileSync(
+    openCodeSource,
+    '#!/usr/bin/env bun\nif (process.argv.includes("--version")) console.log("2.3.0");\n',
+    { mode: 0o755 },
+  );
+  let openCode = openCodeSource;
+  if (process.platform === "win32") {
+    openCode = join(root, "opencode-2.exe");
+    Bun.spawnSync([process.execPath, "build", openCodeSource, "--compile", "--outfile", openCode], {
+      timeout: 30_000,
+    });
+  }
   loadConfig({
     rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 },
     agent_loop: {
