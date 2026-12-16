@@ -606,7 +606,8 @@ async function toLiveDtos(rows: GatewayRow[]) {
           },
           [string, string]
         >(
-          `SELECT id, title, json_extract(data, '$.backend') AS backend,
+          `SELECT id, title,
+            coalesce(json_extract(data, '$.backend'), json_extract(data, '$.config.agent')) AS backend,
             json_extract(data, '$.host') AS host, json_extract(data, '$.runtimeId') AS runtimeId,
             json_extract(data, '$.sourceId') AS sourceId
           FROM chat_threads WHERE json_valid(data) AND (

@@ -161,14 +161,14 @@ export async function searchSessions(opts: {
 
   const chatTitled = new Set(
     getSqlite()
-      .query<{ ref: string | null }, [string, string]>(
-        `SELECT json_extract(data, '$.sourceId') AS ref FROM chat_threads
-          WHERE json_valid(data) AND instr(lower(title), ?) > 0
-        UNION SELECT json_extract(data, '$.runtimeId') FROM chat_threads
-          WHERE json_valid(data) AND instr(lower(title), ?) > 0`,
+      .query<{ title: string; sourceId: string | null; runtimeId: string | null }, []>(
+        `SELECT title, json_extract(data, '$.sourceId') AS sourceId,
+          json_extract(data, '$.runtimeId') AS runtimeId
+        FROM chat_threads WHERE json_valid(data)`,
       )
-      .all(needle, needle)
-      .flatMap(({ ref }) => ref ?? []),
+      .all()
+      .filter((thread) => thread.title.toLowerCase().includes(needle))
+      .flatMap((thread) => [thread.sourceId, thread.runtimeId].filter((ref) => ref !== null)),
   );
   for (const row of dbRows) {
     const matches: [string, boolean, number][] = [
