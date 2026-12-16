@@ -694,9 +694,14 @@ test.each(["claude", "codex", "opencode", "cursor"] as const)(
   },
 );
 
-test.each(["event", "send", "empty"] as const)(
-  "a resumed turn hands off to a fresh session only on a definite unavailable signal (%s)",
-  async (mode) => {
+test.each(
+  (["claude", "codex", "opencode", "cursor"] as const).flatMap((agent) =>
+    (["event", "send", "empty"] as const).map((mode) => [agent, mode] as const),
+  ),
+)(
+  "a resumed %s turn hands off to a fresh session only on a definite unavailable signal (%s)",
+  async (agent, mode) => {
+    const backend = chatBackendFor(agent);
     let startCalls = 0;
     const sent: string[] = [];
     const session = (id: string, events: () => AsyncIterable<AgentEvent>, send?: () => void) => ({
@@ -710,9 +715,9 @@ test.each(["event", "send", "empty"] as const)(
       close: async () => {},
       events,
     });
-    const original = createBackend("claude");
-    registerBackend("claude", () => ({
-      name: "claude",
+    const original = createBackend(backend);
+    registerBackend(backend, () => ({
+      name: backend,
       preflight: async () => ({ ok: true }),
       stop: async () => {},
       startSession: async () => {
@@ -744,7 +749,7 @@ test.each(["event", "send", "empty"] as const)(
     }));
     try {
       const first = await req("POST", "/chat/stream", {
-        agent: "claude",
+        agent,
         workspace: { cwd: workDir },
         messages: [{ role: "user", content: "start" }],
       });
@@ -768,7 +773,7 @@ test.each(["event", "send", "empty"] as const)(
         expect(sent.at(-1)).toStartWith("[ORC recovery]");
       }
     } finally {
-      registerBackend("claude", () => original);
+      registerBackend(backend, () => original);
     }
   },
 );

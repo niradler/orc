@@ -301,13 +301,15 @@ try {
 });
 
 test.each([
-  [false, true, false],
-  [true, true, false],
-  [false, false, false],
-  [false, true, true],
+  [false, true, false, false],
+  [true, true, false, false],
+  [false, false, false, false],
+  [false, true, true, false],
+  [false, true, false, true],
+  [true, true, false, true],
 ])(
-  "resumed Claude (resident %p, answers %p, notification error %p) ends the turn on the result that answers its prompt, not on a self-initiated notification turn",
-  (resident, answers, notificationError) => {
+  "resumed Claude (resident %p, answers %p, notification error %p, origin only %p) ends the turn on the result that answers its prompt, not on a self-initiated notification turn",
+  (resident, answers, notificationError, originOnly) => {
     const script = `
 import { mock } from "bun:test";
 const seen = { resume: undefined };
@@ -323,13 +325,15 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     options.abortController?.signal.addEventListener("abort", finish, { once: true });
     (async () => {
       for await (const user of prompt) {
-        const echo = { user_message_uuid: user.uuid, user_message_uuids: [user.uuid] };
-        emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: "2.1.311" });
+        const echo = ${originOnly} ? { origin: { kind: "unclassified" } } : { user_message_uuid: user.uuid, user_message_uuids: [user.uuid] };
+        const version = ${originOnly} ? "2.1.200" : "2.1.311";
+        const self = ${originOnly} ? { origin: { kind: "task-notification" } } : {};
+        emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: version });
         emit({ type: "assistant", message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "No response requested." }] } });
-        emit(${notificationError} ? { type: "result", subtype: "error_during_execution", session_id: "nt-1", is_error: true, errors: ["Overloaded"], usage: { output_tokens: 0 }, duration_ms: 7 } : { type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 4 }, duration_ms: 7 });
+        emit(${notificationError} ? { type: "result", subtype: "error_during_execution", session_id: "nt-1", is_error: true, errors: ["Overloaded"], usage: { output_tokens: 0 }, duration_ms: 7, ...self } : { type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 4 }, duration_ms: 7, ...self });
         await Bun.sleep(30);
         if (!${answers}) continue;
-        emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: "2.1.311" });
+        emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: version });
         emit({ type: "assistant", ...echo, message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "Real reply to " + user.message.content }] } });
         emit({ type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 9 }, duration_ms: 99, ...echo });
       }

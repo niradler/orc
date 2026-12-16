@@ -1609,7 +1609,8 @@ class ClaudeSDKSession implements AgentSession {
           // One-shot consumers cannot receive a later autonomous turn.
           if (!this.reusable && !turn.stopping && !msg.is_error && hasPendingBackgroundWork())
             continue;
-          if (!turn.stopping && turn.promptUuid && stream.echoesPrompts) {
+          const selfInitiated = "origin" in msg && msg.origin?.kind === "task-notification";
+          if (!turn.stopping && turn.promptUuid && (stream.echoesPrompts || selfInitiated)) {
             armContinuationGrace(turn, steerContinuationGraceMs);
             continue;
           }
