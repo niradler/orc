@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetConfig } from "@orcai/core/config";
@@ -223,10 +223,41 @@ test("sessions created before policy activation pick it up; unsupported adapters
   expect((await sessionRules("codex-cli", { cwd: root })).ruleGap).toBeUndefined();
 });
 
+function fakeOpenCode(version: string): string {
+  const path = join(root, `opencode-${version}`);
+  writeFileSync(path, `#!/bin/sh\n[ "$1" = "--version" ] && echo "${version}"\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+test("opencode sessions get the baseline in the permission shape of the installed OpenCode", async () => {
+  const workspace = join(root, "opencode-versions");
+  mkdirSync(workspace, { recursive: true });
+  const v1 = await sessionRules("opencode", {
+    cwd: workspace,
+    providerExecutable: fakeOpenCode("1.19.5"),
+  });
+  const v1Content = JSON.parse(v1.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  expect(v1Content.permissions).toBeUndefined();
+  expect(v1Content.permission.bash["sudo *"]).toBe("ask");
+  const v2 = await sessionRules("opencode", {
+    cwd: workspace,
+    providerExecutable: fakeOpenCode("2.3.0"),
+  });
+  const v2Content = JSON.parse(v2.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  expect(v2Content.permission).toBeUndefined();
+  expect(v2Content.permissions).toContainEqual({
+    action: "shell",
+    resource: "sudo *",
+    effect: "ask",
+  });
+});
+
 test("opencode sessions get ORC's session config and fail loudly when enforcement cannot run", async () => {
   const workspace = join(root, "opencode-session");
   mkdirSync(workspace, { recursive: true });
-  const baseline = await sessionRules("opencode", { cwd: workspace });
+  const providerExecutable = fakeOpenCode("2.3.0");
+  const baseline = await sessionRules("opencode", { cwd: workspace, providerExecutable });
   expect(baseline.ruleGap).toBeUndefined();
   const content = JSON.parse(baseline.env?.OPENCODE_CONFIG_CONTENT ?? "{}") as {
     permissions?: unknown[];
@@ -264,7 +295,7 @@ test("opencode sessions get ORC's session config and fail loudly when enforcemen
   const previousPlugin = process.env.ORC_OPENCODE_PLUGIN;
   process.env.ORC_OPENCODE_PLUGIN = join(root, "missing-opencode-plugin");
   try {
-    await expect(sessionRules("opencode", { cwd: workspace })).rejects.toThrow(
+    await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
       "ORC_OPENCODE_PLUGIN",
     );
   } finally {
