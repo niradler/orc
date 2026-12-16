@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
 import {
@@ -21,6 +21,7 @@ import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orcai/
 import { getDb, getSqlite } from "@orcai/db/client";
 import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orcai/db/kb-digest";
 import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orcai/db/schema";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import { deleteJob, withTx } from "@orcai/db/tx";
 import { digestBackendWarning } from "@orcai/knowledge";
 import { executeJob } from "@orcai/runner/executor";
@@ -58,6 +59,24 @@ function assertNotDigestCommand(command: string | undefined): void {
     throw new ValidationError("Internal commands are reserved");
   if (command?.startsWith(KB_DIGEST_COMMAND_PREFIX))
     throw new ValidationError("Digest jobs are created from a knowledge base's digest settings");
+}
+
+function assertJobNameFree(
+  caller: string | undefined,
+  name: string,
+  selfId: string | null = null,
+): void {
+  const owner = getSqlite()
+    .query<{ id: string | null; project: string | null }, [string, string | null]>(
+      "SELECT p.id, p.name AS project FROM jobs j LEFT JOIN projects p ON p.id = j.project_id WHERE j.name = ? AND j.id IS NOT ?",
+    )
+    .get(name, selfId);
+  if (!owner) return;
+  if (owner.id && !new AgentProjectAccess(getSqlite(), caller).allows(owner.id))
+    throw new ConflictError(`Job name "${name}" is already used by another job`);
+  throw new ConflictError(
+    `Job name "${name}" is already used by a job ${owner.project ? `in project "${owner.project}"` : "outside any project"}`,
+  );
 }
 
 function assertDigestJobUpdate(command: string, body: Record<string, unknown>): void {
@@ -484,6 +503,7 @@ app.openapi(createRoute_, async (c) => {
   if (bindings.length && body.trigger_type !== "webhook")
     throw new ValidationError("Webhook connections require the webhook trigger");
   validateJobWebhooks(bindings, body.project_id ?? null);
+  assertJobNameFree(c.req.header("X-ORC-Session"), body.name);
   const now = new Date();
   const id = ulid();
 
@@ -572,6 +592,7 @@ app.openapi(updateRoute, async (c) => {
     bindings,
     body.project_id !== undefined ? body.project_id : (existing.project_id ?? null),
   );
+  if (body.name !== undefined) assertJobNameFree(c.req.header("X-ORC-Session"), body.name, id);
   const effectiveTrigger = body.trigger_type ?? existing.trigger_type;
   assertFactoryJobTarget(
     action,
@@ -642,7 +663,8 @@ app.openapi(deleteRoute, async (c) => {
   if (!existing) throw new NotFoundError("Job", id);
   if (existing.command === PICKUP_COMMAND)
     throw new ValidationError("Disable automatic pickup instead of deleting its system job");
-  if (kbDigestKbId(existing.command))
+  const digestKbId = kbDigestKbId(existing.command);
+  if (digestKbId && getSqlite().query("SELECT 1 FROM knowledge_bases WHERE id = ?").get(digestKbId))
     throw new ValidationError(
       "This job runs a knowledge base digest; remove the digest from the knowledge base instead",
     );

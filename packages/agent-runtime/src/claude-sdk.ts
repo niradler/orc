@@ -49,7 +49,7 @@ import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { observeClaudePromptCache } from "./claude-prompt-cache.js";
 import { elicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
-import { buildOrcMcpServers, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
+import { buildOrcMcpServers, keepsUserMcp, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
 import { PlanTracker, planFromToolInput } from "./plan.js";
 import { claudeLimitEvent } from "./provider-limits.js";
 import { registerBackend } from "./registry.js";
@@ -786,6 +786,46 @@ class ClaudeSDKSession implements AgentSession {
         if (!chunk) return;
         stream.stderrTail = (stream.stderrTail + chunk).slice(-STDERR_TAIL_MAX);
       };
+      const hooks: NonNullable<Options["hooks"]> = rulesHook
+        ? Object.fromEntries(
+            HOOK_EVENTS.filter(
+              (event) =>
+                event !== "SessionStart" &&
+                !settingsRuleHooks.has(event) &&
+                RULE_EVENT_ADAPTERS.claude.some((entry) => entry.native === event),
+            ).map((event) => [
+              event,
+              [
+                {
+                  hooks: [rulesHook],
+                  timeout: Math.max(10, (this.opts.ruleGuard?.humanWaitSeconds ?? 0) + 15),
+                },
+              ],
+            ]),
+          )
+        : {};
+      const allowlist = this.opts.toolAllowlist;
+      if (allowlist && keepsUserMcp(allowlist))
+        hooks.PreToolUse = [
+          ...(hooks.PreToolUse ?? []),
+          {
+            hooks: [
+              async (input) =>
+                input.hook_event_name === "PreToolUse" &&
+                input.tool_name.startsWith("mcp__") &&
+                !input.tool_name.startsWith(ORC_TOOL_PREFIX) &&
+                !allowlist.includes(input.tool_name)
+                  ? {
+                      hookSpecificOutput: {
+                        hookEventName: "PreToolUse",
+                        permissionDecision: "deny",
+                        permissionDecisionReason: "Tool is outside the agent profile whitelist",
+                      },
+                    }
+                  : {},
+            ],
+          },
+        ];
       const q = query({
         prompt: stream.input,
         options: {
@@ -807,31 +847,12 @@ class ClaudeSDKSession implements AgentSession {
             ...(this.opts.isolation ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
           },
           cwd: this.opts.cwd,
-          ...(rulesHook
-            ? {
-                hooks: Object.fromEntries(
-                  HOOK_EVENTS.filter(
-                    (event) =>
-                      event !== "SessionStart" &&
-                      !settingsRuleHooks.has(event) &&
-                      RULE_EVENT_ADAPTERS.claude.some((entry) => entry.native === event),
-                  ).map((event) => [
-                    event,
-                    [
-                      {
-                        hooks: [rulesHook],
-                        timeout: Math.max(10, (this.opts.ruleGuard?.humanWaitSeconds ?? 0) + 15),
-                      },
-                    ],
-                  ]),
-                ),
-              }
-            : {}),
+          ...(Object.keys(hooks).length ? { hooks } : {}),
           permissionMode,
           settingSources: this.opts.isolation ? [] : ["user", "project", "local"],
           ...(this.opts.toolAllowlist !== undefined
             ? {
-                strictMcpConfig: true,
+                strictMcpConfig: !keepsUserMcp(this.opts.toolAllowlist),
                 tools: this.opts.toolAllowlist.filter((name) => !name.startsWith("mcp__")),
                 ...(this.opts.orcMcp === false
                   ? this.opts.isolatedTools?.length && this.opts.isolation === "team"

@@ -396,7 +396,7 @@ export function startLearning(project: string, job: string, action: Action, jobR
       },
       budget: {
         seconds: Math.min(limits.execution_timeout_secs ?? 900, thorough ? 900 : 600),
-        tokens: Math.min(limits.max_tokens ?? 80000, thorough ? 80000 : 40000),
+        tokens: Math.min(limits.max_tokens ?? 80000, thorough ? 80000 : 60000),
       },
     },
     !thorough && policy.reuse_session ? "intake" : undefined,

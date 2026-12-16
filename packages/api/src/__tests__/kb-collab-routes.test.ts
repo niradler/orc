@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
 import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -223,6 +224,31 @@ describe("/api/kb collaboration", () => {
     expect((await req(app, "PATCH", `/jobs/${jobId}`, { enabled: true })).status).toBe(200);
     const digest = await (await call("GET", `/bases/${kbId}/digest`)).json();
     expect(digest.digest).toMatchObject({ backend: "opencode", enabled: true });
+  });
+
+  test("an agent cannot create a knowledge base in a private agent project", async () => {
+    const project = await (
+      await req(app, "POST", "/projects", { name: "kb-private-owner" })
+    ).json();
+    getSqlite()
+      .query("INSERT INTO assistant_bindings(instance_id,project_id) VALUES(?,?)")
+      .run("kb-private-helper", project.id);
+    try {
+      const refused = await call(
+        "POST",
+        "/bases",
+        { name: "Hidden", project_id: project.id },
+        agent,
+      );
+      expect(refused.status).toBe(403);
+      expect((await refused.json()).error).toBe("Private agent project.");
+      const human = await call("POST", "/bases", { name: "Owned", project_id: project.id });
+      expect(human.status).toBe(201);
+    } finally {
+      getSqlite()
+        .query("DELETE FROM assistant_bindings WHERE instance_id=?")
+        .run("kb-private-helper");
+    }
   });
 
   test("KB changes are in the audit log under entity type kb", async () => {
