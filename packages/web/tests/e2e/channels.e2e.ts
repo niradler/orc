@@ -256,6 +256,7 @@ for (const width of [1440, 390]) {
 for (const width of [1440, 390]) {
   test(`Remove channel connection with confirmation at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 900 });
+    await apiPatch(request, "/settings", { theme: "dark" });
     await gotoView(page, "settings");
     await settingsSection(page, "channels");
     await page.getByTestId("channel-add").click();
@@ -275,6 +276,19 @@ for (const width of [1440, 390]) {
       await page.screenshot({ path: `../../.claude/docs/channels-remove-confirm-${width}.png` });
       await dialog.getByTestId("confirm-dialog-cancel").click();
       await expect(page.getByTestId(`channel-row-${id}`)).toBeVisible();
+      await toggleThemeInPlace(page);
+      await editor.getByTestId("channel-remove").scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: `../../.claude/docs/channels-remove-control-light-${width}.png`,
+      });
+      await editor.getByTestId("channel-remove").click();
+      await expect(dialog).toContainText("Remove connection");
+      await page.screenshot({
+        path: `../../.claude/docs/channels-remove-confirm-light-${width}.png`,
+      });
+      await dialog.getByTestId("confirm-dialog-cancel").click();
+      await expect(page.getByTestId(`channel-row-${id}`)).toBeVisible();
+      await toggleThemeInPlace(page);
       await editor.getByTestId("channel-remove").click();
       await page.getByTestId("confirm-dialog-confirm").click();
       await expect(
