@@ -3,7 +3,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ulid } from "@orcai/core/ids";
-import { getDb } from "@orcai/db/client";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { kbDigestCommand, kbDigestJobName } from "@orcai/db/kb-digest";
 import { job_runs, sessions } from "@orcai/db/schema";
 import { startScheduler, stopScheduler } from "@orcai/runner/scheduler";
 import { eq } from "drizzle-orm";
@@ -517,5 +518,82 @@ describe("Jobs CRUD", () => {
       expect(session).toBeDefined();
       expect(session?.job_run_id).toBeNull();
     });
+
+    test("deletes a digest job whose knowledge base is gone and keeps a live KB's digest job", async () => {
+      const sqlite = getSqlite();
+      const now = Date.now();
+      sqlite
+        .query("INSERT INTO knowledge_bases(id,name,created_at,updated_at) VALUES(?,?,?,?)")
+        .run("kb-live", "Live KB", now, now);
+      const insertJob = (id: string, kbId: string) =>
+        sqlite
+          .query(
+            "INSERT INTO jobs(id,name,command,trigger_type,created_at,updated_at) VALUES(?,?,?,'manual',?,?)",
+          )
+          .run(id, kbDigestJobName(kbId), kbDigestCommand(kbId), now, now);
+      insertJob("job-orphan-digest", "kb-gone");
+      insertJob("job-live-digest", "kb-live");
+
+      expect((await req(app, "DELETE", "/jobs/job-orphan-digest")).status).toBe(204);
+      expect((await req(app, "GET", "/jobs/job-orphan-digest")).status).toBe(404);
+      const live = await req(app, "DELETE", "/jobs/job-live-digest");
+      expect(live.status).toBe(400);
+      expect((await live.json()).error).toContain("remove the digest from the knowledge base");
+    });
+  });
+
+  test("names the job and project that already use a job name", async () => {
+    const owner = await (await req(app, "POST", "/projects", { name: "dup-name-owner" })).json();
+    const other = await (await req(app, "POST", "/projects", { name: "dup-name-other" })).json();
+    const first = await req(app, "POST", "/jobs", {
+      name: "shared-job-name",
+      command: "echo one",
+      trigger_type: "manual",
+      project_id: owner.id,
+    });
+    expect(first.status).toBe(201);
+    const dup = await req(app, "POST", "/jobs", {
+      name: "shared-job-name",
+      command: "echo two",
+      trigger_type: "manual",
+      project_id: other.id,
+    });
+    expect(dup.status).toBe(409);
+    expect((await dup.json()).error).toBe(
+      'Job name "shared-job-name" is already used by a job in project "dup-name-owner"',
+    );
+    const second = await (
+      await req(app, "POST", "/jobs", {
+        name: "other-job-name",
+        command: "echo two",
+        trigger_type: "manual",
+      })
+    ).json();
+    const rename = await req(app, "PATCH", `/jobs/${second.id}`, { name: "shared-job-name" });
+    expect(rename.status).toBe(409);
+    expect((await rename.json()).error).toContain('project "dup-name-owner"');
+    expect((await req(app, "PATCH", `/jobs/${second.id}`, { name: "other-job-name" })).status).toBe(
+      200,
+    );
+    getSqlite()
+      .query("INSERT INTO assistant_bindings(instance_id,project_id) VALUES(?,?)")
+      .run("dup-name-helper", owner.id);
+    try {
+      const hidden = await req(
+        app,
+        "POST",
+        "/jobs",
+        { name: "shared-job-name", command: "echo three", trigger_type: "manual" },
+        { "X-ORC-Session": "dup-name-agent" },
+      );
+      expect(hidden.status).toBe(409);
+      expect((await hidden.json()).error).toBe(
+        'Job name "shared-job-name" is already used by another job',
+      );
+    } finally {
+      getSqlite()
+        .query("DELETE FROM assistant_bindings WHERE instance_id=?")
+        .run("dup-name-helper");
+    }
   });
 });

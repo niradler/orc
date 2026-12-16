@@ -146,6 +146,7 @@ export function githubTransport(
     let socket: WebSocket | undefined;
     let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let opening: Promise<void> | undefined;
 
     const request = async (method: string, path: string, body?: Record<string, unknown>) => {
       let result: Response;
@@ -225,27 +226,9 @@ export function githubTransport(
           return;
         }
         const account = await this.identity();
-        const previous = state?.loadCursor();
-        if (previous && threadNumber.test(previous)) await removeHook(`${hooks}/${previous}`);
-        const created = await request("POST", hooks, {
-          name: "cli",
-          events,
-          active: false,
-          config: {
-            url: "",
-            content_type: "json",
-            insecure_ssl: "0",
-            secret: secret.toString("hex"),
-          },
-        });
-        const id = numberId(created.id);
-        if (!id) throw new ProviderFailure("invalid_response");
-        hook = `${hooks}/${id}`;
-        state?.saveCursor(id);
-        const url = typeof created.ws_url === "string" ? URL.parse(created.ws_url) : null;
-        if (!url || !acceptsRelay(url)) throw new ProviderFailure("invalid_socket_url");
+        let attempt = 0;
 
-        const connect = async (): Promise<void> => {
+        const connect = async (url: URL): Promise<void> => {
           const current = new WebSocket(url.href, { headers: { Authorization: token } });
           socket = current;
           const opened = new Promise<void>((resolve, reject) => {
@@ -287,33 +270,78 @@ export function githubTransport(
           current.addEventListener(
             "close",
             () => {
-              if (!stopped && socket === current) reconnect();
+              if (!stopped && socket === current) reconnect("socket_disconnected");
             },
             { once: true },
           );
         };
 
-        const reconnect = () => {
-          failed("socket_disconnected");
-          retry = setTimeout(() => {
-            if (stopped) return;
-            void connect().then(
-              () => {
-                if (!stopped && socket?.readyState === WebSocket.OPEN) failed("");
-              },
-              () => {
-                if (!stopped) reconnect();
-              },
-            );
-          }, 5000);
+        const open = async () => {
+          const previous = socket;
+          socket = undefined;
+          previous?.close();
+          const saved = state?.loadCursor();
+          const stale = hook ?? (saved && threadNumber.test(saved) ? `${hooks}/${saved}` : "");
+          if (stale) await removeHook(stale);
+          hook = undefined;
+          const created = await request("POST", hooks, {
+            name: "cli",
+            events,
+            active: false,
+            config: {
+              url: "",
+              content_type: "json",
+              insecure_ssl: "0",
+              secret: secret.toString("hex"),
+            },
+          });
+          const id = numberId(created.id);
+          if (!id) throw new ProviderFailure("invalid_response");
+          hook = `${hooks}/${id}`;
+          state?.saveCursor(id);
+          const url = typeof created.ws_url === "string" ? URL.parse(created.ws_url) : null;
+          if (!url || !acceptsRelay(url)) throw new ProviderFailure("invalid_socket_url");
+          await connect(url);
+          await request("PATCH", hook, { active: true });
+        };
+
+        const reconnect = (code: string) => {
+          failed(code);
+          clearTimeout(retry);
+          retry = setTimeout(
+            () => {
+              if (stopped) return;
+              const previous = opening;
+              opening = (async () => {
+                await previous?.catch(() => {});
+                if (!stopped) await open();
+              })();
+              void opening.then(
+                () => {
+                  attempt = 0;
+                  if (!stopped && socket?.readyState === WebSocket.OPEN) failed("");
+                },
+                (error) => {
+                  attempt++;
+                  if (!stopped)
+                    reconnect(
+                      error instanceof ProviderFailure ? error.message : "socket_connect_failed",
+                    );
+                },
+              );
+            },
+            Math.min(5000 * 2 ** attempt, 300_000),
+          );
           retry.unref();
         };
-        await connect();
-        await request("PATCH", hook, { active: true });
+        opening = open();
+        await opening;
+        failed("");
       },
       async stop() {
         stopped = true;
         clearTimeout(retry);
+        await opening?.catch(() => {});
         socket?.close();
         if (hook) await removeHook(hook);
       },

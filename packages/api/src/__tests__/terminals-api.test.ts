@@ -521,6 +521,19 @@ describe("POST /terminals", () => {
     await req(app, "DELETE", `/terminals/${body.id}`);
   });
 
+  test("starts in the project's folder when only the project is given", async () => {
+    const scope = join(root, "project-default");
+    mkdirSync(scope, { recursive: true });
+    const project = await (
+      await req(app, "POST", "/projects", { name: "terminal-default", scope })
+    ).json();
+    const res = await req(app, "POST", "/terminals", { kind: "shell", project_id: project.id });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).toMatchObject({ cwd: scope, project_id: project.id });
+    await req(app, "DELETE", `/terminals/${body.id}`);
+  });
+
   test("rejects a cwd that is not a directory", async () => {
     const res = await req(app, "POST", "/terminals", {
       kind: "shell",

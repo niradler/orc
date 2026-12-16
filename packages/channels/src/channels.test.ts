@@ -11,7 +11,7 @@ import {
 } from "@orcai/core/channels";
 import { resetConfig } from "@orcai/core/config";
 import { ChannelStore } from "@orcai/db/channels";
-import type { ChannelTransport } from "./providers/base.js";
+import { type ChannelTransport, ProviderFailure } from "./providers/base.js";
 import { channelProvider } from "./providers/registry.js";
 import { routeMessage } from "./routing.js";
 import { ChannelService } from "./service.js";
@@ -333,6 +333,66 @@ test("Telegram polling conflicts remain stopped until an explicit configuration 
   );
   await service.save({ ...service.connection("conflict"), credentials: {} });
   expect(starts).toBe(2);
+  await service.stop();
+  db.close();
+});
+
+test("a transport stuck in error is restarted with backoff and saving restarts only a failing one", async () => {
+  const db = new Database(":memory:");
+  let now = 1_000_000;
+  let starts = 0;
+  let stops = 0;
+  let mode: "fail" | "throw" | "ok" = "fail";
+  let report: (code: string) => void = () => {};
+  const transport: ChannelTransport = {
+    identity: async () => ({ id: "bot", name: "bot" }),
+    send: async () => "1",
+    edit: async () => {},
+    start: async (_receive, fail) => {
+      starts++;
+      report = fail;
+      if (mode === "throw") throw new ProviderFailure("socket_connect_failed");
+      fail(mode === "fail" ? "socket_disconnected" : "");
+    },
+    stop: async () => {
+      stops++;
+    },
+  };
+  const service = new ChannelService(
+    new ChannelStore(db),
+    () => transport,
+    () => now,
+  );
+  const step = async (ms: number) => {
+    now += ms;
+    await service.reconcile();
+    return starts;
+  };
+  await service.save({
+    id: "stuck",
+    name: "stuck",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "stuck" },
+  });
+  expect(starts).toBe(1);
+  expect(await step(0)).toBe(1);
+  expect(await step(60_000)).toBe(2);
+  expect(await step(30_000)).toBe(2);
+  mode = "throw";
+  expect(await step(30_000)).toBe(3);
+  expect(await step(120_000)).toBe(4);
+  expect(await step(120_000)).toBe(4);
+  mode = "ok";
+  expect(await step(120_000)).toBe(5);
+  expect(service.list().find((c) => c.id === "stuck")?.status).toBe("ready");
+  expect(await step(3_600_000)).toBe(5);
+  const stopped = stops;
+  await service.save({ ...service.connection("stuck"), credentials: {} });
+  expect([starts, stops]).toEqual([5, stopped]);
+  report("socket_disconnected");
+  await service.save({ ...service.connection("stuck"), credentials: {} });
+  expect([starts, stops]).toEqual([6, stopped + 1]);
   await service.stop();
   db.close();
 });

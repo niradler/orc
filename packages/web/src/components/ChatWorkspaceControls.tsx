@@ -26,6 +26,7 @@ import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useChat } from "@/hooks/useChat";
+import { useProjects } from "@/hooks/useProjects";
 import { useSsh } from "@/hooks/useSsh";
 import {
   branchChipLabel,
@@ -49,8 +50,15 @@ export function ChatWorkspaceControls() {
     setWorkspacePickerOpen: setBrowse,
     openWorkspacePicker,
     workspacePickerSession,
+    projectId,
   } = useChat();
   const { data: ssh } = useSsh();
+  const projects = useProjects();
+  const project = projects.data?.find(
+    (candidate) => candidate.id === projectId && candidate.status !== "archived",
+  );
+  const projectHost = project?.host === "local" ? null : (project?.host ?? ssh?.host ?? null);
+  const projectFolder = projectHost === (ssh?.host ?? null) ? project?.scope : undefined;
   const [folderOpen, setFolderOpen] = useState(false);
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchScreen, setBranchScreen] = useState<"run" | "base">("run");
@@ -142,9 +150,18 @@ export function ChatWorkspaceControls() {
   }, [branchOpen, branchScreen]);
   useEffect(() => {
     // No host: a new chat follows the server-wide execution host until the user pins one.
-    if (ssh && !workspace && !thread && !streaming)
-      setWorkspace({ cwd: folderHistory(ssh.host).last, worktree: false });
-  }, [ssh, workspace, thread, streaming, setWorkspace]);
+    if (ssh && !workspace && !thread && !streaming && !(projectId && projects.isPending))
+      setWorkspace({ cwd: projectFolder || folderHistory(ssh.host).last, worktree: false });
+  }, [
+    ssh,
+    workspace,
+    thread,
+    streaming,
+    setWorkspace,
+    projectId,
+    projects.isPending,
+    projectFolder,
+  ]);
   // A running conversation keeps its execution folder; show where it runs and
   // the checkout's branch instead of the new-chat pickers.
   if (thread) return <SessionWorkspace thread={thread} />;

@@ -482,6 +482,40 @@ test("independent sessions nest under the session that started them, in a tree",
   expect(chatHistoryList([], [], loop, []).map((entry) => entry.id)).toHaveLength(1);
 });
 
+test("a session started from a chat in another project still lists under its own project", () => {
+  const coordinator = {
+    ...saved,
+    id: "90000000-0000-4000-8000-000000000020",
+    title: "Coordinator",
+    sourceId: null,
+    runtimeId: null,
+    projectId: null,
+  };
+  const worker = {
+    ...saved,
+    id: "90000000-0000-4000-8000-000000000021",
+    title: "Worker",
+    sourceId: null,
+    runtimeId: null,
+    projectId: "shop",
+    spawnedFrom: coordinator.id,
+  };
+  const helper = {
+    ...worker,
+    id: "90000000-0000-4000-8000-000000000022",
+    title: "Helper",
+    spawnedFrom: worker.id,
+  };
+  const ids = (scope: string) =>
+    chatHistoryList([], [coordinator, worker, helper], [], [], "", scope).map((entry) => [
+      entry.id,
+      entry.children?.map((child) => child.id),
+    ]);
+  expect(ids("shop")).toEqual([[`chat:${worker.id}`, [`chat:${helper.id}`]]]);
+  expect(ids("unassigned")).toEqual([[`chat:${coordinator.id}`, [`chat:${worker.id}`]]]);
+  expect(ids("all")).toEqual([[`chat:${coordinator.id}`, [`chat:${worker.id}`]]]);
+});
+
 test("folder groups with the same name show enough of the path to tell them apart", () => {
   const folders = ["/tmp/a/e330/repo", "/tmp/a/e330b/repo", "/Users/nir/orc", null];
   expect(folders.map((cwd) => folderLabel(cwd, folders))).toEqual([

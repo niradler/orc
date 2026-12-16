@@ -1,5 +1,5 @@
 import { changes } from "@orcai/core/changes";
-import type { ExecHost } from "@orcai/core/exec-host";
+import { type ExecHost, hostAlias, resolveProjectHost } from "@orcai/core/exec-host";
 import { createJobOutputRedactor } from "@orcai/core/job-environment";
 import { createLogger } from "@orcai/core/logger";
 import { getRegisteredSecrets, redactRegisteredSecrets } from "@orcai/core/secret-redactor";
@@ -72,6 +72,15 @@ export function projectById(projectId: string): WorkspaceProject | null {
     .query<Record<string, unknown>, [string]>("SELECT * FROM projects WHERE id = ?")
     .get(projectId);
   return row ? (row as unknown as WorkspaceProject) : null;
+}
+
+export function projectFolderOn(
+  projectId: string | null | undefined,
+  host: ExecHost,
+): string | undefined {
+  const project = projectId ? projectById(projectId) : null;
+  if (!project?.scope || project.status !== "active") return undefined;
+  return resolveProjectHost(project.host) === hostAlias(host) ? project.scope : undefined;
 }
 
 export function projectWorkspaceConfig(project: WorkspaceProject): WorkspaceEnvironment {

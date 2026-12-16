@@ -108,7 +108,7 @@ import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orcai/core/ttl";
 import type { TaskStatus } from "@orcai/core/types";
 import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orcai/core/types";
 import { AuditLog } from "@orcai/db/audit";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { projectKbCount } from "@orcai/db/kb";
 import { KbDigestStore } from "@orcai/db/kb-digest";
 import {
@@ -1673,6 +1673,7 @@ export const toolDefinitions = [
     inputSchema: z.object({
       q: z.string().optional().describe("Keyword search on name and description"),
       source: z.enum(["builtin", "user", "project", "template"]).optional(),
+      project: z.string().optional().describe("Project whose folder's .orc/flows to include"),
     }),
   },
   {
@@ -1680,6 +1681,7 @@ export const toolDefinitions = [
     description: "Read a flow definition by name — its nodes, edges, limits and entry point.",
     inputSchema: z.object({
       name: z.string().describe("Flow name (e.g. 'orc-default')"),
+      project: z.string().optional().describe("Project whose folder's .orc/flows to include"),
     }),
   },
   {
@@ -4803,9 +4805,10 @@ async function runTool(
     }
 
     case "flow_list": {
-      const { q, source } = args as {
+      const { q, source, project } = args as {
         q?: string;
         source?: "builtin" | "user" | "project" | "template";
+        project?: string;
       };
       if (source === "template") {
         const flows = templateCatalog()
@@ -4823,11 +4826,15 @@ async function runTool(
           : "No templates found.";
       }
       const { listFlows, listBrokenFlows } = await import("@orcai/core/flow-service");
+      const projectId = project ? (resolveProjectId(project)?.id ?? null) : null;
+      if (projectId) projectAccess().require(projectId);
+      const projectDir = projectFolder(projectId);
       const flows = listFlows({
         ...(q ? { q } : {}),
         ...(source ? { source } : {}),
+        projectDir,
       });
-      const broken = listBrokenFlows();
+      const broken = listBrokenFlows(projectDir);
       setData?.({ flows, broken });
       if (flows.length === 0) return "No flows found.";
       const lines = flows.map(
@@ -4844,9 +4851,11 @@ async function runTool(
     }
 
     case "flow_read": {
-      const { name: flowName } = args as { name: string };
+      const { name: flowName, project } = args as { name: string; project?: string };
       const { readFlow } = await import("@orcai/core/flow-service");
-      const flow = readFlow(flowName);
+      const projectId = project ? (resolveProjectId(project)?.id ?? null) : null;
+      if (projectId) projectAccess().require(projectId);
+      const flow = readFlow(flowName, projectFolder(projectId));
       if (!flow) {
         setData?.({ name: flowName, found: false });
         return `Flow not found: ${flowName}`;
@@ -4922,7 +4931,8 @@ async function runTool(
           .where(eq(tasks.id, taskId));
       } else {
         const { readFlow } = await import("@orcai/core/flow-service");
-        if (!readFlow(flowName as string)) return `Flow not found: ${flowName}`;
+        if (!readFlow(flowName as string, projectFolder(target.project_id)))
+          return `Flow not found: ${flowName}`;
         await db
           .update(tasks)
           .set({

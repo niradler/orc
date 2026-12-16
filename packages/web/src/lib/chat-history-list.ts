@@ -415,6 +415,9 @@ export function chatHistoryList(
       entry.children = entry.children?.filter((child) => heads.has(child.id));
     }
   }
+  const inScope = (entry: ChatHistoryEntry) =>
+    projectScope === "all" ||
+    (projectScope === "unassigned" ? entry.projectId === null : entry.projectId === projectScope);
   return entries
     .filter((entry) =>
       heads
@@ -422,14 +425,17 @@ export function chatHistoryList(
         : !(entry.kind === "local" && entry.tab.thread?.assistant) &&
           !(entry.kind === "saved" && entry.thread.assistantId),
     )
-    .filter((entry) => !nested.has(entry))
-    .filter(
-      (entry) =>
-        projectScope === "all" ||
-        (projectScope === "unassigned"
-          ? entry.projectId === null
-          : entry.projectId === projectScope),
-    )
+    .filter((entry) => {
+      if (!nested.has(entry)) return inScope(entry);
+      if (projectScope === "all" || !inScope(entry)) return false;
+      // A spawned session whose starter is in another project is a top-level row of its own scope.
+      for (let at = entry; nested.has(at); ) {
+        const parent = parentOf.get(at);
+        if (!at.spawned || !parent || inScope(parent)) return false;
+        at = parent;
+      }
+      return true;
+    })
     .filter(
       (entry) =>
         [entry, ...(entry.children ?? [])].some(

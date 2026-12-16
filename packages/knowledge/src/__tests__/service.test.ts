@@ -584,6 +584,57 @@ describe("jobs", () => {
     expect(svc.status().embedding.pending_chunks).toBe(0);
   });
 
+  test("a short document with the top semantic chunk outranks a long document of weaker chunks", async () => {
+    await svc.stop();
+    svc.close();
+    const emb = fakeEmbedder();
+    emb.embed = async (texts) =>
+      texts.map((t) => {
+        const section = /section(\d+)/i.exec(t);
+        const near = /near(\d+)/i.exec(t);
+        const angle = section
+          ? 0.1 + 0.02 * Number(section[1])
+          : near
+            ? 0.01 * (Number(near[1]) + 1)
+            : 0;
+        return [Math.cos(angle), Math.sin(angle), ...new Array(14).fill(0)];
+      });
+    svc = await open(emb);
+    const kb = svc.createKb(human(), { name: "K", project_id: null });
+    svc.createDocument(human(), kb.id, { title: "Short", content: "alpha" });
+    for (let i = 0; i < 4; i++)
+      svc.createDocument(human(), kb.id, { title: `Near ${i}`, content: `near${i}` });
+    const long = svc.createDocument(human(), kb.id, {
+      title: "Long",
+      content: Array.from(
+        { length: 30 },
+        (_, i) => `## Section${i}\n\n${`section${i} filler text `.repeat(90)}`,
+      ).join("\n\n"),
+    });
+    await svc.jobs.idle();
+    expect(svc.engine.idx.documentChunks(long.id)).toHaveLength(30);
+    const res = await svc.search(human(), { query: "alpha", mode: "semantic" });
+    const titles = res.hits.map((h) => h.title);
+    expect(titles[0]).toBe("Short");
+    expect(titles.indexOf("Long")).toBe(5);
+  });
+
+  test("lexical search adds a bonus for only the next two chunks of a document", async () => {
+    const kb = svc.createKb(human(), { name: "K", project_id: null });
+    const long = svc.createDocument(human(), kb.id, {
+      title: "Long",
+      content: Array.from(
+        { length: 30 },
+        (_, i) => `## Part ${i}\n\n${`zebra filler text ${i} `.repeat(90)}`,
+      ).join("\n\n"),
+    });
+    await svc.jobs.idle();
+    expect(svc.engine.idx.documentChunks(long.id)).toHaveLength(30);
+    const res = await svc.search(human(), { query: "zebra", mode: "lexical" });
+    expect(res.hits.map((h) => h.title)).toEqual(["Long"]);
+    expect(res.hits[0]?.score).toBe(Number((1 / 61 + 0.1 * (1 / 62 + 1 / 63)).toFixed(6)));
+  });
+
   test("hybrid search with embeddings; vectors are reused across restarts", async () => {
     await svc.stop();
     svc.close();

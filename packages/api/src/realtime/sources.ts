@@ -4,7 +4,7 @@ import { getUserAgentsDir } from "@orcai/core/agent-service";
 import { type ChangeResource, changes } from "@orcai/core/changes";
 import { globalConfigPath, resetConfig } from "@orcai/core/config";
 import { type ExecHost, hostExec } from "@orcai/core/exec-host";
-import { getProjectFlowsDir, getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
+import { getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
 import { userHome } from "@orcai/core/home";
 import { createLogger } from "@orcai/core/logger";
 import { getPackagesDir } from "@orcai/core/package-service";
@@ -219,8 +219,7 @@ export function retainChangeSources(): () => void {
       join(process.cwd(), ".apm", "agents"),
     ])
       register(path, ["agents"]);
-    for (const path of [getUserFlowsDir(), getProjectFlowsDir()])
-      register(path, ["flows"], reloadFlows);
+    register(getUserFlowsDir(), ["flows"], reloadFlows);
     register(getPackagesDir(), ["packages", "agents", "skills"], reloadCache);
     register(
       globalConfigPath(),

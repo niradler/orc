@@ -89,6 +89,8 @@ export default function Dashboard({ projectId: savedProjectId }: DashboardProps)
     queryKey: WORKSPACE_PREFERENCES_KEY,
     queryFn: api.settings.get,
   });
+  const inventory = useQuery({ queryKey: ["agent-instances"], queryFn: api.agentInstances.list });
+  const agentFolders = Object.values(inventory.data?.folders ?? {});
   const [holdSetup, setHoldSetup] = useState(false);
   const sessionsQuery = useLiveSessions(false, scopeParams?.project_id);
   const usageQuery = useQuery({
@@ -137,7 +139,8 @@ export default function Dashboard({ projectId: savedProjectId }: DashboardProps)
   const showFirstRun =
     holdSetup ||
     (Array.isArray(projects) &&
-      projects.length === 0 &&
+      !inventory.isPending &&
+      projects.every((project) => agentFolders.includes(project.scope ?? "")) &&
       preferences !== undefined &&
       preferences.setup_dismissed !== true);
 

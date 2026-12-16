@@ -185,7 +185,15 @@ app.openapi(
     request: json(KbCreateSchema),
     responses: { 201: ok("Created")[200] },
   }),
-  async (c) => c.json((await svc()).createKb(kbContext(c), c.req.valid("json")), 201),
+  async (c) => {
+    const ctx = kbContext(c);
+    const body = c.req.valid("json");
+    if (body.project_id && (ctx.actor.session_id || ctx.source === "mcp"))
+      new AgentProjectAccess(getSqlite(), ctx.actor.session_id ?? "unbound-mcp").require(
+        body.project_id,
+      );
+    return c.json((await svc()).createKb(ctx, body), 201);
+  },
 );
 
 app.openapi(

@@ -1,7 +1,11 @@
 import { configuredApiSecret, loadConfig, resolveApiBase } from "@orcai/core/config";
 import type { RuleDecision, RuleEvent } from "@orcai/core/rules";
 import { sessionExecHost } from "./execution-host.js";
-import { openCodeSessionEnv, resolveOpenCodePluginDir } from "./opencode-config.js";
+import {
+  openCodeMajorVersion,
+  openCodeSessionEnv,
+  resolveOpenCodePluginDir,
+} from "./opencode-config.js";
 import type { SessionOpts } from "./types.js";
 
 export type SessionRuleGuard = {
@@ -97,6 +101,14 @@ export async function sessionRules(backend: string, opts: SessionOpts): Promise<
       return { ...opts, interactive: true };
     if (agent === "opencode") {
       const pluginDir = policies.length ? resolveOpenCodePluginDir() : undefined;
+      const configured = config.agent_loop.acp_commands?.opencode;
+      const openCodeMajor = await openCodeMajorVersion(
+        sessionExecHost(opts),
+        configured
+          ? [configured.command, ...configured.args]
+          : [opts.providerExecutable ?? "opencode", "acp"],
+        opts.env,
+      );
       return {
         ...opts,
         env: openCodeSessionEnv({
@@ -107,6 +119,7 @@ export async function sessionRules(backend: string, opts: SessionOpts): Promise<
           apiBase: resolveApiBase(config),
           apiSecret: configuredApiSecret(config.api.secret),
           existingEnv: opts.env,
+          openCodeMajor,
         }),
       };
     }

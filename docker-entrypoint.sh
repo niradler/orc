@@ -41,7 +41,8 @@ adopt_legacy() {
       }
     done
   fi
-  for name in config.json secret.key knowledge; do
+  for name in config.json secret.key knowledge flows agents packages skill-imports \
+    skill-local-imports agent-setups package-commands; do
     if [ -e "$legacy/$name" ] && [ ! -e "$ORC_HOME/$name" ]; then
       mv "$legacy/$name" "$ORC_HOME/$name" || {
         printf 'orc: could not move %s/%s to %s; refusing to start\n' "$legacy" "$name" "$ORC_HOME" >&2

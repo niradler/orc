@@ -190,7 +190,8 @@ export class Searcher {
       if (!doc || !kb || c.revision !== doc.revision) continue;
       const r = ranked.get(doc.id) ?? { doc, kb, score: 0, matched: new Set(), chunks: [] };
       const s = fused.get(c.id) ?? 0;
-      r.score = r.chunks.length ? r.score + s * 0.1 : s;
+      if (!r.chunks.length) r.score = s;
+      else if (mode !== "semantic" && r.chunks.length <= 2) r.score += s * 0.1;
       for (const m of matched.get(c.id) ?? []) r.matched.add(m);
       r.chunks.push(c.id);
       ranked.set(doc.id, r);

@@ -311,6 +311,15 @@ test("suggestions compare independent reviewed tasks in one bounded batch", asyn
   ).toEqual({ n: 2 });
   expect((await f.fire()).skipped).toBe("empty");
 });
+test("an economical run's token budget fits the bundled five-step learning flow", async () => {
+  const f = await fixture("suggest");
+  const row = required(
+    getSqlite()
+      .query<{ definition: string }, [string]>("SELECT definition FROM factory_runs WHERE id=?")
+      .get(f.run),
+  );
+  expect(JSON.parse(row.definition).limits.max_tokens).toBe(60000);
+});
 test("approved exact lesson, duplicate delivery and invalidated source", async () => {
   const f = await fixture("approve");
   expect(f.receipt().decision).toBeNull();

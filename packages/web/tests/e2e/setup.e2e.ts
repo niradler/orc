@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { gotoView } from "./_helpers";
+import { apiGet, gotoView } from "./_helpers";
 
 /**
  * First-run setup (issue #451). The screen must reflect a fresh workspace, so
@@ -163,6 +163,30 @@ test.describe("first-run setup", () => {
     await expect(page.getByTestId("first-run-suggestion-0")).toContainText("12 sessions");
     await expect(page.getByTestId("first-run-suggestion-1")).toContainText("blog");
     await expect(page.getByTestId("first-run-phone-link")).toBeVisible();
+  });
+
+  test("shows on a fresh home whose only project is the Assistant's own", async ({
+    page,
+    request,
+  }) => {
+    await mockFreshWorkspace(page);
+    const { folders } = await apiGet<{ folders: Record<string, string> }>(
+      request,
+      "/agent-instances",
+    );
+    const { projects } = await apiGet<{ projects: { scope: string | null }[] }>(
+      request,
+      "/projects?limit=100",
+    );
+    const own = projects.filter((project) => project.scope === folders.assistant);
+    expect(own).toHaveLength(1);
+    await page.route("**/api/projects*", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { projects: own, offset: 0, limit: 100, next_offset: null } })
+        : route.continue(),
+    );
+    await gotoView(page, "activity");
+    await expect(page.getByTestId("first-run-setup")).toBeVisible();
   });
 
   test("one click creates the selected suggested projects", async ({ page }) => {

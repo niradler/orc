@@ -1049,6 +1049,7 @@ function startFlowForTaskUnlocked(
     flowOverride: inlineOverride,
     flowName: opts?.flowName ?? task.flow_name,
     defaultFlowName: config.agent_loop.default_flow,
+    projectDir: projectScope(task.project_id),
   });
   if ("error" in resolved) {
     writeTaskComment(taskId, `Cannot start flow: ${resolved.error}`, "system");
