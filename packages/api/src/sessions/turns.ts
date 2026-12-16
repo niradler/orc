@@ -29,6 +29,7 @@ export type ChatControl = {
   canSteer(target: ChatTarget): boolean;
   stop(threadId: string): boolean;
   running(threadId: string): boolean;
+  resident?: (threadId: string) => boolean;
   waiting(threadId: string): "question" | "approval" | null;
   question?: (threadId: string) => { runId: string; question: ChatQuestion } | null;
   full(): boolean;

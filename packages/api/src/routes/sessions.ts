@@ -593,7 +593,58 @@ async function toLiveDtos(rows: GatewayRow[]) {
       host: r.execution_host,
     })),
   );
+  const chatThreads = rows.length
+    ? getSqlite()
+        .query<
+          {
+            id: string;
+            title: string;
+            backend: string | null;
+            host: string | null;
+            runtimeId: string | null;
+            sourceId: string | null;
+          },
+          [string, string]
+        >(
+          `SELECT id, title, json_extract(data, '$.backend') AS backend,
+            json_extract(data, '$.host') AS host, json_extract(data, '$.runtimeId') AS runtimeId,
+            json_extract(data, '$.sourceId') AS sourceId
+          FROM chat_threads WHERE json_valid(data) AND (
+            json_extract(data, '$.sourceId') IN (SELECT value FROM json_each(?))
+            OR json_extract(data, '$.runtimeId') IN (SELECT value FROM json_each(?)))
+          ORDER BY updated_at DESC`,
+        )
+        .all(
+          JSON.stringify(rows.map((r) => r.id)),
+          JSON.stringify(rows.flatMap((r) => r.runtime_session_id ?? [])),
+        )
+    : [];
+  const threadKey = (backend: string, host: string | null, runtimeId: string) =>
+    `${sessionMessageBackend(backend)}\0${normalizeHost(host)}\0${runtimeId}`;
+  const threadBySource = new Map<string, (typeof chatThreads)[number]>();
+  const threadByNative = new Map<string, (typeof chatThreads)[number]>();
+  for (const thread of chatThreads) {
+    if (thread.sourceId && !threadBySource.has(thread.sourceId))
+      threadBySource.set(thread.sourceId, thread);
+    const key =
+      thread.runtimeId && thread.backend
+        ? threadKey(thread.backend, thread.host, thread.runtimeId)
+        : null;
+    if (key && !threadByNative.has(key)) threadByNative.set(key, thread);
+  }
   return rows.map((r) => {
+    const thread =
+      threadBySource.get(r.id) ??
+      (r.runtime_session_id
+        ? threadByNative.get(threadKey(r.backend, r.execution_host ?? null, r.runtime_session_id))
+        : undefined);
+    const status = thread
+      ? chatControl().running(thread.id)
+        ? "running"
+        : r.status === "stopped" && chatControl().resident?.(thread.id)
+          ? "idle"
+          : r.status
+      : r.status;
     const handoff = handoffsBySession.get(r.id);
     const sendRow = sendsBySession.get(r.id);
     const send = sendRow ? sendDto(sendRow) : null;
@@ -614,7 +665,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
             nativeKey(r.backend, r.execution_host ?? null, r.spawned_from_session_id),
           ) ?? null)
         : null,
-      name: r.display_title ?? r.title ?? null,
+      name: thread?.title || r.display_title || r.title || null,
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
       tokens_estimated: r.backend === "cursor" && r.tokens_used != null,
@@ -626,7 +677,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
       cwd: r.cwd ?? null,
       host: r.execution_host ?? null,
       pid: r.pid ?? null,
-      status: r.status,
+      status,
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,

@@ -3,7 +3,7 @@ import { delimiter, join } from "node:path";
 import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
 import { userHome } from "@orcai/core/home";
 import { agentHomes } from "@orcai/core/provider-service";
-import { getDb } from "@orcai/db/client";
+import { getDb, getSqlite } from "@orcai/db/client";
 import { gateway_sessions } from "@orcai/db/schema";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { LIVE_CHAT_ID, oneLine } from "./common.js";
@@ -159,14 +159,31 @@ export async function searchSessions(opts: {
     return h;
   };
 
+  const chatTitled = new Set(
+    getSqlite()
+      .query<{ ref: string | null }, [string, string]>(
+        `SELECT json_extract(data, '$.sourceId') AS ref FROM chat_threads
+          WHERE json_valid(data) AND instr(lower(title), ?) > 0
+        UNION SELECT json_extract(data, '$.runtimeId') FROM chat_threads
+          WHERE json_valid(data) AND instr(lower(title), ?) > 0`,
+      )
+      .all(needle, needle)
+      .flatMap(({ ref }) => ref ?? []),
+  );
   for (const row of dbRows) {
-    const fields: [string, string | null, number][] = [
-      ["title", row.display_title ?? row.title, 5],
-      ["summary", row.summary, 3],
-      ["directory", row.cwd, 1],
+    const matches: [string, boolean, number][] = [
+      [
+        "title",
+        chatTitled.has(row.id) ||
+          chatTitled.has(row.runtime_session_id ?? "") ||
+          !!(row.display_title ?? row.title)?.toLowerCase().includes(needle),
+        5,
+      ],
+      ["summary", !!row.summary?.toLowerCase().includes(needle), 3],
+      ["directory", !!row.cwd?.toLowerCase().includes(needle), 1],
     ];
-    for (const [name, value, weight] of fields) {
-      if (value?.toLowerCase().includes(needle)) {
+    for (const [name, matched, weight] of matches) {
+      if (matched) {
         const h = hit(row);
         h.score += weight;
         h.matched.push(name);
