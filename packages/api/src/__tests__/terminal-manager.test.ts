@@ -497,7 +497,8 @@ describe("restart", () => {
   test("the saved terminal list is private to the user", () => {
     const statePath = join(stagingDir(), "terminals.json");
     setup({ statePath }).manager.create({ launch: launch() });
-    expect(statSync(statePath).mode & 0o777).toBe(0o600);
+    // POSIX mode bits are not honored on Windows; privacy there comes from ACLs.
+    if (process.platform !== "win32") expect(statSync(statePath).mode & 0o777).toBe(0o600);
   });
 
   test("a closed terminal does not come back", () => {

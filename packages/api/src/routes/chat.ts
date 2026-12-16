@@ -92,6 +92,7 @@ import {
   hostAlias,
   hostHome,
   hostRuntime,
+  hostWorkingDir,
   listHostEntries,
   resolveExecHost,
   resolveProjectHost,
@@ -1213,9 +1214,24 @@ export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
 
 export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
   const project = assistantProject(instanceId);
-  const existing = store().latestAssistant(instanceId);
+  const execAlias = hostAlias(resolveExecHost());
+  let existing = store().latestAssistant(instanceId);
   if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
     throw new ConflictError("Persistent agent conversation ownership mismatch.");
+  if (existing && existing.host !== execAlias) {
+    // Re-anchor a thread created before the Assistant followed the execution host;
+    // spawned children would otherwise inherit the stale local host and run in the
+    // container. A native session from the old host cannot be resumed, so the next
+    // turn starts fresh on the configured host (the transcript is preserved).
+    existing = {
+      ...existing,
+      host: execAlias,
+      runtimeId: null,
+      sourceId: null,
+      systemPromptDelivered: undefined,
+    };
+    store().save(existing);
+  }
   void seedAssistant(project, instanceId);
   if (selection && existing && threadRun(existing.id))
     throw new ConflictError("Wait for the current reply to finish before switching sessions.");
@@ -1227,7 +1243,17 @@ export function openAssistant(instanceId: string, selection?: AssistantSelection
       selected.cwd !== project.scope
     )
       throw new NotFoundError("Conversation", selection.threadId);
-    const resumed = store().activateAssistant(instanceId, selected.id);
+    let resumed = store().activateAssistant(instanceId, selected.id);
+    if (resumed.host !== execAlias) {
+      resumed = {
+        ...resumed,
+        host: execAlias,
+        runtimeId: null,
+        sourceId: null,
+        systemPromptDelivered: undefined,
+      };
+      store().save(resumed);
+    }
     rearmAssistantHandoff(instanceId);
     changes.publish("sessions");
     return resumed;
@@ -1241,7 +1267,10 @@ export function openAssistant(instanceId: string, selection?: AssistantSelection
     backend: "claude",
     runtimeId: null,
     cwd: project.scope,
-    host: null,
+    // The Assistant executes on the configured execution host like any chat; its
+    // ORC-side profile stays in project.scope. The session working folder on an
+    // SSH host is resolved in beginTurn (project.scope is container-local there).
+    host: execAlias,
     sourceId: null,
     messages: [],
     updatedAt: Date.now(),
@@ -1296,10 +1325,15 @@ async function seedAssistantJobs(
     const owner = sqlite.query<{ project_id: string | null }, [string]>(
       "SELECT project_id FROM jobs WHERE name = ?",
     );
+    // Routines execute on the configured execution host; on an SSH host the
+    // container-local project scope / orcHome do not exist there, so run in the
+    // host home instead.
+    const routineHost = resolveExecHost();
+    const remoteFolder = routineHost.kind === "ssh" ? await hostHome(routineHost) : null;
     for (const template of [
       {
         ...memoryDigestJob(project.id, project.name, agent),
-        working_dir: builtin ? orcHome() : project.scope,
+        working_dir: remoteFolder ?? (builtin ? orcHome() : project.scope),
       },
       {
         ...morningBriefJob(
@@ -1308,7 +1342,7 @@ async function seedAssistantJobs(
           definition?.profile === BUILTIN_PROFILE ? "assistant" : definition?.profile,
           instanceId,
         ),
-        working_dir: project.scope,
+        working_dir: remoteFolder ?? project.scope,
       },
     ]) {
       if (!routines.includes(template.name)) continue;
@@ -1363,10 +1397,9 @@ app.openapi(
     tags: ["Chat"],
     responses: response,
   }),
-  (c) => {
-    const latest = store().latestAssistant();
-    return c.json(latest ?? currentAssistant());
-  },
+  // Open through openAssistant so a thread created before the Assistant followed the
+  // execution host is re-anchored here too, not only on the first send.
+  (c) => c.json(currentAssistant()),
 );
 
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {
@@ -4504,6 +4537,10 @@ async function beginTurn(
           ...(projectWorkspace?.env ?? {}),
           ...injectedSecrets.env,
         };
+        // The profile is still read from thread.cwd above; only the working folder
+        // moves. A container-local cwd (the Assistant's profile scope, or a child that
+        // inherited it) does not exist on an SSH execution host.
+        const sessionCwd = await hostWorkingDir(execHostFor(thread.host), thread.cwd);
         const opts: SessionOpts = {
           ...(Object.keys(launchEnv).length ? { env: launchEnv } : {}),
           providerId: thread.config.providerId,
@@ -4515,7 +4552,7 @@ async function beginTurn(
           ...(thread.projectId
             ? { humanRequestContext: { projectId: thread.projectId, notify: [] } }
             : {}),
-          cwd: thread.cwd,
+          cwd: sessionCwd,
           executionHost: thread.host,
           autoApprove: thread.config.autoApprove,
           permissionMode: createBackend(thread.backend).capabilities?.permissionModes

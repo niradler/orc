@@ -443,7 +443,10 @@ describe("terminal git panel", () => {
       return { status: response.status, body: await response.json() };
     };
     const previousHome = process.env.HOME;
+    const previousProfile = process.env.USERPROFILE;
     process.env.HOME = home;
+    // userHome() reads USERPROFILE on Windows, so `~` must expand to the fixture home there too.
+    process.env.USERPROFILE = home;
     try {
       const expected = { status: 200, body: { path: "pkg/src/local.ts", directory: false } };
       for (const target of [
@@ -471,6 +474,8 @@ describe("terminal git panel", () => {
     } finally {
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;
+      if (previousProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = previousProfile;
     }
   });
   test("file preview refuses directory aliases outside the checkout or into git metadata", async () => {

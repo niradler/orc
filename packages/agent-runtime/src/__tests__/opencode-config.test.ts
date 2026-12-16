@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -126,19 +126,31 @@ describe("opencode session config", () => {
   });
 
   test("the OpenCode major version comes from the ACP command's --version", async () => {
+    // A real interpreter plus a script works on every OS; an extensionless sh
+    // script is not executable on Windows.
     const fake = (name: string, output: string) => {
-      const path = join(root, name);
+      const path = join(root, `${name}.mjs`);
       writeFileSync(
         path,
-        `#!/bin/sh\nfor arg; do [ "$arg" = "--version" ] && echo "${output}"; done\n`,
+        `if (process.argv.includes("--version")) console.log(${JSON.stringify(output)});\n`,
       );
-      chmodSync(path, 0o755);
       return path;
     };
     const host = { kind: "local" } as const;
-    expect(await openCodeMajorVersion(host, [fake("oc1", "1.19.5"), "acp"])).toBe(1);
-    expect(await openCodeMajorVersion(host, [fake("oc2", "2.3.0"), "acp"])).toBe(2);
-    expect(await openCodeMajorVersion(host, [fake("oc3", "2.1.0"), "acp", "--print-logs"])).toBe(2);
+    expect(await openCodeMajorVersion(host, [process.execPath, fake("oc1", "1.19.5"), "acp"])).toBe(
+      1,
+    );
+    expect(await openCodeMajorVersion(host, [process.execPath, fake("oc2", "2.3.0"), "acp"])).toBe(
+      2,
+    );
+    expect(
+      await openCodeMajorVersion(host, [
+        process.execPath,
+        fake("oc3", "2.1.0"),
+        "acp",
+        "--print-logs",
+      ]),
+    ).toBe(2);
     expect(await openCodeMajorVersion(host, [join(root, "missing-opencode"), "acp"])).toBe(1);
   });
 

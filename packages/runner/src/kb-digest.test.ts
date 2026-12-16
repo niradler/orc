@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { type AgentEvent, registerBackend, type SessionOpts } from "@orcai/agent-runtime";
+import { resetConfig } from "@orcai/core/config";
+import * as execHost from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
 import { createTestDb, getDb, getSqlite } from "@orcai/db/client";
 import { KbDigestStore, kbDigestCommand } from "@orcai/db/kb-digest";
@@ -325,5 +327,79 @@ describe("KB digest runner", () => {
     sqlite.query("DELETE FROM gateway_sessions WHERE id='holder-2'").run();
     expect(await run).toBe("Skipped: no new input since the last run");
     expect(prompts).toEqual([]);
+  });
+
+  test("a digest on an SSH host runs in the host home when its project scope is container-local", async () => {
+    const sqlite = getSqlite();
+    const projectId = "digest-host-project";
+    const projectKbId = "kb-host";
+    const hostJobId = "job-digest-host";
+    const now = Date.now();
+    sqlite
+      .query("INSERT INTO projects(id,name,scope) VALUES (?,?,'/data/assistant')")
+      .run(projectId, "Digest host");
+    getDb()
+      .insert(jobs)
+      .values({
+        id: hostJobId,
+        name: `kb-digest:${projectKbId}`,
+        command: kbDigestCommand(projectKbId),
+        trigger_type: "manual",
+        created_at: new Date(now),
+        updated_at: new Date(now),
+      })
+      .run();
+    sqlite
+      .query(
+        "INSERT INTO knowledge_bases(id,name,description,project_id,created_at,updated_at) VALUES (?, 'Host KB', '', ?, ?, ?)",
+      )
+      .run(projectKbId, projectId, now, now);
+    sqlite
+      .query(
+        "INSERT INTO kb_digests(kb_id,instructions,backend,job_id,created_at,updated_at) VALUES (?, 'Keep it current.', 'codex', ?, ?, ?)",
+      )
+      .run(projectKbId, hostJobId, now, now);
+    const prevHome = process.env.ORC_HOME;
+    const prevSsh = process.env.ORC_SSH_HOST;
+    process.env.ORC_HOME = "/data";
+    process.env.ORC_SSH_HOST = "lab";
+    resetConfig();
+    const homeSpy = spyOn(execHost, "hostHome").mockResolvedValue("/home/nir");
+    try {
+      let seenCwd: string | undefined;
+      await runKbDigest(projectKbId, {
+        runId: newRun(),
+        triggerBy: "manual",
+        timeoutMs: 60_000,
+        runAgent: async (run) => {
+          seenCwd = run.cwd;
+          new KbDigestStore(getSqlite()).complete(
+            tokenOf(run.prompt),
+            "no_change",
+            "nothing new",
+            "codex",
+          );
+          return { trace: "done", runtimeId: null, error: null };
+        },
+      });
+      expect(seenCwd).toBe("/home/nir");
+      const recorded = sqlite
+        .query<{ cwd: string }, [string]>("SELECT cwd FROM gateway_sessions WHERE title = ?")
+        .get(`Digest: Host KB`);
+      expect(recorded?.cwd).toBe("/home/nir");
+    } finally {
+      homeSpy.mockRestore();
+      if (prevHome === undefined) delete process.env.ORC_HOME;
+      else process.env.ORC_HOME = prevHome;
+      if (prevSsh === undefined) delete process.env.ORC_SSH_HOST;
+      else process.env.ORC_SSH_HOST = prevSsh;
+      resetConfig();
+      sqlite.query("DELETE FROM gateway_sessions WHERE project_id=?").run(projectId);
+      sqlite.query("DELETE FROM sessions WHERE project_id=?").run(projectId);
+      sqlite.query("DELETE FROM kb_digests WHERE kb_id=?").run(projectKbId);
+      sqlite.query("DELETE FROM knowledge_bases WHERE id=?").run(projectKbId);
+      sqlite.query("DELETE FROM jobs WHERE id=?").run(hostJobId);
+      sqlite.query("DELETE FROM projects WHERE id=?").run(projectId);
+    }
   });
 });

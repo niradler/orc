@@ -326,6 +326,7 @@ export class AcpSession implements AgentSession {
     private readonly command: readonly string[],
     initial: AgentCapabilities = ACP_CAPABILITIES,
     private readonly guardNativeQuestions = false,
+    private readonly allowOtherAnswers = false,
   ) {
     this.capabilities = { ...initial };
     this.runtimeId = opts.runtimeSessionId;
@@ -536,7 +537,7 @@ export class AcpSession implements AgentSession {
     const id = ulid();
     let form: ReturnType<typeof acpElicitationForm>;
     try {
-      form = acpElicitationForm(id, params);
+      form = acpElicitationForm(id, params, { allowOther: this.allowOtherAnswers });
     } catch (error) {
       this.push({
         type: "system_status",
@@ -548,7 +549,15 @@ export class AcpSession implements AgentSession {
       form.question,
       signal,
       (answers): CreateElicitationResponse => {
-        const content = form.content(answers);
+        let content: ReturnType<typeof form.content>;
+        try {
+          content = form.content(answers);
+        } catch {
+          // An answer that does not fit the form must not throw out of the answer
+          // delivery and end the whole turn; cancel the elicitation so the agent
+          // continues instead.
+          return { action: "cancel" };
+        }
         return content ? { action: "accept", content } : { action: "decline" };
       },
       { action: "cancel" },
@@ -1488,11 +1497,13 @@ function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
       throw new Error(
         "ACPX launch flags do not apply to direct ACP. Configure the ACP command in ORC config.",
       );
+    const isOpenCode = builtin?.name === "opencode" || opts.acpAgent === "opencode";
     const session = new AcpSession(
       opts,
       acpCommand(opts, builtin),
       builtin?.capabilities,
-      builtin?.name === "opencode" || opts.acpAgent === "opencode",
+      isOpenCode,
+      isOpenCode,
     );
     await session.initialize();
     return session;
