@@ -13,6 +13,7 @@ import {
   promptText,
   statusFromMtime,
 } from "./common.js";
+import { FileIndex } from "./file-index.js";
 import { TranscriptScans } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord, SessionWaiting } from "./types.js";
 import { claudeUsageScanner, lifetimeUsage } from "./usage-parsers.js";
@@ -296,6 +297,8 @@ export function claudeAdapter(
     (state) => metaFinish(state.meta),
   );
   const subagentScans = new TranscriptScans(metaScan, metaLine, metaFinish);
+  const files = new FileIndex();
+  const registryCache = new Map<string, { mtime: number; entry: RegistryEntry | null }>();
   const subagentCache = new Map<
     string,
     { mtime: number; title: string | null; parentAgentId?: string }
@@ -309,7 +312,7 @@ export function claudeAdapter(
   return {
     backend: "claude",
     minIntervalMs: 30_000,
-    async list(known) {
+    async list(known, changed) {
       const home = await runtime.home();
       const registryDirs = list(dirs.registry, join(home, ".claude", "sessions"));
       const desktopDir =
@@ -329,9 +332,9 @@ export function claudeAdapter(
       const present = new Set<string>();
       let complete = true;
       for (const projectsDir of projectsDirs) {
-        const files = await runtime.listFiles(projectsDir);
-        complete &&= files.length < LIST_FILES_LIMIT;
-        for (const file of files) {
+        const listed = await files.list(runtime, projectsDir, changed);
+        complete &&= listed.length < LIST_FILES_LIMIT;
+        for (const file of listed) {
           present.add(file.path);
           if (basename(dirname(file.path)) === "subagents") {
             if (file.path.endsWith(".meta.json")) subagentMeta.set(file.path, file.mtimeMs);
@@ -360,7 +363,7 @@ export function claudeAdapter(
       const records = new Map<string, SessionRecord>();
 
       if (desktopDir) {
-        for (const file of await runtime.listFiles(desktopDir)) {
+        for (const file of await files.list(runtime, desktopDir, changed)) {
           if (!basename(file.path).startsWith("local_") || !file.path.endsWith(".json")) continue;
           const path = file.path;
           const mtime = file.mtimeMs;
@@ -415,16 +418,29 @@ export function claudeAdapter(
         ),
       );
       for (const registryDir of registryDirs) {
-        for (const file of await runtime.listFiles(registryDir, 10_000)) {
+        const listed = await files.list(runtime, registryDir, changed, 10_000);
+        if (!changed) {
+          const paths = new Set(listed.map((file) => file.path));
+          for (const path of registryCache.keys())
+            if (path.startsWith(registryDir) && !paths.has(path)) registryCache.delete(path);
+        }
+        for (const file of listed) {
           if (!file.path.endsWith(".json")) continue;
-          let entry: RegistryEntry;
-          try {
-            entry = RegistryEntry.parse(
-              JSON.parse(new TextDecoder().decode(await runtime.readFile(file.path, 1024 * 1024))),
-            );
-          } catch {
-            continue;
+          let cached = registryCache.get(file.path);
+          if (cached?.mtime !== file.mtimeMs) {
+            let parsed: RegistryEntry | null = null;
+            try {
+              parsed = RegistryEntry.parse(
+                JSON.parse(
+                  new TextDecoder().decode(await runtime.readFile(file.path, 1024 * 1024)),
+                ),
+              );
+            } catch {}
+            cached = { mtime: file.mtimeMs, entry: parsed };
+            registryCache.set(file.path, cached);
           }
+          const entry = cached.entry;
+          if (!entry) continue;
           if (registrySeen.has(entry.sessionId)) continue;
           registrySeen.add(entry.sessionId);
           const now = Date.now();

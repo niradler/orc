@@ -40,5 +40,5 @@ export type KnownSession = {
 export type SessionAdapter = {
   backend: string;
   minIntervalMs: number;
-  list(known: Map<string, KnownSession>): Promise<SessionRecord[]>;
+  list(known: Map<string, KnownSession>, changed?: ReadonlySet<string>): Promise<SessionRecord[]>;
 };

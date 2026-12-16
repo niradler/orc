@@ -648,7 +648,7 @@ describe("claude adapter: missing transcript", () => {
 });
 
 describe("usage indexing backlog", () => {
-  test("drains more than one queue batch through follow-up syncs", async () => {
+  test("drains more than one queue batch through follow-up syncs of that backend only", async () => {
     const total = 45;
     const base = Math.floor(Date.now() / 1000) * 1000;
     const adapter: SessionAdapter = {
@@ -692,7 +692,16 @@ describe("usage indexing backlog", () => {
           };
         }),
     };
-    const stop = startSessionWatcher({ adapters: [adapter], registryDir: null });
+    let idleLists = 0;
+    const idle: SessionAdapter = {
+      backend: "opencode",
+      minIntervalMs: 60_000,
+      list: async () => {
+        idleLists++;
+        return [];
+      },
+    };
+    const stop = startSessionWatcher({ adapters: [adapter, idle], registryDir: null });
     let indexed = 0;
     try {
       for (let attempt = 0; attempt < 100 && indexed < total; attempt++) {
@@ -710,6 +719,7 @@ describe("usage indexing backlog", () => {
       stop();
     }
     expect(indexed).toBe(total);
+    expect(idleLists).toBe(1);
   }, 15_000);
 });
 
@@ -1062,4 +1072,140 @@ test("duplicate thread ids across Codex homes keep the first home's record", asy
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+describe("incremental discovery", () => {
+  test("a change to one transcript re-reads only that file", async () => {
+    const base = join(root, "incremental");
+    const projects = join(base, "projects");
+    const sessions = join(base, "sessions");
+    mkdirSync(join(projects, "-repo"), { recursive: true });
+    mkdirSync(sessions);
+    const ids = ["0f2b1c3e-1111-4a1a-9a1a-000000000001", "0f2b1c3e-2222-4a1a-9a1a-000000000002"];
+    const transcript = (id: string) => join(projects, "-repo", `${id}.jsonl`);
+    const title = (id: string, value: string) =>
+      writeFileSync(
+        transcript(id),
+        `${JSON.stringify({ type: "custom-title", customTitle: value })}\n`,
+        {
+          flag: "a",
+        },
+      );
+    ids.forEach((id, index) => {
+      writeFileSync(
+        join(sessions, `${DEAD_PID + index}.json`),
+        JSON.stringify({ pid: DEAD_PID + index, sessionId: id, cwd: "/tmp/repo" }),
+      );
+      title(id, `first ${index}`);
+    });
+    const local = hostRuntime(LOCAL_HOST);
+    const calls = { listFiles: 0, stat: [] as string[] };
+    const runtime = Object.assign(Object.create(local), {
+      listFiles: (path: string, max?: number) => {
+        calls.listFiles++;
+        return local.listFiles(path, max);
+      },
+      stat: (path: string) => {
+        calls.stat.push(path);
+        return local.stat(path);
+      },
+    });
+    const adapter = claudeAdapter({ registry: sessions, desktop: null, projects }, runtime);
+    const titles = async (changed?: ReadonlySet<string>) =>
+      Object.fromEntries(
+        (await adapter.list(new Map(), changed)).map((record) => [record.externalId, record.title]),
+      );
+    expect(await titles()).toEqual({
+      [ids[0] as string]: "first 0",
+      [ids[1] as string]: "first 1",
+    });
+    await Bun.sleep(20);
+    for (const [index, id] of ids.entries()) title(id, `second ${index}`);
+    calls.listFiles = 0;
+    calls.stat = [];
+    expect(await titles(new Set([transcript(ids[0] as string)]))).toEqual({
+      [ids[0] as string]: "second 0",
+      [ids[1] as string]: "first 1",
+    });
+    expect(calls).toEqual({ listFiles: 0, stat: [transcript(ids[0] as string)] });
+    expect(await titles()).toEqual({
+      [ids[0] as string]: "second 0",
+      [ids[1] as string]: "second 1",
+    });
+  });
+
+  test("a Cursor change finds the workspace folder of a composer created after the last full pass", async () => {
+    const user = join(root, "cursor-incremental", "User");
+    const stateDb = join(user, "globalStorage", "state.vscdb");
+    mkdirSync(join(user, "globalStorage"), { recursive: true });
+    const global = new Database(stateDb);
+    global.exec("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)");
+    const workspace = (hash: string, folder: string, id: string) => {
+      const dir = join(user, "workspaceStorage", hash);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "workspace.json"), JSON.stringify({ folder: `file://${folder}` }));
+      const db = new Database(join(dir, "state.vscdb"));
+      db.exec("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)");
+      db.prepare("INSERT INTO ItemTable VALUES (?, ?)").run(
+        "composer.composerData",
+        JSON.stringify({ allComposers: [{ composerId: id }] }),
+      );
+      db.close();
+      global
+        .prepare("INSERT INTO cursorDiskKV VALUES (?, ?)")
+        .run(`composerData:${id}`, JSON.stringify({ name: id, createdAt: 1, lastUpdatedAt: 1 }));
+    };
+    workspace("first", "/tmp/cursor-first", "composer-first");
+    const adapter = cursorAdapter({ projects: null, stateDb });
+    const folders = async (changed?: ReadonlySet<string>) =>
+      Object.fromEntries(
+        (await adapter.list(new Map(), changed)).map((record) => [record.externalId, record.cwd]),
+      );
+    expect(await folders()).toEqual({ "composer-first": "/tmp/cursor-first" });
+    workspace("second", "/tmp/cursor-second", "composer-second");
+    global.close();
+    expect(await folders(new Set([stateDb]))).toEqual({
+      "composer-first": "/tmp/cursor-first",
+      "composer-second": "/tmp/cursor-second",
+    });
+  });
+
+  test("the watcher hands changed paths to the adapter that owns them", async () => {
+    const watched = join(root, "routed");
+    mkdirSync(watched);
+    const seen: { backend: string; changed: string[] | null }[] = [];
+    const recording = (backend: string): SessionAdapter => ({
+      backend,
+      minIntervalMs: 0,
+      list: async (_known, changed) => {
+        const paths = changed && [...changed].filter((path) => path !== watched).sort();
+        if (!paths || paths.length) seen.push({ backend, changed: paths ?? null });
+        return [];
+      },
+    });
+    const files = ["a.json", "b.json", "c.json"].map((name) => join(watched, name));
+    const stop = startSessionWatcher({
+      adapters: [recording("claude"), recording("codex")],
+      registryDir: watched,
+    });
+    try {
+      for (let i = 0; i < 50 && seen.length < 2; i++) await Bun.sleep(50);
+      expect(seen).toEqual([
+        { backend: "claude", changed: null },
+        { backend: "codex", changed: null },
+      ]);
+      await Bun.sleep(300);
+      seen.length = 0;
+      for (const file of files) writeFileSync(file, "{}");
+      for (let i = 0; i < 60; i++) {
+        await Bun.sleep(50);
+        if (new Set(seen.flatMap((entry) => entry.changed ?? [])).size === files.length) break;
+      }
+    } finally {
+      stop();
+    }
+    expect(seen.every((entry) => entry.backend === "claude" && entry.changed !== null)).toBe(true);
+    expect(new Set(seen.flatMap((entry) => entry.changed ?? []))).toEqual(new Set(files));
+    expect(seen.length).toBeLessThanOrEqual(2);
+  });
 });

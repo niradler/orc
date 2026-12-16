@@ -4,6 +4,7 @@ import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@or
 import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import { activityAdvanced, droppedTranscripts, oneLine } from "./common.js";
+import { FileIndex } from "./file-index.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 import { lifetimeUsage, type ParsedUsage, parsePiUsage } from "./usage-parsers.js";
 
@@ -112,14 +113,15 @@ export function piAdapter(
       value: { record: SessionRecord; usage: ParsedUsage } | "empty" | null;
     }
   >();
+  const index = new FileIndex();
   return {
     backend: "pi",
     minIntervalMs: 5_000,
-    async list(known) {
+    async list(known, changed) {
       const records: SessionRecord[] = [];
       const directories = root ? [root] : await piSessionRoots(runtime);
       const listings = await Promise.all(
-        directories.map((directory) => runtime.listFiles(directory)),
+        directories.map((directory) => index.list(runtime, directory, changed)),
       );
       const files = listings.flat();
       const listedPaths = new Set(files.map((file) => file.path));

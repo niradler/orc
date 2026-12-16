@@ -33,9 +33,9 @@ export function withLifecycle(
 ): SessionAdapter {
   return {
     ...adapter,
-    async list(known) {
+    async list(known, changed) {
       const records = new Map(
-        (await adapter.list(known)).map((record) => [record.externalId, record]),
+        (await adapter.list(known, changed)).map((record) => [record.externalId, record]),
       );
       for (const live of await lifecycleRecords(dir, runtime)) {
         if (live.backend !== adapter.backend) continue;
