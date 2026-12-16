@@ -13,7 +13,17 @@ import { getDb } from "@orcai/db/client";
 import { watchRemotePaths } from "./host-watch.js";
 
 const logger = createLogger("api:realtime");
-const checkouts = new Map<string, { host: ExecHost; cwd: string }>();
+/**
+ * A working folder is watched shallowly until Git confirms it belongs to a work tree; only the
+ * work tree and its Git folders are watched recursively. A recursive watch on a plain folder such
+ * as the home folder walks every file below it on the main thread and stalls the API.
+ */
+interface WatchedCheckout {
+  host: ExecHost;
+  cwd: string;
+  recursive: boolean;
+}
+const checkouts = new Map<string, WatchedCheckout>();
 const active = new Map<string, () => void>();
 const rechecks = new Map<string, ReturnType<typeof setTimeout>[]>();
 let clients = 0;
@@ -117,17 +127,22 @@ export function scheduleGithubRechecks(
   );
 }
 
-function startCheckout(key: string, checkout: { host: ExecHost; cwd: string }): void {
+function startCheckout(key: string, checkout: WatchedCheckout): void {
   if (active.has(key)) return;
   const notify = (): void => changes.publish("git", "files");
   active.set(
     key,
     checkout.host.kind === "ssh"
       ? watchRemotePaths(checkout.host, [checkout.cwd], notify)
-      : watchResourcePath(checkout.cwd, (paths) => {
-          notify();
-          if (paths.some((path) => /(^|\/)refs\/remotes\//.test(path))) scheduleGithubRechecks(key);
-        }),
+      : watchResourcePath(
+          checkout.cwd,
+          (paths) => {
+            notify();
+            if (paths.some((path) => /(^|\/)refs\/remotes\//.test(path)))
+              scheduleGithubRechecks(key);
+          },
+          checkout.recursive,
+        ),
   );
 }
 
@@ -138,7 +153,7 @@ export function observeCheckout(host: ExecHost, cwd: string): void {
       logger.warn("Checkout watcher capacity reached; reconnect to renew subscriptions");
       return;
     }
-    checkouts.set(key, { host, cwd });
+    checkouts.set(key, { host, cwd, recursive: false });
     const currentGeneration = generation;
     void hostExec(
       host,
@@ -158,14 +173,18 @@ export function observeCheckout(host: ExecHost, cwd: string): void {
         for (const path of result.stdout.trim().split(/\r?\n/)) {
           if (!path) continue;
           const relatedKey = `checkout:${host.kind === "ssh" ? host.alias : "local"}:${path}`;
-          if (checkouts.has(relatedKey)) continue;
-          checkouts.set(relatedKey, { host, cwd: path });
-          if (clients) startCheckout(relatedKey, { host, cwd: path });
+          if (checkouts.get(relatedKey)?.recursive) continue;
+          const checkout = { host, cwd: path, recursive: true };
+          checkouts.set(relatedKey, checkout);
+          active.get(relatedKey)?.();
+          active.delete(relatedKey);
+          if (clients) startCheckout(relatedKey, checkout);
         }
       })
       .catch((error) => logger.error("Cannot watch repository metadata", error));
   }
-  if (clients) startCheckout(key, { host, cwd });
+  const checkout = checkouts.get(key);
+  if (clients && checkout) startCheckout(key, checkout);
 }
 
 export function retainChangeSources(): () => void {
