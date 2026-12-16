@@ -168,7 +168,7 @@ export class Searcher {
       timings.semantic = performance.now() - t;
     }
 
-    // Group chunks by document; a document scores by its best chunk plus a small multi-match bonus.
+    // Group chunks by document; a document scores by its best chunk, plus 0.1 x its next two outside semantic mode.
     const chunks = this.e.idx.getChunks([...fused.keys()]);
     const docIds = [...new Set(chunks.map((c) => c.document_id))];
     const docs = new Map<string, DocRow>();
@@ -190,7 +190,8 @@ export class Searcher {
       if (!doc || !kb || c.revision !== doc.revision) continue;
       const r = ranked.get(doc.id) ?? { doc, kb, score: 0, matched: new Set(), chunks: [] };
       const s = fused.get(c.id) ?? 0;
-      r.score = r.chunks.length ? r.score + s * 0.1 : s;
+      if (!r.chunks.length) r.score = s;
+      else if (mode !== "semantic" && r.chunks.length <= 2) r.score += s * 0.1;
       for (const m of matched.get(c.id) ?? []) r.matched.add(m);
       r.chunks.push(c.id);
       ranked.set(doc.id, r);

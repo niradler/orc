@@ -49,7 +49,7 @@ import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { observeClaudePromptCache } from "./claude-prompt-cache.js";
 import { elicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
-import { buildOrcMcpServers, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
+import { buildOrcMcpServers, keepsUserMcp, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
 import { PlanTracker, planFromToolInput } from "./plan.js";
 import { claudeLimitEvent } from "./provider-limits.js";
 import { registerBackend } from "./registry.js";
@@ -831,7 +831,7 @@ class ClaudeSDKSession implements AgentSession {
           settingSources: this.opts.isolation ? [] : ["user", "project", "local"],
           ...(this.opts.toolAllowlist !== undefined
             ? {
-                strictMcpConfig: true,
+                strictMcpConfig: !keepsUserMcp(this.opts.toolAllowlist),
                 tools: this.opts.toolAllowlist.filter((name) => !name.startsWith("mcp__")),
                 ...(this.opts.orcMcp === false
                   ? this.opts.isolatedTools?.length && this.opts.isolation === "team"

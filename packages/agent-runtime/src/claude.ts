@@ -10,7 +10,12 @@ import { createLogger } from "@orcai/core/logger";
 import { ACPX_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";
 import { endStdin, readProcessOutput, writeToStdin } from "./io.js";
-import { ORC_TOOLS_RULE, type OrcMcpConfigFile, writeOrcMcpConfigFile } from "./orc-mcp.js";
+import {
+  keepsUserMcp,
+  ORC_TOOLS_RULE,
+  type OrcMcpConfigFile,
+  writeOrcMcpConfigFile,
+} from "./orc-mcp.js";
 import { registerBackend } from "./registry.js";
 import type {
   AgentBackend,
@@ -195,7 +200,7 @@ export class ClaudeSession implements AgentSession {
         ? [
             "--tools",
             this.toolAllowlist.join(","),
-            "--strict-mcp-config",
+            ...(keepsUserMcp(this.toolAllowlist) ? [] : ["--strict-mcp-config"]),
             "--mcp-config",
             this.mcpConfig?.path ?? "",
             "--allowedTools",

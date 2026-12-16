@@ -366,6 +366,32 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
     await session.close();
   });
 
+  test("should keep the user's MCP connectors when the sdk allowlist names one", async () => {
+    const connector = await createBackend("claude").startSession({
+      cwd: process.cwd(),
+      autoApprove: true,
+      toolAllowlist: ["Read", "mcp__mail__search"],
+    });
+    const orcOnly = await createBackend("claude").startSession({
+      cwd: process.cwd(),
+      autoApprove: true,
+      toolAllowlist: ["Read", "mcp__orc__task_update"],
+    });
+    try {
+      await connector.send("go");
+      await orcOnly.send("go");
+      await Bun.sleep(20);
+      const [open, strict] = queries.map((entry) => entry.options);
+      expect(open?.strictMcpConfig).toBe(false);
+      expect(strict?.strictMcpConfig).toBe(true);
+      expect((await open?.canUseTool("mcp__mail__search", {}))?.behavior).toBe("allow");
+      expect((await open?.canUseTool("mcp__mail__send", {}))?.behavior).toBe("deny");
+    } finally {
+      await connector.close();
+      await orcOnly.close();
+    }
+  });
+
   test("should give the cli backend only the orc mcp server via a private file", async () => {
     const claudePath = Bun.which("claude") ?? "claude";
     const whichSpy = spyOn(Bun, "which").mockReturnValue(claudePath);
@@ -406,6 +432,14 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
         headers: { Authorization: "Bearer s3cret" },
       });
       expect(existsSync(at("--mcp-config") as string)).toBe(false);
+      const connector = await createBackend("claude-cli").startSession({
+        cwd: process.cwd(),
+        toolAllowlist: ["Read", "mcp__mail__search"],
+      });
+      await connector.send("go");
+      await Bun.sleep(20);
+      expect(at("--tools")).toBe("Read,mcp__mail__search");
+      expect(cmd).not.toContain("--strict-mcp-config");
     } finally {
       spawnSpy.mockRestore();
       whichSpy.mockRestore();
