@@ -43,6 +43,16 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function codexErrorText(message: unknown): string {
+  const text = String(message ?? "Codex turn failed.");
+  try {
+    const body = object(JSON.parse(text));
+    const inner = object(body.error).message ?? body.message;
+    if (typeof inner === "string" && inner.trim()) return inner;
+  } catch {}
+  return text;
+}
+
 /** Interactive chat uses JSON-RPC; exec remains available for unattended callers. */
 export class CodexAppSession implements AgentSession {
   readonly id = ulid();
@@ -520,7 +530,7 @@ export class CodexAppSession implements AgentSession {
       if (turn.status === "failed")
         this.push({
           type: "error",
-          data: String(object(turn.error).message ?? "Codex turn failed."),
+          data: codexErrorText(object(turn.error).message),
         });
       else if (turn.status === "interrupted")
         this.push({ type: "system_status", data: "Codex turn stopped." });
@@ -548,7 +558,7 @@ export class CodexAppSession implements AgentSession {
     } else if (method === "error" && params.willRetry !== true) {
       this.push({
         type: "error",
-        data: String(object(params.error).message ?? "Codex turn failed."),
+        data: codexErrorText(object(params.error).message),
       });
       this.completedTurn = true;
       for (const id of this.pending.keys()) this.resolved(id);

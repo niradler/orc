@@ -283,6 +283,25 @@ test("a non-retryable native error settles the consumer without requiring a comp
   expect(session.getRuntimeSessionId()).toBe("native");
 });
 
+test("a native error whose message is a JSON API body is shown as its inner message", async () => {
+  const body = JSON.stringify({
+    type: "error",
+    status: 400,
+    error: {
+      type: "invalid_request_error",
+      message: "The 'gpt-bogus' model is not supported.",
+      code: "model_not_found",
+    },
+  });
+  const { session } = fixture(`if(m.method==='turn/start') {
+    emit({id:m.id,result:{turn:{id:'current'}}});
+    notify('error',{turnId:'current',willRetry:false,error:{message:${JSON.stringify(body)}}});
+  }`);
+  await session.send("fail");
+  const events = await collect(session);
+  expect(events).toContainEqual({ type: "error", data: "The 'gpt-bogus' model is not supported." });
+});
+
 test("Codex does not grant new approvals after Stop even when live permissions were loosened", async () => {
   const { session, cwd } =
     fixture(`if(m.method==='turn/start')emit({id:m.id,result:{turn:{id:'current'}}});

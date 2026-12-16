@@ -207,7 +207,7 @@ describe("native model discovery", () => {
   });
 
   test("Codex initializes and pages model/list without starting any turns", async () => {
-    const script = `let initialized=false;for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="initialized")initialized=true;else if(m.method==="model/list"&&initialized&&m.params.includeHidden===false)console.log(JSON.stringify({id:m.id,result:{data:[{model:m.params.cursor?"second":"first",displayName:"Native model"}],nextCursor:m.params.cursor?null:"page2"}}));else throw Error("Unexpected inference or invalid handshake");}}`;
+    const script = `let initialized=false;for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="initialized")initialized=true;else if(m.method==="model/list"&&initialized&&m.params.includeHidden===false)console.log(JSON.stringify({id:m.id,result:{data:[{model:m.params.cursor?"second":"first",displayName:"Native model"}],nextCursor:m.params.cursor?null:"page2"}}));else if(m.method==="config/read")console.log(JSON.stringify({id:m.id,result:{config:{}}}));else throw Error("Unexpected inference or invalid handshake");}}`;
     expect(
       await readAgentModelCatalog(
         "codex",
@@ -218,6 +218,39 @@ describe("native model discovery", () => {
     ).toEqual([
       { id: "first", label: "Native model" },
       { id: "second", label: "Native model" },
+    ]);
+  }, 20_000);
+
+  test("Codex marks the model its config selects as the default", async () => {
+    const codex = (config: string, list: string) =>
+      `for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="model/list")console.log(JSON.stringify({id:m.id,result:{data:${list}}}));else if(m.method==="config/read")console.log(JSON.stringify({id:m.id,${config}}));}}`;
+    const list = JSON.stringify([
+      { model: "luna", displayName: "Luna", isDefault: true },
+      { model: "astra", displayName: "Astra" },
+    ]);
+    const read = (config: string) =>
+      readAgentModelCatalog(
+        "codex",
+        { kind: "local" },
+        [process.execPath, "-e", codex(config, list)],
+        process.cwd(),
+      );
+    expect(await read(`result:{config:{model:"astra"}}`)).toEqual([
+      { id: "luna", label: "Luna" },
+      { id: "astra", label: "Astra", isDefault: true },
+    ]);
+    expect(await read(`result:{config:{model:"custom"}}`)).toEqual([
+      { id: "custom", label: "custom", isDefault: true },
+      { id: "luna", label: "Luna" },
+      { id: "astra", label: "Astra" },
+    ]);
+    expect(await read(`result:{config:{}}`)).toEqual([
+      { id: "luna", label: "Luna", isDefault: true },
+      { id: "astra", label: "Astra" },
+    ]);
+    expect(await read(`error:{code:-32601,message:"unknown method"}`)).toEqual([
+      { id: "luna", label: "Luna", isDefault: true },
+      { id: "astra", label: "Astra" },
     ]);
   }, 20_000);
 
@@ -364,6 +397,7 @@ const emit = x => console.log(JSON.stringify(x));
 for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line);
  if (m.method==='initialize') emit({id:m.id,result:{}});
+ if (m.method==='config/read') emit({id:m.id,result:{config:{}}});
  if (m.method==='model/list' || m.method==='skills/list') {
   if (process.env.CODEX_HOME !== ${JSON.stringify(home)} || !process.argv.includes('features.shell_tool=true')) {emit({id:m.id,error:{message:'Wrong provider context'}});continue;}
   emit({id:m.id,result:{data:m.method==='model/list' ? [{model:'configured-native-model'}] : [{cwd:${JSON.stringify(cwd)},skills:[{name:'configured-command',description:'Configured skill',path:'/fixture/SKILL.md',enabled:true}]}]}});
