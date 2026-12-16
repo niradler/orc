@@ -28,6 +28,8 @@ import { workspaceEnvFor } from "./workspace-env.js";
 const logger = createLogger("runner:executor");
 const LOG_FLUSH_MS = 250;
 const LOG_FLUSH_LINES = 200;
+const KILLED_BY_NEWER_RUN = "Stopped by a newer run of this job (overlap: kill)";
+const activeRuns = new Map<string, { controller: AbortController; done: Promise<unknown> }[]>();
 
 export type RunOptions = {
   jobId: string;
@@ -49,6 +51,15 @@ export type RunOptions = {
 
 export async function executeJob(opts: RunOptions): Promise<string> {
   const db = getDb();
+  const overlapStop = new AbortController();
+  const signal = opts.signal
+    ? AbortSignal.any([opts.signal, overlapStop.signal])
+    : overlapStop.signal;
+  let settle = () => {};
+  const finished = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  let releaseRun = settle;
   const runId = opts.runId ?? ulid();
   // The API trigger path pre-creates the run row as "pending" before calling
   // us, so a row to mark "failed" exists even if setup below throws.
@@ -89,7 +100,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     });
     if (!job) throw new Error(`Job not found: ${opts.jobId}`);
     opts.validateJob?.(job);
-    opts.signal?.throwIfAborted();
+    signal.throwIfAborted();
     // Rule scripts supply validated argv and stdin from the active policy.
     // Their internal marker must never be interpreted as a shell command.
     const ruleScript =
@@ -111,7 +122,8 @@ export async function executeJob(opts: RunOptions): Promise<string> {
 
     const now = new Date();
     const digestKbId = kbDigestKbId(job.command);
-    const queued = job.action?.type === "agent" || Boolean(digestKbId);
+    const earlier = job.action?.type === "flow" ? [] : [...(activeRuns.get(job.id) ?? [])];
+    const queued = job.action?.type === "agent" || Boolean(digestKbId) || earlier.length > 0;
     const markStarted = () =>
       mutateRun(() =>
         db
@@ -138,6 +150,41 @@ export async function executeJob(opts: RunOptions): Promise<string> {
           .run(),
       );
       runRowExists = true;
+    }
+
+    if (earlier.length && job.overlap === "skip") {
+      mutateRun(() =>
+        db
+          .update(job_runs)
+          .set({
+            status: "skipped",
+            ended_at: new Date(),
+            error_msg: "Skipped: an earlier run of this job is still active (overlap: skip)",
+          })
+          .where(eq(job_runs.id, runId))
+          .run(),
+      );
+      return runId;
+    }
+    if (job.action?.type !== "flow") {
+      const entry = { controller: overlapStop, done: finished };
+      activeRuns.set(job.id, [...(activeRuns.get(job.id) ?? []), entry]);
+      releaseRun = () => {
+        const rest = (activeRuns.get(job.id) ?? []).filter((run) => run !== entry);
+        if (rest.length) activeRuns.set(job.id, rest);
+        else activeRuns.delete(job.id);
+        settle();
+      };
+    }
+    if (earlier.length) {
+      if (job.overlap === "kill")
+        for (const run of earlier) run.controller.abort(new Error(KILLED_BY_NEWER_RUN));
+      await Promise.race([
+        Promise.allSettled(earlier.map((run) => run.done)),
+        new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })),
+      ]);
+      signal.throwIfAborted();
+      if (job.action?.type !== "agent" && !digestKbId) markStarted();
     }
 
     if (job.action?.type === "flow") {
@@ -203,6 +250,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         redact,
         makeRedactor(),
         markStarted,
+        signal,
       );
       await db
         .insert(job_run_logs)
@@ -282,7 +330,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     let handle: HostProcess;
     // Workspace preparation and remote shell discovery can outlive a run.
     opts.validateJob?.(job);
-    opts.signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (host?.kind === "ssh") {
       handle = await hostSpawn(host, argv, {
         cwd: commandDirectory,
@@ -307,13 +355,22 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         timeout,
         killSignal: "SIGKILL",
         windowsHide: true,
+        detached: process.platform !== "win32",
       });
-      handle = { proc: local, kill: () => local.kill() };
+      handle = {
+        proc: local,
+        kill: () => {
+          try {
+            if (process.platform === "win32") local.kill();
+            else process.kill(-local.pid, "SIGKILL");
+          } catch {}
+        },
+      };
     }
     const proc = handle.proc;
     const abort = () => handle.kill();
-    if (opts.signal?.aborted) abort();
-    else opts.signal?.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
 
     const MAX_STREAM_BYTES = opts.execution || opts.flowWorkspace ? 65536 : 100 * 1024 * 1024;
     const stdoutLines: string[] = [];
@@ -423,12 +480,13 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       proc.exited,
     ]).finally(() => {
       clearTimeout(timeoutHandle);
-      opts.signal?.removeEventListener("abort", abort);
+      signal.removeEventListener("abort", abort);
     });
 
     const exitCode = proc.exitCode ?? -1;
     const endedAt = new Date();
-    const success = exitCode === 0 && !opts.signal?.aborted;
+    const success = exitCode === 0 && !signal.aborted;
+    const killed = overlapStop.signal.aborted;
 
     try {
       await flushLogs();
@@ -441,7 +499,8 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         db
           .update(job_runs)
           .set({
-            status: success ? "success" : "failed",
+            status: success ? "success" : killed ? "cancelled" : "failed",
+            ...(killed ? { error_msg: KILLED_BY_NEWER_RUN } : {}),
             exit_code: exitCode,
             ended_at: endedAt,
             stdout: stdoutLines.join("\n").slice(0, 65536),
@@ -469,7 +528,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     }
 
     logger.info(
-      `Job ${job.name} [${runId}] ${success ? "succeeded" : "failed"} (exit ${exitCode})`,
+      `Job ${job.name} [${runId}] ${success ? "succeeded" : killed ? "cancelled" : "failed"} (exit ${exitCode})`,
     );
     return runId;
   } catch (err) {
@@ -482,7 +541,11 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         mutateRun(() =>
           db
             .update(job_runs)
-            .set({ status: "failed", ended_at: new Date(), error_msg: msg })
+            .set({
+              status: overlapStop.signal.aborted ? "cancelled" : "failed",
+              ended_at: new Date(),
+              error_msg: msg,
+            })
             .where(eq(job_runs.id, runId))
             .run(),
         );
@@ -494,6 +557,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     logger.error(`Job run ${runId} crashed: ${msg}`);
     throw new Error(msg);
   } finally {
+    releaseRun();
     if (runRowExists) {
       try {
         publishJobNotification(getSqlite(db), runId);

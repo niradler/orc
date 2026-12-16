@@ -34,6 +34,7 @@ export async function runJobAction(
   redact: (text: string) => string = (text) => text,
   outputRedactor: JobOutputRedactor = createJobOutputRedactor([]),
   onStart: () => void = () => {},
+  signal?: AbortSignal,
 ): Promise<string> {
   const db = getDb();
   if (action.type === "task") {
@@ -115,6 +116,18 @@ export async function runJobAction(
       expired = true;
       reject(new Error("Job agent timed out"));
     }, job.timeout_secs * 1000);
+    if (signal?.aborted) {
+      expired = true;
+      reject(signal.reason);
+    }
+    signal?.addEventListener(
+      "abort",
+      () => {
+        expired = true;
+        reject(signal.reason);
+      },
+      { once: true },
+    );
   });
   const work = async (): Promise<void> => {
     workspace = await prepareJobWorkspace(host, repository, runId, job.settings?.workspace);
