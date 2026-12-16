@@ -47,6 +47,7 @@ import {
   writeFlowTaskStatus,
   writeTaskComment,
 } from "@orcai/task-service";
+import { runningWorkerCount, slotWaiterQueuedBefore } from "./agent-slots.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:flow");
@@ -159,6 +160,7 @@ type NodeRunRow = {
   gateway_session_id: string | null;
   command_owner_pid: number | null;
   resume_session: number;
+  created_at: number;
 };
 
 function getTask(taskId: string): TaskRow | null {
@@ -2250,30 +2252,6 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
 // Draining pending nodes
 // ---------------------------------------------------------------------------
 
-function runningWorkerCount(projectId?: string | null): number {
-  const sqlite = getSqlite();
-  const catalog =
-    sqlite
-      .query<{ n: number }, [string | null]>(
-        "SELECT count(*) AS n FROM factory_steps s JOIN factory_runs r ON s.run_id=r.id WHERE s.status='running' AND s.kind='agent' AND r.project_id=coalesce(?,r.project_id)",
-      )
-      .get(projectId ?? null)?.n ?? 0;
-  if (projectId) {
-    const row = sqlite
-      .query(
-        "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running' AND project_id = ?",
-      )
-      .get(projectId) as { count: number } | null;
-    return catalog + (row?.count ?? 0);
-  }
-  const row = sqlite
-    .query(
-      "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running'",
-    )
-    .get() as { count: number } | null;
-  return catalog + (row?.count ?? 0);
-}
-
 export function getActiveWorkerCount(projectId?: string | null): number {
   return runningWorkerCount(projectId);
 }
@@ -2351,7 +2329,11 @@ async function drainPendingNodesUnlocked(
     // agents rather than breaking — a check may sit behind them in the queue.
     const isCommand = nodeRun.node_kind === "command";
     if (isCommand && (command || commandBusy || attempted.has(nodeRun.id))) continue;
-    if (!isCommand && runningWorkerCount() >= maxWorkers) continue;
+    if (
+      !isCommand &&
+      (runningWorkerCount() >= maxWorkers || slotWaiterQueuedBefore(nodeRun.created_at))
+    )
+      continue;
 
     const task = getTask(nodeRun.task_id);
     if (!task) continue;

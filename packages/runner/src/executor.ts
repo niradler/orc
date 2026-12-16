@@ -110,15 +110,19 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       throw new Error("Webhook flow targets must dispatch inside the delivery transaction");
 
     const now = new Date();
-
-    if (opts.runId) {
+    const digestKbId = kbDigestKbId(job.command);
+    const queued = job.action?.type === "agent" || Boolean(digestKbId);
+    const markStarted = () =>
       mutateRun(() =>
         db
           .update(job_runs)
-          .set({ status: "running", started_at: now })
+          .set({ status: "running", started_at: new Date() })
           .where(eq(job_runs.id, runId))
           .run(),
       );
+
+    if (opts.runId) {
+      if (!queued) markStarted();
     } else {
       mutateRun(() =>
         db
@@ -126,9 +130,9 @@ export async function executeJob(opts: RunOptions): Promise<string> {
           .values({
             id: runId,
             job_id: job.id,
-            status: "running",
+            status: queued ? "pending" : "running",
             trigger_by: opts.triggerBy ?? "manual",
-            started_at: now,
+            started_at: queued ? null : now,
             created_at: now,
           })
           .run(),
@@ -152,12 +156,12 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     logger.info(`Starting job: ${job.name} [${runId}]`);
 
     // A KB digest job names its knowledge base; it starts the digest agent, never a shell.
-    const digestKbId = kbDigestKbId(job.command);
     if (digestKbId) {
       const summary = await runKbDigest(digestKbId, {
         runId,
         triggerBy: opts.triggerBy ?? "manual",
         timeoutMs: (job.timeout_secs ?? 1800) * 1000,
+        onStart: markStarted,
       });
       mutateRun(() =>
         db
@@ -198,6 +202,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         jobEnv,
         redact,
         makeRedactor(),
+        markStarted,
       );
       await db
         .insert(job_run_logs)
