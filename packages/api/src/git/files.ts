@@ -1,6 +1,7 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { fileURLToPath } from "node:url";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   type ExecHost,
   hostExec,
@@ -9,6 +10,7 @@ import {
   type SshExecHost,
   writeHostFile,
 } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
 import { gitStatus } from "./panel.js";
 
 const LIMIT = 200_000;
@@ -17,6 +19,76 @@ interface CheckoutEntry {
   name: string;
   path: string;
   directory: boolean;
+  /** Hidden by default: a heavy or tool-owned folder, or matched by .gitignore. */
+  ignored?: boolean;
+}
+
+/** Entries a VS Code-style explorer hides by default: dependencies, caches and VCS internals. */
+const HIDDEN_NAMES = new Set([
+  "node_modules",
+  ".cache",
+  "__pycache__",
+  ".venv",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".turbo",
+  ".next",
+  ".nuxt",
+  ".gradle",
+  ".svn",
+  ".hg",
+  ".DS_Store",
+  "Thumbs.db",
+]);
+const HIDDEN_PATHS = new Set([".orc/worktrees", ".claude/worktrees"]);
+
+/**
+ * Marks one directory's entries as ignored: the default hidden set, plus what
+ * .gitignore excludes when the root is a Git work tree. Only the listed
+ * directory is examined, so browsing never walks a tree.
+ */
+async function markIgnored(
+  host: ExecHost,
+  root: string,
+  entries: CheckoutEntry[],
+): Promise<CheckoutEntry[]> {
+  const ignored = new Set(
+    entries
+      .filter((entry) => HIDDEN_NAMES.has(entry.name) || HIDDEN_PATHS.has(entry.path))
+      .map((entry) => entry.path),
+  );
+  const rest = entries.filter((entry) => !ignored.has(entry.path));
+  if (rest.length) {
+    const result = await hostExec(host, ["git", "-C", root, "check-ignore", "-z", "--stdin"], {
+      input: `${rest.map((entry) => (entry.directory ? `${entry.path}/` : entry.path)).join("\0")}\0`,
+      login: false,
+      timeoutMs: 10_000,
+    }).catch(() => null);
+    // Exit 0: some paths are ignored. 1: none. 128: not a Git work tree.
+    if (result?.code === 0)
+      for (const path of result.stdout.split("\0")) if (path) ignored.add(path.replace(/\/$/, ""));
+  }
+  return entries.map((entry) => ({ ...entry, ignored: ignored.has(entry.path) }));
+}
+
+async function directoryView(
+  host: ExecHost,
+  root: string,
+  path: string,
+  listed: CheckoutEntry[],
+  showIgnored: boolean,
+): Promise<CheckoutView> {
+  const marked = await markIgnored(host, root, listed);
+  const entries = sortEntries(showIgnored ? marked : marked.filter((entry) => !entry.ignored));
+  return {
+    root,
+    path,
+    entries: entries.slice(0, 500),
+    content: null,
+    binary: false,
+    truncated: entries.length > 500,
+  };
 }
 
 interface CheckoutView {
@@ -86,14 +158,18 @@ export async function checkoutFiles(
   host: ExecHost,
   cwd: string,
   path: string,
+  showIgnored = false,
 ): Promise<CheckoutView> {
   assertCheckoutPath(path);
   const root = await checkoutRoot(host, cwd);
-  if (host.kind === "ssh") return remoteCheckoutFiles(host, root, path);
+  if (host.kind === "ssh") return remoteCheckoutFiles(host, root, path, showIgnored);
   const { root: canonicalRoot, canonical, inside } = await resolveCheckoutPath(root, path);
   const info = await lstat(canonical);
-  if (info.isDirectory()) {
-    const entries = sortEntries(
+  if (info.isDirectory())
+    return directoryView(
+      host,
+      canonicalRoot,
+      inside.replace(/\\/g, "/"),
       (await readdir(canonical, { withFileTypes: true }))
         .filter((entry) => entry.name.toLowerCase() !== ".git" && !entry.isSymbolicLink())
         .map((entry) => ({
@@ -101,16 +177,8 @@ export async function checkoutFiles(
           path: relative(canonicalRoot, join(canonical, entry.name)).replace(/\\/g, "/"),
           directory: entry.isDirectory(),
         })),
+      showIgnored,
     );
-    return {
-      root: canonicalRoot,
-      path: inside.replace(/\\/g, "/"),
-      entries: entries.slice(0, 500),
-      content: null,
-      binary: false,
-      truncated: entries.length > 500,
-    };
-  }
   if (!info.isFile()) throw new ValidationError("Only regular files can be previewed");
   const handle = await open(canonical, "r");
   try {
@@ -176,6 +244,7 @@ async function remoteCheckoutFiles(
   host: SshExecHost,
   root: string,
   path: string,
+  showIgnored: boolean,
 ): Promise<CheckoutView> {
   const result = await hostExec(
     host,
@@ -192,7 +261,10 @@ async function remoteCheckoutFiles(
     const { lines } = takeLines(bytes, Number.POSITIVE_INFINITY);
     const [, canonicalRoot = root, inside = ""] = lines;
     const prefix = inside.replace(/^\//, "");
-    const entries = sortEntries(
+    return directoryView(
+      host,
+      canonicalRoot,
+      prefix,
       lines
         .slice(3)
         .filter((line) => line.length > 2 && line.slice(2).toLowerCase() !== ".git")
@@ -201,15 +273,8 @@ async function remoteCheckoutFiles(
           path: prefix ? `${prefix}/${line.slice(2)}` : line.slice(2),
           directory: line.startsWith("d/"),
         })),
+      showIgnored,
     );
-    return {
-      root: canonicalRoot,
-      path: prefix,
-      entries: entries.slice(0, 500),
-      content: null,
-      binary: false,
-      truncated: entries.length > 500,
-    };
   }
   if (kind === "file") {
     const { lines, rest } = takeLines(bytes, 4);
@@ -226,6 +291,170 @@ async function remoteCheckoutFiles(
     };
   }
   throw remoteFailure(kind ?? "missing");
+}
+
+interface ResolvedCheckoutFile {
+  path: string;
+  directory: boolean;
+}
+
+function insideCheckout(path: string): boolean {
+  return !path.split("/").some((part) => part.toLowerCase() === ".git");
+}
+
+function normalizeTarget(target: string, local: boolean): string {
+  let input = target.trim();
+  if (/^file:/i.test(input)) {
+    try {
+      const url = new URL(input);
+      if (url.search || url.hash || (url.hostname && url.hostname !== "localhost"))
+        throw new Error("file URL authority");
+      input = local ? fileURLToPath(url) : decodeURIComponent(url.pathname);
+    } catch {
+      throw new ValidationError("Invalid file URL for this checkout");
+    }
+  }
+  if (!input || input.includes("\0") || input.startsWith("//") || input.startsWith("\\\\"))
+    throw new ValidationError("Choose a file inside this checkout");
+  return input;
+}
+
+function searchSuffix(input: string): string | null {
+  if (input === "~" || /^~[\\/]/.test(input) || /^(?:[a-z]:)?[\\/]/i.test(input)) return null;
+  const parts = input
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((part) => part && part !== "." && part !== "..");
+  if (!parts.length || parts.some((part) => part.toLowerCase() === ".git")) return null;
+  return parts.join("/");
+}
+
+function rankMatches(files: string[], suffix: string, cwdInside: string): string[] {
+  const prefix = cwdInside ? `${cwdInside}/` : "";
+  return files
+    .filter((file) => file === suffix || file.endsWith(`/${suffix}`))
+    .sort(
+      (a, b) =>
+        Number(b.startsWith(prefix)) - Number(a.startsWith(prefix)) ||
+        a.split("/").length - b.split("/").length ||
+        a.localeCompare(b),
+    );
+}
+
+async function listCheckoutFiles(host: ExecHost, root: string): Promise<string[]> {
+  const result = await hostExec(
+    host,
+    ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { login: false, timeoutMs: 15_000 },
+  );
+  if (result.code !== 0) return [];
+  return [...new Set(result.stdout.split("\0").filter(Boolean))];
+}
+
+async function localResolve(
+  cwd: string,
+  root: string,
+  input: string,
+): Promise<ResolvedCheckoutFile | "outside" | null> {
+  const canonicalRoot = await realpath(root);
+  let target = input;
+  if (target === "~" || /^~[\\/]/.test(target)) target = join(userHome(), target.slice(1));
+  const candidates = isAbsolute(target)
+    ? [target]
+    : [...new Set([resolve(cwd, target), resolve(canonicalRoot, target), resolve(root, target)])];
+  let outside = false;
+  for (const candidate of candidates) {
+    let canonical: string;
+    try {
+      canonical = await realpath(candidate);
+    } catch {
+      continue;
+    }
+    const inside = relative(canonicalRoot, canonical).replace(/\\/g, "/");
+    if (inside.startsWith("..") || isAbsolute(inside) || !insideCheckout(inside)) {
+      outside = true;
+      continue;
+    }
+    const info = await lstat(canonical);
+    if (!info.isFile() && !info.isDirectory()) continue;
+    return { path: inside, directory: info.isDirectory() };
+  }
+  return outside ? "outside" : null;
+}
+
+const REMOTE_RESOLVE = `
+cd -P -- "$1" 2>/dev/null || { echo missing; exit 0; }
+root=$(pwd -P); cwd=$2; t=$3; shift 3
+case "$t" in "~") t=$HOME ;; "~/"*) t="$HOME/\${t#"~/"}" ;; esac
+case "$t" in /*) set -- "$t" ;; *) set -- "$cwd/$t" "$root/$t" ;; esac
+r=missing
+for p; do
+  [ -e "$p" ] || continue
+  if [ -d "$p" ]; then c=$(cd -P -- "$p" && pwd -P) || continue; k=dir
+  else
+    [ -f "$p" ] || continue
+    d=$(cd -P -- "$(dirname -- "$p")" && pwd -P) || continue; c="$d/\${p##*/}"; k=file
+    [ -L "$c" ] && { r=outside; continue; }
+  fi
+  [ "$c" = "$root" ] && { printf 'dir\\n\\n'; exit 0; }
+  case "$c" in "$root"/*) printf '%s\\n%s\\n' "$k" "\${c#"$root/"}"; exit 0 ;; esac
+  r=outside
+done
+echo "$r"
+`;
+
+async function remoteResolve(
+  host: SshExecHost,
+  cwd: string,
+  root: string,
+  input: string,
+): Promise<ResolvedCheckoutFile | "outside" | null> {
+  const result = await hostExec(host, ["/bin/sh", "-c", REMOTE_RESOLVE, "sh", root, cwd, input], {
+    login: false,
+    timeoutMs: 30_000,
+  });
+  if (result.code !== 0) throw new ValidationError(result.stderr.trim() || "Cannot read checkout");
+  const [kind = "missing", path = ""] = result.stdout.split("\n");
+  if (kind === "outside") return "outside";
+  if (kind !== "file" && kind !== "dir") return null;
+  if (!insideCheckout(path)) return "outside";
+  return { path, directory: kind === "dir" };
+}
+
+export async function resolveCheckoutFile(
+  host: ExecHost,
+  cwd: string,
+  target: string,
+): Promise<ResolvedCheckoutFile> {
+  const input = normalizeTarget(target, host.kind === "local");
+  const root = await checkoutRoot(host, cwd);
+  const direct =
+    host.kind === "ssh"
+      ? await remoteResolve(host, cwd, root, input)
+      : await localResolve(cwd, root, input);
+  if (direct && direct !== "outside") return direct;
+  const suffix = searchSuffix(input);
+  if (suffix) {
+    const cwdInside =
+      host.kind === "ssh"
+        ? ""
+        : relative(await realpath(root), await realpath(cwd).catch(() => cwd)).replace(/\\/g, "/");
+    const [match] = rankMatches(
+      await listCheckoutFiles(host, root),
+      suffix,
+      cwdInside.startsWith("..") ? "" : cwdInside,
+    );
+    if (match) {
+      const checked =
+        host.kind === "ssh"
+          ? await remoteResolve(host, root, root, match)
+          : await localResolve(root, root, match);
+      if (checked === "outside") throw new ValidationError(`${target} is outside this checkout`);
+      if (checked) return checked;
+    }
+  }
+  if (direct === "outside") throw new ValidationError(`${target} is outside this checkout`);
+  throw new NotFoundError("File", target);
 }
 
 const saving = new Set<string>();

@@ -6,7 +6,12 @@ import { changes, type ResourceChange } from "@orcai/core/changes";
 import { LOCAL_HOST } from "@orcai/core/exec-host";
 import { getSqlite } from "@orcai/db/client";
 import { watchProcessExit } from "../realtime/process-watch.js";
-import { scheduleGithubRechecks, watchResourcePath } from "../realtime/sources.js";
+import {
+  observeCheckout,
+  retainChangeSources,
+  scheduleGithubRechecks,
+  watchResourcePath,
+} from "../realtime/sources.js";
 import { startSessionWatcher, syncNow } from "../session-watcher.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -251,3 +256,38 @@ test("should recheck GitHub a fixed number of times after a push and restart on 
     unsubscribe();
   }
 });
+
+test("should watch a plain folder shallowly and a Git work tree recursively", async () => {
+  setupTestApp();
+  const plain = mkdtempSync(join(tmpdir(), "orc-plain-watch-"));
+  const repo = mkdtempSync(join(tmpdir(), "orc-repo-watch-"));
+  mkdirSync(join(plain, "deep", "nested"), { recursive: true });
+  mkdirSync(join(repo, "deep", "nested"), { recursive: true });
+  expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
+  let files = 0;
+  const unsubscribe = changes.subscribe((change) => {
+    if (change.resources.includes("files")) files++;
+  });
+  const release = retainChangeSources();
+  try {
+    observeCheckout(LOCAL_HOST, plain);
+    await Bun.sleep(500);
+    const before = files;
+    writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
+    await Bun.sleep(400);
+    expect(files).toBe(before);
+    writeFileSync(join(plain, "top.txt"), "x");
+    await waitForChange(() => files, before);
+    observeCheckout(LOCAL_HOST, repo);
+    await Bun.sleep(500);
+    const shallow = files;
+    writeFileSync(join(repo, "deep", "nested", "seen.txt"), "x");
+    await waitForChange(() => files, shallow);
+  } finally {
+    release();
+    unsubscribe();
+    teardownTestApp();
+    rmSync(plain, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+}, 15_000);

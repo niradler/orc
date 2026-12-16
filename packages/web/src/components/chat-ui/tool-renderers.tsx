@@ -25,7 +25,7 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { DiffLines } from "@/components/terminals/FileDiffCard";
 import { chatItemActivity } from "@/lib/chat-activity";
 import {
@@ -44,7 +44,7 @@ import {
   toolDetail,
   toolView,
 } from "@/lib/chat-tools";
-import { useDesktopPreview } from "@/lib/desktop-preview-context";
+import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
 import { diffLines } from "@/lib/git-diff";
 import { cn } from "@/lib/utils";
 import { ImagePreviews } from "./ImagePreviews";
@@ -190,30 +190,45 @@ export function DiffStat({ added, removed }: { added: number; removed: number })
   );
 }
 
-/**
- * A workspace file reached from chat opens through the existing preview, which
- * resolves it inside the session folder. Without that surface the path stays text.
- */
 function FilePathLink({ path, line }: { path: string; line?: number }) {
   const preview = useDesktopPreview();
+  const openChatFile = useContext(ChatFilePreviewContext);
+  const [error, setError] = useState<string | null>(null);
   const target = line ? `${path}:${line}` : path;
-  if (!preview)
+  const open = openChatFile ?? preview?.openFile;
+  if (!open)
     return (
       <span title={target} className="min-w-0 truncate font-mono">
         {target}
       </span>
     );
   return (
-    <button
-      type="button"
-      data-testid="chat-file-link"
-      data-file={path}
-      title={`Open ${target}`}
-      onClick={() => void preview.openFile(path, line).catch(() => undefined)}
-      className="min-h-8 min-w-0 truncate text-left font-mono text-on-surface underline decoration-outline underline-offset-2 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
-    >
-      {target}
-    </button>
+    <>
+      <button
+        type="button"
+        data-testid="chat-file-link"
+        data-file={path}
+        title={error ?? `Open ${target}`}
+        onClick={() => {
+          setError(null);
+          void open(path, line).catch((cause: unknown) =>
+            setError(cause instanceof Error ? cause.message : "Could not open file"),
+          );
+        }}
+        className="min-h-8 min-w-0 truncate text-left font-mono text-on-surface underline decoration-outline underline-offset-2 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
+      >
+        {target}
+      </button>
+      {error && (
+        <span
+          role="alert"
+          data-testid="chat-file-link-error"
+          className="shrink-0 text-xs text-error"
+        >
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 

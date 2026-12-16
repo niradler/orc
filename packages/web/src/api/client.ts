@@ -2311,17 +2311,25 @@ export const api = {
         content,
         original,
       }),
-    files: (id: string, path: string) =>
+    files: (id: string, path: string, showIgnored = false) =>
       req<{
         root: string;
         path: string;
-        entries: { name: string; path: string; directory: boolean }[] | null;
+        entries: { name: string; path: string; directory: boolean; ignored?: boolean }[] | null;
         content: string | null;
         binary: boolean;
         truncated: boolean;
       }>("GET", `/terminals/${encodeURIComponent(id)}/files`, undefined, {
         path,
+        ...(showIgnored ? { ignored: "1" } : {}),
       }),
+    resolveFile: (id: string, target: string) =>
+      req<{ path: string; directory: boolean }>(
+        "GET",
+        `/terminals/${encodeURIComponent(id)}/files/resolve`,
+        undefined,
+        { target },
+      ),
     commit: (id: string, message: string) =>
       req<null>("POST", `/terminals/${encodeURIComponent(id)}/git/commit`, {
         message,

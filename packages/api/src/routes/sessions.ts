@@ -1886,7 +1886,14 @@ app.openapi(
               root: z.string(),
               path: z.string(),
               entries: z
-                .array(z.object({ name: z.string(), path: z.string(), directory: z.boolean() }))
+                .array(
+                  z.object({
+                    name: z.string(),
+                    path: z.string(),
+                    directory: z.boolean(),
+                    ignored: z.boolean().optional(),
+                  }),
+                )
                 .nullable(),
               content: z.string().nullable(),
               binary: z.boolean(),

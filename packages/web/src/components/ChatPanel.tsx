@@ -161,7 +161,6 @@ import {
 } from "@/lib/composer-handoff";
 import { ChatFilePreviewContext } from "@/lib/desktop-preview-context";
 import { THIS_SERVER } from "@/lib/host-labels";
-import { checkoutRelativeFile } from "@/lib/markdown-preview-links";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
@@ -728,18 +727,19 @@ export function ChatPanel({
   const [, setSearchParams] = useSearchParams();
   const checkout = fullscreen && thread ? context.gitCheckout : undefined;
   const openChatFile = useCallback(
-    async (target: string) => {
+    async (target: string, line?: number) => {
       if (!checkout?.cwd) return;
       const location = window.location.href;
-      const { root } = await queryClient.fetchQuery({
-        queryKey: ["checkout-files", checkout.id, ""],
-        queryFn: () => api.git.files(checkout.id, ""),
+      const resolved = await queryClient.fetchQuery({
+        queryKey: ["checkout-resolve", checkout.id, target],
+        queryFn: () => api.git.resolveFile(checkout.id, target),
+        staleTime: 10_000,
+        retry: false,
       });
-      const path = checkoutRelativeFile(checkout.cwd, root, target);
-      if (!path) throw new Error("Choose a file inside this session's checkout.");
+      if (resolved.directory) throw new Error(`${target} is a folder.`);
       if (window.location.href === location)
         setSearchParams((current) =>
-          inspectorFileParams(current, { terminalId: checkout.id, path }),
+          inspectorFileParams(current, { terminalId: checkout.id, path: resolved.path, line }),
         );
     },
     [checkout, queryClient, setSearchParams],

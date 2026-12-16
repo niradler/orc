@@ -19,6 +19,8 @@ Change theme, text size and chat width under **Settings → General → Appearan
 2. Check the agent, model and working folder. Enter your request.
 3. Open **Inspector → Changes** to review the patch or **Files** to browse the checkout.
 
+Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. If the file is missing, a folder or outside the checkout, an error appears next to the link.
+
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
 For requests requiring a decision, answer them from **Notifications**. See [Agent questions and approvals](./human-requests.md) and [Notifications](./notifications.md).

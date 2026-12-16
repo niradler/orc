@@ -90,7 +90,7 @@ function PreviewMarkdownLink({
           className={cn(LINK, "inline text-left break-all")}
           onClick={() => {
             setFileError(null);
-            void openChatFile(path.target).catch((error: unknown) =>
+            void openChatFile(path.target, path.line).catch((error: unknown) =>
               setFileError(error instanceof Error ? error.message : "Could not open file"),
             );
           }}
