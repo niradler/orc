@@ -198,13 +198,13 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   };
   const notificationProject = projectScope === "all" ? undefined : projectScope;
   const query = useInfiniteQuery({
-    queryKey: ["notifications", { showRead, project: notificationProject ?? "all" }],
+    queryKey: ["notifications", { showRead, needsYou, project: notificationProject ?? "all" }],
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       api.notifications.list({
         limit: PAGE_SIZE,
         offset: pageParam,
-        unread: !showRead,
+        unread: !showRead && !needsYou,
         ...(notificationProject ? { project_id: notificationProject } : {}),
       }),
     getNextPageParam: (last, _pages, offset) => (last.has_more ? offset + PAGE_SIZE : undefined),
