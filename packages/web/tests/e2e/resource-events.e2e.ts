@@ -56,7 +56,7 @@ test("one shared stream keeps two tabs fresh, stays idle, and resynchronizes aft
   }
   await expect.poll(() => first.idle(500) && other.idle(500)).toBe(true);
   expect(first.pathsNamed("/api/events")).toHaveLength(1);
-  expect(other.pathsNamed("/api/events")).toHaveLength(1);
+  expect(other.pathsNamed("/api/events")).toHaveLength(0);
   const baseline = [first.paths.length, other.paths.length];
   await Promise.all([page.clock.fastForward(17_000), second.clock.fastForward(17_000)]);
   await expect.poll(() => first.idle(500) && other.idle(500)).toBe(true);
