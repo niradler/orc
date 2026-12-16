@@ -1854,6 +1854,23 @@ describe("native chat runtime", () => {
           "Reply with exactly: beta",
         ]);
         expect(sent.every((entry) => !entry.deliveries?.length)).toBe(true);
+        await Bun.sleep(1_100);
+        getDb()
+          .update(gateway_sessions)
+          .set({ status: "running", last_activity_at: new Date() })
+          .where(eq(gateway_sessions.id, `source-turn-end-${agent}`))
+          .run();
+        await Bun.sleep(1_100);
+        const configured = await app.request(`/api/chat/threads/${opened.thread.id}/config`, {
+          method: "PATCH",
+          headers: AUTH,
+          body: JSON.stringify({ agentOptions: {} }),
+        });
+        expect(configured.status).toBe(200);
+        const resumed = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { live: { status: string } | null };
+        expect(resumed.live?.status).toBe("running");
       } finally {
         registerBackend(agent, () => originalBackend);
         resultIdentity = undefined;

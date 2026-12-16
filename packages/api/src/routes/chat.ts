@@ -2699,7 +2699,7 @@ app.openapi(
       !running &&
       !!thread.turn &&
       thread.turn.status !== "running" &&
-      (source?.last_activity_at?.getTime() ?? 0) <= thread.updatedAt;
+      (source?.last_activity_at?.getTime() ?? 0) <= (thread.turn.lastHeartbeatAt ?? 0);
     const liveStatus =
       source && turnEnded && source.status === "running"
         ? "idle"
