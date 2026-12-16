@@ -155,7 +155,7 @@ Use `-p <name>` or `--project <name>` on each KB command that targets a base, do
 
 Use `--no-project` to target global knowledge and `--global` to create a global KB.
 
-By default you see the active project and global knowledge bases. If the current folder belongs to another project, select the intended project before writing. Check ownership with `orc kb list --scope all`.
+By default you see the active project and global knowledge bases; with no active project, pass `-p <name>` or `--no-project` (global only). If the current folder belongs to another project, select the intended project before writing. Check ownership with `orc kb list --scope all`.
 
 To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-bases).
 

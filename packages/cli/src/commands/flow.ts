@@ -13,7 +13,7 @@ function fail(message: string): void {
 }
 
 function color(text: string, code: string) {
-  return `\x1b[${code}m${text}\x1b[0m`;
+  return process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : text;
 }
 
 const STATUS_COLOR: Record<string, string> = {

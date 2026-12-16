@@ -28,8 +28,7 @@ async function findJob(client: OrcClient, nameOrId: string): Promise<Job | null>
   if (byId.data) return byId.data;
   const { jobs, error } = await listAllJobs(client);
   if (error) {
-    console.error("Error:", error);
-    process.exitCode = 1;
+    commandError("Error:", error);
     return null;
   }
   const job = jobs.find((j) => j.name === nameOrId);
