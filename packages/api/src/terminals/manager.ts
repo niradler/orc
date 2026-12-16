@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { changes } from "@orcai/core/changes";
 import { agentForSessionBackend } from "@orcai/core/coding-agents";
 import { pathLabel } from "@orcai/core/display-path";
@@ -18,6 +18,7 @@ export const TICKET_TTL_SECONDS = 30;
 const MAX_EXITED_KEPT = 16;
 const COALESCE_MS = 5;
 const MAX_FRAME_BYTES = 64 * 1024;
+const RESTART_NOTICE = "ORC restarted; this terminal is no longer running.";
 
 export type TerminalStatus = "running" | "exited";
 
@@ -73,6 +74,7 @@ export interface TerminalManagerOptions {
   onPreviewUrl?: ((info: TerminalInfo, url: string) => void) | undefined;
   onTerminalClosed?: ((info: TerminalInfo) => void) | undefined;
   now?: (() => number) | undefined;
+  statePath?: string | undefined;
 }
 
 interface Entry {
@@ -103,9 +105,11 @@ export class TerminalManager {
   private readonly entries = new Map<string, Entry>();
   private readonly tickets = new Map<string, Ticket>();
   private readonly now: () => number;
+  private closed = false;
 
   constructor(private readonly options: TerminalManagerOptions) {
     this.now = options.now ?? Date.now;
+    this.restore();
   }
 
   list(): TerminalInfo[] {
@@ -119,7 +123,7 @@ export class TerminalManager {
   rename(id: string, name: string): TerminalInfo {
     const entry = this.entry(id);
     entry.info.name = name;
-    changes.publish("terminals");
+    this.changed();
     return { ...entry.info };
   }
 
@@ -156,7 +160,7 @@ export class TerminalManager {
         validate?.({ ...info });
         if (info.live_session_id !== input.id) {
           info.live_session_id = input.id;
-          changes.publish("terminals");
+          this.changed();
         }
         return { ...info };
       }
@@ -221,7 +225,7 @@ export class TerminalManager {
     entry.info.pid = entry.pty.pid;
     if (input.launch.host) trackHostProcess(input.launch.host, entry.pty.exited);
     this.entries.set(id, entry);
-    changes.publish("terminals");
+    this.changed();
     entry.pty.exited.then((code) => this.onExit(entry, code));
     return { ...entry.info };
   }
@@ -275,7 +279,7 @@ export class TerminalManager {
     this.closeSinks(entry);
     if (entry.window) clearTimeout(entry.window);
     this.entries.delete(id);
-    changes.publish("terminals");
+    this.changed();
     for (const [token, t] of this.tickets) if (t.terminalId === id) this.tickets.delete(token);
   }
 
@@ -299,6 +303,7 @@ export class TerminalManager {
   }
 
   shutdown(): void {
+    this.closed = true;
     for (const entry of this.entries.values()) {
       if (entry.info.status === "running") entry.pty.kill();
       this.closeSinks(entry);
@@ -307,6 +312,52 @@ export class TerminalManager {
     this.entries.clear();
     changes.publish("terminals");
     this.tickets.clear();
+  }
+
+  private changed(): void {
+    changes.publish("terminals");
+    if (!this.options.statePath || this.closed) return;
+    try {
+      const temporary = `${this.options.statePath}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify(this.list()), { mode: 0o600 });
+      renameSync(temporary, this.options.statePath);
+    } catch {}
+  }
+
+  private restore(): void {
+    if (!this.options.statePath) return;
+    let saved: TerminalInfo[];
+    try {
+      saved = JSON.parse(readFileSync(this.options.statePath, "utf8"));
+      if (!Array.isArray(saved)) return;
+    } catch {
+      return;
+    }
+    for (const info of saved) {
+      if (typeof info?.id !== "string") continue;
+      const entry: Entry = {
+        info: {
+          ...info,
+          status: "exited",
+          exit_code: info.status === "exited" ? info.exit_code : null,
+          pid: null,
+          preview_url: null,
+        },
+        pty: undefined as unknown as PtyHandle,
+        responder: new TerminalQueryResponder({ answerDeviceAttributes: false }),
+        sinks: new Set(),
+        replyOwner: null,
+        scrollback: new Scrollback(this.options.scrollbackBytes),
+        pending: [],
+        pendingBytes: 0,
+        window: null,
+        previewBuffer: "",
+        decoder: new TextDecoder(),
+        staging: null,
+      };
+      entry.scrollback.append(new TextEncoder().encode(`\x1b[33m${RESTART_NOTICE}\x1b[0m\r\n`));
+      this.entries.set(info.id, entry);
+    }
   }
 
   private entry(id: string): Entry {
@@ -336,7 +387,7 @@ export class TerminalManager {
       if (url) {
         entry.info.preview_url = url;
         this.options.onPreviewUrl?.({ ...entry.info }, url);
-        changes.publish("terminals");
+        this.changed();
       }
     }
   }
@@ -374,7 +425,7 @@ export class TerminalManager {
       } catch {}
       entry.staging = null;
     }
-    changes.publish("terminals");
+    this.changed();
     if (entry.info.preview_url) this.options.onTerminalClosed?.({ ...entry.info });
     for (const sink of entry.sinks) sink.exit(code);
   }
