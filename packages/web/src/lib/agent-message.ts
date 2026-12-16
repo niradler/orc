@@ -1,4 +1,4 @@
-import { ORC_CONTEXT_TAG } from "@orcai/core/chat-context";
+import { ORC_CONTEXT_TAG, ORC_HANDOFF_PREAMBLE } from "@orcai/core/chat-context";
 
 export type AgentMessagePart =
   | { kind: "text"; text: string; offset: number }
@@ -165,7 +165,7 @@ export function splitTurnPreamble(text: string): { preamble: string; rest: strin
   const context = splitAgentMessage(text).find(
     (part) => part.kind === "context" && part.tag === ORC_CONTEXT_TAG,
   );
-  const handoff = /^\[ORC [^\]\n]+\][\s\S]*?\n--- End of prior conversation ---\s*/.exec(text);
+  const handoff = ORC_HANDOFF_PREAMBLE.exec(text);
   const end = context?.offset || handoff?.[0].length;
   if (!end) return null;
   const preamble = text.slice(0, end);
