@@ -84,14 +84,14 @@ export default function Flows({ projectId }: { projectId: string }) {
   }
   const savedCount = saved.length + taskFlowsByName.size;
   const templates = tab ? tab === "templates" : !savedCount;
-  const selectedProject = selected?.saved?.project_id ?? projectId;
+  const selectedProject = selected?.saved?.project_id ?? (allProjects ? "" : projectId);
   const selectedTask = selectedTaskFlow ? taskFlowsByName.get(selectedTaskFlow) : undefined;
-  const ask = (request: string) =>
-    navigate(`/chat?assistant=1&project=${encodeURIComponent(projectId)}`, {
+  const ask = (request: string, target = projectId) =>
+    navigate(`/chat?assistant=1&project=${encodeURIComponent(target)}`, {
       state: {
         flowPrompt:
           "In project " +
-          JSON.stringify(project?.name ?? projectId) +
+          JSON.stringify(projectName(target)) +
           ", " +
           request +
           " Preview the graph before saving. Do not run it.",
@@ -308,7 +308,7 @@ export default function Flows({ projectId }: { projectId: string }) {
                 names={saved
                   .filter((f) => f.project_id === selectedProject)
                   .map((f) => f.definition.name)}
-                ask={ask}
+                ask={(request) => ask(request, selectedProject)}
               />
             </SheetBody>
           </SheetContent>
@@ -573,6 +573,11 @@ function FlowActions({
             />
           </label>
           {names.includes(name) && <p role="alert">Choose a unique name.</p>}
+          {!projectId && (
+            <p className="text-sm text-muted-foreground" data-testid="flow-copy-needs-project">
+              Pick a project to copy this template.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               className={touch}

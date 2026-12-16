@@ -206,6 +206,14 @@ test("Saved lists every project's flows in the All projects view", async ({ page
     });
     await page.getByTestId(`flow-row-${names[1]}`).click();
     expect((await runs).ok()).toBe(true);
+    await page.getByTestId("flow-edit").click();
+    await expect(page).toHaveURL(new RegExp(`[?&]project=${projects[1]?.id}(&|$)`));
+    await page.goto("/flows?project=all");
+    await page.getByTestId("flow-tab-templates").click();
+    await page.getByTestId("flow-row-dreaming").click();
+    await page.getByTestId("flow-example").click();
+    await expect(page.getByTestId("flow-copy-needs-project")).toBeVisible();
+    await expect(page.getByTestId("flow-clone")).toBeDisabled();
   } finally {
     for (const project of projects) await apiDelete(request, `/projects/${project.id}`);
   }
