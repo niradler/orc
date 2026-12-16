@@ -5,6 +5,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-slots": "./src/agent-slots.ts",
     "./executor": "./src/executor.ts",
     "./factory-jobs": "./src/factory-jobs.ts",
     "./factory-effects": "./src/factory-effects.ts",

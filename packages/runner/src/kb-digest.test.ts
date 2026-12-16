@@ -301,4 +301,31 @@ describe("KB digest runner", () => {
       stdout: "Skipped: no new input since the last run",
     });
   });
+  test("a scheduled digest whose input was consumed while it waited for a slot is skipped", async () => {
+    const sqlite = getSqlite();
+    sqlite
+      .query(
+        "INSERT INTO kb_comments(id, kb_id, body, author, source, created_at, updated_at) VALUES ('c-wait', ?, 'Fresh input', 'nir', 'ui', ?, ?)",
+      )
+      .run(kbId, Date.now(), Date.now());
+    sqlite
+      .query(
+        "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role) VALUES('holder-2','claude','agent:claude','/tmp','verified-change/build: Ship it','__task-loop__','running','worker')",
+      )
+      .run();
+    const run = runKbDigest(kbId, {
+      runId: newRun(),
+      triggerBy: "cron",
+      timeoutMs: 10_000,
+      runAgent: async (agentRun) => {
+        prompts.push(agentRun);
+        return { trace: "", runtimeId: null, error: null };
+      },
+    });
+    await Bun.sleep(50);
+    sqlite.query("UPDATE kb_comments SET status = 'resolved'").run();
+    sqlite.query("DELETE FROM gateway_sessions WHERE id='holder-2'").run();
+    expect(await run).toBe("Skipped: no new input since the last run");
+    expect(prompts).toEqual([]);
+  });
 });

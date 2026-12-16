@@ -125,10 +125,12 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
   const sqlite = getSqlite();
   const store = new KbDigestStore(sqlite);
   const scheduled = opts.triggerBy === "cron";
-  if (scheduled && !store.hasNewInput(kbId)) {
+  const nothingNew = () => {
+    if (!scheduled || store.hasNewInput(kbId)) return false;
     store.skipped(kbId, "No new input since the last run");
-    return "Skipped: no new input since the last run";
-  }
+    return true;
+  };
+  if (nothingNew()) return "Skipped: no new input since the last run";
   const sessionId = ulid();
   const claim = await acquireAgentSlot(opts.timeoutMs, () => {
     const claimed = store.claim(kbId, Math.ceil(opts.timeoutMs / 1000) + 60, scheduled);
@@ -149,6 +151,7 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
     opts.onStart?.();
     return claimed;
   });
+  if (!claim && nothingNew()) return "Skipped: no new input since the last run";
   if (!claim) throw new Error("Another digest run of this knowledge base is in progress");
   const cwd = projectCwd(claim.kb.project_id);
 
