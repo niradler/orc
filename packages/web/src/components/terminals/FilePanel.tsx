@@ -7,6 +7,8 @@ import {
   ChevronsDownUp,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   File,
   FileCode2,
   FileImage,
@@ -45,6 +47,7 @@ type FileView = {
   tabs: FileTabs;
   dirtyFiles: Set<string>;
   expanded: Set<string>;
+  showIgnored: boolean;
 };
 const fileViews = new Map<string, FileView>();
 const fileAction =
@@ -70,6 +73,7 @@ type DirectoryProps = {
   select: (path: string) => void;
   pin: (path: string) => void;
   changes: GitStatus["files"];
+  showIgnored: boolean;
 };
 
 function Directory({
@@ -81,10 +85,11 @@ function Directory({
   select,
   pin,
   changes,
+  showIgnored,
 }: DirectoryProps): ReactElement {
   const files = useQuery({
-    queryKey: ["checkout-files", terminalId, path],
-    queryFn: () => api.git.files(terminalId, path),
+    queryKey: ["checkout-files", terminalId, path, showIgnored],
+    queryFn: () => api.git.files(terminalId, path, showIgnored),
   });
   return (
     <ul className={path ? "ml-3 border-l border-outline/20 pl-1" : ""}>
@@ -111,6 +116,7 @@ function Directory({
               type="button"
               data-testid="file-entry"
               data-path={entry.path}
+              data-ignored={entry.ignored || undefined}
               aria-expanded={entry.directory ? open : undefined}
               aria-current={!entry.directory && selected === entry.path ? "true" : undefined}
               title={entry.path}
@@ -118,7 +124,7 @@ function Directory({
               onDoubleClick={() => {
                 if (!entry.directory) pin(entry.path);
               }}
-              className={`flex min-h-11 sm:min-h-8 w-full min-w-0 items-center gap-2 rounded px-2 text-left text-[13px] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus ${selected === entry.path ? "bg-surface-highest text-on-surface" : "hover:bg-surface"}`}
+              className={`flex min-h-11 sm:min-h-8 w-full min-w-0 items-center gap-2 rounded px-2 text-left text-[13px] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus ${selected === entry.path ? "bg-surface-highest text-on-surface" : "hover:bg-surface"} ${entry.ignored ? "opacity-60" : ""}`}
             >
               <span className="flex w-3 shrink-0 items-center">
                 {entry.directory && (
@@ -153,6 +159,7 @@ function Directory({
                 select={select}
                 pin={pin}
                 changes={changes}
+                showIgnored={showIgnored}
               />
             )}
           </li>
@@ -206,6 +213,7 @@ export function FilePanel({
     error?: boolean;
   }>();
   const [expanded, setExpanded] = useState(remembered?.expanded ?? new Set<string>());
+  const [showIgnored, setShowIgnored] = useState(remembered?.showIgnored ?? false);
   useEffect(() => {
     if (!fileFeedback || fileFeedback.error) return;
     const timeout = window.setTimeout(() => setFileFeedback(undefined), 2500);
@@ -213,13 +221,13 @@ export function FilePanel({
   }, [fileFeedback]);
   useEffect(() => {
     fileViews.delete(viewKey);
-    fileViews.set(viewKey, { selected, tabs, dirtyFiles, expanded });
+    fileViews.set(viewKey, { selected, tabs, dirtyFiles, expanded, showIgnored });
     while (fileViews.size > 64) {
       const oldest = fileViews.keys().next().value;
       if (oldest === undefined) break;
       fileViews.delete(oldest);
     }
-  }, [viewKey, selected, tabs, dirtyFiles, expanded]);
+  }, [viewKey, selected, tabs, dirtyFiles, expanded, showIgnored]);
   const followed = useRef<string | null | undefined>(undefined);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -446,6 +454,21 @@ export function FilePanel({
           )}
           <button
             type="button"
+            data-testid="files-show-ignored"
+            aria-pressed={showIgnored}
+            aria-label="Show ignored files"
+            title={
+              showIgnored
+                ? "Hide ignored files"
+                : "Show ignored files (.gitignore, node_modules, caches)"
+            }
+            onClick={() => setShowIgnored((shown) => !shown)}
+            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-md p-1 text-on-surface-variant hover:bg-surface hover:text-primary aria-pressed:text-primary"
+          >
+            {showIgnored ? <Eye size={14} /> : <EyeOff size={14} />}
+          </button>
+          <button
+            type="button"
             data-testid="files-collapse"
             aria-label="Collapse all folders"
             title="Collapse all folders"
@@ -558,6 +581,7 @@ export function FilePanel({
                 expanded={expanded}
                 select={selectFile}
                 pin={pinFile}
+                showIgnored={showIgnored}
                 toggle={(path) =>
                   setExpanded((current) => {
                     const next = new Set(current);

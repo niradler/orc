@@ -303,6 +303,7 @@ test("should retain file tabs through view and split changes, focus panes and fi
   writeFileSync(join(repo, "a.ts"), "export const a = 2;\n");
   git("add", "a.ts");
   writeFileSync(join(repo, "b.ts"), "export const b = 2;\n");
+  mkdirSync(join(repo, "node_modules"));
   const terminal = await apiPost<{ id: string; pid: number }>(request, "/terminals", {
     kind: "shell",
     cwd: repo,
@@ -315,6 +316,14 @@ test("should retain file tabs through view and split changes, focus panes and fi
   );
   await page.goto(`/terminals/${terminal.id}?project=all`);
   await page.getByTestId("pane-view-files").click();
+  // Ignored folders stay out of the tree until shown, then appear dimmed.
+  const modules = page.locator('[data-testid="file-entry"][data-path="node_modules"]');
+  await expect(page.locator('[data-testid="file-entry"][data-path="a.ts"]')).toBeVisible();
+  await expect(modules).toHaveCount(0);
+  await page.getByTestId("files-show-ignored").click();
+  await expect(modules).toHaveAttribute("data-ignored", "true");
+  await page.getByTestId("files-show-ignored").click();
+  await expect(modules).toHaveCount(0);
   // A single click opens a preview tab that the next single click replaces;
   // a double click pins it, as in VS Code.
   const tab = (path: string) => page.locator(`[data-testid="file-tab"][data-path="${path}"]`);

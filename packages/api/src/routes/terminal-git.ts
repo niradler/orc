@@ -174,9 +174,14 @@ app.openapi(
     path: "/terminals/{id}/files",
     tags: ["Terminals"],
     summary: "Browse or preview files inside a terminal or session checkout",
+    description:
+      "Lists one directory at a time. Dependencies, caches, worktrees and entries matched by .gitignore are left out unless `ignored=1`, which returns them flagged as `ignored`.",
     request: {
       params,
-      query: z.object({ path: z.string().max(4096).default("") }),
+      query: z.object({
+        path: z.string().max(4096).default(""),
+        ignored: z.enum(["0", "1"]).default("0"),
+      }),
     },
     responses: {
       200: {
@@ -192,6 +197,7 @@ app.openapi(
                     name: z.string(),
                     path: z.string(),
                     directory: z.boolean(),
+                    ignored: z.boolean().optional(),
                   }),
                 )
                 .nullable(),
@@ -206,7 +212,8 @@ app.openapi(
   }),
   async (c) => {
     const { host, cwd } = await folder(c.req.valid("param").id);
-    return c.json(await checkoutFiles(host, cwd, c.req.valid("query").path), 200);
+    const { path, ignored } = c.req.valid("query");
+    return c.json(await checkoutFiles(host, cwd, path, ignored === "1"), 200);
   },
 );
 app.openapi(

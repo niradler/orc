@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -235,6 +236,62 @@ describe("terminal git panel", () => {
     expect(preview.truncated).toBe(true);
     await runGit(["git", "-C", repo, "add", "preview.txt"]);
     await runGit(["git", "-C", repo, "commit", "-m", "preview fixture"]);
+  });
+  test("hides dependencies, caches, worktrees and gitignored entries unless asked, one directory at a time", async () => {
+    const route = `/terminals/${terminalId}/files`;
+    writeFileSync(join(repo, ".gitignore"), "build/\n*.log\n");
+    for (const dir of [
+      "node_modules/pkg",
+      "build",
+      ".orc/worktrees/wt",
+      ".orc/skills",
+      "src/.cache",
+    ])
+      mkdirSync(join(repo, dir), { recursive: true });
+    writeFileSync(join(repo, "debug.log"), "x");
+    writeFileSync(join(repo, "src", "kept.log"), "tracked");
+    await runGit(["git", "-C", repo, "add", "-f", "src/kept.log", ".gitignore"]);
+    const names = async (path: string, ignored = false) =>
+      (
+        (await (
+          await req(app, "GET", `${route}?path=${path}${ignored ? "&ignored=1" : ""}`)
+        ).json()) as { entries: { name: string; ignored?: boolean }[] }
+      ).entries;
+    const top = (await names("")).map((entry) => entry.name);
+    expect(top).toContain(".orc");
+    expect(top).toContain(".gitignore");
+    for (const hidden of ["node_modules", "build", "debug.log", ".git"])
+      expect(top).not.toContain(hidden);
+    expect((await names(".orc")).map((entry) => entry.name)).toEqual(["skills"]);
+    // A tracked file stays visible even when a pattern matches it.
+    expect((await names("src")).map((entry) => entry.name)).toEqual(["kept.log"]);
+    const all = await names("", true);
+    const flagged = Object.fromEntries(all.map((entry) => [entry.name, entry.ignored]));
+    expect(flagged).toMatchObject({
+      node_modules: true,
+      build: true,
+      "debug.log": true,
+      ".orc": false,
+      "file.txt": false,
+    });
+    expect(all.some((entry) => entry.name === ".git")).toBe(false);
+    await runGit(["git", "-C", repo, "rm", "-q", "--cached", "src/kept.log", ".gitignore"]);
+    rmSync(join(repo, "node_modules"), { recursive: true, force: true });
+    rmSync(join(repo, "build"), { recursive: true, force: true });
+    rmSync(join(repo, ".orc"), { recursive: true, force: true });
+    rmSync(join(repo, "src"), { recursive: true, force: true });
+    rmSync(join(repo, "debug.log"), { recursive: true, force: true });
+    rmSync(join(repo, ".gitignore"), { recursive: true, force: true });
+  });
+  test("lists a plain folder without Git as is, minus the default hidden set", async () => {
+    const plain = mkdtempSync(join(tmpdir(), "orc-plain-files-"));
+    tempDirs.push(plain);
+    mkdirSync(join(plain, "node_modules"));
+    mkdirSync(join(plain, "notes"));
+    const created = await req(app, "POST", "/terminals", { kind: "shell", cwd: plain });
+    const id = (await created.json()).id;
+    const listed = await (await req(app, "GET", `/terminals/${id}/files`)).json();
+    expect(listed.entries.map((entry: { name: string }) => entry.name)).toEqual(["notes"]);
   });
   test("switches clean local branches and refuses dirty or unknown branches", async () => {
     await runGit(["git", "-C", repo, "branch", "feature"]);

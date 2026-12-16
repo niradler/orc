@@ -19,6 +19,76 @@ interface CheckoutEntry {
   name: string;
   path: string;
   directory: boolean;
+  /** Hidden by default: a heavy or tool-owned folder, or matched by .gitignore. */
+  ignored?: boolean;
+}
+
+/** Entries a VS Code-style explorer hides by default: dependencies, caches and VCS internals. */
+const HIDDEN_NAMES = new Set([
+  "node_modules",
+  ".cache",
+  "__pycache__",
+  ".venv",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".turbo",
+  ".next",
+  ".nuxt",
+  ".gradle",
+  ".svn",
+  ".hg",
+  ".DS_Store",
+  "Thumbs.db",
+]);
+const HIDDEN_PATHS = new Set([".orc/worktrees", ".claude/worktrees"]);
+
+/**
+ * Marks one directory's entries as ignored: the default hidden set, plus what
+ * .gitignore excludes when the root is a Git work tree. Only the listed
+ * directory is examined, so browsing never walks a tree.
+ */
+async function markIgnored(
+  host: ExecHost,
+  root: string,
+  entries: CheckoutEntry[],
+): Promise<CheckoutEntry[]> {
+  const ignored = new Set(
+    entries
+      .filter((entry) => HIDDEN_NAMES.has(entry.name) || HIDDEN_PATHS.has(entry.path))
+      .map((entry) => entry.path),
+  );
+  const rest = entries.filter((entry) => !ignored.has(entry.path));
+  if (rest.length) {
+    const result = await hostExec(host, ["git", "-C", root, "check-ignore", "-z", "--stdin"], {
+      input: `${rest.map((entry) => (entry.directory ? `${entry.path}/` : entry.path)).join("\0")}\0`,
+      login: false,
+      timeoutMs: 10_000,
+    }).catch(() => null);
+    // Exit 0: some paths are ignored. 1: none. 128: not a Git work tree.
+    if (result?.code === 0)
+      for (const path of result.stdout.split("\0")) if (path) ignored.add(path.replace(/\/$/, ""));
+  }
+  return entries.map((entry) => ({ ...entry, ignored: ignored.has(entry.path) }));
+}
+
+async function directoryView(
+  host: ExecHost,
+  root: string,
+  path: string,
+  listed: CheckoutEntry[],
+  showIgnored: boolean,
+): Promise<CheckoutView> {
+  const marked = await markIgnored(host, root, listed);
+  const entries = sortEntries(showIgnored ? marked : marked.filter((entry) => !entry.ignored));
+  return {
+    root,
+    path,
+    entries: entries.slice(0, 500),
+    content: null,
+    binary: false,
+    truncated: entries.length > 500,
+  };
 }
 
 interface CheckoutView {
@@ -88,14 +158,18 @@ export async function checkoutFiles(
   host: ExecHost,
   cwd: string,
   path: string,
+  showIgnored = false,
 ): Promise<CheckoutView> {
   assertCheckoutPath(path);
   const root = await checkoutRoot(host, cwd);
-  if (host.kind === "ssh") return remoteCheckoutFiles(host, root, path);
+  if (host.kind === "ssh") return remoteCheckoutFiles(host, root, path, showIgnored);
   const { root: canonicalRoot, canonical, inside } = await resolveCheckoutPath(root, path);
   const info = await lstat(canonical);
-  if (info.isDirectory()) {
-    const entries = sortEntries(
+  if (info.isDirectory())
+    return directoryView(
+      host,
+      canonicalRoot,
+      inside.replace(/\\/g, "/"),
       (await readdir(canonical, { withFileTypes: true }))
         .filter((entry) => entry.name.toLowerCase() !== ".git" && !entry.isSymbolicLink())
         .map((entry) => ({
@@ -103,16 +177,8 @@ export async function checkoutFiles(
           path: relative(canonicalRoot, join(canonical, entry.name)).replace(/\\/g, "/"),
           directory: entry.isDirectory(),
         })),
+      showIgnored,
     );
-    return {
-      root: canonicalRoot,
-      path: inside.replace(/\\/g, "/"),
-      entries: entries.slice(0, 500),
-      content: null,
-      binary: false,
-      truncated: entries.length > 500,
-    };
-  }
   if (!info.isFile()) throw new ValidationError("Only regular files can be previewed");
   const handle = await open(canonical, "r");
   try {
@@ -178,6 +244,7 @@ async function remoteCheckoutFiles(
   host: SshExecHost,
   root: string,
   path: string,
+  showIgnored: boolean,
 ): Promise<CheckoutView> {
   const result = await hostExec(
     host,
@@ -194,7 +261,10 @@ async function remoteCheckoutFiles(
     const { lines } = takeLines(bytes, Number.POSITIVE_INFINITY);
     const [, canonicalRoot = root, inside = ""] = lines;
     const prefix = inside.replace(/^\//, "");
-    const entries = sortEntries(
+    return directoryView(
+      host,
+      canonicalRoot,
+      prefix,
       lines
         .slice(3)
         .filter((line) => line.length > 2 && line.slice(2).toLowerCase() !== ".git")
@@ -203,15 +273,8 @@ async function remoteCheckoutFiles(
           path: prefix ? `${prefix}/${line.slice(2)}` : line.slice(2),
           directory: line.startsWith("d/"),
         })),
+      showIgnored,
     );
-    return {
-      root: canonicalRoot,
-      path: prefix,
-      entries: entries.slice(0, 500),
-      content: null,
-      binary: false,
-      truncated: entries.length > 500,
-    };
   }
   if (kind === "file") {
     const { lines, rest } = takeLines(bytes, 4);
