@@ -150,6 +150,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { searchCheckoutFiles } from "../git/files.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
 import { queuedAnswers } from "../human-request-delivery.js";
@@ -158,6 +159,7 @@ import { createRouter } from "../lib/router.js";
 import { unbufferedSSE } from "../lib/sse.js";
 import { isDraining } from "../lifecycle.js";
 import {
+  answerChatNotification,
   recordChatNotification,
   resolveChatNotification,
   retireChatNotifications,
@@ -1495,20 +1497,27 @@ app.openapi(
               "Use a path inside the working directory",
             )
             .default(""),
+          q: z.string().trim().max(200).optional(),
           ...chatTargetQuery,
         })
         .strict(),
     },
     responses: {
       200: {
-        description: "Files and folders in that folder",
+        description: "Files and folders in that folder, or files matching q across the checkout",
         content: { "application/json": { schema: ChatFilesSchema } },
       },
     },
   }),
   async (c) => {
-    const { threadId, host: requestedHost, cwd, path } = c.req.valid("query");
+    const { threadId, host: requestedHost, cwd, path, q } = c.req.valid("query");
     const target = await chatTarget(threadId ? requireThread(threadId) : null, requestedHost, cwd);
+    if (q)
+      return c.json({
+        entries: (await searchCheckoutFiles(target.host, target.cwd, q).catch(() => [])).map(
+          (name) => ({ name, directory: false }),
+        ),
+      });
     const folder =
       target.host.kind === "ssh" ? posix.join(target.cwd, path) : join(target.cwd, path);
     return c.json({ entries: await listHostEntries(target.host, folder) });
@@ -3323,7 +3332,7 @@ app.openapi(
     run.permissions.delete(requestId);
     run.pending.delete(requestId);
     run.resolved.add(requestId);
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true });
   },
@@ -3453,7 +3462,7 @@ app.openapi(
         message: "The answer was delivered, but it could not be saved to the conversation.",
       });
     }
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true, message });
   },
@@ -4503,6 +4512,9 @@ async function beginTurn(
           chatAgentOptions: thread.config.agentOptions[thread.config.agent],
           interactive: true,
           attentionContext: { chatThreadId: thread.id, sessionTitle: thread.title },
+          ...(thread.projectId
+            ? { humanRequestContext: { projectId: thread.projectId, notify: [] } }
+            : {}),
           cwd: thread.cwd,
           executionHost: thread.host,
           autoApprove: thread.config.autoApprove,

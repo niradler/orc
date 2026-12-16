@@ -141,6 +141,20 @@ export function resolveChatNotification(threadId: string, eventId: string): void
   new NotificationStore(getSqlite()).resolve(`chat:${threadId}:${eventId}`);
 }
 
+export function answerChatNotification(threadId: string, eventId: string): void {
+  const sqlite = getSqlite();
+  const key = `chat:${threadId}:${eventId}`;
+  new NotificationStore(sqlite).resolve(key);
+  const read = sqlite
+    .query(
+      `UPDATE notifications SET read_at=? WHERE read_at IS NULL AND (source_key=? OR source_key IN
+        (SELECT 'human:'||id FROM human_requests WHERE status NOT IN ('pending','unavailable')
+         AND json_extract(payload,'$.origin.chat_thread_id')=?))`,
+    )
+    .run(Date.now(), key, threadId);
+  if (read.changes) changes.publish("notifications");
+}
+
 export function recordObservedNotification(
   event: {
     id: string;

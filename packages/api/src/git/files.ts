@@ -1,5 +1,5 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
@@ -419,6 +419,33 @@ async function remoteResolve(
   if (kind !== "file" && kind !== "dir") return null;
   if (!insideCheckout(path)) return "outside";
   return { path, directory: kind === "dir" };
+}
+
+export async function searchCheckoutFiles(
+  host: ExecHost,
+  cwd: string,
+  query: string,
+  limit = 50,
+): Promise<string[]> {
+  const needle = query.toLowerCase();
+  const root = await checkoutRoot(host, cwd);
+  const cwdInside =
+    host.kind === "ssh"
+      ? posix.relative(root, cwd)
+      : relative(await realpath(root), await realpath(cwd).catch(() => cwd)).replace(/\\/g, "/");
+  const prefix = cwdInside && !cwdInside.startsWith("..") ? `${cwdInside}/` : "";
+  return (await listCheckoutFiles(host, root))
+    .filter((file) => file.startsWith(prefix))
+    .map((file) => file.slice(prefix.length))
+    .filter((file) => file.toLowerCase().includes(needle))
+    .sort(
+      (a, b) =>
+        Number(basename(b).toLowerCase().includes(needle)) -
+          Number(basename(a).toLowerCase().includes(needle)) ||
+        a.length - b.length ||
+        a.localeCompare(b),
+    )
+    .slice(0, limit);
 }
 
 export async function resolveCheckoutFile(
