@@ -162,3 +162,51 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("Saved lists every project's flows in the All projects view", async ({ page, request }) => {
+  const projects = await Promise.all(
+    ["all-flows-a", "all-flows-b"].map((name) =>
+      apiPost<{ id: string; name: string }>(request, "/projects", {
+        name: tid(name),
+        scope: process.cwd(),
+      }),
+    ),
+  );
+  try {
+    const names = projects.map(() => tid("all-view-flow"));
+    for (const [i, project] of projects.entries()) {
+      const draft = await apiPost<{ id: string }>(request, "/factory/drafts", {
+        project_id: project.id,
+        definition: {
+          name: names[i],
+          entry: "review",
+          nodes: {
+            review: { kind: "human", prompt: "Review the result." },
+            done: { kind: "terminal" },
+          },
+          edges: [{ from: "review", to: "done", when: { outcome: "pass" } }],
+        },
+      });
+      await apiPost(request, `/factory/drafts/${draft.id}/save`, {});
+    }
+    await gotoView(page, "skills");
+    await page.goto("/flows?project=all");
+    await page.getByTestId("flow-tab-saved").click();
+    for (const [i, project] of projects.entries()) {
+      const row = page.getByTestId(`flow-row-${names[i]}`);
+      await expect(row).toBeVisible();
+      await expect(row.getByTestId("flow-row-project")).toHaveText(project.name);
+    }
+    const runs = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/factory/runs" &&
+        url.searchParams.get("project_id") === projects[1]?.id
+      );
+    });
+    await page.getByTestId(`flow-row-${names[1]}`).click();
+    expect((await runs).ok()).toBe(true);
+  } finally {
+    for (const project of projects) await apiDelete(request, `/projects/${project.id}`);
+  }
+});

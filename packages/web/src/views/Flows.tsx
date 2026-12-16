@@ -28,7 +28,7 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { Textarea } from "@/components/ui/textarea";
 import { ViewHeader } from "@/components/ViewHeader";
 import { useFlows, useProjectTaskFlowRuns, useSavedFlows } from "@/hooks/useFlows";
-import { useProject } from "@/hooks/useProjects";
+import { useProject, useProjects } from "@/hooks/useProjects";
 import { flowFile, maxFlowBytes, readFlowFile } from "@/lib/flow-file";
 import { formatUnixTime } from "@/lib/flow-graph";
 
@@ -52,6 +52,9 @@ export default function Flows({ projectId }: { projectId: string }) {
   const { data, isPending, error } = useSavedFlows(projectId);
   const taskFlows = useProjectTaskFlowRuns(projectId);
   const localFlows = useFlows();
+  const allProjects = projectId === "all";
+  const { data: projects } = useProjects();
+  const projectName = (id: string) => projects?.find((p) => p.id === id)?.name ?? id;
   const [tab, setTab] = useState<"saved" | "templates">();
   const [selected, select] = useState<Selection>();
   const [selectedTaskFlow, selectTaskFlow] = useState<string>();
@@ -81,6 +84,7 @@ export default function Flows({ projectId }: { projectId: string }) {
   }
   const savedCount = saved.length + taskFlowsByName.size;
   const templates = tab ? tab === "templates" : !savedCount;
+  const selectedProject = selected?.saved?.project_id ?? projectId;
   const selectedTask = selectedTaskFlow ? taskFlowsByName.get(selectedTaskFlow) : undefined;
   const ask = (request: string) =>
     navigate(`/chat?assistant=1&project=${encodeURIComponent(projectId)}`, {
@@ -227,6 +231,14 @@ export default function Flows({ projectId }: { projectId: string }) {
                     {title}{" "}
                     {saved && (
                       <span className="text-xs text-muted-foreground">v{saved.revision}</span>
+                    )}{" "}
+                    {saved && allProjects && (
+                      <span
+                        data-testid="flow-row-project"
+                        className="rounded bg-surface px-1.5 py-0.5 text-xs text-muted-foreground"
+                      >
+                        {projectName(saved.project_id)}
+                      </span>
                     )}
                   </span>
                   <span className="line-clamp-2 text-[13px] text-muted-foreground">
@@ -286,14 +298,16 @@ export default function Flows({ projectId }: { projectId: string }) {
             </SheetHeader>
             <SheetBody>
               <FlowActions
-                key={`${projectId}:${selected.saved?.id ?? "copy"}`}
+                key={`${selectedProject}:${selected.saved?.id ?? "copy"}`}
                 item={selected}
                 onSaved={(flow) => {
                   setTab("saved");
                   select({ title: flow.definition.name, definition: flow.definition, saved: flow });
                 }}
-                projectId={projectId}
-                names={saved.map((f) => f.definition.name)}
+                projectId={selectedProject}
+                names={saved
+                  .filter((f) => f.project_id === selectedProject)
+                  .map((f) => f.definition.name)}
                 ask={ask}
               />
             </SheetBody>

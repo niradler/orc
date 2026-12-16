@@ -19,7 +19,8 @@ export function useFlow(name: string | null) {
 export function useSavedFlows(projectId: string) {
   return useQuery({
     queryKey: ["factory-flows", projectId],
-    queryFn: () => api.factory.flows(projectId),
+    // "all" lists every project's flows: the API returns them when project_id is omitted.
+    queryFn: () => api.factory.flows(projectId === "all" ? undefined : projectId),
     enabled: !!projectId,
     retry: false,
   });
