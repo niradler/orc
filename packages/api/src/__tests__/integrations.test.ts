@@ -238,6 +238,37 @@ test("tests an unsaved connection without registering it", async () => {
   ).toBe(400);
 }, 30_000);
 
+test("a connection test fails fast on connect errors and caps an unreachable server", async () => {
+  const timed = async (source: Record<string, unknown>) => {
+    const started = Date.now();
+    const response = await req(app, "POST", "/integrations/connections/test", {
+      name: "draft",
+      source,
+    });
+    const body = await response.json<{ status: string; message: string | null }>();
+    return { ...body, ms: Date.now() - started };
+  };
+  const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = closed.port;
+  closed.stop(true);
+
+  const refused = await timed({ type: "http", url: `http://127.0.0.1:${port}/mcp` });
+  expect(refused).toMatchObject({ status: "failed" });
+  expect(refused.message).toContain(`Cannot reach http://127.0.0.1:${port}/mcp`);
+  expect(refused.ms).toBeLessThan(2_000);
+
+  const missing = await timed({ type: "stdio", command: "orc-no-such-command-832" });
+  expect(missing).toMatchObject({
+    status: "failed",
+    message: "Command not found: orc-no-such-command-832",
+  });
+  expect(missing.ms).toBeLessThan(2_000);
+
+  const unroutable = await timed({ type: "http", url: "http://10.255.255.1/mcp" });
+  expect(unroutable.status).toBe("failed");
+  expect(unroutable.ms).toBeLessThan(12_000);
+}, 30_000);
+
 test("signs a remote MCP connection in through the browser redirect and out again", async () => {
   const tokenRequests: URLSearchParams[] = [];
   const bearers: (string | null)[] = [];

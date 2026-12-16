@@ -7,7 +7,7 @@ import { ulid } from "@orcai/core/ids";
 import type { JobAction } from "@orcai/core/job-actions";
 import { createJobOutputRedactor, type JobOutputRedactor } from "@orcai/core/job-environment";
 import type { JobSettings } from "@orcai/core/job-settings";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { job_runs, sessions, tasks } from "@orcai/db/schema";
 import { withTaskAudit } from "@orcai/db/task-audit";
 import { withTx } from "@orcai/db/tx";
@@ -36,7 +36,7 @@ export async function runJobAction(
 ): Promise<string> {
   const db = getDb();
   if (action.type === "task") {
-    if (action.flow_name && !readFlow(action.flow_name))
+    if (action.flow_name && !readFlow(action.flow_name, projectFolder(job.project_id)))
       throw new Error("Configured task flow does not exist");
     const taskId = ulid();
     withTx((tx) => {

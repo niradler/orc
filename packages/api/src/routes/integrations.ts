@@ -397,11 +397,36 @@ app.openapi(
         ? name
         : `orc-test-${crypto.randomUUID()}`;
     const client = createSpecClient({ registry: memoryRegistryStore() });
+    const deadline = AbortSignal.timeout(10_000);
+    const timedOut = new Promise<never>((_, reject) =>
+      deadline.addEventListener(
+        "abort",
+        () => reject(new Error("No response within 10 s. Check that the server is running.")),
+        { once: true },
+      ),
+    );
+    timedOut.catch(() => {});
     let added = false;
     try {
+      if (rest.type === "stdio" && !Bun.which(rest.command, { cwd: rest.cwd ?? process.cwd() }))
+        throw new Error(`Command not found: ${rest.command}`);
+      if (url !== undefined) {
+        const reached = fetch(url, { signal: deadline }).then(
+          (response) => response.body?.cancel(),
+          (error: unknown) => {
+            if (deadline.aborted) return timedOut;
+            throw new Error(
+              `Cannot reach ${url}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          },
+        );
+        await Promise.race([reached, timedOut]);
+      }
       client.specs.add(testName, draft);
       added = true;
-      const { spec } = await client.operations.load(testName, { refresh: true });
+      const loading = client.operations.load(testName, { refresh: true });
+      loading.catch(() => {});
+      const { spec } = await Promise.race([loading, timedOut]);
       return c.json({
         status: "connected" as const,
         count: operations(spec).length,

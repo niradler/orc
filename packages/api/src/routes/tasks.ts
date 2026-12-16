@@ -7,7 +7,7 @@ import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import type { TaskStatus } from "@orcai/core/types";
 import { AgentBackendSchema, TaskPrioritySchema, TaskStatusSchema } from "@orcai/core/types";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { comments, task_links, tasks } from "@orcai/db/schema";
 import { withTaskAudit } from "@orcai/db/task-audit";
 import { withTx } from "@orcai/db/tx";
@@ -312,12 +312,16 @@ const addCommentRoute = createRoute({
  * `flow_name` or a malformed `flow_override` only surfaces when the task loop
  * tries to run it — by which point the task just blocks itself.
  */
-function validateFlowFields(body: {
-  flow_name?: string | null | undefined;
-  flow_override?: Record<string, unknown> | null | undefined;
-}): void {
+function validateFlowFields(
+  body: {
+    flow_name?: string | null | undefined;
+    flow_override?: Record<string, unknown> | null | undefined;
+  },
+  projectId: string | null | undefined,
+): void {
   if (body.flow_name) {
-    if (!readFlow(body.flow_name)) throw new NotFoundError("Flow", body.flow_name);
+    if (!readFlow(body.flow_name, projectFolder(projectId)))
+      throw new NotFoundError("Flow", body.flow_name);
   }
   if (body.flow_override) {
     const parsed = parseFlowDefinition(body.flow_override);
@@ -462,7 +466,7 @@ app.openapi(getRoute, async (c) => {
 app.openapi(createRoute_, async (c) => {
   const db = getDb();
   const body = c.req.valid("json");
-  validateFlowFields(body);
+  validateFlowFields(body, body.project_id);
   const now = new Date();
   const id = ulid();
 
@@ -512,7 +516,7 @@ app.openapi(updateRoute, async (c) => {
 
   const existing = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
   if (!existing) throw new NotFoundError("Task", id);
-  validateFlowFields(body);
+  validateFlowFields(body, body.project_id !== undefined ? body.project_id : existing.project_id);
 
   validateGithubTaskEdit(existing, body);
   if (body.status && body.status !== existing.status) {
