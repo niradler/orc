@@ -397,18 +397,25 @@ app.openapi(
         ? name
         : `orc-test-${crypto.randomUUID()}`;
     const client = createSpecClient({ registry: memoryRegistryStore() });
-    const deadline = AbortSignal.timeout(10_000);
+    const deadline = AbortSignal.timeout(15_000);
     const timedOut = new Promise<never>((_, reject) =>
       deadline.addEventListener(
         "abort",
-        () => reject(new Error("No response within 10 s. Check that the server is running.")),
+        () => reject(new Error("No response within 15 s. Check that the server is running.")),
         { once: true },
       ),
     );
     timedOut.catch(() => {});
     let added = false;
+    let loading: Promise<unknown> = Promise.resolve();
     try {
-      if (rest.type === "stdio" && !Bun.which(rest.command, { cwd: rest.cwd ?? process.cwd() }))
+      if (
+        rest.type === "stdio" &&
+        !Bun.which(rest.command, {
+          cwd: rest.cwd ?? process.cwd(),
+          PATH: rest.env?.PATH ?? process.env.PATH ?? "",
+        })
+      )
         throw new Error(`Command not found: ${rest.command}`);
       if (url !== undefined) {
         const reached = fetch(url, { signal: deadline }).then(
@@ -424,9 +431,9 @@ app.openapi(
       }
       client.specs.add(testName, draft);
       added = true;
-      const loading = client.operations.load(testName, { refresh: true });
-      loading.catch(() => {});
-      const { spec } = await Promise.race([loading, timedOut]);
+      const load = client.operations.load(testName, { refresh: true });
+      loading = load.catch(() => {});
+      const { spec } = await Promise.race([load, timedOut]);
       return c.json({
         status: "connected" as const,
         count: operations(spec).length,
@@ -440,8 +447,12 @@ app.openapi(
         message,
       });
     } finally {
-      await client.close();
-      if (added && testName !== name) client.specs.remove(testName);
+      const cleanup = loading.then(async () => {
+        await client.close();
+        if (added && testName !== name) client.specs.remove(testName);
+      });
+      if (deadline.aborted) cleanup.catch(() => {});
+      else await cleanup;
     }
   },
 );

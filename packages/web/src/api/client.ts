@@ -1463,14 +1463,15 @@ export const api = {
         "GET",
         `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
       ),
-    list: (params?: { q?: string; source?: FlowSource }) =>
+    list: (params?: { q?: string; source?: FlowSource; project_id?: string }) =>
       req<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
         "GET",
         "/flows",
         undefined,
         params as Record<string, string | number | boolean | undefined>,
       ),
-    get: (name: string) => req<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`),
+    get: (name: string, project_id?: string) =>
+      req<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`, undefined, { project_id }),
   },
 
   goals: {

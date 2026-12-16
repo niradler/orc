@@ -266,8 +266,45 @@ test("a connection test fails fast on connect errors and caps an unreachable ser
 
   const unroutable = await timed({ type: "http", url: "http://10.255.255.1/mcp" });
   expect(unroutable.status).toBe("failed");
-  expect(unroutable.ms).toBeLessThan(12_000);
+  expect(unroutable.ms).toBeLessThan(17_000);
 }, 30_000);
+
+test("a connection test finds stdio commands on the source PATH and waits out a slow start", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "orc-mcp-bin-"));
+  const fixture = join(import.meta.dir, "fixtures", "mcp-features-server.ts");
+  writeFileSync(
+    join(bin, "orc-slow-mcp"),
+    `#!/bin/sh\nsleep "$SLEEP"\nexec "${process.execPath}" "${fixture}"\n`,
+    { mode: 0o755 },
+  );
+  const test = (sleep: string) =>
+    req(app, "POST", "/integrations/connections/test", {
+      name: "draft",
+      source: {
+        type: "stdio",
+        command: "orc-slow-mcp",
+        env: { PATH: `${bin}:${process.env.PATH}`, SLEEP: sleep },
+      },
+    }).then((response) => response.json<{ status: string; message: string | null }>());
+  try {
+    expect(await test("11")).toMatchObject({ status: "connected" });
+
+    const leftovers = () =>
+      existsSync(join(home, "cache"))
+        ? readdirSync(join(home, "cache")).filter((file) => file.includes("orc-test-"))
+        : [];
+    const started = Date.now();
+    expect(await test("17")).toMatchObject({
+      status: "failed",
+      message: "No response within 15 s. Check that the server is running.",
+    });
+    expect(Date.now() - started).toBeLessThan(17_000);
+    await Bun.sleep(25_000 - (Date.now() - started));
+    expect(leftovers()).toEqual([]);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test("signs a remote MCP connection in through the browser redirect and out again", async () => {
   const tokenRequests: URLSearchParams[] = [];

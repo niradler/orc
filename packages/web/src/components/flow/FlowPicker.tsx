@@ -20,6 +20,7 @@ interface FlowPickerProps {
   onChange: (value: string) => void;
   testId?: string;
   disabled?: boolean;
+  projectId?: string | undefined;
 }
 
 /**
@@ -29,9 +30,9 @@ interface FlowPickerProps {
  * opens the selected graph, and definitions that failed validation are listed
  * here so a broken user/project flow is seen where flows are chosen.
  */
-export function FlowPicker({ value, onChange, testId, disabled }: FlowPickerProps) {
+export function FlowPicker({ value, onChange, testId, disabled, projectId }: FlowPickerProps) {
   const id = useId();
-  const { data, isLoading } = useFlows();
+  const { data, isLoading } = useFlows(projectId ? { project_id: projectId } : undefined);
   const flows = data?.flows ?? [];
   const broken = data?.broken ?? [];
   const defaultFlow = data?.default_flow;
@@ -92,6 +93,7 @@ export function FlowPicker({ value, onChange, testId, disabled }: FlowPickerProp
       {broken.length > 0 && <BrokenFlows broken={broken} />}
       <FlowDetailSheet
         flowName={viewing ? (resolved ?? null) : null}
+        projectId={projectId}
         open={viewing}
         onClose={() => setViewing(false)}
       />

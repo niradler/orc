@@ -23,13 +23,15 @@ export function FlowDetailSheet({
   open,
   onClose,
   emptyRunHistory,
+  projectId,
 }: {
   flowName: string | null;
+  projectId?: string | undefined;
   open: boolean;
   onClose: () => void;
   emptyRunHistory?: boolean;
 }) {
-  const { data: flow, isLoading, error } = useFlow(flowName);
+  const { data: flow, isLoading, error } = useFlow(flowName, projectId);
   const definition = flow ? toFlowDefinition(flow.definition) : null;
 
   return (
