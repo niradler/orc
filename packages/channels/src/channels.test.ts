@@ -337,6 +337,67 @@ test("Telegram polling conflicts remain stopped until an explicit configuration 
   db.close();
 });
 
+test("a transport stuck in error is restarted with backoff and saving restarts it", async () => {
+  const db = new Database(":memory:");
+  let now = 1_000_000;
+  let starts = 0;
+  let stops = 0;
+  let healthy = false;
+  let report: (code: string) => void = () => {};
+  const transport: ChannelTransport = {
+    identity: async () => ({ id: "bot", name: "bot" }),
+    send: async () => "1",
+    edit: async () => {},
+    start: async (_receive, fail) => {
+      starts++;
+      report = fail;
+      if (!healthy) fail("socket_disconnected");
+    },
+    stop: async () => {
+      stops++;
+    },
+  };
+  const service = new ChannelService(
+    new ChannelStore(db),
+    () => transport,
+    () => now,
+  );
+  await service.save({
+    id: "stuck",
+    name: "stuck",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "stuck" },
+  });
+  expect(starts).toBe(1);
+  await service.reconcile();
+  expect(starts).toBe(1);
+  now += 60_000;
+  await service.reconcile();
+  expect([starts, stops]).toEqual([2, 1]);
+  now += 30_000;
+  await service.reconcile();
+  expect(starts).toBe(2);
+  now += 120_000;
+  await service.reconcile();
+  expect(starts).toBe(3);
+  now += 60_000;
+  await service.reconcile();
+  expect(starts).toBe(3);
+  healthy = true;
+  now += 60_000;
+  await service.reconcile();
+  expect(starts).toBe(4);
+  expect(service.list().find((c) => c.id === "stuck")?.status).toBe("ready");
+  now += 3_600_000;
+  await service.reconcile();
+  expect(starts).toBe(4);
+  await service.save({ ...service.connection("stuck"), credentials: {} });
+  expect([starts, stops]).toEqual([5, 4]);
+  await service.stop();
+  db.close();
+});
+
 test("pairing offers and connection status changes publish a channels change, unchanged status does not", async () => {
   const db = new Database(":memory:");
   const seen: string[][] = [];
