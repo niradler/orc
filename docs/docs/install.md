@@ -111,7 +111,7 @@ Without `ORC_API_SECRET` every endpoint is open, including job execution, which 
 :::
 
 ::: tip Upgrading from an earlier image
-Earlier images kept user flows, agents and packages in `~/.orc`. On first start, the container entrypoint moves those folders into `ORC_HOME` and never overwrites an existing destination folder. Back up the data volume before upgrading, then confirm your flows and agents after the restart.
+Earlier images kept user flows, agents and packages in `~/.orc`. On first start, the container entrypoint moves those folders into `ORC_HOME` and never overwrites an existing destination folder. Back up the data volume before upgrading, then confirm your flows and agents after the restart. Package revision archives stay in `~/.orc/package-revisions`; move that folder to `ORC_HOME/package-revisions` if you keep the history.
 :::
 
 Agent credentials are not included:
