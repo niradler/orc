@@ -195,7 +195,7 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
-import { isClaudeProcessName } from "../sessions/claude.js";
+import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
   childWorkCounts,
@@ -2351,7 +2351,7 @@ app.openapi(
     const sourceById = new Map(sources.map((row) => [row.id, row]));
     const sourceTitle = (thread: { title: string; sourceId: string | null; resumed: number }) => {
       const source = thread.sourceId ? sourceById.get(thread.sourceId) : undefined;
-      const title = source && (source.display_title ?? source.title);
+      const title = source && storedTitle(source.display_title ?? source.title, source.cwd);
       if (!title) return null;
       return thread.resumed || isClaudeProcessName(thread.title, source.cwd) ? title : null;
     };
@@ -2643,6 +2643,7 @@ app.openapi(
         content: {
           "application/json": {
             schema: z.object({
+              title: z.string(),
               changed: z.boolean(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
@@ -2698,6 +2699,7 @@ app.openapi(
     const liveStatus = source && !running ? await settleStaleRun(source) : source?.status;
     const childWork = childWorkCounts(thread.id);
     return c.json({
+      title: thread.title,
       changed,
       running,
       ...(thread.turn?.automation === "idle_compaction"

@@ -31,6 +31,7 @@ const TABLE_RESOURCES: Record<string, ChangeResource> = {
   gateway_sessions: "sessions",
   session_handoffs: "sessions",
   bridge_chats: "sessions",
+  chat_threads: "sessions",
   bridge_messages: "session-messages",
   bridge_permissions: "sessions",
   audit_log: "audit",
@@ -100,6 +101,7 @@ export function installChangeTracking(sqlite: Database, path: string): void {
       .query<{ name: string }, []>(`PRAGMA table_info("${table}")`)
       .all()
       .map((column) => column.name)
+      .filter((name) => table !== "chat_threads" || name === "title")
       .filter(
         (name) =>
           ![
