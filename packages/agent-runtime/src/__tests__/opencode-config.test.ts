@@ -101,16 +101,44 @@ describe("opencode session config", () => {
     ]);
   });
 
+  test("OpenCode 1.x keeps ORC's bash rules after a user's later global action", () => {
+    const parsed = JSON.parse(
+      buildOpenCodeConfigContent(
+        JSON.stringify({ permission: { bash: "ask", "*": "allow" } }),
+        undefined,
+        [{ action: "shell", resource: "sudo *", effect: "ask" }],
+        1,
+      ),
+    );
+    expect(Object.keys(parsed.permission)).toEqual(["*", "bash"]);
+  });
+
+  test("OpenCode 1.x refuses a protected workspace instead of dropping the enforcement plugin", () => {
+    expect(() =>
+      openCodeSessionEnv({
+        policies: ["rev-1"],
+        pluginDir: pluginDir("v1-plugin"),
+        remote: false,
+        dbPath: join(root, "orc.db"),
+        openCodeMajor: 1,
+      }),
+    ).toThrow("OpenCode 2.x");
+  });
+
   test("the OpenCode major version comes from the ACP command's --version", async () => {
     const fake = (name: string, output: string) => {
       const path = join(root, name);
-      writeFileSync(path, `#!/bin/sh\n[ "$1" = "--version" ] && echo "${output}"\n`);
+      writeFileSync(
+        path,
+        `#!/bin/sh\nfor arg; do [ "$arg" = "--version" ] && echo "${output}"; done\n`,
+      );
       chmodSync(path, 0o755);
       return path;
     };
     const host = { kind: "local" } as const;
     expect(await openCodeMajorVersion(host, [fake("oc1", "1.19.5"), "acp"])).toBe(1);
     expect(await openCodeMajorVersion(host, [fake("oc2", "2.3.0"), "acp"])).toBe(2);
+    expect(await openCodeMajorVersion(host, [fake("oc3", "2.1.0"), "acp", "--print-logs"])).toBe(2);
     expect(await openCodeMajorVersion(host, [join(root, "missing-opencode"), "acp"])).toBe(1);
   });
 

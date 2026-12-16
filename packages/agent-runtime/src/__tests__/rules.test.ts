@@ -302,7 +302,7 @@ test("opencode sessions get ORC's session config and fail loudly when enforcemen
     if (previousPlugin === undefined) delete process.env.ORC_OPENCODE_PLUGIN;
     else process.env.ORC_OPENCODE_PLUGIN = previousPlugin;
   }
-  await expect(sessionRules("opencode", { cwd: workspace })).rejects.toThrow(
+  await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
     "in-memory rule database",
   );
   store.revert(revision.id, "Test cleanup");
@@ -311,7 +311,7 @@ test("opencode sessions get ORC's session config and fail loudly when enforcemen
   // failure must refuse the session instead of returning an advisory gap.
   getSqlite().exec("ALTER TABLE rule_heads RENAME COLUMN revision_id TO broken_head");
   try {
-    await expect(sessionRules("opencode", { cwd: workspace })).rejects.toThrow(
+    await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
       "could not read them",
     );
   } finally {

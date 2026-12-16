@@ -236,6 +236,7 @@ function v1Permission(
       typeof patterns === "string" ? { "*": patterns } : { ...(patterns as object) };
     delete rules[rule.resource];
     rules[rule.resource] = rule.effect;
+    delete next[tool];
     next[tool] = rules;
   }
   return next;
@@ -246,7 +247,7 @@ export async function openCodeMajorVersion(
   command: readonly string[],
   env?: Record<string, string>,
 ): Promise<number> {
-  const probe = command.at(-1) === "acp" ? command.slice(0, -1) : command;
+  const probe = command.filter((arg, index) => index === 0 || arg !== "acp");
   try {
     const result = await hostExec(host, [...probe, "--version"], {
       timeoutMs: 10_000,
@@ -308,6 +309,10 @@ export function openCodeSessionEnv(input: OpenCodeSessionEnvInput): Record<strin
     if (!input.pluginDir)
       throw new Error(
         "ORC rules are active in this workspace, but the OpenCode enforcement plugin bundle was not found. Reinstall ORC, or set ORC_OPENCODE_PLUGIN to a directory containing the @orcai/opencode plugin.",
+      );
+    if ((input.openCodeMajor ?? 2) < 2)
+      throw new Error(
+        "ORC rules are active in this workspace, but the installed OpenCode is 1.x and the ORC enforcement plugin needs OpenCode 2.x. Install OpenCode 2.x, or deactivate the workspace rules to run OpenCode 1.x without enforcement.",
       );
     if (!input.dbPath || input.dbPath === ":memory:")
       throw new Error(
