@@ -4,6 +4,7 @@ import { userHome } from "@orcai/core/home";
 import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import { activityAdvanced, droppedTranscripts, oneLine } from "./common.js";
+import { FileIndex } from "./file-index.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 import { type ParsedUsage, parseGeminiUsage } from "./usage-parsers.js";
 
@@ -52,13 +53,14 @@ export function geminiAdapter(
     string,
     { mtimeMs: number; size: number; value: { record: SessionRecord; usage: ParsedUsage } | null }
   >();
+  const index = new FileIndex();
   return {
     backend: "gemini",
     minIntervalMs: 30_000,
-    async list(known) {
+    async list(known, changed) {
       const sessions = root ?? join(await runtime.home(), ".gemini", "tmp");
       const records: SessionRecord[] = [];
-      const files = await runtime.listFiles(sessions);
+      const files = await index.list(runtime, sessions, changed);
       for (const file of files) {
         if (!file.path.endsWith(".json") || !file.path.split(/[\\/]/).pop()?.startsWith("session-"))
           continue;
