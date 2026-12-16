@@ -893,6 +893,7 @@ export const api = {
     providers: () => req<ChannelProviderInfo[]>("GET", "/channels/providers"),
     save: (input: ChannelConnection) =>
       req<ChannelView>("PUT", `/channels/${enc(input.id)}`, input),
+    remove: (id: string) => req<void>("DELETE", `/channels/${enc(id)}`),
     verify: (id: string) =>
       req<{ id: string; name: string }>("POST", `/channels/${enc(id)}/verify`),
     send: (input: ChannelSend) => req<ChannelReceipt>("POST", "/channels/messages", input),

@@ -10,6 +10,7 @@ import {
 } from "@orcai/db/notification-deliveries";
 import { notificationProjectLabel } from "@orcai/db/notification-producers";
 import { hasHumanRequestSnooze } from "@orcai/db/notifications";
+import { providerFailureMessage } from "./providers/base.js";
 import type { ChannelService } from "./service.js";
 
 const active = new WeakSet<ChannelService>();
@@ -116,7 +117,7 @@ export async function forwardChannelNotifications(
         if (receipt.status === "accepted") store.finish(claim, "delivered", null, receipt.id);
         else if (
           receipt.status === "failed" &&
-          receipt.error === "Channel provider: rate_limited" &&
+          receipt.error === providerFailureMessage(connection.provider, "rate_limited") &&
           claim.attempts < 4
         )
           store.finish(claim, "pending", "Rate limited; retry scheduled", receipt.id);

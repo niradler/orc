@@ -1011,7 +1011,7 @@ export async function startChannelRuntime(
       }
       const code =
         error instanceof ProviderFailure
-          ? safeProviderCode(error.message)
+          ? safeProviderCode(error.providerCode)
           : error instanceof ValidationError
             ? "validation_failed"
             : failureCode;

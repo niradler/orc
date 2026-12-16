@@ -373,6 +373,7 @@ export function createOrcClient(options?: OrcClientOptions) {
       providers: () => c<ChannelProviderInfo[]>("GET", "/channels/providers"),
       save: (input: ChannelConnection) =>
         c<ChannelView>("PUT", `/channels/${encodeURIComponent(input.id)}`, input),
+      remove: (id: string) => c<void>("DELETE", `/channels/${encodeURIComponent(id)}`),
       verify: (id: string) =>
         c<{ id: string; name: string }>("POST", `/channels/${encodeURIComponent(id)}/verify`),
       targets: (id: string, project_id?: string) =>

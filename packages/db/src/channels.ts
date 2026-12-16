@@ -155,6 +155,27 @@ export class ChannelStore {
       }),
     );
   }
+  deleteConnection(id: string): void {
+    this.db
+      .transaction(() => {
+        if (!this.db.query("SELECT 1 FROM channels WHERE id=?").get(id))
+          throw new NotFoundError("Channel connection", id);
+        for (const table of ["channel_targets", "channel_routes", "channel_target_notifications"])
+          this.db.query(`DELETE FROM ${table} WHERE channel_id=?`).run(id);
+        for (const table of [
+          "channel_pairings",
+          "channel_receipts",
+          "channel_inbound",
+          "channel_cursors",
+          "channel_actions",
+          "channel_webhook_inbox",
+          "channel_retries",
+        ])
+          this.db.query(`DELETE FROM ${table} WHERE connection=?`).run(id);
+        this.db.query("DELETE FROM channels WHERE id=?").run(id);
+      })
+      .immediate();
+  }
   saveConnection(c: ChannelConnection): void {
     this.db
       .transaction(() => {

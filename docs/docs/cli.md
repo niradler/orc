@@ -294,6 +294,7 @@ Channels**; see [Notifications → Inbound rules](./notifications.md#inbound-rul
 | Command | Main flags |
 | --- | --- |
 | `orc channels list` | Connections with status, destination and rule counts |
+| `orc channels rm <id>` | Stop and remove a connection with its routes, recipients and stored credentials |
 | `orc channels send` | `--connection <id>`, `--target <id>`, `--text <text>`, `--thread <id>` |
 | `orc channels test` | `--connection <id>`, `--sender <id>`, `--chat <id>`, `--text <text>`, `--thread <id>`, `--direct`, `--mention`, `--followup` — shows which rule would match, without running it |
 

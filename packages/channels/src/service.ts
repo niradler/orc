@@ -31,6 +31,7 @@ import {
   type ChannelTransport,
   ProviderFailure,
   type ProviderIdentity,
+  providerFailureMessage,
   type SlackContextOptions,
   safeProviderCode,
   type TransportFactory,
@@ -328,10 +329,41 @@ export class ChannelService {
     await this.reconcile();
     return this.list().find((c) => c.id === parsed.id) as ChannelView;
   }
+  async remove(id: string): Promise<void> {
+    this.connection(id);
+    this.store.db
+      .transaction(() => {
+        this.store.deleteConnection(id);
+        new NotificationDeliveryStore(this.store.db).removeConnection(id);
+      })
+      .immediate();
+    await this.stopConnection(id);
+    this.errors.delete(id);
+    this.conflicts.delete(id);
+    this.transportFailures.delete(id);
+    this.connectionFailures.delete(id);
+    this.restarts.delete(id);
+    this.forced.delete(id);
+    const prefix = `${JSON.stringify(id).slice(0, -1)},`;
+    for (const key of this.quotas.keys()) if (key.startsWith(prefix)) this.quotas.delete(key);
+    for (const key of this.turnEpoch.keys()) if (key.startsWith(prefix)) this.turnEpoch.delete(key);
+    changes.publish("channels");
+    await this.reconcile();
+  }
   async verify(id: string) {
     const c = this.connection(id);
     const transport = this.factory(c, this.credentials(c));
-    return transport.identity();
+    try {
+      return await transport.identity();
+    } catch (error) {
+      if (error instanceof ProviderFailure)
+        throw new ProviderFailure(
+          error.providerCode,
+          error.ambiguous,
+          providerFailureMessage(c.provider, error.providerCode),
+        );
+      throw error;
+    }
   }
   async start() {
     this.stopped = false;
@@ -516,7 +548,7 @@ export class ChannelService {
                 });
                 this.transportFailures.delete(c.id);
               }
-              if (live) live.error = code || null;
+              if (live) live.error = code ? providerFailureMessage(c.provider, code) : null;
               if (code.includes("409")) {
                 this.conflicts.add(c.id);
                 this.errors.set(
@@ -546,7 +578,7 @@ export class ChannelService {
       } catch (error) {
         const code =
           error instanceof ProviderFailure
-            ? safeProviderCode(error.message)
+            ? safeProviderCode(error.providerCode)
             : error instanceof ConflictError
               ? "connection_conflict"
               : error instanceof ValidationError
@@ -564,11 +596,11 @@ export class ChannelService {
         if (!pause || this.now() >= pause.until) this.backoff(c.id);
         this.errors.set(
           c.id,
-          error instanceof ProviderFailure ||
-            error instanceof ConflictError ||
-            error instanceof ValidationError
-            ? error.message
-            : "Unable to connect; verify credentials and permissions.",
+          error instanceof ProviderFailure
+            ? providerFailureMessage(c.provider, error.providerCode)
+            : error instanceof ConflictError || error instanceof ValidationError
+              ? error.message
+              : "Unable to connect; verify credentials and permissions.",
         );
       }
     }
@@ -695,7 +727,7 @@ export class ChannelService {
           : "unknown";
       receipt.error =
         error instanceof ProviderFailure
-          ? error.message
+          ? providerFailureMessage(c.provider, error.providerCode)
           : "Delivery failed; inspect provider status before retrying.";
     }
     this.store.save(receipt);
@@ -765,7 +797,7 @@ export class ChannelService {
           : "unknown";
       receipt.error =
         error instanceof ProviderFailure
-          ? error.message
+          ? providerFailureMessage(c.provider, error.providerCode)
           : "Editing interrupted; inspect the provider message before retrying.";
       this.store.save(receipt);
     }
@@ -1110,7 +1142,8 @@ export class ChannelService {
           deferred = true;
           return;
         }
-        const current = this.connection(c.id);
+        const current = this.connections().find((channel) => channel.id === c.id);
+        if (!current) return;
         const recipient = current.targets.find(
           (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
         );

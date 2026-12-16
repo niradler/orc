@@ -12,7 +12,7 @@ Pending notifications remain available until handled or expired according to the
 
 ## Sound, push and channels
 
-Notification preferences are available in Settings. Browser push requires granting notification permission in the browser and may depend on the browser or operating system being active. Configured Telegram or Slack connections can forward selected notifications. Channel setup and inbound rules are managed in **Settings → Connections → Channels**.
+Notification preferences are available in Settings. Browser push requires granting notification permission in the browser and may depend on the browser or operating system being active. Configured Telegram or Slack connections can forward selected notifications. Channel setup and inbound rules are managed in **Settings → Connections → Channels**. To remove a connection, edit it and choose **Remove connection**; this stops the connection and deletes its recipients, routing rules and stored credentials.
 
 ### Forward notifications
 
