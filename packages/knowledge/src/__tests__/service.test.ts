@@ -610,6 +610,45 @@ describe("jobs", () => {
     await svc.jobs.idle();
     expect(emb.calls).toBe(calls);
   });
+
+  test("a short document whose one chunk is the best semantic hit outranks a long document's many weaker chunks", async () => {
+    await svc.stop();
+    svc.close();
+    // Each text's "closeness:x" is its cosine similarity to every query.
+    const closeness: EmbeddingProvider = {
+      provider: "ollama",
+      model: "closeness",
+      profile: "ollama:closeness:2",
+      batchSize: 64,
+      async embed(texts, kind) {
+        return texts.map((t) => {
+          const c = kind === "query" ? 1 : Number(/closeness:(0\.\d+)/.exec(t)?.[1] ?? 0);
+          return [c, Math.sqrt(1 - c * c)];
+        });
+      },
+    };
+    svc = await open(closeness);
+    const kb = svc.createKb(human(), { name: "K", project_id: null });
+    svc.createDocument(human(), kb.id, {
+      title: "Falcon nest",
+      content: "closeness:0.95 The falcon nests on the north tower.",
+    });
+    const sections = Array.from(
+      { length: 30 },
+      (_, i) => `## Part ${i}\n\ncloseness:${(0.94 - i * 0.004).toFixed(3)} Tower notes ${i}.`,
+    );
+    const long = svc.createDocument(human(), kb.id, {
+      title: "Tower handbook",
+      content: `# Tower handbook\n\n${sections.join("\n\n")}`,
+    });
+    await svc.jobs.idle();
+    expect(svc.engine.idx.documentChunks(long.id).length).toBeGreaterThanOrEqual(30);
+
+    const res = await svc.search(human(), { query: "where does the bird live", mode: "semantic" });
+    expect(res.hits.map((h) => h.title)).toEqual(["Falcon nest", "Tower handbook"]);
+    // The long document still cites its best passages.
+    expect(res.hits[1]?.passages[0]?.text).toContain("closeness:0.940");
+  });
 });
 
 describe("edit permissions", () => {

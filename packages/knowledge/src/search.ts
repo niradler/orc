@@ -17,6 +17,25 @@ const RRF_K = 60;
 const CANDIDATES = 60;
 const PASSAGES_PER_HIT = 3;
 
+const SUPPORTING_CHUNKS = 2;
+const SUPPORTING_WEIGHT = 0.1;
+
+/**
+ * A document's score from its chunks' fused (RRF) scores, best first. RRF scores are flat (rank 1
+ * and rank 60 differ by 2x), so an uncapped per-chunk bonus lets long multi-topic documents outrank
+ * the best match on volume alone (niradler/orc#805). Keyword hits gain a little from the next two
+ * chunks, since repeated term matches across a document are real evidence; semantic ranking uses
+ * the best chunk only, since every chunk has a nearest-neighbour score whether it is related or not.
+ * Tuned with packages/knowledge/scripts/ranking-eval.ts.
+ */
+export function documentScore(sortedDesc: readonly number[], mode: KbSearchResult["mode"]): number {
+  const best = sortedDesc[0] ?? 0;
+  if (mode === "semantic") return best;
+  let support = 0;
+  for (const s of sortedDesc.slice(1, 1 + SUPPORTING_CHUNKS)) support += s;
+  return best + SUPPORTING_WEIGHT * support;
+}
+
 export const citationOf = (c: Pick<IndexedChunk, "document_id" | "revision" | "ordinal">) =>
   `kb:${c.document_id}@${c.revision}#${c.ordinal}`;
 
@@ -168,7 +187,7 @@ export class Searcher {
       timings.semantic = performance.now() - t;
     }
 
-    // Group chunks by document; a document scores by its best chunk plus a small multi-match bonus.
+    // Group chunks by document, best chunk first; documentScore() turns them into one score.
     const chunks = this.e.idx.getChunks([...fused.keys()]);
     const docIds = [...new Set(chunks.map((c) => c.document_id))];
     const docs = new Map<string, DocRow>();
@@ -189,12 +208,15 @@ export class Searcher {
       // Chunks of an older revision can linger until the reindex lands; never cite them.
       if (!doc || !kb || c.revision !== doc.revision) continue;
       const r = ranked.get(doc.id) ?? { doc, kb, score: 0, matched: new Set(), chunks: [] };
-      const s = fused.get(c.id) ?? 0;
-      r.score = r.chunks.length ? r.score + s * 0.1 : s;
       for (const m of matched.get(c.id) ?? []) r.matched.add(m);
       r.chunks.push(c.id);
       ranked.set(doc.id, r);
     }
+    for (const r of ranked.values())
+      r.score = documentScore(
+        r.chunks.map((id) => fused.get(id) ?? 0),
+        mode,
+      );
 
     // Exact title / path / id matches rank first: "open the runbook" should find "Runbook".
     const exact = this.exactMatches(req.query, filter);

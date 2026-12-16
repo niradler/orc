@@ -50,6 +50,11 @@
       ]
     },
 
+    "packages/knowledge": {
+      // Manual ranking eval; needs a live embedding provider, so it is not a test.
+      "entry": ["scripts/*.ts"]
+    },
+
     "packages/db": {
       "entry": [
         // Spawned as a subprocess by path in src/github-sync.test.ts.
