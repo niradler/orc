@@ -67,6 +67,14 @@ export function useChatPromptMenu(
     staleTime: 15_000,
     retry: false,
   });
+  const searchQuery = mention && !mention.folder && mention.leaf ? mention.leaf : "";
+  const search = useQuery({
+    queryKey: ["chat-files-search", thread?.id ?? [host, cwd], searchQuery],
+    queryFn: () => api.chat.files("", thread?.id, thread ? undefined : host, cwd, searchQuery),
+    enabled: !!searchQuery,
+    staleTime: 15_000,
+    retry: false,
+  });
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const trigger = command ?? mention;
@@ -109,15 +117,19 @@ export function useChatPromptMenu(
       title: "",
       description: "",
     }));
+  const listed = new Set(fileOptions.map((option) => option.name));
+  const searchOptions: CommandOption[] = (searchQuery ? (search.data?.entries ?? []) : [])
+    .filter((entry) => !listed.has(entry.name))
+    .map((entry) => ({ name: entry.name, kind: "file", title: "", description: "" }));
   const open = !!trigger && dismissed !== dismissKey;
   const matches = !open
     ? []
     : command
       ? rankCommands([...promptOptions, ...skillOptions, ...agentOptions], command.query)
-      : rankCommands(fileOptions, mention?.leaf ?? "");
+      : [...rankCommands(fileOptions, mention?.leaf ?? ""), ...searchOptions];
   const loading = command
     ? prompts.isLoading || skills.isLoading || agentCommands.isLoading
-    : files.isLoading;
+    : files.isLoading || search.isLoading;
   const status = !open
     ? null
     : !command && files.error

@@ -1042,12 +1042,13 @@ export const api = {
         cwd,
         providerId,
       }),
-    files: (path: string, threadId?: string, host?: string | null, cwd?: string) =>
+    files: (path: string, threadId?: string, host?: string | null, cwd?: string, q?: string) =>
       req<import("@orcai/core/chat").ChatFiles>("GET", "/chat/files", undefined, {
         path,
         threadId,
         host: host === null ? "__local__" : host,
         cwd,
+        q,
       }),
     list: (includeHidden = false) =>
       req<{
