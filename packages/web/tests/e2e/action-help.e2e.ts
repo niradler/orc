@@ -119,3 +119,65 @@ test.describe("touch action help", () => {
     await touch.detach();
   });
 });
+
+for (const touch of [false, true])
+  test.describe(touch ? "session row icon help on touch" : "session row icon help", () => {
+    if (touch) test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test("row icons explain themselves and the row still opens", async ({ page }) => {
+      await page.route(
+        (url) => url.pathname === "/api/chat/threads",
+        (route) => route.fulfill({ json: { threads: [] } }),
+      );
+      const now = new Date().toISOString();
+      await page.route("**/api/sessions/live?**", (route) =>
+        route.fulfill({
+          json: {
+            sessions: [
+              {
+                id: "explained-row",
+                session_id: "native-explained-row",
+                agent: "claude",
+                name: "Nightly release notes",
+                automatic: true,
+                status: "idle",
+                cwd: "/demo/workspace",
+                project_id: null,
+                last_activity_at: now,
+                created_at: now,
+                tokens_used: null,
+              },
+            ],
+          },
+        }),
+      );
+      await page.route("**/api/sessions/archive?**", (route) =>
+        route.fulfill({ json: { sessions: [], has_more: false } }),
+      );
+      await gotoView(page, "sessions");
+      const row = page.getByTestId("chat-history-row").filter({ hasText: "Nightly release notes" });
+      await expect(row).toBeVisible();
+      await expect(page).toHaveURL(/project=all/);
+      const before = page.url();
+      const robot = row.getByTestId("automatic-session");
+      const provider = row.getByTestId("chat-session-provider");
+      const help = page.getByTestId("action-help-content");
+      if (!touch) {
+        await robot.hover();
+        await expect(help).toHaveText("Started automatically by a job, flow or channel");
+        await provider.hover();
+        await expect(help.filter({ hasText: "Claude Code session" })).toBeVisible();
+        await row.getByTestId("chat-session-status").hover();
+        await expect(help.filter({ hasText: "Idle:" })).toBeVisible();
+        await row.locator("button").first().click();
+      } else {
+        await robot.dispatchEvent("pointerdown", { pointerType: "touch", bubbles: true });
+        await expect(help).toHaveText("Started automatically by a job, flow or channel");
+        await robot.dispatchEvent("pointerup", { pointerType: "touch", bubbles: true });
+        await robot.dispatchEvent("click", { bubbles: true });
+        await expect(page).toHaveURL(before);
+        await row.locator("button").first().tap();
+      }
+      await expect(page).not.toHaveURL(before);
+    });
+  });

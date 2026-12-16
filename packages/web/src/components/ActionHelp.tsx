@@ -1,14 +1,18 @@
 import { Portal } from "@radix-ui/react-tooltip";
 import {
   cloneElement,
+  createContext,
   type HTMLAttributes,
   type ReactElement,
   type ReactNode,
+  useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+
+const NestedHelp = createContext<((open: boolean) => void) | null>(null);
 
 /** Hover/focus explains an icon; a touch hold explains it without executing its action. */
 export function ActionHelp({
@@ -23,6 +27,13 @@ export function ActionHelp({
   touchHelp?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [childOpen, setChildOpen] = useState(false);
+  const parent = useContext(NestedHelp);
+  useEffect(() => {
+    if (!parent) return;
+    parent(open);
+    return () => parent(false);
+  }, [parent, open]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
   const start = useRef({ x: 0, y: 0 });
@@ -79,22 +90,24 @@ export function ActionHelp({
     },
   });
   return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip
-        open={open}
-        onOpenChange={(next) => setOpen(next && !window.matchMedia("(pointer: coarse)").matches)}
-      >
-        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <Portal>
-          <TooltipContent
-            data-testid="action-help-content"
-            collisionPadding={12}
-            className="max-w-[min(20rem,calc(100vw-24px))] wrap-anywhere text-sm leading-relaxed"
-          >
-            {description ?? label}
-          </TooltipContent>
-        </Portal>
-      </Tooltip>
-    </TooltipProvider>
+    <NestedHelp.Provider value={setChildOpen}>
+      <TooltipProvider delayDuration={200}>
+        <Tooltip
+          open={open && !childOpen}
+          onOpenChange={(next) => setOpen(next && !window.matchMedia("(pointer: coarse)").matches)}
+        >
+          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+          <Portal>
+            <TooltipContent
+              data-testid="action-help-content"
+              collisionPadding={12}
+              className="max-w-[min(20rem,calc(100vw-24px))] wrap-anywhere text-sm leading-relaxed"
+            >
+              {description ?? label}
+            </TooltipContent>
+          </Portal>
+        </Tooltip>
+      </TooltipProvider>
+    </NestedHelp.Provider>
   );
 }

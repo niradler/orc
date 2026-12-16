@@ -266,6 +266,7 @@ export function chatHistoryList(
     id ? (liveEntries.get(id) ?? chatEntries.get(`chat:${id}`)) : undefined;
   const nest = (child: ChatHistoryEntry | undefined, parent: ChatHistoryEntry | undefined) => {
     if (!child || !parent || nested.has(child)) return false;
+    if ((child.projectId ?? null) !== (parent.projectId ?? null)) return false;
     for (let at: ChatHistoryEntry | undefined = parent; at; at = parentOf.get(at))
       if (at === child) return false;
     parent.children = [...(parent.children ?? []), child];

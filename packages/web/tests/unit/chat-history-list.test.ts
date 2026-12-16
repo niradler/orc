@@ -555,3 +555,23 @@ test("saved and local chat sessions prefer observed runtimeModel over configured
   } as unknown as Parameters<typeof sessionModelName>[0];
   expect(sessionModelName(localEntry)).toBe("Qwen4 Max");
 });
+
+test("a session spawned into another project stays in its own project's list", () => {
+  const root = { ...live, id: "root", session_id: "r", project_id: "project-a" };
+  const child = {
+    ...live,
+    id: "child",
+    session_id: "c",
+    spawned_from_id: "root",
+    project_id: "project-b",
+  };
+  expect(
+    chatHistoryList([], [], [child, root], [], "", "project-b").map((entry) => entry.id),
+  ).toEqual(["native:child"]);
+  expect(
+    chatHistoryList([], [], [child, root], [], "", "project-a").map((entry) => [
+      entry.id,
+      entry.children,
+    ]),
+  ).toEqual([["native:root", undefined]]);
+});
