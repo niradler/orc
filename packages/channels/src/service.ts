@@ -175,6 +175,8 @@ export class ChannelService {
     { code: string; since: number; count: number }
   >();
   private readonly connectionFailures = new Map<string, string>();
+  private readonly restarts = new Map<string, { attempts: number; until: number }>();
+  private readonly forced = new Set<string>();
   private readonly webhookDrains = new Set<string>();
   private readonly turns = new Map<string, Promise<void>>();
   private readonly turnEpoch = new Map<string, number>();
@@ -313,8 +315,15 @@ export class ChannelService {
         new NotificationDeliveryStore(this.store.db).syncDestinations(this.connections());
       })
       .immediate();
-    if (this.conflicts.has(parsed.id)) await this.stopConnection(parsed.id);
+    const live = this.live.get(parsed.id);
+    if (
+      live &&
+      (live.error || this.conflicts.has(parsed.id) || this.transportFailures.has(parsed.id))
+    )
+      this.forced.add(parsed.id);
     this.conflicts.delete(parsed.id);
+    this.transportFailures.delete(parsed.id);
+    this.restarts.delete(parsed.id);
     this.errors.delete(parsed.id);
     await this.reconcile();
     return this.list().find((c) => c.id === parsed.id) as ChannelView;
@@ -385,6 +394,28 @@ export class ChannelService {
     for (const [key, quota] of this.quotas) if (quota.until <= this.now()) this.quotas.delete(key);
     const connections = this.connections();
     for (const [id, live] of this.live) {
+      if (this.forced.delete(id)) {
+        await this.stopConnection(id);
+        continue;
+      }
+      const failure = this.transportFailures.get(id);
+      const restart = this.restarts.get(id);
+      if (
+        failure &&
+        (failure.count >= 5 || this.now() - failure.since >= 60_000) &&
+        (!restart || this.now() >= restart.until)
+      ) {
+        logger.warn("Channel transport restarting", {
+          connection: id,
+          operation: "listen",
+          code: failure.code,
+          failures: failure.count,
+          attempt: this.backoff(id),
+        });
+        await this.stopConnection(id);
+        continue;
+      }
+      if (!failure && restart && this.now() >= restart.until) this.restarts.delete(id);
       const current = connections.find((c) => c.id === id);
       let unchanged = false;
       if (current) {
@@ -411,6 +442,8 @@ export class ChannelService {
     for (const c of connections.filter((c) => c.enabled)) {
       if (this.stopped) return;
       if (this.live.has(c.id) || this.conflicts.has(c.id)) continue;
+      const restart = this.restarts.get(c.id);
+      if (restart && this.connectionFailures.has(c.id) && this.now() < restart.until) continue;
       try {
         const credentials = this.credentials(c);
         const resource = fingerprint([
@@ -464,7 +497,7 @@ export class ChannelService {
                 const safe = safeProviderCode(code);
                 if (previous?.code === safe) previous.count++;
                 else {
-                  this.transportFailures.set(c.id, { code: safe, since: Date.now(), count: 1 });
+                  this.transportFailures.set(c.id, { code: safe, since: this.now(), count: 1 });
                   logger.warn("Channel transport failed", {
                     connection: c.id,
                     provider: c.provider,
@@ -479,7 +512,7 @@ export class ChannelService {
                   operation: "listen",
                   code: previous.code,
                   failures: previous.count,
-                  duration_ms: Date.now() - previous.since,
+                  duration_ms: this.now() - previous.since,
                 });
                 this.transportFailures.delete(c.id);
               }
@@ -527,6 +560,8 @@ export class ChannelService {
             code,
           });
         this.connectionFailures.set(c.id, code);
+        const pause = this.restarts.get(c.id);
+        if (!pause || this.now() >= pause.until) this.backoff(c.id);
         this.errors.set(
           c.id,
           error instanceof ProviderFailure ||
@@ -537,6 +572,14 @@ export class ChannelService {
         );
       }
     }
+  }
+  private backoff(id: string) {
+    const attempts = (this.restarts.get(id)?.attempts ?? 0) + 1;
+    this.restarts.set(id, {
+      attempts,
+      until: this.now() + Math.min(60_000 * 2 ** (attempts - 1), 15 * 60_000),
+    });
+    return attempts;
   }
   private authorizedTarget(c: ChannelConnection, id: string, project?: string | null) {
     const target = c.targets.find((t) => t.id === id);
