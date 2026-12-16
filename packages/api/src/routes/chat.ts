@@ -12,6 +12,7 @@ import {
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
+  NativeSessionUnavailableError,
   type PromptCacheObservation,
   type RuleGap,
   type SessionOpts,
@@ -4687,6 +4688,8 @@ async function beginTurn(
         thread.capabilities = run.session.capabilities ??
           backend.capabilities ?? { ...UNKNOWN_CAPABILITIES };
         await emit({ type: "capabilities", capabilities: thread.capabilities });
+        let nativeSessionUnavailable = null as string | null;
+        const canHandOff = () => !!runtimeIdAtStart && !handedOff && !setup.idleCompaction;
         const consumeSessionEvents = async (promptToSend: string) => {
           if (setup.idleCompaction) {
             await emit({
@@ -4698,11 +4701,30 @@ async function beginTurn(
               throw new ConflictError("Idle compaction is no longer eligible.");
             run.idleCompactionPending = false;
           }
-          if (!setup.background) await run.session?.send(promptToSend);
+          if (!setup.background) {
+            try {
+              await run.session?.send(promptToSend);
+            } catch (error) {
+              if (
+                !canHandOff() ||
+                !(
+                  error instanceof NativeSessionUnavailableError ||
+                  (error instanceof Error && error.cause instanceof NativeSessionUnavailableError)
+                )
+              )
+                throw error;
+              nativeSessionUnavailable = error.message;
+              return;
+            }
+          }
           setup.onSent?.(true);
           delete setup.onSent;
           let outputBytes = 0;
           for await (const event of run.session?.events() ?? []) {
+            if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
+              nativeSessionUnavailable = event.data;
+              break;
+            }
             if (held && event.type !== "text") await settleHeld();
             if (event.type === "result") {
               const duration = event.data.durationMs;
@@ -4883,20 +4905,12 @@ async function beginTurn(
           sealedSegments.length === 0 &&
           [...run.backgroundTasks.keys()].every((id) => inheritedTasks.has(id));
 
-        if (
-          isEmptyTurn() &&
-          !run.backgroundTasks.size &&
-          runtimeIdAtStart &&
-          !handedOff &&
-          !setup.idleCompaction
-        ) {
-          logger.warn(
-            "Resumed turn completed with empty output; retrying once via transcript handoff",
-            {
-              threadId: thread.id,
-              runtimeId: runtimeIdAtStart,
-            },
-          );
+        if (nativeSessionUnavailable !== null && !stopped) {
+          logger.warn("Native session is unavailable; retrying once via transcript handoff", {
+            threadId: thread.id,
+            runtimeId: runtimeIdAtStart,
+            reason: nativeSessionUnavailable,
+          });
           await run.session?.close().catch(() => {});
           run.session = null;
           receivedResult = false;
@@ -4909,7 +4923,7 @@ async function beginTurn(
           thread.recovery = {
             at: Date.now(),
             mode: "transcript_handoff",
-            reason: "Resumed session returned an empty turn with no response.",
+            reason: nativeSessionUnavailable.slice(0, 500),
           };
           await emit({ type: "system_status", text: CHAT_RECOVERY_NOTICE });
           if (stopped) return;

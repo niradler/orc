@@ -9,6 +9,7 @@ import {
   type AgentUnexpectedExit,
   chatBackendFor,
   createBackend,
+  NativeSessionUnavailableError,
   registerBackend,
 } from "@orcai/agent-runtime";
 import { startBackgroundJob } from "@orcai/core/background-jobs";
@@ -158,7 +159,7 @@ describe("session stability (#565, #566, #567)", () => {
     }
   });
 
-  test("#567: background_task defers idle watchdog, exposes background_tasks on status, and retries empty resumed turn", async () => {
+  test("#567: background_task defers idle watchdog, exposes background_tasks on status, and retries an unavailable resumed session", async () => {
     const restoreLimits = setChatTurnLimits({ idleMs: 120, recheckMs: 40 });
     const gate: { releaseBg: (() => void) | null } = { releaseBg: null };
     const bgGate = new Promise<void>((resolve) => {
@@ -231,8 +232,9 @@ describe("session stability (#565, #566, #567)", () => {
           close: async () => {},
           async *events(): AsyncIterable<AgentEvent> {
             yield {
-              type: "result",
-              data: { runtimeSessionId: "rt-bg-1", durationMs: 5 },
+              type: "error",
+              data: "Claude could not find the saved session.",
+              nativeSessionUnavailable: true,
             };
           },
         };
@@ -283,7 +285,6 @@ describe("session stability (#565, #566, #567)", () => {
       });
       expect(after1.last_message).toContain("Validation gate succeeded.");
 
-      // Turn 2: resume returns an empty result -> must automatically retry via transcript handoff!
       const res2 = await req("POST", "/chat/stream", {
         threadId,
         messages: [{ role: "user", content: "Follow up" }],
@@ -689,6 +690,85 @@ test.each(["claude", "codex", "opencode", "cursor"] as const)(
       expect(thread?.runtimeId).toBe("native-blank");
     } finally {
       registerBackend(backend, () => original);
+    }
+  },
+);
+
+test.each(["event", "send", "empty"] as const)(
+  "a resumed turn hands off to a fresh session only on a definite unavailable signal (%s)",
+  async (mode) => {
+    let startCalls = 0;
+    const sent: string[] = [];
+    const session = (id: string, events: () => AsyncIterable<AgentEvent>, send?: () => void) => ({
+      id,
+      alive: () => true,
+      send: async (prompt: string) => {
+        sent.push(prompt);
+        send?.();
+      },
+      respondPermission: () => {},
+      close: async () => {},
+      events,
+    });
+    const original = createBackend("claude");
+    registerBackend("claude", () => ({
+      name: "claude",
+      preflight: async () => ({ ok: true }),
+      stop: async () => {},
+      startSession: async () => {
+        const call = ++startCalls;
+        return session(`fresh-${call}`, async function* () {
+          yield { type: "text", data: call === 1 ? "first answer" : "recovered answer" };
+          yield { type: "result", data: { runtimeSessionId: `rt-handoff-${call}`, durationMs: 5 } };
+        });
+      },
+      resumeSession: async () =>
+        session(
+          "resumed",
+          async function* () {
+            if (mode === "event")
+              yield {
+                type: "error",
+                data: "Claude could not find the saved session.",
+                nativeSessionUnavailable: true,
+              };
+            else
+              yield { type: "result", data: { runtimeSessionId: "rt-handoff-1", durationMs: 5 } };
+          },
+          mode === "send"
+            ? () => {
+                throw new NativeSessionUnavailableError("Codex could not find the saved thread.");
+              }
+            : undefined,
+        ),
+    }));
+    try {
+      const first = await req("POST", "/chat/stream", {
+        agent: "claude",
+        workspace: { cwd: workDir },
+        messages: [{ role: "user", content: "start" }],
+      });
+      const threadId = await parseSseThreadId(first);
+      const second = await req("POST", "/chat/stream", {
+        threadId,
+        messages: [{ role: "user", content: "follow up" }],
+      });
+      await second.text();
+      const thread = new ChatStore(getSqlite()).get(threadId);
+      if (mode === "empty") {
+        expect(startCalls).toBe(1);
+        expect(thread?.runtimeId).toBe("rt-handoff-1");
+        expect(thread?.recovery).toBeUndefined();
+        expect(thread?.messages.at(-1)?.turn?.error).toContain("empty response");
+      } else {
+        expect(startCalls).toBe(2);
+        expect(thread?.runtimeId).toBe("rt-handoff-2");
+        expect(thread?.recovery?.mode).toBe("transcript_handoff");
+        expect(thread?.messages.at(-1)?.content).toBe("recovered answer");
+        expect(sent.at(-1)).toStartWith("[ORC recovery]");
+      }
+    } finally {
+      registerBackend("claude", () => original);
     }
   },
 );

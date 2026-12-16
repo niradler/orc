@@ -1,4 +1,4 @@
-import { ORC_CONTEXT_TAG } from "@orcai/core/chat-context";
+import { ORC_CONTEXT_TAG, ORC_HANDOFF_PREAMBLE } from "@orcai/core/chat-context";
 
 export type AgentMessagePart =
   | { kind: "text"; text: string; offset: number }
@@ -158,15 +158,17 @@ export function splitAgentMessage(text: string): AgentMessagePart[] {
  * <orc-context> block, then the typed text. Anything before that context block
  * is ORC preamble (chat system instructions or a replayed continuation), never
  * something the human typed, so the UI can show it collapsed. Display-only:
- * the exact bytes stay intact. Null when the turn starts with its context
- * block or has none.
+ * the exact bytes stay intact. Null when nothing ORC injected precedes the
+ * typed text.
  */
 export function splitTurnPreamble(text: string): { preamble: string; rest: string } | null {
   const context = splitAgentMessage(text).find(
     (part) => part.kind === "context" && part.tag === ORC_CONTEXT_TAG,
   );
-  if (!context || context.offset === 0) return null;
-  const preamble = text.slice(0, context.offset);
+  const handoff = ORC_HANDOFF_PREAMBLE.exec(text);
+  const end = context?.offset || handoff?.[0].length;
+  if (!end) return null;
+  const preamble = text.slice(0, end);
   if (!preamble.trim()) return null;
-  return { preamble, rest: text.slice(context.offset) };
+  return { preamble, rest: text.slice(end) };
 }
