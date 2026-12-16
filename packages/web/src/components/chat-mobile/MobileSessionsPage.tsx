@@ -554,13 +554,14 @@ function MobileHistoryRow({
           className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
         >
           <span className="flex w-full min-w-0 items-center gap-2">
-            <AgentIcon
-              agent={agent}
-              title={agentDisplayName(agent)}
-              data-testid="chat-session-provider"
-              data-provider={agent || "unknown"}
-              className="size-5 shrink-0 text-muted-foreground"
-            />
+            <ActionHelp label={`${agentDisplayName(agent)} session`}>
+              <AgentIcon
+                agent={agent}
+                data-testid="chat-session-provider"
+                data-provider={agent || "unknown"}
+                className="size-5 shrink-0 text-muted-foreground"
+              />
+            </ActionHelp>
             <span className="min-w-0 flex-1 truncate text-[15px] leading-snug">
               {query.trim().length >= 2 ? (
                 <Highlight text={entry.title} query={query} />
@@ -570,11 +571,14 @@ function MobileHistoryRow({
             </span>
             {entry.automatic && <AutomaticSessionIcon />}
             {terminal && (
-              <SquareTerminal
-                size={13}
-                aria-hidden="true"
-                className="shrink-0 text-muted-foreground"
-              />
+              <ActionHelp label="Terminal open">
+                <span
+                  data-testid="chat-session-terminal"
+                  className="inline-flex shrink-0 text-muted-foreground"
+                >
+                  <SquareTerminal size={13} aria-hidden="true" />
+                </span>
+              </ActionHelp>
             )}
             <StateBadge
               state={state}

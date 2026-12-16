@@ -24,13 +24,16 @@ export const sessionRowButtonClass =
 
 export function AutomaticSessionIcon() {
   return (
-    <Bot
-      size={15}
-      role="img"
-      aria-label="Automatically started session"
-      data-testid="automatic-session"
-      className="shrink-0 text-muted-foreground"
-    />
+    <ActionHelp label="Started automatically by a job, flow or channel">
+      <span
+        role="img"
+        aria-label="Automatically started session"
+        data-testid="automatic-session"
+        className="inline-flex shrink-0 text-muted-foreground"
+      >
+        <Bot size={15} aria-hidden="true" />
+      </span>
+    </ActionHelp>
   );
 }
 
@@ -142,13 +145,14 @@ export function SessionRowContent({
 }): ReactNode {
   return (
     <>
-      <AgentIcon
-        agent={agent}
-        title={agentDisplayName(agent)}
-        data-testid="chat-session-provider"
-        data-provider={agent || "unknown"}
-        className="size-5 shrink-0 text-muted-foreground"
-      />
+      <ActionHelp label={`${agentDisplayName(agent)} session`}>
+        <AgentIcon
+          agent={agent}
+          data-testid="chat-session-provider"
+          data-provider={agent || "unknown"}
+          className="size-5 shrink-0 text-muted-foreground"
+        />
+      </ActionHelp>
       {mode || model || badge ? (
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px]">{title}</span>

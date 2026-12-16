@@ -420,11 +420,9 @@ export function ChatSessionPicker({
                         className="min-w-0"
                       >
                         <p className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-2 text-xs font-medium text-outline">
-                          <AgentIcon
-                            agent={group.agent}
-                            title={agentDisplayName(group.agent)}
-                            className="size-3.5"
-                          />
+                          <ActionHelp label={`${agentDisplayName(group.agent)} sessions`}>
+                            <AgentIcon agent={group.agent} className="size-3.5" />
+                          </ActionHelp>
                           <span className="min-w-0 truncate">{agentDisplayName(group.agent)}</span>
                           <span className="tabular-nums">{group.rows.length}</span>
                         </p>
@@ -710,13 +708,14 @@ function SessionHistoryFrame({
 
 function ProviderMark({ agent }: { agent: string }) {
   return (
-    <AgentIcon
-      agent={agent}
-      title={agentDisplayName(agent)}
-      data-testid="chat-session-provider"
-      data-provider={agent || "unknown"}
-      className="size-5 text-muted-foreground"
-    />
+    <ActionHelp label={`${agentDisplayName(agent)} session`}>
+      <AgentIcon
+        agent={agent}
+        data-testid="chat-session-provider"
+        data-provider={agent || "unknown"}
+        className="size-5 text-muted-foreground"
+      />
+    </ActionHelp>
   );
 }
 
@@ -888,21 +887,24 @@ export function HistoryRow({
                   {entry.kind === "native" &&
                     entry.session.send &&
                     entry.session.send.status !== "error" && (
-                      <span
-                        data-testid="session-sent"
-                        className="shrink-0 text-xs text-outline"
-                        title={`Continue this session on ${entry.session.send.host_label}`}
+                      <ActionHelp
+                        label={`Continue this session on ${entry.session.send.host_label}`}
                       >
-                        Sent to {entry.session.send.host_label}
-                      </span>
+                        <span data-testid="session-sent" className="shrink-0 text-xs text-outline">
+                          Sent to {entry.session.send.host_label}
+                        </span>
+                      </ActionHelp>
                     )}
                   {entry.automatic && <AutomaticSessionIcon />}
                   {terminal && (
-                    <SquareTerminal
-                      size={13}
-                      aria-hidden="true"
-                      className="shrink-0 text-muted-foreground"
-                    />
+                    <ActionHelp label="Terminal open">
+                      <span
+                        data-testid="chat-session-terminal"
+                        className="inline-flex shrink-0 text-muted-foreground"
+                      >
+                        <SquareTerminal size={13} aria-hidden="true" />
+                      </span>
+                    </ActionHelp>
                   )}
                 </>
               }
