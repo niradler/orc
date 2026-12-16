@@ -343,14 +343,12 @@ test("a transport stuck in error is restarted with backoff and saving restarts i
   let starts = 0;
   let stops = 0;
   let healthy = false;
-  let report: (code: string) => void = () => {};
   const transport: ChannelTransport = {
     identity: async () => ({ id: "bot", name: "bot" }),
     send: async () => "1",
     edit: async () => {},
     start: async (_receive, fail) => {
       starts++;
-      report = fail;
       if (!healthy) fail("socket_disconnected");
     },
     stop: async () => {
