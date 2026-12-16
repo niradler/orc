@@ -619,6 +619,22 @@ describe("jobs", () => {
     expect(titles.indexOf("Long")).toBe(5);
   });
 
+  test("lexical search adds a bonus for only the next two chunks of a document", async () => {
+    const kb = svc.createKb(human(), { name: "K", project_id: null });
+    const long = svc.createDocument(human(), kb.id, {
+      title: "Long",
+      content: Array.from(
+        { length: 30 },
+        (_, i) => `## Part ${i}\n\n${`zebra filler text ${i} `.repeat(90)}`,
+      ).join("\n\n"),
+    });
+    await svc.jobs.idle();
+    expect(svc.engine.idx.documentChunks(long.id)).toHaveLength(30);
+    const res = await svc.search(human(), { query: "zebra", mode: "lexical" });
+    expect(res.hits.map((h) => h.title)).toEqual(["Long"]);
+    expect(res.hits[0]?.score).toBe(Number((1 / 61 + 0.1 * (1 / 62 + 1 / 63)).toFixed(6)));
+  });
+
   test("hybrid search with embeddings; vectors are reused across restarts", async () => {
     await svc.stop();
     svc.close();
