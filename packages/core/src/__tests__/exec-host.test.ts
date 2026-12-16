@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../config.js";
+import * as execHostNs from "../exec-host.js";
 import {
   connectionSharing,
   describeSshFailure,
@@ -21,6 +22,7 @@ import {
   expandHostPath,
   forwardedEnv,
   hostSqliteQuery,
+  hostWorkingDir,
   isSshTransportFailure,
   LOCAL_HOST,
   listHostDirectories,
@@ -388,4 +390,29 @@ test("should read a WAL database whose writer removed its shared-memory file", a
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("hostWorkingDir", () => {
+  test("redirects only a container-local cwd on an SSH host, at a path boundary", async () => {
+    const previous = process.env.ORC_HOME;
+    process.env.ORC_HOME = "/data";
+    const ssh = { kind: "ssh", alias: "lab" } as SshExecHost;
+    const homeSpy = spyOn(execHostNs, "hostHome").mockResolvedValue("/home/nir");
+    try {
+      // Local sessions keep their cwd, even under the data home.
+      expect(await hostWorkingDir(LOCAL_HOST, "/data/assistant")).toBe("/data/assistant");
+      // A host-valid folder on the SSH host is untouched.
+      expect(await hostWorkingDir(ssh, "/home/nir/project")).toBe("/home/nir/project");
+      // Container-local folders resolve to the host home.
+      expect(await hostWorkingDir(ssh, "/data")).toBe("/home/nir");
+      expect(await hostWorkingDir(ssh, "/data/assistant")).toBe("/home/nir");
+      expect(await hostWorkingDir(ssh, "/data/assistant/sub")).toBe("/home/nir");
+      // A mere string prefix that is not a path boundary is not container-local.
+      expect(await hostWorkingDir(ssh, "/database")).toBe("/database");
+    } finally {
+      homeSpy.mockRestore();
+      if (previous === undefined) delete process.env.ORC_HOME;
+      else process.env.ORC_HOME = previous;
+    }
+  });
 });

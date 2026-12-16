@@ -92,6 +92,7 @@ import {
   hostAlias,
   hostHome,
   hostRuntime,
+  hostWorkingDir,
   listHostEntries,
   resolveExecHost,
   resolveProjectHost,
@@ -1396,10 +1397,9 @@ app.openapi(
     tags: ["Chat"],
     responses: response,
   }),
-  (c) => {
-    const latest = store().latestAssistant();
-    return c.json(latest ?? currentAssistant());
-  },
+  // Open through openAssistant so a thread created before the Assistant followed the
+  // execution host is re-anchored here too, not only on the first send.
+  (c) => c.json(currentAssistant()),
 );
 
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {
@@ -4537,20 +4537,10 @@ async function beginTurn(
           ...(projectWorkspace?.env ?? {}),
           ...injectedSecrets.env,
         };
-        // ORC's data home is container-local when ORC runs in Docker. A session on an
-        // SSH execution host cannot run in a folder there (the Assistant's profile scope,
-        // or a child that inherited it), so run in the host home instead. The profile
-        // itself is still read from thread.cwd above; only the working folder moves.
-        const sessionHost = execHostFor(thread.host);
-        const dataHome = orcHome();
-        const cwdContainerLocal =
-          thread.cwd === dataHome ||
-          thread.cwd.startsWith(`${dataHome}/`) ||
-          thread.cwd.startsWith(`${dataHome}\\`);
-        const sessionCwd =
-          sessionHost.kind === "ssh" && cwdContainerLocal
-            ? await hostHome(sessionHost)
-            : thread.cwd;
+        // The profile is still read from thread.cwd above; only the working folder
+        // moves. A container-local cwd (the Assistant's profile scope, or a child that
+        // inherited it) does not exist on an SSH execution host.
+        const sessionCwd = await hostWorkingDir(execHostFor(thread.host), thread.cwd);
         const opts: SessionOpts = {
           ...(Object.keys(launchEnv).length ? { env: launchEnv } : {}),
           providerId: thread.config.providerId,
