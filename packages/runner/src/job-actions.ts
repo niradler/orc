@@ -116,6 +116,10 @@ export async function runJobAction(
       expired = true;
       reject(new Error("Job agent timed out"));
     }, job.timeout_secs * 1000);
+    if (signal?.aborted) {
+      expired = true;
+      reject(signal.reason);
+    }
     signal?.addEventListener(
       "abort",
       () => {

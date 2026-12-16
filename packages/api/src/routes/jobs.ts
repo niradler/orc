@@ -386,11 +386,7 @@ const runLogsRoute = createRoute({
   },
 });
 
-function assertAgentDestination(
-  action: JobAction,
-  settings: JobSettings | null | undefined,
-  environment: JobEnvironment | null | undefined,
-): void {
+function assertReadOnlyEnforced(action: JobAction): void {
   if (action.type !== "agent") return;
   const config = loadConfig().agent_loop;
   const agent = action.agent === "default" ? config.default_backend : action.agent;
@@ -401,7 +397,14 @@ function assertAgentDestination(
     throw new ValidationError(
       `Backend ${agent} cannot enforce read-only tools. Choose another permission level or a backend that supports it.`,
     );
-  if (!["a2a", "agentapi"].includes(action.agent)) return;
+}
+
+function assertAgentDestination(
+  action: JobAction,
+  settings: JobSettings | null | undefined,
+  environment: JobEnvironment | null | undefined,
+): void {
+  if (action.type !== "agent" || !["a2a", "agentapi"].includes(action.agent)) return;
   if (
     settings?.host !== undefined ||
     settings?.workspace?.mode === "worktree" ||
@@ -505,6 +508,7 @@ app.openapi(createRoute_, async (c) => {
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
   assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
+  assertReadOnlyEnforced(action);
   assertAgentDestination(action, body.settings, body.environment);
   if (
     action.type === "task" &&
@@ -605,6 +609,7 @@ app.openapi(updateRoute, async (c) => {
     )
   )
     throw new ValidationError("Configured task flow does not exist");
+  if (body.action !== undefined) assertReadOnlyEnforced(action);
   assertAgentDestination(
     action,
     body.settings ?? existing.settings,

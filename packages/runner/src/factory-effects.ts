@@ -151,7 +151,8 @@ function reconcile(row: Reservation): FactoryResult | null {
   const id = row.node_id;
   if (row.job_run_id) {
     const run = getDb().select().from(job_runs).where(eq(job_runs.id, row.job_run_id)).get();
-    if (!run || !["success", "failed", "cancelled", "timeout"].includes(run.status)) return null;
+    if (!run || !["success", "failed", "cancelled", "timeout", "skipped"].includes(run.status))
+      return null;
     return {
       outcome: run.status === "success" && run.exit_code === 0 ? "passed" : "failed",
       summary: `Job run ${run.id} ${run.status}${run.exit_code === null ? "" : ` (exit ${run.exit_code})`}`,

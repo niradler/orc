@@ -179,7 +179,10 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     if (earlier.length) {
       if (job.overlap === "kill")
         for (const run of earlier) run.controller.abort(new Error(KILLED_BY_NEWER_RUN));
-      await Promise.allSettled(earlier.map((run) => run.done));
+      await Promise.race([
+        Promise.allSettled(earlier.map((run) => run.done)),
+        new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })),
+      ]);
       signal.throwIfAborted();
       if (job.action?.type !== "agent" && !digestKbId) markStarted();
     }

@@ -317,6 +317,11 @@ test("rejects read-only permissions for a backend that cannot enforce a tool whi
     action: { ...action, permissions: "read_only" },
   });
   expect(update.status).toBe(400);
+  getSqlite()
+    .query("UPDATE jobs SET action=? WHERE id=?")
+    .run(JSON.stringify({ ...action, permissions: "read_only" }), job.id);
+  const disable = await req(app, "PATCH", `/jobs/${job.id}`, { enabled: false });
+  expect(disable.status).toBe(200);
 });
 
 test("should map agent permissions into the job session and upgrade stored legacy actions", async () => {
