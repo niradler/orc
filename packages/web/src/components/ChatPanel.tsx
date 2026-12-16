@@ -775,7 +775,7 @@ export function ChatPanel({
     ? (context.terminal?.name ?? "Terminal")
     : viewId
       ? (viewed?.name ?? "Session")
-      : thread?.title;
+      : (session.data?.title ?? thread?.title);
   const headerState = viewId ? (viewed ? liveSessionState(viewed) : null) : sessionState;
   const dividers = useMemo(() => {
     const raw = chatDividers(messages, contextUsage.data?.compactions ?? []);

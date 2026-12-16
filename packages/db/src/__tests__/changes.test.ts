@@ -129,6 +129,34 @@ describe("database change notifications", () => {
       sqlite.close();
     }
   });
+  test("should list a new or renamed chat but not every turn it saves", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec(
+      "CREATE TABLE chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
+    );
+    installChangeTracking(sqlite, ":memory:");
+    const events: ResourceChange[] = [];
+    const unsubscribe = changes.subscribe((event) => events.push(event));
+    const next = async (): Promise<ResourceChange[]> => {
+      await Bun.sleep(50);
+      return events.splice(0);
+    };
+    try {
+      sqlite.query("INSERT INTO chat_threads VALUES ('t', 'New chat', 1, '{}')").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+      sqlite.query("UPDATE chat_threads SET updated_at = 2, data = '{\"a\":1}'").run();
+      expect(await next()).toEqual([]);
+      sqlite.query("UPDATE chat_threads SET title = 'Fix the login flow'").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+      sqlite.query("DELETE FROM chat_threads").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+    } finally {
+      unsubscribe();
+      stopChangeTracking(sqlite);
+      sqlite.close();
+    }
+  });
+
   test("should notify knowledge base writes but not the usage recorded by reads", async () => {
     const sqlite = new Database(":memory:");
     installKnowledgeBases(sqlite);

@@ -1669,6 +1669,67 @@ describe("native chat runtime", () => {
     expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(404);
   });
 
+  test("opening a chat rebuilt from its transcript keeps its title in the list", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    const transcript = join(home, "titled-native.jsonl");
+    writeFileSync(
+      transcript,
+      ["user", "assistant"]
+        .map(
+          (role) =>
+            `${JSON.stringify({
+              type: "response_item",
+              payload: {
+                type: "message",
+                role,
+                content: [{ type: role === "user" ? "input_text" : "output_text", text: role }],
+              },
+            })}\n`,
+        )
+        .join(""),
+    );
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "source-titled",
+        backend: "codex",
+        mode: "direct",
+        status: "stopped",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "titled-native",
+        title: "New session",
+        cwd: home,
+        transcript_path: transcript,
+      })
+      .run();
+    const thread: ChatThread = {
+      id: crypto.randomUUID(),
+      title: "Fix the login flow",
+      config: ChatSettingsSchema.parse({ agent: "codex" }),
+      backend: "codex-cli",
+      runtimeId: "titled-native",
+      cwd: home,
+      host: null,
+      sourceId: "source-titled",
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    new ChatStore(getSqlite()).save(thread);
+    const listed = async () =>
+      (
+        (await (await request("/chat/threads")).json()) as {
+          threads: { id: string; title: string }[];
+        }
+      ).threads.find((item) => item.id === thread.id)?.title;
+    expect(await listed()).toBe("Fix the login flow");
+    expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(200);
+    expect(await listed()).toBe("Fix the login flow");
+  });
+
   test("should not flag an OpenCode session as changed when another session writes the shared database", async () => {
     getDb()
       .insert(bridge_chats)

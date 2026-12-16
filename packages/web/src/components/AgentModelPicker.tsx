@@ -522,7 +522,7 @@ export function AgentModelPicker({
                 <TooltipProvider>
                   {modelRows.map(([id, label]) => (
                     <ModelRow
-                      key={id || "default"}
+                      key={id}
                       id={id}
                       label={label}
                       description={descriptions?.get(id)}
