@@ -308,6 +308,19 @@ export function parseAgentModels(
   return [...models.values()];
 }
 
+const CODEX_CONFIG_READ_ID = 100;
+
+function withConfiguredDefault(models: AgentModel[], configured: unknown): AgentModel[] {
+  if (typeof configured !== "string" || !configured.trim()) return models;
+  const marked = models.map(
+    ({ isDefault: _default, ...model }): AgentModel =>
+      model.id === configured ? { ...model, isDefault: true } : model,
+  );
+  return marked.some((model) => model.isDefault)
+    ? marked
+    : [{ id: configured, label: configured, isDefault: true }, ...marked];
+}
+
 /** Metadata handshake only: never sends a user prompt or starts an inference turn. */
 export async function discoverAgentModels(
   agent: string,
@@ -678,6 +691,11 @@ export async function readAgentCatalog(
               : parseAgentCommands(catalog?.commands, agent);
           }
           if (message.id !== 1 && message.id !== requestId) continue;
+          if (message.id === CODEX_CONFIG_READ_ID)
+            return withConfiguredDefault(
+              models,
+              object(object(object(message.result)?.config))?.model,
+            );
           if (message.error) throw new Error(`The agent could not list its ${kind}.`);
           if (message.id === 1) {
             send({ method: "initialized", params: {} });
@@ -701,7 +719,15 @@ export async function readAgentCatalog(
           } else {
             const result = object(message.result);
             models.push(...parseAgentModels(result?.data, agent));
-            if (!result?.nextCursor) return models;
+            if (!result?.nextCursor) {
+              requestId = CODEX_CONFIG_READ_ID;
+              send({
+                id: requestId,
+                method: "config/read",
+                params: { cwd, includeLayers: false },
+              });
+              continue;
+            }
             if (requestId >= 11 || typeof result.nextCursor !== "string")
               throw new Error("The agent model catalog has too many pages.");
             requestId++;
