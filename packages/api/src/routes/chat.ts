@@ -159,8 +159,8 @@ import { createRouter } from "../lib/router.js";
 import { unbufferedSSE } from "../lib/sse.js";
 import { isDraining } from "../lifecycle.js";
 import {
-  recordChatNotification,
   answerChatNotification,
+  recordChatNotification,
   resolveChatNotification,
   retireChatNotifications,
 } from "../notifications.js";

@@ -250,9 +250,9 @@ const getTaskFlowRoute = createRoute({
   responses: {
     200: {
       description: "Flow run",
-      content: { "application/json": { schema: FlowRunSchema } },
+      content: { "application/json": { schema: FlowRunSchema.nullable() } },
     },
-    404: { description: "No flow run for this task" },
+    404: { description: "That flow run belongs to another task" },
   },
 });
 
@@ -410,6 +410,7 @@ app.openapi(getTaskFlowRoute, async (c) => {
   const { run_id } = c.req.valid("query");
   const { getLatestFlowRunForTask, getFlowRunView } = await import("@orcai/runner/flow-runner");
   const run = run_id ? getFlowRunView(run_id) : getLatestFlowRunForTask(id);
+  if (!run && !run_id) return c.json(null);
   if (!run || run.task_id !== id) throw new NotFoundError("Flow run for task", id);
   return c.json({
     ...run,

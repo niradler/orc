@@ -10,6 +10,7 @@ import { TeamAgentPicker } from "@/components/TeamAgentPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useProjects } from "@/hooks/useProjects";
+import { readBrowserSession } from "@/lib/api-credentials";
 
 const grid = "grid gap-3 sm:grid-cols-2";
 const select =
@@ -459,12 +460,24 @@ function Membership({ data, submit }: { data: TeamSettings; submit: Submit }) {
 export function TeamSettingsPanel({ credentials = false }: { credentials?: boolean }) {
   const client = useQueryClient();
   const key = ["team", getApiUrl()];
-  const { data, error } = useQuery({ queryKey: key, queryFn: api.team.read, retry: false });
+  const session = useQuery({
+    queryKey: ["browser-session", getApiUrl()],
+    queryFn: () => readBrowserSession(getApiUrl()),
+  });
+  const authRequired = session.data?.required;
+  const { data, error } = useQuery({
+    queryKey: key,
+    queryFn: api.team.read,
+    retry: false,
+    enabled: authRequired === true,
+  });
   const [secret, setSecret] = useState("");
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  if (error) return <p role="alert">{error.message}</p>;
+  if (authRequired === false)
+    return <p role="alert">Set up ORC authentication before enabling team access.</p>;
+  if (error ?? session.error) return <p role="alert">{(error ?? session.error)?.message}</p>;
   if (!data) return <p>Loading team settings…</p>;
   const submit: Submit = async (input) => {
     if (busy) return false;

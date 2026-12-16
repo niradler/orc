@@ -4,10 +4,10 @@ import type { HumanRequest } from "@orcai/core/human-requests";
 import type { NotificationPage, OrcNotification } from "@orcai/core/notifications";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { publishJobNotification, publishNotification } from "@orcai/db/notification-producers";
 import { NotificationStore } from "@orcai/db/notifications";
 import { executeJob } from "@orcai/runner/executor";
-import { HumanRequestStore } from "@orcai/db/human-requests";
 import {
   answerChatNotification,
   maintainNotifications,

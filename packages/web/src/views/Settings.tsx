@@ -460,11 +460,7 @@ export default function Settings() {
               </div>
             )}
 
-            {mounted("usage") && (
-              <div hidden={activeGroup !== "usage"}>
-                <UsageSettings active={activeGroup === "usage"} />
-              </div>
-            )}
+            {activeGroup === "usage" && <UsageSettings active />}
 
             {activeGroup === "team" && <TeamSettingsPanel />}
             {mounted("security") && (
