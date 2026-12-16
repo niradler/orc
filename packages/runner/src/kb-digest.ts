@@ -132,7 +132,7 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
   };
   if (nothingNew()) return "Skipped: no new input since the last run";
   const sessionId = ulid();
-  const claim = await acquireAgentSlot(opts.timeoutMs, () => {
+  const claim = await acquireAgentSlot(() => {
     const claimed = store.claim(kbId, Math.ceil(opts.timeoutMs / 1000) + 60, scheduled);
     if (!claimed) return null;
     sqlite

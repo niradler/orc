@@ -2,7 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { type AgentEvent, registerBackend } from "@orcai/agent-runtime";
 import { createTestDb, getDb, getSqlite } from "@orcai/db/client";
 import { jobs } from "@orcai/db/schema";
+import { acquireAgentSlot } from "../agent-slots.js";
 import { executeJob } from "../executor.js";
+import { startScheduler, stopScheduler } from "../scheduler.js";
 
 const backend = `stub-capacity-${process.pid}`;
 const started: string[] = [];
@@ -105,13 +107,65 @@ test("agent jobs queue behind a busy worker slot and start in trigger order once
   expect(ids.map((id) => runOf(id)?.status)).toEqual(["success", "success", "success"]);
 }, 30000);
 
-test("a job that never gets a slot fails on capacity and names what holds it", async () => {
+test("a wait that never gets a slot fails on capacity and names what holds it", async () => {
   holdSlot("flow-holder-2");
-  const id = addJob("morning-brief", 1);
-  await executeJob({ jobId: id, triggerBy: "cron" }).catch(() => {});
-  const run = runOf(id);
-  expect(run?.status).toBe("failed");
-  expect(run?.error_msg).toContain("agent slot");
-  expect(run?.error_msg).toContain("verified-change/build: Ship it");
+  const claimed: string[] = [];
+  await expect(acquireAgentSlot(() => claimed.push("job"), 1000)).rejects.toThrow(
+    "No agent slot freed within 1s; all 1 held by: verified-change/build: Ship it",
+  );
+  expect(claimed).toEqual([]);
   getSqlite().query("UPDATE gateway_sessions SET status='stopped' WHERE id='flow-holder-2'").run();
+}, 30000);
+
+test("a queued job waits past its own run timeout and runs once the slot frees", async () => {
+  holdSlot("flow-holder-3");
+  const id = addJob("short-timeout", 1);
+  const run = executeJob({ jobId: id, triggerBy: "cron" });
+  await until(() => runOf(id) !== null);
+  await Bun.sleep(2500);
+  expect(runOf(id)?.status).toBe("pending");
+  getSqlite().query("UPDATE gateway_sessions SET status='stopped' WHERE id='flow-holder-3'").run();
+  await run;
+  expect(runOf(id)?.status).toBe("success");
+}, 30000);
+
+test("a restart fails agent runs still queued for a slot and leaves other pending runs alone", async () => {
+  const agentJob = addJob("orphan-agent", 300);
+  const now = new Date();
+  getDb()
+    .insert(jobs)
+    .values({
+      id: "orphan-shell",
+      name: "orphan-shell",
+      command: "true",
+      trigger_type: "manual",
+      created_at: now,
+      updated_at: now,
+    })
+    .run();
+  const sqlite = getSqlite();
+  for (const [runId, jobId, age] of [
+    ["queued-agent-run", agentJob, 3600],
+    ["queued-shell-run", "orphan-shell", 3600],
+    ["queued-after-start", agentJob, 0],
+  ] as const)
+    sqlite
+      .query(
+        "INSERT INTO job_runs(id,job_id,status,trigger_by,created_at) VALUES(?,?,'pending','cron',unixepoch()-?)",
+      )
+      .run(runId, jobId, age);
+  await startScheduler();
+  stopScheduler();
+  expect(
+    sqlite.query("SELECT status,error_msg FROM job_runs WHERE id='queued-agent-run'").get(),
+  ).toEqual({
+    status: "failed",
+    error_msg: "ORC restarted while this run was queued for an agent slot; trigger it again",
+  });
+  expect(runOf("orphan-shell")?.status).toBe("pending");
+  expect(
+    sqlite
+      .query<{ status: string }, []>("SELECT status FROM job_runs WHERE id='queued-after-start'")
+      .get()?.status,
+  ).toBe("pending");
 }, 30000);

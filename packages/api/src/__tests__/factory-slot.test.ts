@@ -88,7 +88,7 @@ test("a factory agent step yields a freed worker slot to a job already waiting f
   await drainFactory();
   expect(stepStatus()).toBe("queued");
 
-  const waiting = acquireAgentSlot(10_000, () => hold("waiting-job"));
+  const waiting = acquireAgentSlot(() => hold("waiting-job"));
   await Bun.sleep(50);
   sqlite.query("UPDATE gateway_sessions SET status='stopped' WHERE id='slot-holder'").run();
   await drainFactory();

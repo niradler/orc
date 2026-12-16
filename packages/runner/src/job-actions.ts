@@ -78,7 +78,7 @@ export async function runJobAction(
   const repository = job.working_dir ?? project?.scope ?? process.cwd();
   let cwd = repository;
   let workspace: JobWorkspace = { cwd, base: "", managed: false, cleanup: async () => "" };
-  await acquireAgentSlot(job.timeout_secs * 1000, () => {
+  await acquireAgentSlot(() => {
     sqlite
       .query(
         "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,project_id,pid,execution_host,permission_mode) VALUES(?,?,'job',?,?,'__task-loop__','running','worker',?,?,?,?)",

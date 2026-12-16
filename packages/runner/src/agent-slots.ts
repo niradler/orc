@@ -1,5 +1,7 @@
 import { loadConfig } from "@orcai/core/config";
 import { getSqlite } from "@orcai/db/client";
+import { KB_DIGEST_COMMAND_PREFIX } from "@orcai/db/kb-digest";
+import { publishJobNotification } from "@orcai/db/notification-producers";
 
 const waiters: { id: symbol; since: number }[] = [];
 
@@ -42,7 +44,7 @@ function slotHolders(): string {
   return titles.length ? titles.join("; ") : "factory steps";
 }
 
-export async function acquireAgentSlot<T>(timeoutMs: number, claim: () => T): Promise<T> {
+export async function acquireAgentSlot<T>(claim: () => T, waitMs = 15 * 60_000): Promise<T> {
   const waiter = { id: Symbol(), since: Date.now() };
   waiters.push(waiter);
   try {
@@ -55,13 +57,34 @@ export async function acquireAgentSlot<T>(timeoutMs: number, claim: () => T): Pr
           .immediate();
         if (got) return got.value;
       }
-      if (Date.now() - waiter.since >= timeoutMs)
+      if (Date.now() - waiter.since >= waitMs)
         throw new Error(
-          `No agent slot freed within ${Math.round(timeoutMs / 1000)}s; all ${max} held by: ${slotHolders()}`,
+          `No agent slot freed within ${Math.round(waitMs / 1000)}s; all ${max} held by: ${slotHolders()}`,
         );
       await Bun.sleep(1000);
     }
   } finally {
     waiters.splice(waiters.indexOf(waiter), 1);
+  }
+}
+
+export function failQueuedAgentRuns(): void {
+  const sqlite = getSqlite();
+  const runs = sqlite
+    .query<{ id: string }, [number, string, string]>(
+      "SELECT r.id FROM job_runs r JOIN jobs j ON j.id=r.job_id WHERE r.status='pending' AND r.session_id IS NULL AND r.created_at<? AND ((json_valid(j.action) AND json_extract(j.action,'$.type')='agent') OR substr(j.command,1,length(?))=?)",
+    )
+    .all(
+      Math.floor(performance.timeOrigin / 1000),
+      KB_DIGEST_COMMAND_PREFIX,
+      KB_DIGEST_COMMAND_PREFIX,
+    );
+  for (const { id } of runs) {
+    sqlite
+      .query(
+        "UPDATE job_runs SET status='failed',ended_at=unixepoch(),error_msg='ORC restarted while this run was queued for an agent slot; trigger it again' WHERE id=? AND status='pending'",
+      )
+      .run(id);
+    publishJobNotification(sqlite, id);
   }
 }

@@ -82,23 +82,21 @@ describe("KB digest runner", () => {
         "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role) VALUES('holder','claude','agent:claude','/tmp','verified-change/build: Ship it','__task-loop__','running','worker')",
       )
       .run();
-    try {
-      await expect(
-        runKbDigest(kbId, {
-          runId: newRun(),
-          triggerBy: "ui",
-          timeoutMs: 1000,
-          runAgent: async (run) => {
-            prompts.push(run);
-            return { trace: "", runtimeId: null, error: null };
-          },
-        }),
-      ).rejects.toThrow(/verified-change\/build: Ship it/);
-      expect(prompts).toEqual([]);
-      expect(digest()?.token).toBeNull();
-    } finally {
-      getSqlite().query("DELETE FROM gateway_sessions WHERE id='holder'").run();
-    }
+    const run = runKbDigest(kbId, {
+      runId: newRun(),
+      triggerBy: "ui",
+      timeoutMs: 1000,
+      runAgent: async (agentRun) => {
+        prompts.push(agentRun);
+        return { trace: "", runtimeId: null, error: null };
+      },
+    });
+    await Bun.sleep(1500);
+    expect(prompts).toEqual([]);
+    expect(digest()?.token).toBeNull();
+    getSqlite().query("DELETE FROM gateway_sessions WHERE id='holder'").run();
+    await expect(run).rejects.toThrow(/without digest_complete/);
+    expect(prompts).toHaveLength(1);
   });
 
   test("a run that ends without digest_complete fails and keeps the watermark", async () => {
