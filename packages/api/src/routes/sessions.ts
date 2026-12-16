@@ -638,13 +638,6 @@ async function toLiveDtos(rows: GatewayRow[]) {
       (r.runtime_session_id
         ? threadByNative.get(threadKey(r.backend, r.execution_host ?? null, r.runtime_session_id))
         : undefined);
-    const status = thread
-      ? chatControl().running(thread.id)
-        ? "running"
-        : r.status === "stopped" && chatControl().resident?.(thread.id)
-          ? "idle"
-          : r.status
-      : r.status;
     const handoff = handoffsBySession.get(r.id);
     const sendRow = sendsBySession.get(r.id);
     const send = sendRow ? sendDto(sendRow) : null;
@@ -677,7 +670,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
       cwd: r.cwd ?? null,
       host: r.execution_host ?? null,
       pid: r.pid ?? null,
-      status,
+      status: r.status,
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,

@@ -5,13 +5,12 @@ import { getDb, getSqlite } from "@orcai/db/client";
 import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import type { createApp } from "../server.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
-import { chatControl, registerChatControl } from "../sessions/turns.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof createApp>;
 const thread = ChatThreadSchema.parse({
   id: crypto.randomUUID(),
-  title: "Airline RL lead",
+  title: "Scratch RL lead",
   config: ChatSettingsSchema.parse({ agent: "claude" }),
   cwd: "/tmp/chat-title",
   host: null,
@@ -52,20 +51,9 @@ const listed = async () =>
   ).sessions.find((session) => session.id === "chat-title-live");
 
 test("a native session backing a chat thread lists with the thread title", async () => {
-  expect((await listed())?.name).toBe("Airline RL lead");
-  const hits = (await (await req(app, "GET", "/sessions/live/search?q=Airline")).json()) as {
+  expect((await listed())?.name).toBe("Scratch RL lead");
+  const hits = (await (await req(app, "GET", "/sessions/live/search?q=Scratch%20RL")).json()) as {
     hits: { id: string; name: string | null }[];
   };
-  expect(hits.hits.find((hit) => hit.id === "chat-title-live")?.name).toBe("Airline RL lead");
-});
-
-test("a native session with a resident chat process lists idle, not stopped", async () => {
-  expect((await listed())?.status).toBe("stopped");
-  const real = chatControl();
-  registerChatControl({ ...real, resident: (id) => id === thread.id });
-  try {
-    expect((await listed())?.status).toBe("idle");
-  } finally {
-    registerChatControl(real);
-  }
+  expect(hits.hits.find((hit) => hit.id === "chat-title-live")?.name).toBe("Scratch RL lead");
 });

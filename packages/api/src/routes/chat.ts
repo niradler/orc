@@ -6116,7 +6116,6 @@ registerChatControl({
     return !!run;
   },
   running: (threadId) => !!threadRun(threadId),
-  resident: (threadId) => residentSessions.get(threadId)?.session.alive() === true,
   waiting: (threadId) => {
     const run = threadRun(threadId)?.[1];
     return run?.permissions.size ? "approval" : run?.questions.size ? "question" : null;
