@@ -2015,7 +2015,13 @@ export const api = {
   },
   notifications: {
     list: (
-      query: { limit?: number; offset?: number; unread?: boolean; project_id?: string } = {},
+      query: {
+        limit?: number;
+        offset?: number;
+        unread?: boolean;
+        action?: boolean;
+        project_id?: string;
+      } = {},
     ) => req<NotificationPage>("GET", "/notifications", undefined, query),
     update: (id: string, update: NotificationUpdate) =>
       req<OrcNotification>("PATCH", `/notifications/${encodeURIComponent(id)}`, update),

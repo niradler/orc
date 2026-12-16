@@ -325,7 +325,7 @@ All paths below use the `/api` prefix and the normal API authentication.
 | `PATCH` | `/notifications/{id}` | Shared `{read?: boolean, dismissed?: boolean}` |
 | `POST` | `/notifications/read` | Mark current notifications read; optional `project_id` (or `unassigned`) scopes it |
 
-Filter notifications with `unread=true`. Use `GET /audit` to inspect actions by project, entity and time. Verify scope before combining project and global activity.
+Filter notifications with `unread=true`, or `action=true` for those that still need an answer. Use `GET /audit` to inspect actions by project, entity and time. Verify scope before combining project and global activity.
 
 ### GitHub issues
 

@@ -248,10 +248,17 @@ export class NotificationStore {
     this.resolveWhere("type=? AND source_id=?", [type, sourceId]);
   }
 
-  list(limit = 50, offset = 0, unreadOnly = false, projectId?: string | null): NotificationPage {
+  list(
+    limit = 50,
+    offset = 0,
+    unreadOnly = false,
+    projectId?: string | null,
+    actionOnly = false,
+  ): NotificationPage {
     z.number().int().min(1).max(100).parse(limit);
     z.number().int().min(0).max(1000000).parse(offset);
     z.boolean().parse(unreadOnly);
+    z.boolean().parse(actionOnly);
     if (projectId !== undefined && projectId !== null) z.string().min(1).max(256).parse(projectId);
     this.cleanup();
     const now = this.now();
@@ -273,7 +280,7 @@ export class NotificationStore {
     const projectBindings = projectId === undefined || projectId === null ? [] : [projectId];
     const snoozeFilter = snoozeAware ? ` AND ${NOT_SNOOZED}` : "";
     const snoozeBindings = snoozeAware ? [now, now] : [];
-    const filter = `expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND (${LATEST_FINISHED})${unreadOnly ? " AND read_at IS NULL" : ""}`;
+    const filter = `expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND (${LATEST_FINISHED})${unreadOnly ? " AND read_at IS NULL" : ""}${actionOnly ? " AND requires_action=1" : ""}`;
     const rows = this.db
       .query<Row, (number | string)[]>(
         `SELECT ${COLUMNS} FROM notifications WHERE ${filter} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,

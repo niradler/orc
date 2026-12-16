@@ -12954,6 +12954,7 @@ export interface paths {
                     limit?: number;
                     offset?: number | null;
                     unread?: "true" | "false";
+                    action?: "true" | "false";
                     project_id?: string;
                 };
                 header?: never;

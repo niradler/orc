@@ -216,3 +216,21 @@ test("should preserve the previous finish if recording its replacement fails", (
   expect(store.list().notifications.map((item) => item.id)).toEqual([previous.id]);
   expect(db.query("SELECT count(*) AS count FROM notifications").get()).toEqual({ count: 1 });
 });
+
+test("should list only notifications that still need action, read or not", () => {
+  const { store, input } = fixture();
+  const request = store.publish({ ...input, requires_action: true });
+  store.update(request?.id ?? "missing", { read: true });
+  for (let index = 0; index < 3; index++)
+    store.publish({
+      ...input,
+      source_key: `done:${index}`,
+      source_id: `done-${index}`,
+      created_at: 1100 + index,
+    });
+  expect(store.list(1, 0, false, undefined, true).notifications.map((item) => item.id)).toEqual([
+    request?.id ?? "missing",
+  ]);
+  store.resolve(input.source_key);
+  expect(store.list(50, 0, false, undefined, true).notifications).toEqual([]);
+});

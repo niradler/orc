@@ -205,6 +205,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
         limit: PAGE_SIZE,
         offset: pageParam,
         unread: !showRead && !needsYou,
+        ...(needsYou ? { action: true } : {}),
         ...(notificationProject ? { project_id: notificationProject } : {}),
       }),
     getNextPageParam: (last, _pages, offset) => (last.has_more ? offset + PAGE_SIZE : undefined),
