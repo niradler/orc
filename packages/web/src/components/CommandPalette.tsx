@@ -20,6 +20,7 @@ import {
 } from "@/lib/command-palette";
 import { SCRATCHPADS_PATH } from "@/lib/scratchpad-routes";
 import { applySessionFilter, parseFilter } from "@/lib/session-filter";
+import { SETTINGS_GROUPS } from "@/lib/settings-navigation";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import { TERMINAL_PALETTE_EVENT, type TerminalPaletteRequest } from "@/lib/terminal-palette";
 import { terminalStatus } from "@/lib/terminal-presentation";
@@ -387,6 +388,15 @@ export function CommandPalette({
         go(page.path),
       );
   add("nav-projects", "Manage projects", "Projects", "Navigation", () => go("/projects"));
+  for (const group of SETTINGS_GROUPS)
+    add(
+      `settings-${group.id}`,
+      `${group.label} settings`,
+      group.description,
+      "Navigation",
+      () => go(`/settings?settingsSection=${group.id}`),
+      "settings preferences",
+    );
   for (const project of [
     { id: "all", name: "All projects" },
     { id: "unassigned", name: "Unassigned" },

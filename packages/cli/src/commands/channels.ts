@@ -1,7 +1,9 @@
 import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
+import { isJson, jsonErr, jsonOut } from "../output.js";
 
 function fail(error: { error: string }): never {
+  if (isJson()) jsonErr(error);
   console.error(`Error: ${error.error}`);
   process.exit(1);
 }
@@ -17,6 +19,8 @@ export function channelsCommand() {
     .action(async () => {
       const { data, error } = await createOrcClient().channels.list();
       if (error) fail(error);
+      if (isJson()) return jsonOut(data);
+      if (data.length === 0) return console.log("No channel connections.");
       for (const c of data)
         console.log(
           `${c.id}\t${c.provider}\t${c.status}${c.error ? ` (${c.error})` : ""}\t${c.targets.length} destinations\t${c.routes.length} rules`,

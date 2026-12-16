@@ -48,11 +48,11 @@ type Selection = {
 const touch = "max-md:min-h-11 max-md:min-w-11";
 
 export default function Flows({ projectId }: { projectId: string }) {
-  const { data: project } = useProject(projectId);
+  const allProjects = projectId === "all";
+  const { data: project } = useProject(allProjects ? null : projectId);
   const { data, isPending, error } = useSavedFlows(projectId);
   const taskFlows = useProjectTaskFlowRuns(projectId);
   const localFlows = useFlows();
-  const allProjects = projectId === "all";
   const { data: projects } = useProjects();
   const projectName = (id: string) => projects?.find((p) => p.id === id)?.name ?? id;
   const [tab, setTab] = useState<"saved" | "templates">();

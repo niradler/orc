@@ -1052,3 +1052,89 @@ describe("CLI - project archive", () => {
     expect(result.exitCode).toBe(1);
   });
 });
+
+describe("CLI - error paths fail loudly", () => {
+  async function run(args: string[], env: Record<string, string | undefined> = {}) {
+    const home = scratch("orc-cli-errors-");
+    try {
+      const proc = Bun.spawn(["bun", "--no-env-file", CLI, "--port", String(port), ...args], {
+        timeout: 15000,
+        env: {
+          ...process.env,
+          ORC_HOME: home,
+          ORC_ACTIVE_PROJECT: undefined,
+          ORC_API_PORT: String(port),
+          ORC_API_SECRET: SECRET,
+          ...env,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      return { stdout, stderr, exitCode: await proc.exited };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  test("a missing task exits 1, as JSON under --json", async () => {
+    const show = await run(["task", "show", "NOPE01"]);
+    expect(show.stderr).toContain("Task not found: NOPE01");
+    expect(show.exitCode).toBe(1);
+    expect((await run(["task", "update", "NOPE01", "--status", "done"])).exitCode).toBe(1);
+    const json = await run(["--json", "task", "show", "NOPE01"]);
+    expect(JSON.parse(json.stderr)).toEqual({ error: "Task not found: NOPE01" });
+    expect(json.exitCode).toBe(1);
+  });
+
+  test("an API error prints its message, not the raw object", async () => {
+    const bad = { ORC_API_SECRET: "wrong-secret" };
+    const plain = await run(["task", "list", "--no-project"], bad);
+    expect(plain.stderr.trim()).toBe("Error: Unauthorized");
+    expect(plain.exitCode).toBe(1);
+    const json = await run(["--json", "task", "list", "--no-project"], bad);
+    expect(JSON.parse(json.stderr)).toEqual({ error: "Unauthorized" });
+    const status = await run(["status"], bad);
+    expect(status.stdout).not.toContain("Jobs:");
+    expect(status.stderr).toContain("Unauthorized");
+    expect(status.exitCode).toBe(1);
+  });
+
+  test("channels list honors --json and says when there are none", async () => {
+    const listed = await api<unknown[]>("/channels");
+    const json = await run(["--json", "channels", "list"]);
+    expect(JSON.parse(json.stdout)).toEqual(listed);
+    const empty = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json([]) });
+    try {
+      const plain = await run(["--port", String(empty.port), "channels", "list"], {
+        ORC_API_PORT: String(empty.port),
+      });
+      expect(plain.stdout.trim()).toBe("No channel connections.");
+      expect(plain.exitCode).toBe(0);
+    } finally {
+      empty.stop(true);
+    }
+  });
+
+  test("kb list and kb search without a project fail like task list", async () => {
+    for (const args of [
+      ["kb", "list"],
+      ["kb", "search", "anything"],
+      ["task", "list"],
+    ]) {
+      const result = await run(args);
+      expect(result.stderr).toContain("No project set");
+      expect(result.exitCode).toBe(1);
+    }
+  });
+
+  test("flow list writes no ANSI codes when piped", async () => {
+    const result = await run(["flow", "list"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("orc-default");
+    expect(result.stdout).not.toContain("\x1b[");
+  });
+});

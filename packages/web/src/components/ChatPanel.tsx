@@ -1190,7 +1190,7 @@ export function ChatPanel({
             className={cn(
               "chat-header shrink-0",
               phone
-                ? "flex items-center px-1 py-0.5"
+                ? "flex items-center gap-1 px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
               !docked && !rail && !phone && (persistentSide ? "pl-20" : "pl-40"),
             )}
@@ -1231,7 +1231,7 @@ export function ChatPanel({
                   data-testid="chat-sessions-button"
                   aria-label="Sessions, session history"
                   title="Session history"
-                  className={cn(iconButton, "min-h-11 min-w-11")}
+                  className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
                   onClick={() => home.go({ listOpen: true })}
                 >
                   <History size={17} />
@@ -1253,7 +1253,7 @@ export function ChatPanel({
                               tab.error),
                         )
                   }
-                  className={cn(iconButton, "min-h-11 min-w-11")}
+                  className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
                   onClick={() => {
                     if (assistantSessions) return assistantSessions.choose({ action: "new" });
                     leaveAssistant();
@@ -1303,7 +1303,7 @@ export function ChatPanel({
                         data-testid="chat-options-button"
                         className={cn(
                           iconButton,
-                          "min-h-11 min-w-11",
+                          "min-h-11 min-w-11 shrink-0",
                           sessionChanged && "text-warning",
                         )}
                       >

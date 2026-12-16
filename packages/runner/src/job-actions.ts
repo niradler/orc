@@ -1,6 +1,5 @@
 import { type AgentSession, openAgentSession } from "@orcai/agent-runtime";
 import { agentRunSessionOptions, withAgentRunEffort } from "@orcai/core/agent-run";
-import { loadConfig } from "@orcai/core/config";
 import { execHostFor, hostAlias, resolveExecHost } from "@orcai/core/exec-host";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
@@ -12,6 +11,7 @@ import { job_runs, sessions, tasks } from "@orcai/db/schema";
 import { withTaskAudit } from "@orcai/db/task-audit";
 import { withTx } from "@orcai/db/tx";
 import { eq } from "drizzle-orm";
+import { acquireAgentSlot } from "./agent-slots.js";
 import { drainPendingNodes, startFlowForTask } from "./flow-runner.js";
 import { type JobWorkspace, prepareJobWorkspace } from "./job-workspace.js";
 import { workspaceEnvFor } from "./workspace-env.js";
@@ -33,6 +33,7 @@ export async function runJobAction(
   env?: Record<string, string>,
   redact: (text: string) => string = (text) => text,
   outputRedactor: JobOutputRedactor = createJobOutputRedactor([]),
+  onStart: () => void = () => {},
 ): Promise<string> {
   const db = getDb();
   if (action.type === "task") {
@@ -66,7 +67,6 @@ export async function runJobAction(
     return `Created task ${taskId}: ${action.title}`;
   }
   const sqlite = getSqlite();
-  const config = loadConfig();
   const project = job.project_id
     ? sqlite
         .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id=?")
@@ -78,41 +78,32 @@ export async function runJobAction(
   const repository = job.working_dir ?? project?.scope ?? process.cwd();
   let cwd = repository;
   let workspace: JobWorkspace = { cwd, base: "", managed: false, cleanup: async () => "" };
-  sqlite
-    .transaction(() => {
-      const active =
-        sqlite
-          .query<{ count: number }, []>(
-            "SELECT count(*) AS count FROM gateway_sessions WHERE chat_id='__task-loop__' AND status='running'",
-          )
-          .get()?.count ?? 0;
-      if (active >= config.agent_loop.max_workers)
-        throw new Error("Agent capacity is full; retry when an agent slot is available");
-      sqlite
-        .query(
-          "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,project_id,pid,execution_host,permission_mode) VALUES(?,?,'job',?,?,'__task-loop__','running','worker',?,?,?,?)",
-        )
-        .run(
-          sessionId,
-          action.agent,
-          cwd,
-          job.name,
-          job.project_id,
-          process.pid,
-          hostAlias(host),
-          {
-            read_only: "plan",
-            ask: "default",
-            accept_edits: "acceptEdits",
-            auto: "bypassPermissions",
-          }[action.permissions],
-        );
-      sqlite
-        .query("INSERT INTO sessions(id,agent,project_id,job_run_id,summary) VALUES(?,?,?,?,?)")
-        .run(sessionId, action.agent, job.project_id, runId, `Running job: ${job.name}`);
-      sqlite.query("UPDATE job_runs SET session_id=? WHERE id=?").run(sessionId, runId);
-    })
-    .immediate();
+  await acquireAgentSlot(() => {
+    sqlite
+      .query(
+        "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,project_id,pid,execution_host,permission_mode) VALUES(?,?,'job',?,?,'__task-loop__','running','worker',?,?,?,?)",
+      )
+      .run(
+        sessionId,
+        action.agent,
+        cwd,
+        job.name,
+        job.project_id,
+        process.pid,
+        hostAlias(host),
+        {
+          read_only: "plan",
+          ask: "default",
+          accept_edits: "acceptEdits",
+          auto: "bypassPermissions",
+        }[action.permissions],
+      );
+    sqlite
+      .query("INSERT INTO sessions(id,agent,project_id,job_run_id,summary) VALUES(?,?,?,?,?)")
+      .run(sessionId, action.agent, job.project_id, runId, `Running job: ${job.name}`);
+    sqlite.query("UPDATE job_runs SET session_id=? WHERE id=?").run(sessionId, runId);
+    onStart();
+  });
   let session: AgentSession | undefined;
   let expired = false;
   let trace = "";
