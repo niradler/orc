@@ -1437,7 +1437,7 @@ export const api = {
         `/factory/drafts/${encodeURIComponent(id)}/simulate`,
         { outcomes },
       ),
-    flows: (project_id: string) =>
+    flows: (project_id?: string) =>
       req<{ flows: FactoryFlow[] }>("GET", "/factory/flows", undefined, { project_id }),
     taskRuns: (task_id: string) =>
       req<{ runs: FactoryRun[] }>("GET", "/factory/runs", undefined, { task_id }),
