@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { changes } from "@orcai/core/changes";
 import { agentForSessionBackend } from "@orcai/core/coding-agents";
 import { pathLabel } from "@orcai/core/display-path";
@@ -318,7 +318,9 @@ export class TerminalManager {
     changes.publish("terminals");
     if (!this.options.statePath || this.closed) return;
     try {
-      writeFileSync(this.options.statePath, JSON.stringify(this.list()));
+      const temporary = `${this.options.statePath}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify(this.list()), { mode: 0o600 });
+      renameSync(temporary, this.options.statePath);
     } catch {}
   }
 

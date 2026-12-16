@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Launch } from "../terminals/launch.js";
@@ -492,6 +492,12 @@ describe("restart", () => {
     expect(out.join("")).toContain("ORC restarted; this terminal is no longer running.");
     expect(exits).toEqual([null]);
     expect(after.ptys).toHaveLength(0);
+  });
+
+  test("the saved terminal list is private to the user", () => {
+    const statePath = join(stagingDir(), "terminals.json");
+    setup({ statePath }).manager.create({ launch: launch() });
+    expect(statSync(statePath).mode & 0o777).toBe(0o600);
   });
 
   test("a closed terminal does not come back", () => {
