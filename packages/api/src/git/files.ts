@@ -433,8 +433,7 @@ export async function searchCheckoutFiles(
     host.kind === "ssh"
       ? posix.relative(root, cwd)
       : relative(await realpath(root), await realpath(cwd).catch(() => cwd)).replace(/\\/g, "/");
-  if (cwdInside.startsWith("..")) return [];
-  const prefix = cwdInside ? `${cwdInside}/` : "";
+  const prefix = cwdInside && !cwdInside.startsWith("..") ? `${cwdInside}/` : "";
   return (await listCheckoutFiles(host, root))
     .filter((file) => file.startsWith(prefix))
     .map((file) => file.slice(prefix.length))

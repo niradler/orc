@@ -67,7 +67,12 @@ export function useChatPromptMenu(
     staleTime: 15_000,
     retry: false,
   });
-  const searchQuery = mention && !mention.folder && mention.leaf ? mention.leaf : "";
+  const typed = mention && !mention.folder && mention.leaf ? mention.leaf : "";
+  const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(typed), 200);
+    return () => clearTimeout(timer);
+  }, [typed]);
   const search = useQuery({
     queryKey: ["chat-files-search", thread?.id ?? [host, cwd], searchQuery],
     queryFn: () => api.chat.files("", thread?.id, thread ? undefined : host, cwd, searchQuery),
@@ -118,8 +123,15 @@ export function useChatPromptMenu(
       description: "",
     }));
   const listed = new Set(fileOptions.map((option) => option.name));
-  const searchOptions: CommandOption[] = (searchQuery ? (search.data?.entries ?? []) : [])
-    .filter((entry) => !listed.has(entry.name))
+  const searchOptions: CommandOption[] = (
+    searchQuery && searchQuery === typed ? (search.data?.entries ?? []) : []
+  )
+    .filter(
+      (entry) =>
+        !listed.has(entry.name) &&
+        (searchQuery.startsWith(".") ||
+          !entry.name.split("/").some((part) => part.startsWith("."))),
+    )
     .map((entry) => ({ name: entry.name, kind: "file", title: "", description: "" }));
   const open = !!trigger && dismissed !== dismissKey;
   const matches = !open
