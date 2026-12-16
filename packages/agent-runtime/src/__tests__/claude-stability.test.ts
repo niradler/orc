@@ -301,12 +301,13 @@ try {
 });
 
 test.each([
-  [false, true],
-  [true, true],
-  [false, false],
+  [false, true, false],
+  [true, true, false],
+  [false, false, false],
+  [false, true, true],
 ])(
-  "resumed Claude (resident %p, answers %p) ends the turn on the result that answers its prompt, not on a self-initiated notification turn",
-  (resident, answers) => {
+  "resumed Claude (resident %p, answers %p, notification error %p) ends the turn on the result that answers its prompt, not on a self-initiated notification turn",
+  (resident, answers, notificationError) => {
     const script = `
 import { mock } from "bun:test";
 const seen = { resume: undefined };
@@ -325,7 +326,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
         const echo = { user_message_uuid: user.uuid, user_message_uuids: [user.uuid] };
         emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: "2.1.311" });
         emit({ type: "assistant", message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "No response requested." }] } });
-        emit({ type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 4 }, duration_ms: 7 });
+        emit(${notificationError} ? { type: "result", subtype: "error_during_execution", session_id: "nt-1", is_error: true, errors: ["Overloaded"], usage: { output_tokens: 0 }, duration_ms: 7 } : { type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 4 }, duration_ms: 7 });
         await Bun.sleep(30);
         if (!${answers}) continue;
         emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: "2.1.311" });
@@ -367,11 +368,13 @@ try {
     };
     expect(out.resume).toBe("nt-1");
     const results = out.events.filter((e) => e.type === "result");
+    expect(out.events.some((e) => e.type === "error")).toBe(false);
     expect(results).toHaveLength(1);
     expect(results[0]?.data).toMatchObject({
       runtimeSessionId: "nt-1",
       durationMs: answers ? 99 : 7,
     });
+    expect(out.events.some((e) => e.type === "system_status")).toBe(!answers);
     if (answers)
       expect(out.events.filter((e) => e.type === "text").map((e) => e.data)).toContain(
         "Real reply to the delivered message" as never,

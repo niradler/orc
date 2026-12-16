@@ -1187,6 +1187,11 @@ class ClaudeSDKSession implements AgentSession {
                 data: "A steering message was not answered before the response ended.",
               });
             }
+            if (!turn.stopping && turn.promptUuid && stream.echoesPrompts)
+              push({
+                type: "system_status",
+                data: "Claude did not answer this message before the response ended.",
+              });
             emitResult(turn, turn.lastResult, false);
           }
         }, delay);
@@ -1583,12 +1588,12 @@ class ClaudeSDKSession implements AgentSession {
           // One-shot consumers cannot receive a later autonomous turn.
           if (!this.reusable && !turn.stopping && !msg.is_error && hasPendingBackgroundWork())
             continue;
+          if (!turn.stopping && turn.promptUuid && stream.echoesPrompts) {
+            armContinuationGrace(turn, steerContinuationGraceMs);
+            continue;
+          }
           if (!turn.stopping && !msg.is_error) {
             if (typeof queued === "number" && queued > 0) {
-              armContinuationGrace(turn, steerContinuationGraceMs);
-              continue;
-            }
-            if (turn.promptUuid && stream.echoesPrompts) {
               armContinuationGrace(turn, steerContinuationGraceMs);
               continue;
             }
