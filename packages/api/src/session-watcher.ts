@@ -442,7 +442,7 @@ const USAGE_QUEUE_LIMIT = 40;
 /** A failing session yields the queue to older ones instead of retrying every sync. */
 const USAGE_RETRY_COOLDOWN_MS = 10 * 60_000;
 const usageFailures = new Map<string, number>();
-let requestUsageFollowUp: (() => void) | undefined;
+let requestUsageFollowUp: ((backend: string) => void) | undefined;
 
 function usageCoolingDown(id: string, now = Date.now()): boolean {
   const failedAt = usageFailures.get(id);
@@ -524,7 +524,7 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
             [],
           ),
         );
-        if (backlog) requestUsageFollowUp?.();
+        if (backlog) requestUsageFollowUp?.(adapter.backend);
       });
     }
     const seen = records.map((r) => r.externalId);
@@ -900,7 +900,7 @@ export function startSessionWatcher(
     schedule();
   };
   refreshWatchers = attach;
-  requestUsageFollowUp = schedule;
+  requestUsageFollowUp = (backend) => schedule([], backend);
   const unsubscribe = changes.subscribe(({ resources }) => {
     if (
       (!opts.adapters && resources.includes("settings")) ||

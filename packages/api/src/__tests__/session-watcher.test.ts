@@ -648,7 +648,7 @@ describe("claude adapter: missing transcript", () => {
 });
 
 describe("usage indexing backlog", () => {
-  test("drains more than one queue batch through follow-up syncs", async () => {
+  test("drains more than one queue batch through follow-up syncs of that backend only", async () => {
     const total = 45;
     const base = Math.floor(Date.now() / 1000) * 1000;
     const adapter: SessionAdapter = {
@@ -692,7 +692,16 @@ describe("usage indexing backlog", () => {
           };
         }),
     };
-    const stop = startSessionWatcher({ adapters: [adapter], registryDir: null });
+    let idleLists = 0;
+    const idle: SessionAdapter = {
+      backend: "opencode",
+      minIntervalMs: 60_000,
+      list: async () => {
+        idleLists++;
+        return [];
+      },
+    };
+    const stop = startSessionWatcher({ adapters: [adapter, idle], registryDir: null });
     let indexed = 0;
     try {
       for (let attempt = 0; attempt < 100 && indexed < total; attempt++) {
@@ -710,6 +719,7 @@ describe("usage indexing backlog", () => {
       stop();
     }
     expect(indexed).toBe(total);
+    expect(idleLists).toBe(1);
   }, 15_000);
 });
 
