@@ -89,7 +89,7 @@ docker run -d --name orc \
   niradler/orc:latest
 ```
 
-`orc-data` holds the database, config, secret key, knowledge and logs. Add `-v orc-home:/home/bun` to keep agent CLI logins and the user flows, agents and packages under `~/.orc`.
+`orc-data` holds the database, config, secret key, knowledge, logs, and your user flows, agents and packages. Add `-v orc-home:/home/bun` to keep agent CLI logins and session histories.
 
 Or, from a clone of the repository, with the bundled [`docker-compose.yml`](https://github.com/niradler/orc/blob/master/docker-compose.yml):
 
@@ -101,13 +101,17 @@ docker compose up -d
 | --- | --- |
 | Port | `7700`, bound to `0.0.0.0` inside the container |
 | Database, config, secret, knowledge and logs | `/data/` (`ORC_HOME`, mounted as `orc-data`) |
-| `/home/bun` | Optional: agent CLI logins, session histories, and user flows/agents/packages under `~/.orc` |
+| `/home/bun` | Optional: agent CLI logins and session histories |
 | Health check | `GET /api/health` every 30 s |
 | Bundled agent CLIs | Node, ACPX, Claude Code, Codex (versions pinned in the `Dockerfile`) |
 | Default backend | `claude` (Anthropic SDK) |
 
 ::: warning Set a secret before exposing the port
 Without `ORC_API_SECRET` every endpoint is open, including job execution, which runs shell commands. Keep the port on `127.0.0.1` or set a strong secret.
+:::
+
+::: tip Upgrading from an earlier image
+Earlier images kept user flows, agents and packages in `~/.orc`. On first start, the container entrypoint moves those folders into `ORC_HOME` and never overwrites an existing destination folder. Back up the data volume before upgrading, then confirm your flows and agents after the restart.
 :::
 
 Agent credentials are not included:
@@ -180,7 +184,7 @@ bun run --filter @orcai/desktop dev         # run the app from source
 
 To start using automatic desktop updates, manually install a build that contains the updater once. Earlier desktop builds cannot update themselves into this feature.
 
-Database migrations run automatically when ORC opens the database. Back up `~/.orc/orc.db` first if you want a rollback point.
+Database migrations run automatically when ORC opens the database. Back up `ORC_HOME/orc.db` (the `orc-data` volume in Docker) first if you want a rollback point.
 
 | Method | Upgrade |
 | --- | --- |
