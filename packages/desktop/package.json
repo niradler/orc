@@ -1,7 +1,7 @@
 {
   "name": "@orcai/desktop",
   "productName": "orc",
-  "version": "0.1.81",
+  "version": "0.1.82",
   "private": true,
   "type": "module",
   "description": "orc desktop app - Electron shell around the orc daemon",
