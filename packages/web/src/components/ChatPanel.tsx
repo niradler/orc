@@ -436,7 +436,10 @@ export function ChatPanel({
   const answers = session.data?.queued ?? [];
   const sessionChanged = !!session.data?.changed && !streaming && !refreshing;
   const agentRunning =
-    session.data?.live?.status === "running" && session.data.live.agent !== "codex" && !streaming;
+    session.data?.live?.status === "running" &&
+    session.data.live.agent !== "codex" &&
+    !session.data.running &&
+    !streaming;
   const agentInbox =
     agentRunning && session.data?.live && sessionMessageHookSupported(session.data.live.agent)
       ? session.data.live
