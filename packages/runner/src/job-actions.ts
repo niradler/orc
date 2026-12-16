@@ -1,7 +1,8 @@
 import { type AgentSession, openAgentSession } from "@orcai/agent-runtime";
 import { agentRunSessionOptions, withAgentRunEffort } from "@orcai/core/agent-run";
-import { execHostFor, hostAlias, resolveExecHost } from "@orcai/core/exec-host";
+import { execHostFor, hostAlias, hostHome, resolveExecHost } from "@orcai/core/exec-host";
 import { readFlow } from "@orcai/core/flow-service";
+import { orcHome } from "@orcai/core/home";
 import { ulid } from "@orcai/core/ids";
 import type { JobAction } from "@orcai/core/job-actions";
 import { createJobOutputRedactor, type JobOutputRedactor } from "@orcai/core/job-environment";
@@ -77,7 +78,15 @@ export async function runJobAction(
   const host =
     job.settings?.host === undefined ? resolveExecHost() : execHostFor(job.settings.host);
   const repository = job.working_dir ?? project?.scope ?? process.cwd();
-  let cwd = repository;
+  // ORC's data home is container-local when ORC runs in Docker; a job executing on an
+  // SSH host cannot cd into it (the Assistant's routines point there), so run in the
+  // host home instead.
+  const dataHome = orcHome();
+  const containerLocal =
+    repository === dataHome ||
+    repository.startsWith(`${dataHome}/`) ||
+    repository.startsWith(`${dataHome}\\`);
+  let cwd = host.kind === "ssh" && containerLocal ? await hostHome(host) : repository;
   let workspace: JobWorkspace = { cwd, base: "", managed: false, cleanup: async () => "" };
   await acquireAgentSlot(() => {
     sqlite
