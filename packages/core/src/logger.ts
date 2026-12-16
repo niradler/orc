@@ -102,8 +102,11 @@ function activeLogFilePath(): string | null {
     if (!existsSync(logDir)) mkdirSync(logDir, { recursive: true });
     logFilePath = join(logDir, "orc.log");
     return logFilePath;
-  } catch {
+  } catch (error) {
     fileFailed = true;
+    process.stderr.write(
+      `[orc] Not writing logs to ${expectedDir}: ${error instanceof Error ? error.message : error}\n`,
+    );
     return null;
   }
 }
@@ -131,8 +134,11 @@ function writeToFile(line: string): void {
   try {
     rotateIfNeeded(filePath);
     appendFileSync(filePath, `${line}\n`);
-  } catch {
-    // file write failure is non-fatal
+  } catch (error) {
+    fileFailed = true;
+    process.stderr.write(
+      `[orc] Not writing logs to ${filePath}: ${error instanceof Error ? error.message : error}\n`,
+    );
   }
 }
 

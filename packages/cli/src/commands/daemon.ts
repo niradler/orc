@@ -479,7 +479,12 @@ export function daemonCommand() {
         }
         process.stdout.write("[orc] Stopped.\n");
       });
-      await import("@orcai/api");
+      try {
+        await import("@orcai/api");
+      } catch (error) {
+        removePid(process.pid);
+        throw error;
+      }
       writeDaemonRuntime(
         {
           pid: process.pid,

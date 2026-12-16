@@ -50,6 +50,13 @@ import { handleVoiceUpgrade, type VoiceSocketData, voiceWebsocket } from "./voic
 const logger = createLogger("api");
 const config = loadConfig();
 try {
+  getSqlite();
+} catch (error) {
+  throw new Error(
+    `Cannot open the database at ${config.db.path}: ${error instanceof Error ? error.message : error}`,
+  );
+}
+try {
   importConfigMcpPrompts(getSqlite());
 } catch (err) {
   logger.error("Could not move MCP prompts from config.json into the database", err);

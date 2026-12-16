@@ -1,6 +1,6 @@
 import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
-import { isJson, jsonErr, jsonOut } from "../output.js";
+import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
 import { listAllJobs } from "./job.js";
 
 export function statusCommand() {
@@ -15,11 +15,23 @@ export function statusCommand() {
       return;
     }
 
-    const [{ data: tasks }, { jobs }, { data: mems }] = await Promise.all([
+    const [
+      { data: tasks, error: tasksError },
+      { jobs, error: jobsError },
+      { data: mems, error: memsError },
+    ] = await Promise.all([
       client.tasks.list({ limit: 100 }),
       listAllJobs(client),
       client.memories.list({ sort: "recent", limit: 10 }),
     ]);
+    const readError = tasksError ?? jobsError ?? memsError;
+    if (readError) {
+      if (isJson()) jsonErr(readError);
+      return commandError(
+        `orc API reachable at v${data.version}, but reading it failed:`,
+        readError,
+      );
+    }
 
     if (isJson())
       return jsonOut({

@@ -41,7 +41,7 @@ async function kbClient(opts: ProjectOpts = {}, write = false): Promise<OrcClien
   const base = createOrcClient({ source: "cli" });
   if (opts.project === false) return createOrcClient({ source: "cli", kbOwner: null });
   const name = opts.project ?? loadConfig().activeProject;
-  if (!name) return createOrcClient({ source: "cli", kbOwner: null });
+  if (!name) fail("No project set. Use -p <name>, 'orc project use <name>' or --no-project");
   const { data, error } = await base.projects.getByName(name);
   if (error || !data) fail(`Project not found: ${name}`);
   if (write && !opts.project) await guardFolder(base, data.id);
