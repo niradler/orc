@@ -176,6 +176,7 @@ export class ChannelService {
   >();
   private readonly connectionFailures = new Map<string, string>();
   private readonly restarts = new Map<string, { attempts: number; until: number }>();
+  private readonly forced = new Set<string>();
   private readonly webhookDrains = new Set<string>();
   private readonly turns = new Map<string, Promise<void>>();
   private readonly turnEpoch = new Map<string, number>();
@@ -314,7 +315,12 @@ export class ChannelService {
         new NotificationDeliveryStore(this.store.db).syncDestinations(this.connections());
       })
       .immediate();
-    await this.stopConnection(parsed.id);
+    const live = this.live.get(parsed.id);
+    if (
+      live &&
+      (live.error || this.conflicts.has(parsed.id) || this.transportFailures.has(parsed.id))
+    )
+      this.forced.add(parsed.id);
     this.conflicts.delete(parsed.id);
     this.transportFailures.delete(parsed.id);
     this.restarts.delete(parsed.id);
@@ -388,6 +394,10 @@ export class ChannelService {
     for (const [key, quota] of this.quotas) if (quota.until <= this.now()) this.quotas.delete(key);
     const connections = this.connections();
     for (const [id, live] of this.live) {
+      if (this.forced.delete(id)) {
+        await this.stopConnection(id);
+        continue;
+      }
       const failure = this.transportFailures.get(id);
       const restart = this.restarts.get(id);
       if (
@@ -517,18 +527,6 @@ export class ChannelService {
               this.publishStatus();
             },
           );
-          const stale = this.transportFailures.get(c.id);
-          if (stale && !this.live.get(c.id)?.error) {
-            logger.info("Channel transport recovered", {
-              connection: c.id,
-              provider: c.provider,
-              operation: "listen",
-              code: stale.code,
-              failures: stale.count,
-              duration_ms: this.now() - stale.since,
-            });
-            this.transportFailures.delete(c.id);
-          }
           const previousFailure = this.connectionFailures.get(c.id);
           if (previousFailure) {
             logger.info("Channel connection recovered", {
@@ -562,7 +560,8 @@ export class ChannelService {
             code,
           });
         this.connectionFailures.set(c.id, code);
-        if (this.restarts.has(c.id)) this.backoff(c.id);
+        const pause = this.restarts.get(c.id);
+        if (!pause || this.now() >= pause.until) this.backoff(c.id);
         this.errors.set(
           c.id,
           error instanceof ProviderFailure ||

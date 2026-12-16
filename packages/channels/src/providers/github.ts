@@ -311,7 +311,11 @@ export function githubTransport(
           retry = setTimeout(
             () => {
               if (stopped) return;
-              opening = open();
+              const previous = opening;
+              opening = (async () => {
+                await previous?.catch(() => {});
+                if (!stopped) await open();
+              })();
               void opening.then(
                 () => {
                   attempt = 0;
@@ -332,6 +336,7 @@ export function githubTransport(
         };
         opening = open();
         await opening;
+        failed("");
       },
       async stop() {
         stopped = true;

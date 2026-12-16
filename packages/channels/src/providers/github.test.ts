@@ -82,9 +82,11 @@ test("relay rebuilds its hook after GitHub deletes it on socket close", async ()
     () => {},
     (code) => {
       codes.push(code);
-      if (!code) recovered();
+      if (!code && codes.length > 1) recovered();
     },
   );
+  expect(codes).toEqual([""]);
+  codes.length = 0;
   expect([...hooks]).toEqual([["1", true]]);
   socket?.close();
   await Promise.race([healed, Bun.sleep(12_000)]);
