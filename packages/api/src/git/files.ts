@@ -1,5 +1,4 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
@@ -11,6 +10,7 @@ import {
   type SshExecHost,
   writeHostFile,
 } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
 import { gitStatus } from "./panel.js";
 
 const LIMIT = 200_000;
@@ -297,8 +297,7 @@ async function localResolve(
 ): Promise<ResolvedCheckoutFile | "outside" | null> {
   const canonicalRoot = await realpath(root);
   let target = input;
-  if (target === "~" || /^~[\\/]/.test(target))
-    target = join(process.env.HOME || homedir(), target.slice(1));
+  if (target === "~" || /^~[\\/]/.test(target)) target = join(userHome(), target.slice(1));
   const candidates = isAbsolute(target)
     ? [target]
     : [...new Set([resolve(cwd, target), resolve(canonicalRoot, target), resolve(root, target)])];
