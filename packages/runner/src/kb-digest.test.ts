@@ -76,6 +76,31 @@ const runSession = (runId: string) =>
     .get(runId);
 
 describe("KB digest runner", () => {
+  test("a digest waits for a free agent slot and never runs past the worker limit", async () => {
+    getSqlite()
+      .query(
+        "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role) VALUES('holder','claude','agent:claude','/tmp','verified-change/build: Ship it','__task-loop__','running','worker')",
+      )
+      .run();
+    try {
+      await expect(
+        runKbDigest(kbId, {
+          runId: newRun(),
+          triggerBy: "ui",
+          timeoutMs: 1000,
+          runAgent: async (run) => {
+            prompts.push(run);
+            return { trace: "", runtimeId: null, error: null };
+          },
+        }),
+      ).rejects.toThrow(/verified-change\/build: Ship it/);
+      expect(prompts).toEqual([]);
+      expect(digest()?.token).toBeNull();
+    } finally {
+      getSqlite().query("DELETE FROM gateway_sessions WHERE id='holder'").run();
+    }
+  });
+
   test("a run that ends without digest_complete fails and keeps the watermark", async () => {
     const runId = newRun();
     await expect(

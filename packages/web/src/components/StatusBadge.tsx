@@ -44,7 +44,9 @@ export function StatusBadge({ status, type = "task", className }: StatusBadgePro
       )}
     >
       <span className={cn("size-1.5 rounded-full shrink-0", colors)} />
-      {status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ")}
+      {type === "job" && status === "pending"
+        ? "Queued"
+        : status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ")}
     </span>
   );
 }

@@ -169,6 +169,8 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 | `agent_loop.max_node_retries` | `2` | `ORC_AGENT_LOOP_MAX_NODE_RETRIES` |
 | `agent_loop.max_flow_runs_per_task` | `6` | `ORC_AGENT_LOOP_MAX_FLOW_RUNS` |
 
+`agent_loop.max_workers` is shared by flow agent steps, agent jobs and knowledge base digests. An agent job or digest that finds every slot busy shows as **Queued** and starts when a slot frees, in trigger order. It fails if no slot frees within the job timeout, and the error names the sessions holding the slots.
+
 ### `runner` (jobs)
 
 | Key | Default | Env |
