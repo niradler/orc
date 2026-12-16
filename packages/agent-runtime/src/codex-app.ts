@@ -43,7 +43,6 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** Interactive chat uses JSON-RPC; exec remains available for unattended callers. */
 function codexErrorText(message: unknown): string {
   const text = String(message ?? "Codex turn failed.");
   try {
@@ -54,6 +53,7 @@ function codexErrorText(message: unknown): string {
   return text;
 }
 
+/** Interactive chat uses JSON-RPC; exec remains available for unattended callers. */
 export class CodexAppSession implements AgentSession {
   readonly id = ulid();
   readonly systemPromptSlot = true;
