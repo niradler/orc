@@ -146,6 +146,14 @@ describe("turn preamble display", () => {
     expect(split?.rest.startsWith(context)).toBe(true);
   });
 
+  test("a transcript handoff preamble without a turn context is split off", () => {
+    const preamble =
+      "[ORC recovery] This conversation could not resume its previous agent session.\n\n<chat-history>\nUser: earlier\n</chat-history>\n\n--- End of prior conversation ---\n\n";
+    const split = splitTurnPreamble(`${preamble}follow up`);
+    expect(split).toEqual({ preamble, rest: "follow up" });
+    expect(splitTurnPreamble("[ORC recovery] typed by a person")).toBeNull();
+  });
+
   test("a quoted orc-context example in the preamble is not the turn context", () => {
     const preamble = "Docs say:\n```xml\n<orc-context>example</orc-context>\n```";
     const source = `${preamble}\n\n${context}\n\nhi`;

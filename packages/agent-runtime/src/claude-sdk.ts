@@ -373,6 +373,7 @@ type ClaudeTurn = {
   wroteText: boolean;
   streamedText: Map<string, string[]>;
   lastResult: SDKResultMessage | undefined;
+  promptUuid: string | undefined;
   /** Claude's TaskCreate / TaskUpdate / TaskList checklist for this turn. */
   readonly plan: PlanTracker;
   /**
@@ -390,6 +391,7 @@ type ClaudeStream = {
   turn: ClaudeTurn | null;
   closed: boolean;
   intentionalClose: boolean;
+  echoesPrompts: boolean;
   stderrTail: string;
   initModel: string | undefined;
   observedModel: string | undefined;
@@ -491,7 +493,7 @@ class ClaudeSDKSession implements AgentSession {
     };
   }
 
-  private activateTurn(stream: ClaudeStream): void {
+  private activateTurn(stream: ClaudeStream, promptUuid?: string): void {
     const turn: ClaudeTurn = {
       submittedAt: Date.now(),
       stopping: false,
@@ -499,6 +501,7 @@ class ClaudeSDKSession implements AgentSession {
       wroteText: false,
       streamedText: new Map(),
       lastResult: undefined,
+      promptUuid,
       plan: stream.plan,
       pendingSteers: new Set(),
     };
@@ -524,8 +527,9 @@ class ClaudeSDKSession implements AgentSession {
         this.eventQueue = this.eventQueue.filter((event) => event.type !== "result");
         if (this.turn) return this.steer(prompt);
       } else this.eventQueue.length = 0;
-      this.activateTurn(this.stream);
-      this.stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
+      const uuid = messageUuid();
+      this.activateTurn(this.stream, uuid);
+      this.stream.input.push(userMessage(prompt, uuid)).catch(() => {});
       return;
     }
 
@@ -551,6 +555,7 @@ class ClaudeSDKSession implements AgentSession {
       turn: null,
       closed: false,
       intentionalClose: false,
+      echoesPrompts: false,
       stderrTail: "",
       initModel: undefined,
       observedModel: undefined,
@@ -562,10 +567,11 @@ class ClaudeSDKSession implements AgentSession {
       finished: Promise.resolve(),
     };
     this.stream = stream;
-    this.activateTurn(stream);
+    const uuid = messageUuid();
+    this.activateTurn(stream, uuid);
     // The initial prompt rides the same streaming input as steers; nobody
     // awaits its delivery ack, but a teardown rejection must not be unhandled.
-    stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
+    stream.input.push(userMessage(prompt, uuid)).catch(() => {});
     stream.finished = this.driveStream(stream);
   }
 
@@ -1195,6 +1201,13 @@ class ClaudeSDKSession implements AgentSession {
       for await (const msg of q) {
         const firstMessage = !receivedMessage;
         receivedMessage = true;
+        if (
+          ("user_message_uuid" in msg && typeof msg.user_message_uuid === "string") ||
+          (msg.type === "system" &&
+            msg.subtype === "init" &&
+            Bun.semver.satisfies(msg.claude_code_version ?? "", ">=2.1.263"))
+        )
+          stream.echoesPrompts = true;
         // A resident query can start its own turn after a task notification.
         // Task progress alone does not promise a result.
         if (
@@ -1560,6 +1573,11 @@ class ClaudeSDKSession implements AgentSession {
           for (const id of answered) turn.pendingSteers.delete(id);
           const trigger = "user_message_uuid" in msg ? msg.user_message_uuid : undefined;
           if (typeof trigger === "string") turn.pendingSteers.delete(trigger);
+          if (
+            turn.promptUuid &&
+            (trigger === turn.promptUuid || answered.includes(turn.promptUuid))
+          )
+            turn.promptUuid = undefined;
           const queued = "queued_turn_count" in msg ? msg.queued_turn_count : undefined;
           const trackable = typeof trigger === "string" || answered.length > 0;
           // One-shot consumers cannot receive a later autonomous turn.
@@ -1567,6 +1585,10 @@ class ClaudeSDKSession implements AgentSession {
             continue;
           if (!turn.stopping && !msg.is_error) {
             if (typeof queued === "number" && queued > 0) {
+              armContinuationGrace(turn, steerContinuationGraceMs);
+              continue;
+            }
+            if (turn.promptUuid && stream.echoesPrompts) {
               armContinuationGrace(turn, steerContinuationGraceMs);
               continue;
             }
