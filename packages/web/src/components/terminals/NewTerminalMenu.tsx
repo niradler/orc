@@ -210,10 +210,10 @@ export function useTerminalLaunchDraft(
     previouslyOpen.current = open;
     if (!open) setRemoteBrowsing(false);
     if (opening) {
-      const last = (host === defaultHost && projectFolder) || folderHistory(host).last;
+      const last = folderHistory(host).last;
       if (last) setCwd(last);
     }
-  }, [open, host, defaultHost, projectFolder]);
+  }, [open, host]);
   const folderPickerSession = useFolderPickerSession();
   const previousDefault = useRef(defaultHost);
   useEffect(() => {
@@ -223,6 +223,9 @@ export function useTerminalLaunchDraft(
     setCwd(folders.current.get(defaultHost) ?? folderHistory(defaultHost).last);
     setRemoteBrowsing(false);
   }, [defaultHost]);
+  useEffect(() => {
+    if (open && projectFolder && host === defaultHost) setCwd(projectFolder);
+  }, [open, host, defaultHost, projectFolder]);
   return {
     host,
     setHost,

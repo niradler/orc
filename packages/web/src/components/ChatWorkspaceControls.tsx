@@ -54,9 +54,11 @@ export function ChatWorkspaceControls() {
   } = useChat();
   const { data: ssh } = useSsh();
   const projects = useProjects();
-  const projectFolder = projects.data?.find(
-    (project) => project.id === projectId && project.status !== "archived",
-  )?.scope;
+  const project = projects.data?.find(
+    (candidate) => candidate.id === projectId && candidate.status !== "archived",
+  );
+  const projectHost = project?.host === "local" ? null : (project?.host ?? ssh?.host ?? null);
+  const projectFolder = projectHost === (ssh?.host ?? null) ? project?.scope : undefined;
   const [folderOpen, setFolderOpen] = useState(false);
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchScreen, setBranchScreen] = useState<"run" | "base">("run");
