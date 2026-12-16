@@ -49,3 +49,21 @@ test("should load nine tabs and keep every one live from one update stream", asy
       await apiPost(request, `/human-requests/${item.id}/cancel`, { version: item.version });
   }
 });
+
+test("focusing another tab after sleep reconnects the shared stream", async ({ context }) => {
+  let streams = 0;
+  context.on("request", (sent) => {
+    if (new URL(sent.url()).pathname.endsWith("/events")) streams++;
+  });
+  const leader = await context.newPage();
+  await leader.clock.install();
+  await gotoView(leader, "tasks");
+  await expect(leader.getByRole("banner").first()).toBeVisible();
+  const follower = await context.newPage();
+  await gotoView(follower, "tasks");
+  await expect(follower.getByRole("banner").first()).toBeVisible();
+  expect(streams).toBe(1);
+  await leader.clock.fastForward(30_000);
+  await follower.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => streams).toBe(2);
+});

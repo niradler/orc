@@ -18,7 +18,8 @@ type StreamMessage =
   | { type: "ready" }
   | { type: "change"; data: string }
   | { type: "unauthorized" }
-  | { type: "hello" };
+  | { type: "hello" }
+  | { type: "resume" };
 
 function apply(client: QueryClient, message: StreamMessage): void {
   if (message.type === "status") setResourceConnection(message.status);
@@ -31,7 +32,11 @@ function apply(client: QueryClient, message: StreamMessage): void {
   } else if (message.type === "unauthorized") window.dispatchEvent(new Event(API_ACCESS_CHANGED));
 }
 
-function stream(signal: AbortSignal, emit: (message: StreamMessage) => void): Promise<void> {
+function stream(
+  signal: AbortSignal,
+  emit: (message: StreamMessage) => void,
+  wake: EventTarget,
+): Promise<void> {
   emit({ type: "status", status: "connecting" });
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let activeAttempt: AbortController | undefined;
@@ -47,7 +52,16 @@ function stream(signal: AbortSignal, emit: (message: StreamMessage) => void): Pr
     activeAttempt = attemptController;
     const abort = (): void => attemptController.abort();
     signal.addEventListener("abort", abort, { once: true });
-    const keepAlive = watchStream(attemptController);
+    const watch = watchStream(attemptController);
+    let lastActivity = Date.now();
+    const keepAlive = (): void => {
+      lastActivity = Date.now();
+      watch();
+    };
+    const resume = (): void => {
+      if (Date.now() - lastActivity >= 25_000) attemptController.abort();
+    };
+    wake.addEventListener("resume", resume, { signal: attemptController.signal });
     try {
       const response = await fetch(`${getApiUrl().replace(/\/+$/, "")}/events`, {
         headers: { Accept: "text/event-stream", ...activeApiHeaders() },
@@ -131,26 +145,44 @@ export function ResourceEvents(): null {
     const controller = new AbortController();
     setResourceConnection("connecting");
     if (!navigator.locks || typeof BroadcastChannel !== "function") {
-      void stream(controller.signal, (message) => apply(client, message));
+      void stream(controller.signal, (message) => apply(client, message), new EventTarget());
       return () => controller.abort();
     }
     const name = `orc-resource-events:${getApiUrl()}`;
     const channel = new BroadcastChannel(name);
+    const wake = new EventTarget();
     let leader = false;
     channel.onmessage = ({ data }: MessageEvent<StreamMessage>) => {
-      if (data.type !== "hello") apply(client, data);
+      if (data.type === "resume") wake.dispatchEvent(new Event("resume"));
+      else if (data.type !== "hello") apply(client, data);
       else if (leader) channel.postMessage({ type: "status", status: getResourceConnection() });
     };
     navigator.locks
       .request(name, { signal: controller.signal }, () => {
+        if (controller.signal.aborted) return;
         leader = true;
-        return stream(controller.signal, (message) => {
-          apply(client, message);
-          channel.postMessage(message);
-        });
+        return stream(
+          controller.signal,
+          (message) => {
+            apply(client, message);
+            channel.postMessage(message);
+          },
+          wake,
+        );
       })
       .catch(() => {});
     channel.postMessage({ type: "hello" });
+    const resume = (): void => {
+      if (!leader && document.visibilityState === "visible")
+        channel.postMessage({ type: "resume" });
+    };
+    const restore = (event: PageTransitionEvent): void => {
+      if (event.persisted && !leader) void refreshQueries(client);
+    };
+    const options = { signal: controller.signal };
+    window.addEventListener("focus", resume, options);
+    document.addEventListener("visibilitychange", resume, options);
+    window.addEventListener("pageshow", restore, options);
     return () => {
       controller.abort();
       channel.close();
