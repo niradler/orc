@@ -315,8 +315,29 @@ test("should retain file tabs through view and split changes, focus panes and fi
   );
   await page.goto(`/terminals/${terminal.id}?project=all`);
   await page.getByTestId("pane-view-files").click();
+  // A single click opens a preview tab that the next single click replaces;
+  // a double click pins it, as in VS Code.
+  const tab = (path: string) => page.locator(`[data-testid="file-tab"][data-path="${path}"]`);
   await page.locator('[data-testid="file-entry"][data-path="a.ts"]').click();
+  await expect(tab("a.ts")).toHaveAttribute("data-preview", "true");
   await page.locator('[data-testid="file-entry"][data-path="b.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await expect(tab("b.ts")).toHaveAttribute("data-preview", "true");
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').dblclick();
+  await expect(tab("b.ts")).not.toHaveAttribute("data-preview");
+  await page.locator('[data-testid="file-entry"][data-path="a.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(2);
+  await tab("a.ts").dblclick();
+  await expect(tab("a.ts")).not.toHaveAttribute("data-preview");
+  // Middle-click and Ctrl/Cmd+W close a tab.
+  await page.locator('[data-testid="file-entry"][data-path="a.ts"]').click();
+  await tab("b.ts").click({ button: "middle" });
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').dblclick();
+  await expect(page.getByTestId("file-tab")).toHaveCount(2);
+  await tab("b.ts").press("ControlOrMeta+w");
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').dblclick();
   await expect(page.getByTestId("file-tab")).toHaveCount(2);
   await page.getByTestId("pane-view-git").click();
   await page.getByTestId("pane-view-files").click();
@@ -567,6 +588,10 @@ test("should edit, save and reopen text files while preserving drafts and reject
   await input.press("ControlOrMeta+a");
   await page.keyboard.insertText("export const answer = 7;\n");
   await expect(page.getByTestId("file-save-status")).toHaveText("Unsaved changes");
+  // Editing pins the preview tab and marks it dirty.
+  const editedTab = page.locator('[data-testid="file-tab"][data-path="example.ts"]');
+  await expect(editedTab).not.toHaveAttribute("data-preview");
+  await expect(editedTab.getByTestId("file-tab-dirty")).toBeVisible();
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.locator('[data-testid="file-entry"][data-path="other.txt"]').click();
   await expect(input).toContainText("answer = 7");

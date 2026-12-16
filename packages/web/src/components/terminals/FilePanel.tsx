@@ -20,6 +20,7 @@ import {
 import {
   type KeyboardEvent,
   lazy,
+  type MouseEvent,
   type ReactElement,
   Suspense,
   useEffect,
@@ -30,6 +31,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, type GitStatus, getApiUrl, type Terminal } from "@/api/client";
 import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { desktopBridge } from "@/lib/desktop-bridge";
+import { closeFileTab, type FileTabs, openFileTab, pinFileTab } from "@/lib/file-tabs";
 import { fileChangeState } from "@/lib/git-status";
 import { INSPECTOR_PANE_ID } from "@/lib/session-home";
 import "./FilePanel.css";
@@ -40,7 +42,7 @@ const FileEditor = lazy(() =>
 
 type FileView = {
   selected: string | null;
-  openFiles: string[];
+  tabs: FileTabs;
   dirtyFiles: Set<string>;
   expanded: Set<string>;
 };
@@ -66,6 +68,7 @@ type DirectoryProps = {
   expanded: Set<string>;
   toggle: (path: string) => void;
   select: (path: string) => void;
+  pin: (path: string) => void;
   changes: GitStatus["files"];
 };
 
@@ -76,6 +79,7 @@ function Directory({
   expanded,
   toggle,
   select,
+  pin,
   changes,
 }: DirectoryProps): ReactElement {
   const files = useQuery({
@@ -111,6 +115,9 @@ function Directory({
               aria-current={!entry.directory && selected === entry.path ? "true" : undefined}
               title={entry.path}
               onClick={() => (entry.directory ? toggle(entry.path) : select(entry.path))}
+              onDoubleClick={() => {
+                if (!entry.directory) pin(entry.path);
+              }}
               className={`flex min-h-11 sm:min-h-8 w-full min-w-0 items-center gap-2 rounded px-2 text-left text-[13px] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus ${selected === entry.path ? "bg-surface-highest text-on-surface" : "hover:bg-surface"}`}
             >
               <span className="flex w-3 shrink-0 items-center">
@@ -144,6 +151,7 @@ function Directory({
                 expanded={expanded}
                 toggle={toggle}
                 select={select}
+                pin={pin}
                 changes={changes}
               />
             )}
@@ -182,9 +190,11 @@ export function FilePanel({
   const [selected, setSelected] = useState<string | null>(
     requestedFile ?? remembered?.selected ?? null,
   );
-  const [openFiles, setOpenFiles] = useState<string[]>(() => [
-    ...new Set([...(remembered?.openFiles ?? []), ...(requestedFile ? [requestedFile] : [])]),
-  ]);
+  const [tabs, setTabs] = useState<FileTabs>(() => {
+    const kept = remembered?.tabs ?? { open: [], preview: null };
+    return requestedFile ? openFileTab(kept, requestedFile) : kept;
+  });
+  const openFiles = tabs.open;
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(remembered?.dirtyFiles ?? new Set());
   const [dirty, setDirty] = useState(false);
   const [rootOpen, setRootOpen] = useState(true);
@@ -203,13 +213,13 @@ export function FilePanel({
   }, [fileFeedback]);
   useEffect(() => {
     fileViews.delete(viewKey);
-    fileViews.set(viewKey, { selected, openFiles, dirtyFiles, expanded });
+    fileViews.set(viewKey, { selected, tabs, dirtyFiles, expanded });
     while (fileViews.size > 64) {
       const oldest = fileViews.keys().next().value;
       if (oldest === undefined) break;
       fileViews.delete(oldest);
     }
-  }, [viewKey, selected, openFiles, dirtyFiles, expanded]);
+  }, [viewKey, selected, tabs, dirtyFiles, expanded]);
   const followed = useRef<string | null | undefined>(undefined);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -228,9 +238,7 @@ export function FilePanel({
       setBrowserOpen(false);
     }
     if (requestedFile) {
-      setOpenFiles((current) =>
-        current.includes(requestedFile) ? current : [...current, requestedFile],
-      );
+      setTabs((current) => openFileTab(current, requestedFile));
       const segments = requestedFile.split("/");
       setExpanded(
         (current) =>
@@ -242,6 +250,28 @@ export function FilePanel({
     }
   }, [requestedFile, active]);
   const tabStrip = useRef<HTMLElement | null>(null);
+  const panel = useRef<HTMLDivElement | null>(null);
+  const closeSelected = useRef<(() => void) | null>(null);
+  // Ctrl/Cmd+W closes the active file while focus is in this panel. Browsers
+  // reserve Ctrl+W for their own tab, so it works in the desktop app.
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (
+        event.key.toLowerCase() !== "w" ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        !closeSelected.current
+      )
+        return;
+      event.preventDefault();
+      if (!event.repeat) closeSelected.current();
+    };
+    element.addEventListener("keydown", onKey);
+    return () => element.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     if (!selected) return;
     const tab = [
@@ -309,7 +339,7 @@ export function FilePanel({
     )
       return;
     setDirty(false);
-    if (path) setOpenFiles((current) => (current.includes(path) ? current : [...current, path]));
+    if (path) setTabs((current) => openFileTab(current, path));
     setSelected(path);
     setBrowserOpen(false);
     setParams((current) => {
@@ -332,7 +362,7 @@ export function FilePanel({
       return;
     const index = openFiles.indexOf(path);
     const remaining = openFiles.filter((item) => item !== path);
-    setOpenFiles(remaining);
+    setTabs((current) => closeFileTab(current, path));
     if (selected !== path) return;
     setDirty(false);
     const nextFile = remaining[Math.max(0, index - 1)] ?? null;
@@ -347,6 +377,24 @@ export function FilePanel({
       return next;
     });
   }
+  function pinFile(path: string): void {
+    setTabs((current) => openFileTab(current, path, true));
+  }
+  // Middle-click closes a tab, as in VS Code; preventing the middle mousedown
+  // keeps the browser from starting autoscroll.
+  function middleClickClose(path: string) {
+    return {
+      onMouseDown: (event: MouseEvent) => {
+        if (event.button === 1) event.preventDefault();
+      },
+      onAuxClick: (event: MouseEvent) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        closeFile(path);
+      },
+    };
+  }
+  closeSelected.current = selected === null ? null : () => closeFile(selected);
   function navigateTree(event: KeyboardEvent<HTMLElement>): void {
     if (!(event.target instanceof HTMLButtonElement)) return;
     const buttons = [
@@ -376,6 +424,7 @@ export function FilePanel({
   return (
     <div
       data-testid="file-panel"
+      ref={panel}
       data-reader={reader}
       className="file-panel flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden text-sm"
     >
@@ -440,12 +489,23 @@ export function FilePanel({
                 data-path={path}
                 aria-current={path === selected ? "page" : undefined}
                 title={path}
+                data-preview={tabs.preview === path || undefined}
                 onClick={() => selectFile(path)}
+                onDoubleClick={() => pinFile(path)}
+                {...middleClickClose(path)}
                 className={`flex items-center gap-2 max-w-56 min-h-11 sm:min-h-9 pl-3 pr-1 text-xs ${path === selected ? "text-on-surface" : "text-on-surface-variant"}`}
               >
                 <File size={13} className="shrink-0" />
-                <span className="truncate">{path.split("/").pop()}</span>
-                {dirtyFiles.has(path) && <span title="Unsaved changes">●</span>}
+                <span className={`truncate ${tabs.preview === path ? "italic" : ""}`}>
+                  {path.split("/").pop()}
+                </span>
+                {tabs.preview === path && <span className="sr-only">(preview)</span>}
+                {dirtyFiles.has(path) && (
+                  <span data-testid="file-tab-dirty" title="Unsaved changes">
+                    <span aria-hidden="true">●</span>
+                    <span className="sr-only">(unsaved changes)</span>
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -453,6 +513,7 @@ export function FilePanel({
                 aria-label={`Close ${path}`}
                 title={`Close ${path}`}
                 onClick={() => closeFile(path)}
+                {...middleClickClose(path)}
                 className="flex min-h-11 min-w-11 sm:min-h-9 sm:min-w-8 items-center justify-center text-on-surface-variant hover:text-on-surface"
               >
                 <X size={12} />
@@ -496,6 +557,7 @@ export function FilePanel({
                 selected={selected}
                 expanded={expanded}
                 select={selectFile}
+                pin={pinFile}
                 toggle={(path) =>
                   setExpanded((current) => {
                     const next = new Set(current);
@@ -627,6 +689,7 @@ export function FilePanel({
                   viewControlsTarget={viewControlsTarget}
                   onDirty={(changed) => {
                     setDirty(changed);
+                    if (changed) setTabs((current) => pinFileTab(current, selected));
                     setDirtyFiles((current) => {
                       if (current.has(selected) === changed) return current;
                       const next = new Set(current);
