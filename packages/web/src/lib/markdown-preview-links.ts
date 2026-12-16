@@ -48,38 +48,6 @@ export function previewFileDestination(href: string): string | null {
   }
 }
 
-export function checkoutRelativeFile(cwd: string, root: string, target: string): string | null {
-  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/$/, "");
-  const folder = normalize(cwd);
-  const checkout = normalize(root);
-  let input = normalize(target);
-  if (input.startsWith("file:")) {
-    try {
-      const url = new URL(input);
-      if (url.hostname || url.search || url.hash) return null;
-      input = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, "");
-    } catch {
-      return null;
-    }
-  }
-  if (input.startsWith("//") || input.includes("\0")) return null;
-  const path = /^(?:[a-z]:)?\//i.test(input) ? input : `${folder}/${input}`;
-  const segments: string[] = [];
-  for (const part of path.split("/")) {
-    if (part === "..") {
-      if (segments.length < 2) return null;
-      segments.pop();
-    } else if (part !== ".") segments.push(part);
-  }
-  const resolved = segments.join("/");
-  const prefix = `${checkout}/`;
-  const windows = /^[a-z]:\//i.test(prefix);
-  const inside = windows
-    ? resolved.toLowerCase().startsWith(prefix.toLowerCase())
-    : resolved.startsWith(prefix);
-  return inside && resolved.length > prefix.length ? resolved.slice(prefix.length) : null;
-}
-
 /** File destinations become inert internal anchors before URL hardening runs. */
 export function remarkPreviewFiles() {
   return (tree: MarkdownNode): void => {

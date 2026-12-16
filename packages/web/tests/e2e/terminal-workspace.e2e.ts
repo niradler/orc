@@ -321,6 +321,16 @@ test("should retain file tabs through view and split changes, focus panes and fi
   await page.getByTestId("pane-view-git").click();
   await page.getByTestId("pane-view-files").click();
   await expect(page.getByTestId("file-tab")).toHaveCount(2);
+  // One click closes the selected tab even though the URL catches up a render later.
+  await page.locator('[data-testid="file-tab-close"][aria-label="Close b.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await expect(page).toHaveURL(/[?&]file=a\.ts(?:&|$)/);
+  await expect(page.locator('[data-testid="file-tab"][data-path="a.ts"]')).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(2);
   await splitTerminalPane(page.getByTestId("workspace-pane").first(), "horizontal");
   const files = page.getByTestId("workspace-pane").filter({ has: page.getByTestId("file-panel") });
   const changes = page

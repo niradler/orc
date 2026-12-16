@@ -2277,6 +2277,13 @@ export const api = {
       }>("GET", `/terminals/${encodeURIComponent(id)}/files`, undefined, {
         path,
       }),
+    resolveFile: (id: string, target: string) =>
+      req<{ path: string; directory: boolean }>(
+        "GET",
+        `/terminals/${encodeURIComponent(id)}/files/resolve`,
+        undefined,
+        { target },
+      ),
     commit: (id: string, message: string) =>
       req<null>("POST", `/terminals/${encodeURIComponent(id)}/git/commit`, {
         message,

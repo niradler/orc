@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { BrowserActionSchema, PreviewOpenSchema, previewLink } from "@orc/core/desktop-preview";
-import {
-  checkoutRelativeFile,
-  previewFileDestination,
-  remarkPreviewFiles,
-} from "../../src/lib/markdown-preview-links";
+import { previewFileDestination, remarkPreviewFiles } from "../../src/lib/markdown-preview-links";
 
 describe("desktop Markdown destinations", () => {
   test("should recognize filenames and Windows and POSIX paths in chat text", () => {
@@ -22,17 +18,6 @@ describe("desktop Markdown destinations", () => {
         url: `#orc-preview-file=${encodeURIComponent(path)}`,
       })),
     );
-  });
-
-  test("should resolve paths using the session checkout's path style", () => {
-    for (const path of ["readme.md", "./readme.md", ".\\readme.md", "c:/project/readme.md"]) {
-      expect(checkoutRelativeFile("C:\\project", "C:\\PROJECT", path)).toBe("readme.md");
-    }
-    for (const path of ["readme.md", "./readme.md", "/home/demo/readme.md"]) {
-      expect(checkoutRelativeFile("/home/demo", "/home/demo", path)).toBe("readme.md");
-    }
-    expect(checkoutRelativeFile("/home/demo/sub", "/home/demo", "../readme.md")).toBe("readme.md");
-    expect(checkoutRelativeFile("/home/demo", "/home/demo", "../readme.md")).toBeNull();
   });
 
   test("should preserve Windows/file/relative destinations as inert internal anchors", () => {

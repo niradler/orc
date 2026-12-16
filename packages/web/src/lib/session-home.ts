@@ -120,13 +120,15 @@ export function pullRequestReviewParams(
 /** Opens a checkout file in the inspector's Files tab from its Changes tab. */
 export function inspectorFileParams(
   params: URLSearchParams,
-  target: { terminalId: string; path: string },
+  target: { terminalId: string; path: string; line?: number | undefined },
 ): URLSearchParams {
   const next = patchSessionHome(params, { inspector: "files" });
   next.set("view", "files");
   next.set("pane", INSPECTOR_PANE_ID);
   next.set("paneTerminal", target.terminalId);
   next.set("file", target.path);
+  if (target.line && target.line > 0) next.set("line", String(Math.trunc(target.line)));
+  else next.delete("line");
   next.delete("editorMode");
   return next;
 }

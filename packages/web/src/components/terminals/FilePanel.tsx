@@ -17,7 +17,15 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { type KeyboardEvent, lazy, type ReactElement, Suspense, useEffect, useState } from "react";
+import {
+  type KeyboardEvent,
+  lazy,
+  type ReactElement,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type GitStatus, getApiUrl, type Terminal } from "@/api/client";
 import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
@@ -170,6 +178,7 @@ export function FilePanel({
     (params.get("paneTerminal") ?? terminal.id) === terminal.id
       ? params.get("file")
       : null;
+  const requestedLine = requestedFile ? Number(params.get("line")) || undefined : undefined;
   const [selected, setSelected] = useState<string | null>(
     requestedFile ?? remembered?.selected ?? null,
   );
@@ -201,9 +210,22 @@ export function FilePanel({
       fileViews.delete(oldest);
     }
   }, [viewKey, selected, openFiles, dirtyFiles, expanded]);
+  // Follow the URL only when it changes. React Router applies navigation in a
+  // transition, so local state leads the URL for a render; comparing against
+  // `selected` there would reopen a tab the user just closed.
+  const followed = useRef<string | null | undefined>(undefined);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   useEffect(() => {
-    if (!active) return;
-    if (requestedFile !== selected) {
+    if (!active) {
+      followed.current = undefined;
+      return;
+    }
+    if (followed.current === requestedFile) return;
+    const first = followed.current === undefined;
+    followed.current = requestedFile;
+    if (first && requestedFile === null) return;
+    if (selectedRef.current !== requestedFile) {
       setSelected(requestedFile);
       setDirty(false);
       setBrowserOpen(false);
@@ -221,7 +243,15 @@ export function FilePanel({
           ]),
       );
     }
-  }, [requestedFile, active, selected]);
+  }, [requestedFile, active]);
+  const tabStrip = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!selected) return;
+    const tab = [
+      ...(tabStrip.current?.querySelectorAll<HTMLElement>('[data-testid="file-tab"]') ?? []),
+    ].find((element) => element.dataset.path === selected);
+    tab?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [selected]);
   const queryClient = useQueryClient();
   const root = useQuery({
     queryKey: ["checkout-files", terminal.id, ""],
@@ -290,37 +320,35 @@ export function FilePanel({
       next.set("view", "files");
       next.set("paneTerminal", terminal.id);
       if (reader) next.delete("editorMode");
+      next.delete("line");
       if (path === null) next.delete("file");
       else next.set("file", path);
       return next;
     });
   }
   function closeFile(path: string): void {
-    const remaining = openFiles.filter((item) => item !== path);
-    if (selected === path) {
-      if (
-        dirty &&
-        !window.confirm(
-          "Close this file with unsaved changes? Your draft will be kept in this page.",
-        )
-      )
-        return;
-      setDirty(false);
-      const nextFile = remaining[Math.max(0, openFiles.indexOf(path) - 1)] ?? null;
-      setSelected(nextFile);
-      setParams((current) => {
-        const next = new URLSearchParams(current);
-        if (reader) next.delete("editorMode");
-        if (nextFile) next.set("file", nextFile);
-        else next.delete("file");
-        return next;
-      });
-    } else if (
-      dirtyFiles.has(path) &&
+    const unsaved = selected === path ? dirty : dirtyFiles.has(path);
+    if (
+      unsaved &&
       !window.confirm("Close this file with unsaved changes? Your draft will be kept in this page.")
     )
       return;
+    const index = openFiles.indexOf(path);
+    const remaining = openFiles.filter((item) => item !== path);
     setOpenFiles(remaining);
+    if (selected !== path) return;
+    setDirty(false);
+    const nextFile = remaining[Math.max(0, index - 1)] ?? null;
+    setSelected(nextFile);
+    setBrowserOpen(false);
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (reader) next.delete("editorMode");
+      next.delete("line");
+      if (nextFile) next.set("file", nextFile);
+      else next.delete("file");
+      return next;
+    });
   }
   function navigateTree(event: KeyboardEvent<HTMLElement>): void {
     if (!(event.target instanceof HTMLButtonElement)) return;
@@ -399,6 +427,7 @@ export function FilePanel({
       )}
       {openFiles.length > (reader && selected !== null ? 1 : 0) && (
         <nav
+          ref={tabStrip}
           data-testid="file-tabs"
           aria-label="Open files"
           className="flex shrink-0 min-w-0 overflow-x-auto border-b border-outline-variant bg-background"
@@ -558,7 +587,9 @@ export function FilePanel({
                 type="button"
                 data-testid="file-preview-close"
                 aria-label="Close file preview"
-                onClick={() => selectFile(null)}
+                // The reader's X closes the document (no orphan tab is left
+                // behind); the explorer's X only hides the preview.
+                onClick={() => (reader ? closeFile(selected) : selectFile(null))}
                 className={fileAction}
               >
                 <X size={14} />
@@ -594,6 +625,7 @@ export function FilePanel({
                   key={`${terminal.id}:${selected}`}
                   terminalId={terminal.id}
                   path={selected}
+                  line={selected === requestedFile ? requestedLine : undefined}
                   content={preview.data.content}
                   readOnly={preview.data.truncated}
                   reader={reader}

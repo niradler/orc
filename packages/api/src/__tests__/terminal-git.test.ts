@@ -358,6 +358,60 @@ describe("terminal git panel", () => {
     );
     expect((await diff.json()).diff).toContain("+selected");
   });
+  test("resolves mentioned paths to existing checkout files from any form an agent writes", async () => {
+    mkdirSync(join(repo, "pkg", "src", "deep"), { recursive: true });
+    writeFileSync(join(repo, "pkg", "src", "deep", "target.ts"), "export {};\n");
+    writeFileSync(join(repo, "pkg", "src", "local.ts"), "local\n");
+    writeFileSync(join(repo, "other.ts"), "other\n");
+    mkdirSync(join(repo, "lib"), { recursive: true });
+    writeFileSync(join(repo, "lib", "target.ts"), "decoy\n");
+    const home = mkdtempSync(join(tmpdir(), "orc-home-"));
+    tempDirs.push(home);
+    symlinkSync(repo, join(home, "repo"), process.platform === "win32" ? "junction" : "dir");
+    const created = await req(app, "POST", "/terminals", {
+      kind: "shell",
+      cwd: join(home, "repo", "pkg"),
+    });
+    expect(created.status).toBe(201);
+    const id = (await created.json()).id as string;
+    const resolve = async (target: string) => {
+      const response = await req(
+        app,
+        "GET",
+        `/terminals/${id}/files/resolve?target=${encodeURIComponent(target)}`,
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    const previousHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      const expected = { status: 200, body: { path: "pkg/src/local.ts", directory: false } };
+      for (const target of [
+        "src/local.ts",
+        "./src/local.ts",
+        "pkg/src/local.ts",
+        "local.ts",
+        "~/repo/pkg/src/local.ts",
+        join(home, "repo", "pkg", "src", "local.ts"),
+        join(repo, "pkg", "src", "local.ts"),
+        `file://${join(repo, "pkg", "src", "local.ts")}`,
+      ])
+        expect({ target, ...(await resolve(target)) }).toEqual({ target, ...expected });
+      expect((await resolve("../other.ts")).body.path).toBe("other.ts");
+      expect((await resolve("deep/target.ts")).body.path).toBe("pkg/src/deep/target.ts");
+      expect((await resolve("target.ts")).body.path).toBe("pkg/src/deep/target.ts");
+      expect((await resolve("src")).body).toEqual({ path: "pkg/src", directory: true });
+      expect((await resolve("missing.ts")).status).toBe(404);
+      expect((await resolve("../../outside.ts")).status).toBe(404);
+      expect((await resolve(join(tmpdir(), "nowhere.ts"))).status).toBe(404);
+      expect((await resolve(".git/config")).status).toBeGreaterThanOrEqual(400);
+      expect((await resolve("~/../etc/passwd")).status).toBeGreaterThanOrEqual(400);
+      expect((await resolve("//server/share/file.ts")).status).toBe(400);
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+    }
+  });
   test("file preview refuses directory aliases outside the checkout or into git metadata", async () => {
     const outside = mkdtempSync(join(tmpdir(), "orc-outside-files-"));
     tempDirs.push(outside);

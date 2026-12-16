@@ -6,7 +6,7 @@ import type { ExecHost } from "@orc/core/exec-host";
 import { ulid } from "@orc/core/ids";
 import { prepareSessionDirectory } from "@orc/core/session-dir";
 import { previewSession } from "../desktop-preview/session.js";
-import { checkoutFiles, saveCheckoutFile } from "../git/files.js";
+import { checkoutFiles, resolveCheckoutFile, saveCheckoutFile } from "../git/files.js";
 import { checkoutGithubFeed, GithubCiSchema } from "../git/github.js";
 import { commitStaged, gitDiff, gitStatus, stageFiles, switchBranch } from "../git/panel.js";
 import {
@@ -137,6 +137,35 @@ app.openapi(
     const { host, cwd } = await folder(c.req.valid("param").id);
     await saveCheckoutFile(host, cwd, body.path, body.content, body.original);
     return c.body(null, 204);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/terminals/{id}/files/resolve",
+    tags: ["Terminals"],
+    summary: "Resolve a mentioned path to an existing file inside a terminal or session checkout",
+    description:
+      "Accepts absolute, `~/`, `file://`, working-folder-relative and checkout-relative paths. A relative path that is not found directly falls back to the closest tracked or untracked file ending with it.",
+    request: {
+      params,
+      query: z.object({ target: z.string().min(1).max(4096) }),
+    },
+    responses: {
+      200: {
+        description: "Checkout-relative path of the existing entry",
+        content: {
+          "application/json": {
+            schema: z.object({ path: z.string(), directory: z.boolean() }),
+          },
+        },
+      },
+      404: { description: "No matching file in this checkout" },
+    },
+  }),
+  async (c) => {
+    const { host, cwd } = await folder(c.req.valid("param").id);
+    return c.json(await resolveCheckoutFile(host, cwd, c.req.valid("query").target), 200);
   },
 );
 app.openapi(

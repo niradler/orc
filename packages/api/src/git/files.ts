@@ -1,6 +1,8 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { ConflictError, ValidationError } from "@orc/core/errors";
+import { fileURLToPath } from "node:url";
+import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
 import {
   type ExecHost,
   hostExec,
@@ -226,6 +228,170 @@ async function remoteCheckoutFiles(
     };
   }
   throw remoteFailure(kind ?? "missing");
+}
+
+interface ResolvedCheckoutFile {
+  path: string;
+  directory: boolean;
+}
+
+function insideCheckout(path: string): boolean {
+  return !path.split("/").some((part) => part.toLowerCase() === ".git");
+}
+
+/** Accepts what agents write: ~/x, file:// URLs, absolute, cwd- or root-relative, or a bare suffix. */
+function normalizeTarget(target: string, local: boolean): string {
+  let input = target.trim();
+  if (/^file:/i.test(input)) {
+    try {
+      const url = new URL(input);
+      if (url.search || url.hash || (url.hostname && url.hostname !== "localhost"))
+        throw new Error("file URL authority");
+      input = local ? fileURLToPath(url) : decodeURIComponent(url.pathname);
+    } catch {
+      throw new ValidationError("Invalid file URL for this checkout");
+    }
+  }
+  if (!input || input.includes("\0") || input.startsWith("//") || input.startsWith("\\\\"))
+    throw new ValidationError("Choose a file inside this checkout");
+  return input;
+}
+
+/** Relative text agents mention, reduced to a repo-relative suffix for a last-resort search. */
+function searchSuffix(input: string): string | null {
+  if (input === "~" || /^~[\\/]/.test(input) || /^(?:[a-z]:)?[\\/]/i.test(input)) return null;
+  const parts = input
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((part) => part && part !== "." && part !== "..");
+  if (!parts.length || parts.some((part) => part.toLowerCase() === ".git")) return null;
+  return parts.join("/");
+}
+
+function rankMatches(files: string[], suffix: string, cwdInside: string): string[] {
+  const prefix = cwdInside ? `${cwdInside}/` : "";
+  return files
+    .filter((file) => file === suffix || file.endsWith(`/${suffix}`))
+    .sort(
+      (a, b) =>
+        Number(b.startsWith(prefix)) - Number(a.startsWith(prefix)) ||
+        a.split("/").length - b.split("/").length ||
+        a.localeCompare(b),
+    );
+}
+
+async function listCheckoutFiles(host: ExecHost, root: string): Promise<string[]> {
+  const result = await hostExec(
+    host,
+    ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { login: false, timeoutMs: 15_000 },
+  );
+  if (result.code !== 0) return [];
+  return [...new Set(result.stdout.split("\0").filter(Boolean))];
+}
+
+async function localResolve(
+  cwd: string,
+  root: string,
+  input: string,
+): Promise<ResolvedCheckoutFile | "outside" | null> {
+  const canonicalRoot = await realpath(root);
+  let target = input;
+  if (target === "~" || /^~[\\/]/.test(target))
+    target = join(process.env.HOME || homedir(), target.slice(1));
+  const candidates = isAbsolute(target)
+    ? [target]
+    : [...new Set([resolve(cwd, target), resolve(canonicalRoot, target), resolve(root, target)])];
+  let outside = false;
+  for (const candidate of candidates) {
+    let canonical: string;
+    try {
+      canonical = await realpath(candidate);
+    } catch {
+      continue;
+    }
+    const inside = relative(canonicalRoot, canonical).replace(/\\/g, "/");
+    if (inside.startsWith("..") || isAbsolute(inside) || !insideCheckout(inside)) {
+      outside = true;
+      continue;
+    }
+    const info = await lstat(canonical);
+    if (!info.isFile() && !info.isDirectory()) continue;
+    return { path: inside, directory: info.isDirectory() };
+  }
+  return outside ? "outside" : null;
+}
+
+const REMOTE_RESOLVE = `
+cd -P -- "$1" 2>/dev/null || { echo missing; exit 0; }
+root=$(pwd -P); cwd=$2; t=$3; shift 3
+case "$t" in "~") t=$HOME ;; "~/"*) t="$HOME/\${t#"~/"}" ;; esac
+case "$t" in /*) set -- "$t" ;; *) set -- "$cwd/$t" "$root/$t" ;; esac
+r=missing
+for p; do
+  [ -e "$p" ] || continue
+  if [ -d "$p" ]; then c=$(cd -P -- "$p" && pwd -P) || continue; k=dir
+  else
+    [ -f "$p" ] || continue
+    d=$(cd -P -- "$(dirname -- "$p")" && pwd -P) || continue; c="$d/\${p##*/}"; k=file
+    [ -L "$c" ] && { r=outside; continue; }
+  fi
+  [ "$c" = "$root" ] && { printf 'dir\\n\\n'; exit 0; }
+  case "$c" in "$root"/*) printf '%s\\n%s\\n' "$k" "\${c#"$root/"}"; exit 0 ;; esac
+  r=outside
+done
+echo "$r"
+`;
+
+async function remoteResolve(
+  host: SshExecHost,
+  cwd: string,
+  root: string,
+  input: string,
+): Promise<ResolvedCheckoutFile | "outside" | null> {
+  const result = await hostExec(host, ["/bin/sh", "-c", REMOTE_RESOLVE, "sh", root, cwd, input], {
+    login: false,
+    timeoutMs: 30_000,
+  });
+  if (result.code !== 0) throw new ValidationError(result.stderr.trim() || "Cannot read checkout");
+  const [kind = "missing", path = ""] = result.stdout.split("\n");
+  if (kind === "outside") return "outside";
+  if (kind !== "file" && kind !== "dir") return null;
+  if (!insideCheckout(path)) return "outside";
+  return { path, directory: kind === "dir" };
+}
+
+/**
+ * Maps a path an agent or user mentioned to an existing entry of the checkout,
+ * so the file viewer only ever opens something that is really there.
+ */
+export async function resolveCheckoutFile(
+  host: ExecHost,
+  cwd: string,
+  target: string,
+): Promise<ResolvedCheckoutFile> {
+  const input = normalizeTarget(target, host.kind === "local");
+  const root = await checkoutRoot(host, cwd);
+  const direct =
+    host.kind === "ssh"
+      ? await remoteResolve(host, cwd, root, input)
+      : await localResolve(cwd, root, input);
+  if (direct && direct !== "outside") return direct;
+  const suffix = searchSuffix(input);
+  if (suffix) {
+    const cwdInside =
+      host.kind === "ssh"
+        ? ""
+        : relative(await realpath(root), await realpath(cwd).catch(() => cwd)).replace(/\\/g, "/");
+    const [match] = rankMatches(
+      await listCheckoutFiles(host, root),
+      suffix,
+      cwdInside.startsWith("..") ? "" : cwdInside,
+    );
+    if (match) return { path: match, directory: false };
+  }
+  if (direct === "outside") throw new ValidationError(`${target} is outside this checkout`);
+  throw new NotFoundError("File", target);
 }
 
 const saving = new Set<string>();

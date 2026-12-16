@@ -661,6 +661,11 @@ for (const width of [1440, 390]) {
     const paths = ["readme.md", "./readme.md", `${root}/readme.md`];
     chats[0].messages[1].content = `See ${paths[0]}, ${paths[1]}, or \`${paths[2]}\`.`;
     const opened: string[] = [];
+    const resolved: string[] = [];
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) => {
+      resolved.push(new URL(route.request().url()).searchParams.get("target") ?? "");
+      return route.fulfill({ json: { path: "readme.md", directory: false } });
+    });
     await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
       const path = new URL(route.request().url()).searchParams.get("path") ?? "";
       if (path) opened.push(path);
@@ -691,6 +696,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/inspector=files/);
       await expect(page.getByTestId("file-preview")).toContainText("Checkout guide");
     }
+    expect(resolved).toEqual(paths);
     expect(opened).toEqual(paths.map(() => "readme.md"));
     const preview = page.getByTestId("file-preview");
     const fileHeader = page.getByTestId("file-preview-header");
