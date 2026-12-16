@@ -239,7 +239,6 @@ function insideCheckout(path: string): boolean {
   return !path.split("/").some((part) => part.toLowerCase() === ".git");
 }
 
-/** Accepts what agents write: ~/x, file:// URLs, absolute, cwd- or root-relative, or a bare suffix. */
 function normalizeTarget(target: string, local: boolean): string {
   let input = target.trim();
   if (/^file:/i.test(input)) {
@@ -257,7 +256,6 @@ function normalizeTarget(target: string, local: boolean): string {
   return input;
 }
 
-/** Relative text agents mention, reduced to a repo-relative suffix for a last-resort search. */
 function searchSuffix(input: string): string | null {
   if (input === "~" || /^~[\\/]/.test(input) || /^(?:[a-z]:)?[\\/]/i.test(input)) return null;
   const parts = input
@@ -360,10 +358,6 @@ async function remoteResolve(
   return { path, directory: kind === "dir" };
 }
 
-/**
- * Maps a path an agent or user mentioned to an existing entry of the checkout,
- * so the file viewer only ever opens something that is really there.
- */
 export async function resolveCheckoutFile(
   host: ExecHost,
   cwd: string,
@@ -387,7 +381,14 @@ export async function resolveCheckoutFile(
       suffix,
       cwdInside.startsWith("..") ? "" : cwdInside,
     );
-    if (match) return { path: match, directory: false };
+    if (match) {
+      const checked =
+        host.kind === "ssh"
+          ? await remoteResolve(host, root, root, match)
+          : await localResolve(root, root, match);
+      if (checked === "outside") throw new ValidationError(`${target} is outside this checkout`);
+      if (checked) return checked;
+    }
   }
   if (direct === "outside") throw new ValidationError(`${target} is outside this checkout`);
   throw new NotFoundError("File", target);

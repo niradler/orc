@@ -190,11 +190,6 @@ export function DiffStat({ added, removed }: { added: number; removed: number })
   );
 }
 
-/**
- * A workspace file reached from chat opens in the Inspector Files tab when the
- * session has a checkout, otherwise through the desktop preview. Without either
- * surface the path stays text.
- */
 function FilePathLink({ path, line }: { path: string; line?: number }) {
   const preview = useDesktopPreview();
   const openChatFile = useContext(ChatFilePreviewContext);

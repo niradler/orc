@@ -730,8 +730,6 @@ export function ChatPanel({
     async (target: string, line?: number) => {
       if (!checkout?.cwd) return;
       const location = window.location.href;
-      // The server resolves ~, absolute, relative and partial paths against the
-      // checkout and confirms the file exists, so the viewer never opens a ghost.
       const resolved = await queryClient.fetchQuery({
         queryKey: ["checkout-resolve", checkout.id, target],
         queryFn: () => api.git.resolveFile(checkout.id, target),

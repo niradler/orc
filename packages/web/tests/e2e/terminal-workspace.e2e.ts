@@ -321,7 +321,6 @@ test("should retain file tabs through view and split changes, focus panes and fi
   await page.getByTestId("pane-view-git").click();
   await page.getByTestId("pane-view-files").click();
   await expect(page.getByTestId("file-tab")).toHaveCount(2);
-  // One click closes the selected tab even though the URL catches up a render later.
   await page.locator('[data-testid="file-tab-close"][aria-label="Close b.ts"]').click();
   await expect(page.getByTestId("file-tab")).toHaveCount(1);
   await expect(page).toHaveURL(/[?&]file=a\.ts(?:&|$)/);

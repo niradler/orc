@@ -210,9 +210,6 @@ export function FilePanel({
       fileViews.delete(oldest);
     }
   }, [viewKey, selected, openFiles, dirtyFiles, expanded]);
-  // Follow the URL only when it changes. React Router applies navigation in a
-  // transition, so local state leads the URL for a render; comparing against
-  // `selected` there would reopen a tab the user just closed.
   const followed = useRef<string | null | undefined>(undefined);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -587,8 +584,6 @@ export function FilePanel({
                 type="button"
                 data-testid="file-preview-close"
                 aria-label="Close file preview"
-                // The reader's X closes the document (no orphan tab is left
-                // behind); the explorer's X only hides the preview.
                 onClick={() => (reader ? closeFile(selected) : selectFile(null))}
                 className={fileAction}
               >

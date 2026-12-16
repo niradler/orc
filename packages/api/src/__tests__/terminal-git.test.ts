@@ -367,6 +367,9 @@ describe("terminal git panel", () => {
     writeFileSync(join(repo, "lib", "target.ts"), "decoy\n");
     const home = mkdtempSync(join(tmpdir(), "orc-home-"));
     tempDirs.push(home);
+    writeFileSync(join(home, "secret.ts"), "secret\n");
+    if (process.platform !== "win32")
+      symlinkSync(join(home, "secret.ts"), join(repo, "lib", "escape.ts"));
     symlinkSync(repo, join(home, "repo"), process.platform === "win32" ? "junction" : "dir");
     const created = await req(app, "POST", "/terminals", {
       kind: "shell",
@@ -407,6 +410,7 @@ describe("terminal git panel", () => {
       expect((await resolve(".git/config")).status).toBeGreaterThanOrEqual(400);
       expect((await resolve("~/../etc/passwd")).status).toBeGreaterThanOrEqual(400);
       expect((await resolve("//server/share/file.ts")).status).toBe(400);
+      if (process.platform !== "win32") expect((await resolve("escape.ts")).status).toBe(400);
     } finally {
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;
