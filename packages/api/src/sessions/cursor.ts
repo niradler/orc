@@ -114,13 +114,10 @@ export function cursorAdapter(
   const workspaceCache = new Map<string, { mtime: number; folder: string | null; ids: string[] }>();
   const index = new FileIndex();
   const prompts = new Map<string, { mtime: number; prompt: string | null }>();
-  const workspaceFolders = async (
-    stateDb: string,
-    changed?: ReadonlySet<string>,
-  ): Promise<Map<string, string>> => {
+  const workspaceFolders = async (stateDb: string): Promise<Map<string, string>> => {
     const storage = join(dirname(dirname(stateDb)), "workspaceStorage");
     const folders = new Map<string, string>();
-    for (const file of await index.list(runtime, storage, changed)) {
+    for (const file of await runtime.listFiles(storage)) {
       if (!file.path.endsWith("state.vscdb")) continue;
       let cached = workspaceCache.get(file.path);
       if (cached?.mtime !== file.mtimeMs) {
@@ -171,7 +168,7 @@ export function cursorAdapter(
             ).find((path): path is string => path !== null) ?? null)
           : opts.stateDb;
       if (stateDb && (await runtime.isFile(stateDb))) {
-        const folders = await workspaceFolders(stateDb, changed);
+        const folders = await workspaceFolders(stateDb);
         const rows = await runtime.sqliteQuery<{
           id: string;
           f: string | null;

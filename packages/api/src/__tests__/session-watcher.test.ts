@@ -1134,6 +1134,42 @@ describe("incremental discovery", () => {
     });
   });
 
+  test("a Cursor change finds the workspace folder of a composer created after the last full pass", async () => {
+    const user = join(root, "cursor-incremental", "User");
+    const stateDb = join(user, "globalStorage", "state.vscdb");
+    mkdirSync(join(user, "globalStorage"), { recursive: true });
+    const global = new Database(stateDb);
+    global.exec("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)");
+    const workspace = (hash: string, folder: string, id: string) => {
+      const dir = join(user, "workspaceStorage", hash);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "workspace.json"), JSON.stringify({ folder: `file://${folder}` }));
+      const db = new Database(join(dir, "state.vscdb"));
+      db.exec("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)");
+      db.prepare("INSERT INTO ItemTable VALUES (?, ?)").run(
+        "composer.composerData",
+        JSON.stringify({ allComposers: [{ composerId: id }] }),
+      );
+      db.close();
+      global
+        .prepare("INSERT INTO cursorDiskKV VALUES (?, ?)")
+        .run(`composerData:${id}`, JSON.stringify({ name: id, createdAt: 1, lastUpdatedAt: 1 }));
+    };
+    workspace("first", "/tmp/cursor-first", "composer-first");
+    const adapter = cursorAdapter({ projects: null, stateDb });
+    const folders = async (changed?: ReadonlySet<string>) =>
+      Object.fromEntries(
+        (await adapter.list(new Map(), changed)).map((record) => [record.externalId, record.cwd]),
+      );
+    expect(await folders()).toEqual({ "composer-first": "/tmp/cursor-first" });
+    workspace("second", "/tmp/cursor-second", "composer-second");
+    global.close();
+    expect(await folders(new Set([stateDb]))).toEqual({
+      "composer-first": "/tmp/cursor-first",
+      "composer-second": "/tmp/cursor-second",
+    });
+  });
+
   test("the watcher hands changed paths to the adapter that owns them", async () => {
     const watched = join(root, "routed");
     mkdirSync(watched);
@@ -1142,7 +1178,8 @@ describe("incremental discovery", () => {
       backend,
       minIntervalMs: 0,
       list: async (_known, changed) => {
-        seen.push({ backend, changed: changed ? [...changed].sort() : null });
+        const paths = changed && [...changed].filter((path) => path !== watched).sort();
+        if (!paths || paths.length) seen.push({ backend, changed: paths ?? null });
         return [];
       },
     });
@@ -1157,8 +1194,8 @@ describe("incremental discovery", () => {
         { backend: "claude", changed: null },
         { backend: "codex", changed: null },
       ]);
-      seen.length = 0;
       await Bun.sleep(300);
+      seen.length = 0;
       for (const file of files) writeFileSync(file, "{}");
       for (let i = 0; i < 60; i++) {
         await Bun.sleep(50);

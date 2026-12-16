@@ -613,6 +613,9 @@ export function runSync(
       )) {
         if (covered.has(record.backend)) continue;
         await upsertRecord(record, selectedHostAlias());
+        written.delete(
+          `${JSON.stringify([record.backend, selectedHostAlias()])}:${record.externalId}`,
+        );
       }
     }
     await synchronized?.();
