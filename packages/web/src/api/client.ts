@@ -1781,6 +1781,7 @@ export const api = {
       include_hidden?: boolean;
       include_children?: boolean;
       limit?: number;
+      ids?: string;
     }) =>
       req<{ sessions: LiveSession[] }>(
         "GET",
