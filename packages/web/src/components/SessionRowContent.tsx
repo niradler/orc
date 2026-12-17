@@ -100,7 +100,7 @@ export function SessionRunChip({
         <span
           data-testid="chat-session-waiting"
           data-label={full}
-          className="max-w-full shrink-0 truncate text-warning"
+          className="min-w-0 truncate text-warning"
         >
           {waitingLabel(session.waiting_for)}
         </span>
@@ -132,6 +132,7 @@ export function SessionRowContent({
   mode,
   model,
   badge,
+  details,
 }: {
   agent: string;
   title: ReactNode;
@@ -142,6 +143,7 @@ export function SessionRowContent({
   mode?: string | null;
   model?: string;
   badge?: ReactNode;
+  details?: ReactNode;
 }): ReactNode {
   return (
     <>
@@ -163,11 +165,15 @@ export function SessionRowContent({
                 {model}
               </span>
             )}
+            {details}
             {badge}
           </span>
         </span>
       ) : (
-        <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-1">
+          <span className="min-w-0 truncate text-[13px]">{title}</span>
+          {details}
+        </span>
       )}
       {marker}
       <StateBadge

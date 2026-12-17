@@ -1,4 +1,8 @@
+import { Portal } from "@radix-ui/react-tooltip";
+import { Info } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 import { agentDisplayName } from "@/components/AgentIcon";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
 import {
   type ChatHistoryEntry,
@@ -59,5 +63,63 @@ export function SessionHistoryDetails({
         <dd>{host || (entry.kind === "archive" ? "Not recorded" : "Local")}</dd>
       </dl>
     </div>
+  );
+}
+
+let hintTap = Number.NEGATIVE_INFINITY;
+
+export const onDetailsHint = (event: { target: EventTarget; timeStamp: number }) =>
+  event.target instanceof Element &&
+  !!event.target.closest('[data-testid="chat-session-details"]') &&
+  event.timeStamp - hintTap < 1000;
+
+export function SessionDetailsHint({ label, children }: { label: string; children: ReactNode }) {
+  const trigger = useRef<HTMLSpanElement>(null);
+  const [preview, setPreview] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const dismiss = () => {
+    setPinned(false);
+    setPreview(false);
+  };
+  return (
+    <TooltipProvider>
+      <Tooltip open={pinned || preview} onOpenChange={setPreview} delayDuration={150}>
+        <TooltipTrigger asChild>
+          <span
+            ref={trigger}
+            role="img"
+            aria-label={`About ${label}`}
+            data-testid="chat-session-details"
+            className="inline-flex size-4 shrink-0 pointer-coarse:-m-1.5 pointer-coarse:size-7 pointer-coarse:p-1.5 items-center justify-center rounded text-outline opacity-0 hover:text-on-surface group-hover:opacity-100 group-focus-within:opacity-100 data-[state=delayed-open]:opacity-100 data-[state=instant-open]:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100"
+            onPointerDown={(event) => {
+              if (event.pointerType === "mouse") return;
+              hintTap = event.timeStamp;
+              event.preventDefault();
+              setPreview(false);
+              setPinned((previous) => !previous);
+            }}
+          >
+            <Info size={12} aria-hidden />
+          </span>
+        </TooltipTrigger>
+        <Portal>
+          <TooltipContent
+            side="bottom"
+            align="start"
+            collisionPadding={16}
+            onEscapeKeyDown={dismiss}
+            onPointerDownOutside={(event) => {
+              const target = event.detail.originalEvent.target;
+              if (target instanceof Node && trigger.current?.contains(target)) return;
+              dismiss();
+            }}
+            className="w-80 max-w-[calc(100vw-2rem)] border-control-border bg-surface-high px-3 py-2.5 text-sm leading-relaxed"
+            data-testid="chat-session-details-content"
+          >
+            {children}
+          </TooltipContent>
+        </Portal>
+      </Tooltip>
+    </TooltipProvider>
   );
 }

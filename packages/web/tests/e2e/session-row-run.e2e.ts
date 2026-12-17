@@ -114,7 +114,17 @@ for (const width of [1440, 390]) {
       expect((await rowButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
     await rowButton.hover();
     await expect(page.getByTestId("session-history-details")).toHaveCount(0);
-    await withRun.getByTestId("chat-session-details").click();
+    const hint = rowButton.getByTestId("chat-session-details");
+    const modelBox = await rowButton.getByTestId("chat-session-run").boundingBox();
+    const hintBox = await hint.boundingBox();
+    expect(modelBox && hintBox).toBeTruthy();
+    if (modelBox && hintBox) {
+      expect(hintBox.x).toBeGreaterThanOrEqual(modelBox.x + modelBox.width);
+      expect(
+        Math.abs(hintBox.y + hintBox.height / 2 - (modelBox.y + modelBox.height / 2)),
+      ).toBeLessThan(4);
+    }
+    await hint.hover();
     const details = page.getByTestId("session-history-details");
     await expect(details).toBeVisible();
     await expect(details).toContainText("Created");
@@ -131,5 +141,9 @@ for (const width of [1440, 390]) {
       await page.screenshot({
         path: `${process.env.ORC_SCREENSHOT_DIR}/session-row-run-${width}.png`,
       });
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+    await rowButton.focus();
+    await expect(page.getByTestId("session-history-details")).toHaveCount(0);
   });
 }
