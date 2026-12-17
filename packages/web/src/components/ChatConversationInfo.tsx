@@ -1,3 +1,4 @@
+import type { AgentCapabilities } from "@orcai/core/types";
 import { Check, Copy } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { agentDisplayName } from "@/components/AgentIcon";
@@ -96,9 +97,7 @@ export function ChatConversationInfo({
               )}
               {thread && <SettingsRow label="Last activity">{when(thread.updatedAt)}</SettingsRow>}
               <SettingsRow label="Tools">
-                {config.mcp === "orc"
-                  ? "ORC MCP connection plus agent host configuration"
-                  : "Agent host configuration"}
+                <SessionTools tools={capabilities?.tools} started={!!thread} />
               </SettingsRow>
               {capabilities && (
                 <SettingsRow label="Capabilities">
@@ -284,4 +283,34 @@ function IdRow({
 function when(value: number | undefined): string {
   if (!value) return "—";
   return new Date(value).toLocaleString();
+}
+
+function SessionTools({ tools, started }: { tools: AgentCapabilities["tools"]; started: boolean }) {
+  if (!tools)
+    return (
+      <span className="text-muted-foreground">
+        {started ? "Not reported by this agent" : "Listed after your first message"}
+      </span>
+    );
+  const groups = [
+    ...(tools.builtin ? [{ name: "Built-in", status: undefined, tools: tools.builtin }] : []),
+    ...tools.mcp,
+  ];
+  return (
+    <span data-testid="chat-session-tools" className="block space-y-1">
+      {groups.map((group) => (
+        <details key={group.name} data-testid="chat-session-tool-group">
+          <summary className="cursor-pointer">
+            {group.name}
+            <span className="text-muted-foreground">
+              {group.status ? ` · ${group.status}` : ""} · {group.tools.length}
+            </span>
+          </summary>
+          <span className="block pl-4 font-mono text-xs text-muted-foreground wrap-break-word">
+            {group.tools.join(", ") || "None"}
+          </span>
+        </details>
+      ))}
+    </span>
+  );
 }

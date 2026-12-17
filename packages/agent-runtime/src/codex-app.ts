@@ -5,10 +5,11 @@ import {
   ChatQuestionSchema,
   type ChatSubagentPayload,
 } from "@orcai/core/chat";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
 import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
-import { CODEX_CAPABILITIES } from "./capabilities.js";
+import { CODEX_CAPABILITIES, codexToolInventory } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
 import { endStdin, readLines, stderrTail, writeToStdin } from "./io.js";
@@ -57,7 +58,7 @@ function codexErrorText(message: unknown): string {
 export class CodexAppSession implements AgentSession {
   readonly id = ulid();
   readonly systemPromptSlot = true;
-  readonly capabilities = CODEX_CAPABILITIES;
+  capabilities: AgentCapabilities = CODEX_CAPABILITIES;
   private sending = false;
   private bufferedBytes = 0;
   private usage: unknown;
@@ -791,6 +792,12 @@ export class CodexAppSession implements AgentSession {
         this.nativeModel = this.recoveredModel;
       }
       if (this.nativeModel) this.push({ type: "model", data: this.nativeModel });
+      void this.call("mcpServerStatus/list", { threadId: id, detail: "toolsAndAuthOnly" })
+        .then((listed) => {
+          this.capabilities = { ...CODEX_CAPABILITIES, tools: codexToolInventory(listed.data) };
+          this.push({ type: "capabilities", data: this.capabilities });
+        })
+        .catch(() => {});
     }
     this.activeTurnId = undefined;
     this.startedTurns.clear();

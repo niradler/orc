@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -44,7 +45,7 @@ import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
 import { claudeConfigDirectory } from "@orcai/db/agent-memory";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
-import { CLAUDE_CAPABILITIES } from "./capabilities.js";
+import { CLAUDE_CAPABILITIES, claudeToolInventory } from "./capabilities.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { observeClaudePromptCache } from "./claude-prompt-cache.js";
 import { elicitationForm } from "./elicitation.js";
@@ -405,7 +406,7 @@ type ClaudeStream = {
 };
 
 class ClaudeSDKSession implements AgentSession {
-  readonly capabilities = CLAUDE_CAPABILITIES;
+  capabilities: AgentCapabilities = CLAUDE_CAPABILITIES;
   readonly id = ulid();
   readonly systemPromptSlot = true;
   readonly reusable: boolean;
@@ -1449,6 +1450,11 @@ class ClaudeSDKSession implements AgentSession {
         if (msg.type === "system" && msg.subtype === "init") {
           this.runtimeSessionId = msg.session_id;
           this.forkPending = false;
+          this.capabilities = {
+            ...CLAUDE_CAPABILITIES,
+            tools: claudeToolInventory(msg.tools ?? [], msg.mcp_servers ?? []),
+          };
+          push({ type: "capabilities", data: this.capabilities });
           const initModel = resolveObservedModel(msg.model);
           if (initModel) {
             stream.initModel = initModel;
