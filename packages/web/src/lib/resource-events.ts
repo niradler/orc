@@ -182,6 +182,12 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
       )
         return true;
       if (!QUERY_ROOTS[resource].includes(root)) return false;
+      if (
+        resource === "session-activity" &&
+        root === "sessions" &&
+        ["children", "lineage", "messages"].includes(String(key[1]))
+      )
+        return false;
       if (sessions && own)
         return key.some((part) => typeof part === "string" && sessions.includes(part));
       if (resource === "session-activity")
@@ -192,9 +198,7 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
           !(root === "sessions" && key[1] === "live" && (key[2] === true || key[2] === "summary"))
         );
       if (resource === "session-messages") return key[1] === "messages";
-      return !(
-        root === "sessions" && ["transcript", "messages", "subagents"].includes(String(key[1]))
-      );
+      return !(root === "sessions" && ["transcript", "messages"].includes(String(key[1])));
     });
   }).then(pending.resolve, pending.reject);
 }
