@@ -120,6 +120,7 @@ import { useOpenLiveSession } from "@/hooks/useOpenLiveSession";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import { usePinnedScroll } from "@/hooks/usePinnedScroll";
 import { useProjects } from "@/hooks/useProjects";
+import { useResourceFallback } from "@/hooks/useResourceFallback";
 import { useSessionHome } from "@/hooks/useSessionHome";
 import {
   useCancelSessionMessage,
@@ -423,15 +424,7 @@ export function ChatPanel({
     // instead of popping the working panel on an idle session.
     staleTime: 0,
     refetchOnWindowFocus: true,
-    // A requested Stop and child work change without a stream event of their own.
-    refetchInterval: (query) => {
-      const data = query.state.data as
-        | { stopping?: boolean; workingChildren?: number; waitingChildren?: number }
-        | undefined;
-      return data?.stopping || (data?.workingChildren ?? 0) > 0 || (data?.waitingChildren ?? 0) > 0
-        ? 2000
-        : false;
-    },
+    refetchInterval: useResourceFallback(),
   });
   const answers = session.data?.queued ?? [];
   const sessionChanged = !!session.data?.changed && !streaming && !refreshing;
@@ -565,8 +558,8 @@ export function ChatPanel({
     await refresh(sessionChanged);
     void session.refetch();
   };
-  const children = useSessionChildren(thread?.id ?? null, streaming);
-  const subagents = useSessionSubagents(thread?.sourceId ?? thread?.id ?? null, streaming);
+  const children = useSessionChildren(thread?.id ?? null);
+  const subagents = useSessionSubagents(thread?.sourceId ?? thread?.id ?? null);
   const lastMessage = messages[messages.length - 1];
   const background = chatBackgroundWork(
     streaming ? activity : lastMessage?.role === "assistant" ? (lastMessage.activity ?? []) : [],
