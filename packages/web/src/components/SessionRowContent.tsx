@@ -100,7 +100,7 @@ export function SessionRunChip({
         <span
           data-testid="chat-session-waiting"
           data-label={full}
-          className="max-w-full shrink-0 truncate text-warning"
+          className="min-w-0 truncate text-warning"
         >
           {waitingLabel(session.waiting_for)}
         </span>
@@ -132,6 +132,7 @@ export function SessionRowContent({
   mode,
   model,
   badge,
+  details,
 }: {
   agent: string;
   title: ReactNode;
@@ -142,7 +143,16 @@ export function SessionRowContent({
   mode?: string | null;
   model?: string;
   badge?: ReactNode;
+  details?: ReactNode;
 }): ReactNode {
+  const stateBadge = (
+    <StateBadge
+      state={state}
+      compact={compact}
+      context={compact ? agent || undefined : undefined}
+      testId={stateTestId}
+    />
+  );
   return (
     <>
       <ActionHelp label={`${agentDisplayName(agent)} session`}>
@@ -157,6 +167,7 @@ export function SessionRowContent({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px]">{title}</span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            {details}
             <SessionModeIcon mode={mode} />
             {model && (
               <span data-testid="chat-session-run" className="min-w-0 truncate">
@@ -170,12 +181,8 @@ export function SessionRowContent({
         <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
       )}
       {marker}
-      <StateBadge
-        state={state}
-        compact={compact}
-        context={compact ? agent || undefined : undefined}
-        testId={stateTestId}
-      />
+      {!(mode || model || badge) && details}
+      {stateBadge}
     </>
   );
 }
