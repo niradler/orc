@@ -119,7 +119,7 @@ for (const width of [1440, 390]) {
     const hintBox = await hint.boundingBox();
     expect(modelBox && hintBox).toBeTruthy();
     if (modelBox && hintBox) {
-      expect(hintBox.x).toBeGreaterThanOrEqual(modelBox.x + modelBox.width);
+      expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(modelBox.x);
       expect(
         Math.abs(hintBox.y + hintBox.height / 2 - (modelBox.y + modelBox.height / 2)),
       ).toBeLessThan(4);

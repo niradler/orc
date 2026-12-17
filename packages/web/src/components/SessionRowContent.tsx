@@ -145,6 +145,14 @@ export function SessionRowContent({
   badge?: ReactNode;
   details?: ReactNode;
 }): ReactNode {
+  const stateBadge = (
+    <StateBadge
+      state={state}
+      compact={compact}
+      context={compact ? agent || undefined : undefined}
+      testId={stateTestId}
+    />
+  );
   return (
     <>
       <ActionHelp label={`${agentDisplayName(agent)} session`}>
@@ -159,29 +167,22 @@ export function SessionRowContent({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px]">{title}</span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            {details}
             <SessionModeIcon mode={mode} />
             {model && (
               <span data-testid="chat-session-run" className="min-w-0 truncate">
                 {model}
               </span>
             )}
-            {details}
             {badge}
           </span>
         </span>
       ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-1">
-          <span className="min-w-0 truncate text-[13px]">{title}</span>
-          {details}
-        </span>
+        <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
       )}
       {marker}
-      <StateBadge
-        state={state}
-        compact={compact}
-        context={compact ? agent || undefined : undefined}
-        testId={stateTestId}
-      />
+      {!(mode || model || badge) && details}
+      {stateBadge}
     </>
   );
 }

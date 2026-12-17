@@ -593,14 +593,14 @@ function MobileHistoryRow({
           />
         </span>
         <span className="flex w-full min-w-0 items-center gap-1.5 pl-7 text-xs text-muted-foreground">
+          <SessionDetailsHint rowFocused={rowFocused}>
+            <SessionHistoryDetails entry={entry} state={state} />
+          </SessionDetailsHint>
           {entry.kind === "native" && <SessionModeIcon mode={entry.session.permission_mode} />}
           <span className="min-w-0 truncate">
             {model && <span data-testid="chat-session-run">{model} · </span>}
             {meta}
           </span>
-          <SessionDetailsHint rowFocused={rowFocused}>
-            <SessionHistoryDetails entry={entry} state={state} />
-          </SessionDetailsHint>
           {entry.kind === "native" && <SessionRunChip session={entry.session} />}
           <SubagentChip count={entry.subagents} />
           {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
