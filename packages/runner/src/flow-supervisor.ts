@@ -8,6 +8,7 @@ import {
   cleanupStaleFlowSessions,
   drainPendingNodes,
   recoverOrphanedFlowSessions,
+  recoverOrphanedTaskStatuses,
   sweepFlowTimeouts,
 } from "./flow-runner.js";
 
@@ -69,6 +70,8 @@ export function startFlowSupervisor(channel?: ChannelService) {
       if (stopped) return;
       await cleanupStaleFlowSessions();
       if (stopped) return;
+      const released = recoverOrphanedTaskStatuses();
+      if (released) logger.info(`Returned ${released} stale task(s) to todo`);
       await sweepFlowTimeouts();
       if (stopped) return;
       // Legacy command calls wait for the subprocess. Let subsequent sweeps

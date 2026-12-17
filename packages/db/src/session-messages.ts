@@ -92,8 +92,9 @@ function toMessage(row: MessageRow): SessionMessage {
 }
 
 /** A peer grant authorizes delivery only. A private project belongs to the
- * persistent thread (including earlier handoffs) and its spawned sessions.
- * Project selection is not proof of ownership. Unbound operators retain access.
+ * persistent thread (including earlier handoffs), its spawned sessions, and
+ * ORC's own task-loop workers that run in that project. Project selection is
+ * not proof of ownership. Unbound operators retain access.
  */
 export class AgentProjectAccess {
   private readonly blocked = new Set<string>();
@@ -109,30 +110,40 @@ export class AgentProjectAccess {
       if (!(error instanceof NotFoundError || error instanceof ConflictError)) throw error;
     }
     const bindings = db
-      .query<{ project_id: string }, [string | null, string | null, string, string | null]>(
+      .query<
+        { project_id: string },
+        [string | null, string | null, string, string | null, string | null]
+      >(
         `WITH RECURSIVE lineage(id,depth) AS (
         SELECT COALESCE((SELECT spawned_from_session_id FROM gateway_sessions WHERE id=? AND substr(chat_id,1,10)='["channel"'),?),0
         UNION ALL
         SELECT json_extract(t.data,'$.spawnedBy.sessionId'),depth+1
         FROM lineage l JOIN chat_threads t ON t.id=l.id WHERE depth<8
       )
-      SELECT project_id FROM (
+      SELECT b.project_id FROM (
         SELECT instance_id, project_id FROM assistant_bindings
         UNION ALL SELECT ?, ?
-      )
-      WHERE project_id IS NOT NULL AND instance_id IS NOT (
+      ) b
+      WHERE b.project_id IS NOT NULL AND b.instance_id IS NOT (
         SELECT json_extract(t.data,'$.assistant.id') FROM lineage l
         JOIN chat_threads t ON t.id=l.id
         WHERE json_extract(t.data,'$.assistant.id') IS NOT NULL
         ORDER BY depth LIMIT 1
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM gateway_sessions gs
+        WHERE gs.id = ?
+          AND gs.chat_id = '__task-loop__'
+          AND gs.project_id = b.project_id
       )`,
       )
-      .all(source, source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null);
+      .all(source, source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, source);
     for (const row of bindings) this.blocked.add(row.project_id);
   }
 
   // Only a manager gets its home by default. A worker can have inherited
   // access through its parent while still working in a different project.
+  // ORC task-loop workers are created for one project, so that project is theirs.
   static homeProject(db: Database, caller: string) {
     let id: string | null | undefined;
     try {
@@ -153,9 +164,27 @@ export class AgentProjectAccess {
          AND json_extract(t.data,'$.assistant.id') IS NOT NULL`,
       )
       .get(ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, id, id);
-    if (!row) return;
-    if (!row.id || !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
-    return { id: row.id, name: row.name };
+    if (row) {
+      if (!row.id || !row.name) throw new ForbiddenError("Persistent agent home is unavailable.");
+      return { id: row.id, name: row.name };
+    }
+    const worker = db
+      .query<{ id: string; name: string }, [string | null, string]>(
+        `SELECT p.id, p.name
+         FROM gateway_sessions gs
+         JOIN projects p ON p.id = gs.project_id
+         JOIN (
+           SELECT project_id FROM assistant_bindings WHERE project_id IS NOT NULL
+           UNION ALL SELECT ?
+         ) b ON b.project_id = gs.project_id
+         WHERE gs.id = ? AND gs.chat_id = '__task-loop__'
+         LIMIT 1`,
+      )
+      .get(loadConfig().assistant_state?.project_id ?? null, id);
+    if (!worker) return;
+    if (!worker.id || !worker.name)
+      throw new ForbiddenError("Persistent agent home is unavailable.");
+    return { id: worker.id, name: worker.name };
   }
 
   get excludedProjectIds() {
