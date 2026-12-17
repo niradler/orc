@@ -21,9 +21,12 @@ import { api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
-import { HelpPopover } from "@/components/HelpPopover";
 import { Highlight } from "@/components/Highlight";
-import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
+import {
+  SessionDetailsHint,
+  SessionHistoryDetails,
+  tapsDetailsHint,
+} from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
   AutomaticSessionIcon,
@@ -820,6 +823,7 @@ export function HistoryRow({
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
   const live = entry.kind === "native" ? entry.session : null;
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -849,7 +853,11 @@ export function HistoryRow({
           data-testid={testId}
           aria-current={selected ? "true" : undefined}
           disabled={pending}
-          onClick={onSelect}
+          onClick={(event) => {
+            if (!tapsDetailsHint(event)) onSelect();
+          }}
+          onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+          onBlur={() => setRowFocused(false)}
           className={sessionRowButtonClass}
         >
           <SessionRowContent
@@ -865,6 +873,11 @@ export function HistoryRow({
             stateTestId="chat-session-status"
             mode={entry.kind === "native" ? entry.session.permission_mode : null}
             model={sessionModelName(entry)}
+            details={
+              <SessionDetailsHint rowFocused={rowFocused}>
+                <SessionHistoryDetails entry={entry} state={state} />
+              </SessionDetailsHint>
+            }
             badge={
               entry.subagents || live?.waiting_for || live?.background_work ? (
                 <>
@@ -915,15 +928,6 @@ export function HistoryRow({
             </span>
           )}
         </button>
-        <span className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=delayed-open]]:opacity-100 has-[[data-state=instant-open]]:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100">
-          <HelpPopover
-            label={entry.title}
-            testId="chat-session-details"
-            className="size-8 shrink-0 text-outline max-sm:size-11 pointer-coarse:size-11"
-          >
-            <SessionHistoryDetails entry={entry} state={state} />
-          </HelpPopover>
-        </span>
         {!(open && tab) && (
           <span aria-hidden className="size-8 shrink-0 max-sm:size-11 pointer-coarse:size-11" />
         )}
