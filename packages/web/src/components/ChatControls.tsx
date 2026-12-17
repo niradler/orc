@@ -916,7 +916,11 @@ export function HistoryRow({
           )}
         </button>
         <span className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=delayed-open]]:opacity-100 has-[[data-state=instant-open]]:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100">
-          <HelpPopover label={entry.title} testId="chat-session-details" side="bottom">
+          <HelpPopover
+            label={entry.title}
+            testId="chat-session-details"
+            className="size-8 shrink-0 text-outline max-sm:size-11 pointer-coarse:size-11"
+          >
             <SessionHistoryDetails entry={entry} state={state} />
           </HelpPopover>
         </span>

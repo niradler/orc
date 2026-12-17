@@ -9,11 +9,13 @@ export function HelpPopover({
   children,
   testId = "view-help",
   side = "bottom",
+  className = "size-11 shrink-0 text-outline lg:size-8",
 }: {
   label: string;
   children: ReactNode;
   testId?: string;
   side?: "top" | "bottom";
+  className?: string;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -32,7 +34,7 @@ export function HelpPopover({
             type="button"
             variant="ghost"
             size="icon"
-            className="size-11 shrink-0 text-outline lg:size-8"
+            className={className}
             aria-label={`About ${label}`}
             data-testid={testId}
             ref={trigger}
