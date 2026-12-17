@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import type { AgentCapabilities } from "@orcai/core/types";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -42,6 +41,7 @@ import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import { providerProcessEnvironment } from "@orcai/core/provider-service";
 import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { claudeConfigDirectory } from "@orcai/db/agent-memory";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";

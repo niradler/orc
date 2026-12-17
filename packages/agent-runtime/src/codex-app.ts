@@ -5,10 +5,10 @@ import {
   ChatQuestionSchema,
   type ChatSubagentPayload,
 } from "@orcai/core/chat";
-import type { AgentCapabilities } from "@orcai/core/types";
 import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
 import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { CODEX_CAPABILITIES, codexToolInventory } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
