@@ -2267,9 +2267,9 @@ export function ChatPanel({
                     )}
                     <ChatDictationButton dictation={dictation} disabled={!ready} />
                     <ChatVoiceButton voice={voice} disabled={!ready || dictation.busy} />
+                    <ChatAgentModelPicker key={thread?.id ?? "new"} />
                     {!assistant && (
                       <>
-                        <ChatAgentModelPicker key={thread?.id ?? "new"} />
                         <ChatWorkspaceControls />
                         <ChatPermissionChip />
                       </>
