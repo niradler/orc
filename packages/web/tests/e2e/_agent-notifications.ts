@@ -214,6 +214,7 @@ export async function notificationScenario(page: Page, initial: ScenarioState) {
       start() {
         win.__chimeNotes++;
       },
+      disconnect() {},
       stop() {},
     });
     win.AudioContext = class {
@@ -250,6 +251,7 @@ export async function notificationScenario(page: Page, initial: ScenarioState) {
   });
   await page.route("**/api/notifications/*", (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    if (id === "read") return route.fulfill({ json: { ok: true } });
     const item = notifications.get(id);
     if (!item) return route.fulfill({ status: 404, json: { error: "Unknown notification" } });
     const update = route.request().postDataJSON();

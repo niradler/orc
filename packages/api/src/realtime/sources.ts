@@ -22,6 +22,7 @@ interface WatchedCheckout {
   host: ExecHost;
   cwd: string;
   recursive: boolean;
+  discovery?: Promise<void>;
 }
 const checkouts = new Map<string, WatchedCheckout>();
 const active = new Map<string, () => void>();
@@ -146,16 +147,17 @@ function startCheckout(key: string, checkout: WatchedCheckout): void {
   );
 }
 
-export function observeCheckout(host: ExecHost, cwd: string): void {
+export function observeCheckout(host: ExecHost, cwd: string): Promise<void> {
   const key = `checkout:${host.kind === "ssh" ? host.alias : "local"}:${cwd}`;
   if (!checkouts.has(key)) {
     if (checkouts.size >= 128) {
       logger.warn("Checkout watcher capacity reached; reconnect to renew subscriptions");
-      return;
+      return Promise.resolve();
     }
-    checkouts.set(key, { host, cwd, recursive: false });
+    const pending: WatchedCheckout = { host, cwd, recursive: false };
+    checkouts.set(key, pending);
     const currentGeneration = generation;
-    void hostExec(
+    pending.discovery = hostExec(
       host,
       [
         "git",
@@ -185,6 +187,7 @@ export function observeCheckout(host: ExecHost, cwd: string): void {
   }
   const checkout = checkouts.get(key);
   if (clients && checkout) startCheckout(key, checkout);
+  return checkout?.discovery ?? Promise.resolve();
 }
 
 export function retainChangeSources(): () => void {

@@ -4302,6 +4302,8 @@ async function beginTurn(
   const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
+  const notifyUser =
+    !setup.idleCompaction && (!setup.origin || setup.origin === "human") && !thread.spawnedBy;
   try {
     delete thread.issueStart;
     leaseEpoch = store().claimTurn(
@@ -5200,7 +5202,7 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (!setup.idleCompaction && !stopped && (completed || failure))
+      if (notifyUser && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
       if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
@@ -5216,7 +5218,7 @@ async function beginTurn(
         );
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
-      if (timedOut && !setup.idleCompaction) recordChatNotification(thread, runId, "failed");
+      if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
@@ -5243,7 +5245,7 @@ async function beginTurn(
           }
         }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (!setup.idleCompaction && !stopped && assistant.content)
+        if (notifyUser && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
         if (setup.idleCompaction) {
           logger.info("Idle compaction finished", {

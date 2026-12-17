@@ -210,6 +210,36 @@ test("stopping a job monitor preserves the running job and owner", async () => {
   });
 });
 
+test("PR comments stay passive and the watch stays actionable until every blocker clears", async () => {
+  const m = await create({ delivery: "notify" });
+  await tick();
+  const visible = () =>
+    getSqlite()
+      .query(
+        "SELECT session_id,level,requires_action FROM notifications WHERE source_id=? AND dismissed_at IS NULL",
+      )
+      .all(m.id);
+  review = "r2";
+  await renew();
+  expect(visible()).toEqual([{ session_id: "owner", level: "done", requires_action: 0 }]);
+  failed = true;
+  mergeable = "CONFLICTING";
+  await renew();
+  expect(visible()).toEqual([{ session_id: "owner", level: "needs-you", requires_action: 1 }]);
+  review = "r3";
+  failed = false;
+  await renew();
+  expect(visible()).toEqual([{ session_id: "owner", level: "done", requires_action: 1 }]);
+  mergeable = "MERGEABLE";
+  await renew();
+  expect(visible()).toEqual([{ session_id: "owner", level: "done", requires_action: 0 }]);
+  decision = "CHANGES_REQUESTED";
+  await renew();
+  expect(visible()).toEqual([{ session_id: "owner", level: "needs-you", requires_action: 1 }]);
+  state = "MERGED";
+  await renew();
+  expect(visible()).toEqual([{ session_id: "owner", level: "done", requires_action: 0 }]);
+});
 test("initial failure is visible without waking the owner, distinct PR transitions coalesce, merge stops polling", async () => {
   const m = await create({ delivery: "queue" });
   failed = true;
@@ -451,6 +481,15 @@ test("unsupported wake target and later failed delivery fall back to the inbox o
   expect(inbox().some((item) => item.body.startsWith("Could not confirm session delivery."))).toBe(
     true,
   );
+  failed = false;
+  await renew();
+  expect(
+    getSqlite()
+      .query(
+        "SELECT requires_action FROM notifications WHERE body LIKE 'Could not confirm session delivery.%'",
+      )
+      .get(),
+  ).toEqual({ requires_action: 1 });
 });
 
 test("repeated source errors back off and fail without recording credentials", async () => {

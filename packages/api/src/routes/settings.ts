@@ -258,6 +258,7 @@ const PreferencesSchema = z
     theme: z.enum(["dark", "light"]).optional(),
     terminal_font: z.string().trim().max(200).optional(),
     attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+    notify_external_sessions: z.boolean().optional(),
     notification_retention_days: z.number().int().min(1).max(3650).optional(),
     audit_retention_days: z.number().int().min(1).max(3650).optional(),
     ...monitorPreferenceFields,

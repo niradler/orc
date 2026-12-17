@@ -749,8 +749,11 @@ test("session notices appear for a pending question and clear when the session c
 });
 
 test.each(["claude", "gemini"])(
-  "should show hooked %s waits and push once per episode across watcher restarts",
+  "opted-in external sessions show hooked %s waits and push once per episode across watcher restarts",
   async (backend) => {
+    expect((await req(app, "PATCH", "/settings", { notify_external_sessions: true })).status).toBe(
+      200,
+    );
     const registry = join(root, `${backend}-waiting`);
     const now = new Date();
     writeRegistration(
@@ -867,6 +870,7 @@ test.each(["claude", "gemini"])(
     } finally {
       globalThis.fetch = originalFetch;
       stop();
+      await req(app, "PATCH", "/settings", { notify_external_sessions: false });
     }
   },
   15000,

@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createSpecClient, setSpecHome, specHome } from "api-spec-cli";
 import { useLegacySpecHome } from "../routes/integrations.js";
 import type { createApp } from "../server.js";
@@ -272,21 +280,25 @@ test("a connection test fails fast on connect errors and caps an unreachable ser
 test("a connection test finds stdio commands on the source PATH and waits out a slow start", async () => {
   const bin = mkdtempSync(join(tmpdir(), "orc-mcp-bin-"));
   const fixture = join(import.meta.dir, "fixtures", "mcp-features-server.ts");
-  writeFileSync(
-    join(bin, "orc-slow-mcp"),
-    `#!/bin/sh\nsleep "$SLEEP"\nexec "${process.execPath}" "${fixture}"\n`,
-    { mode: 0o755 },
-  );
-  const test = (sleep: string) =>
-    req(app, "POST", "/integrations/connections/test", {
-      name: "draft",
-      source: {
-        type: "stdio",
-        command: "orc-slow-mcp",
-        env: { PATH: `${bin}:${process.env.PATH}`, SLEEP: sleep },
-      },
-    }).then((response) => response.json<{ status: string; message: string | null }>());
+  const command = process.platform === "win32" ? "orc-slow-mcp.exe" : "orc-slow-mcp";
   try {
+    // The unique executable must be resolvable only through the supplied PATH.
+    copyFileSync(process.execPath, join(bin, command));
+    const script = join(bin, "slow.ts");
+    writeFileSync(
+      script,
+      `await Bun.sleep(Number(process.env.SLEEP)*1000); await import(${JSON.stringify(fixture)});`,
+    );
+    const test = (sleep: string) =>
+      req(app, "POST", "/integrations/connections/test", {
+        name: "draft",
+        source: {
+          type: "stdio",
+          command,
+          args: [script],
+          env: { PATH: `${bin}${delimiter}${process.env.PATH}`, SLEEP: sleep },
+        },
+      }).then((response) => response.json<{ status: string; message: string | null }>());
     expect(await test("11")).toMatchObject({ status: "connected" });
 
     const leftovers = () =>

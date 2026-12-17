@@ -288,16 +288,14 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
   });
   const release = retainChangeSources();
   try {
-    observeCheckout(LOCAL_HOST, plain);
-    await Bun.sleep(500);
+    await observeCheckout(LOCAL_HOST, plain);
     const before = files;
     writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
     await Bun.sleep(400);
     expect(files).toBe(before);
     writeFileSync(join(plain, "top.txt"), "x");
     await waitForChange(() => files, before);
-    observeCheckout(LOCAL_HOST, repo);
-    await Bun.sleep(500);
+    await observeCheckout(LOCAL_HOST, repo);
     const shallow = files;
     writeFileSync(join(repo, "deep", "nested", "seen.txt"), "x");
     await waitForChange(() => files, shallow);
