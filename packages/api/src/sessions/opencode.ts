@@ -154,15 +154,43 @@ export function opencodeAdapter(
             path,
             `SELECT DISTINCT m.session_id FROM session_message m, json_each(CASE WHEN json_valid(m.data) THEN m.data ELSE '{}' END, '$.content') c WHERE m.session_id IN (SELECT id FROM session_v2 WHERE time_updated > ${since}) AND json_extract(c.value, '$.type') = 'tool' AND coalesce(json_extract(c.value, '$.name'), json_extract(c.value, '$.tool')) = 'question' AND json_extract(c.value, '$.state.status') IN ('pending', 'running')`,
           )),
+          ...(await queryTable<{ session_id: string }>(
+            runtime,
+            path,
+            `SELECT DISTINCT session_id FROM session_part WHERE session_id IN (SELECT id FROM session_v2 WHERE time_updated > ${since}) AND json_valid(data) AND json_extract(data, '$.type') = 'tool' AND coalesce(json_extract(data, '$.name'), json_extract(data, '$.tool')) = 'question' AND json_extract(data, '$.state.status') IN ('pending', 'running')`,
+          )),
         ].map((row) => row.session_id),
       );
       const seen = new Set<string>();
-      const records: SessionRecord[] = [];
+      const parsedRows: z.infer<typeof SessionRow>[] = [];
       for (const raw of [...current, ...legacy, ...children]) {
         const parsed = SessionRow.safeParse(raw);
         if (!parsed.success || seen.has(parsed.data.id)) continue;
         seen.add(parsed.data.id);
-        const row = parsed.data;
+        parsedRows.push(parsed.data);
+      }
+      // A failed session/new before its first turn leaves an untitled, empty
+      // row behind. It is not a conversation and must not show up as a raw id.
+      const untitled = parsedRows.filter((row) => !row.title?.trim());
+      if (untitled.length) {
+        const ids = untitled.map((row) => `'${row.id}'`).join(",");
+        const counts = new Map<string, number>();
+        for (const table of ["session_message", "message"]) {
+          const rows = await queryTable<{ session_id: string; n: number }>(
+            runtime,
+            path,
+            `SELECT session_id, count(*) AS n FROM ${table} WHERE session_id IN (${ids}) GROUP BY session_id`,
+          );
+          for (const item of rows)
+            counts.set(item.session_id, (counts.get(item.session_id) ?? 0) + item.n);
+        }
+        for (let index = parsedRows.length - 1; index >= 0; index--) {
+          const row = parsedRows[index];
+          if (row && !row.title?.trim() && !counts.get(row.id)) parsedRows.splice(index, 1);
+        }
+      }
+      const records: SessionRecord[] = [];
+      for (const row of parsedRows) {
         const tokens =
           (row.tokens_input ?? 0) +
           (row.tokens_output ?? 0) +
@@ -265,6 +293,20 @@ export function opencodeAdapter(
 
 type PartRow = { mid: string; mt: number; mdata: string; pdata: string | null };
 type MessageRow = { mid: string; mt: number; mtype: string; mdata: string };
+type MessagePartRow = { mid: string; ordinal: number; pdata: string };
+
+function normalizeV2Part(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const part = raw as Record<string, unknown>;
+  if (part.type !== "tool") return part;
+  const callId = part.id ?? part.callID;
+  return {
+    type: "tool",
+    tool: part.name ?? part.tool ?? "tool",
+    ...(callId ? { callID: callId } : {}),
+    ...(part.state !== undefined ? { state: part.state } : {}),
+  };
+}
 
 /** Normalizes an OpenCode 2.2+ message (inline parts) into the legacy part shapes. */
 function v2Parts(data: unknown): Record<string, unknown>[] {
@@ -279,19 +321,8 @@ function v2Parts(data: unknown): Record<string, unknown>[] {
     });
   if (Array.isArray(message.content)) {
     for (const raw of message.content) {
-      if (!raw || typeof raw !== "object") continue;
-      const part = raw as Record<string, unknown>;
-      if (part.type !== "tool") {
-        parts.push(part);
-        continue;
-      }
-      const callId = part.id ?? part.callID;
-      parts.push({
-        type: "tool",
-        tool: part.name ?? part.tool ?? "tool",
-        ...(callId ? { callID: callId } : {}),
-        ...(part.state !== undefined ? { state: part.state } : {}),
-      });
+      const part = normalizeV2Part(raw);
+      if (part) parts.push(part);
     }
   }
   return parts;
@@ -304,7 +335,8 @@ export async function opencodeTranscriptBytes(
   sessionId: string,
 ): Promise<Uint8Array> {
   if (!SESSION_ID.test(sessionId)) throw new Error("Malformed OpenCode session id");
-  // OpenCode 2.2+ stores whole messages with inline parts in session_message;
+  // OpenCode 2.2+ stores whole messages in session_message. Newer releases keep
+  // assistant parts in session_part and leave the inline content array empty;
   // older sessions keep messages and parts in separate tables.
   const messages = await queryTable<MessageRow>(
     runtime,
@@ -312,13 +344,27 @@ export async function opencodeTranscriptBytes(
     `SELECT m.id AS mid, m.time_created AS mt, m.type AS mtype, m.data AS mdata FROM session_message m WHERE m.session_id = '${sessionId}' ORDER BY m.seq`,
   );
   if (messages.length) {
-    const v2Lines = messages.map((row) =>
-      JSON.stringify({
+    const storedParts = await queryTable<MessagePartRow>(
+      runtime,
+      dbPath,
+      `SELECT message_id AS mid, ordinal, data AS pdata FROM session_part WHERE session_id = '${sessionId}' ORDER BY message_id, ordinal`,
+    );
+    const partsByMessage = new Map<string, Record<string, unknown>[]>();
+    for (const row of storedParts) {
+      const part = normalizeV2Part(safeJson(row.pdata));
+      if (!part) continue;
+      const list = partsByMessage.get(row.mid) ?? [];
+      list.push(part);
+      partsByMessage.set(row.mid, list);
+    }
+    const v2Lines = messages.map((row) => {
+      const stored = partsByMessage.get(row.mid);
+      return JSON.stringify({
         time: row.mt,
         message: { role: row.mtype },
-        parts: v2Parts(safeJson(row.mdata)),
-      }),
-    );
+        parts: stored?.length ? stored : v2Parts(safeJson(row.mdata)),
+      });
+    });
     return new TextEncoder().encode(v2Lines.join("\n"));
   }
   const rows = await queryTable<PartRow>(

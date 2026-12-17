@@ -451,6 +451,107 @@ test("should read a legacy transcript from a database without v2 tables", async 
   ]);
 });
 
+test("should read OpenCode 2.5 session_part rows when inline content is empty", async () => {
+  const partsPath = join(dir, "parts.db");
+  const parts = new Database(partsPath);
+  const now = Date.now();
+  parts.run(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT,
+    time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER)`);
+  parts.run(
+    "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL)",
+  );
+  parts.run(
+    "CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))",
+  );
+  parts.run(
+    "INSERT INTO session_v2 VALUES ('ses_parts', NULL, '/work/parts', 'Parts storage', ?, ?, 1, 2, 3)",
+    [now - 4000, now - 1000],
+  );
+  parts.run("INSERT INTO session_message VALUES ('msg_user', 'ses_parts', 'user', 1, ?, ?)", [
+    now - 3000,
+    JSON.stringify({ text: "why did it fail?" }),
+  ]);
+  parts.run(
+    "INSERT INTO session_message VALUES ('msg_assistant', 'ses_parts', 'assistant', 2, ?, ?)",
+    [
+      now - 2000,
+      JSON.stringify({ content: [], model: { providerID: "bailian-cli", id: "qwen4" } }),
+    ],
+  );
+  const part = (ordinal: number, time: number, data: Record<string, unknown>) =>
+    parts.run(
+      "INSERT INTO session_part VALUES ('msg_assistant', 'ses_parts', ?, ?, NULL, ?, ?, ?)",
+      [ordinal, String(data.type), time, time, JSON.stringify(data)],
+    );
+  part(0, now - 1900, { type: "reasoning", text: "read the log" });
+  part(1, now - 1800, {
+    type: "tool",
+    id: "call_part",
+    name: "shell",
+    state: { status: "completed", input: { command: "cat log" }, output: "bad config" },
+  });
+  part(2, now - 1700, { type: "text", text: "The config is stale." });
+  parts.run(
+    "INSERT INTO session_v2 VALUES ('ses_ask', NULL, '/work/parts', 'Waiting for input', ?, ?, 0, 0, 0)",
+    [now - 4000, now - 1000],
+  );
+  parts.run("INSERT INTO session_message VALUES ('msg_ask', 'ses_ask', 'assistant', 1, ?, ?)", [
+    now - 2000,
+    JSON.stringify({ content: [] }),
+  ]);
+  parts.run("INSERT INTO session_part VALUES ('msg_ask', 'ses_ask', 0, 'tool', NULL, ?, ?, ?)", [
+    now - 2000,
+    now - 2000,
+    JSON.stringify({
+      type: "tool",
+      id: "call_q",
+      name: "question",
+      state: { status: "running", input: { questions: [] } },
+    }),
+  ]);
+  parts.run(
+    "INSERT INTO session_v2 VALUES ('ses_empty', NULL, '/work/parts', NULL, ?, ?, 0, 0, 0)",
+    [now - 4000, now - 1000],
+  );
+  parts.close();
+
+  const bytes = await loadTranscriptBytes(runtime, "opencode", partsPath, "ses_parts");
+  const page = await readTranscriptBytes(bytes, "opencode", "opencode-parts-test", {});
+  expect(page.turns).toEqual([
+    {
+      index: 0,
+      role: "user",
+      time: new Date(now - 3000).toISOString(),
+      blocks: [{ type: "text", text: "why did it fail?" }],
+    },
+    {
+      index: 1,
+      role: "assistant",
+      time: new Date(now - 2000).toISOString(),
+      blocks: [
+        { type: "thinking", text: "read the log" },
+        {
+          type: "tool_use",
+          id: "call_part",
+          name: "shell",
+          input: '{"command":"cat log"}',
+          result: "bad config",
+        },
+        { type: "text", text: "The config is stale." },
+      ],
+    },
+  ]);
+
+  const records = await opencodeAdapter(partsPath, runtime).list(new Map());
+  expect(records.map((record) => record.externalId)).toEqual(["ses_parts", "ses_ask"]);
+  const asking = records.find((record) => record.externalId === "ses_ask");
+  expect(asking).toMatchObject({
+    status: "running",
+    pendingHuman: true,
+    waitingFor: { reason: "question", tool: null },
+  });
+});
+
 test("should reject a session id that could escape the SQL literal", async () => {
   await expect(opencodeTranscriptBytes(runtime, dbPath, "x' OR '1'='1")).rejects.toThrow(
     /Malformed/,

@@ -1799,6 +1799,76 @@ describe("native chat runtime", () => {
     expect(await changed()).toBe(false);
   }, 20_000);
 
+  test("should keep OpenCode 2.5 session_part assistant replies when refreshing from the native transcript", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    const now = Date.now();
+    const dbPath = join(home, "opencode-parts.db");
+    const db = new Database(dbPath);
+    db.run(
+      "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)",
+    );
+    db.run(
+      "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL)",
+    );
+    db.run(
+      "CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))",
+    );
+    db.run("INSERT INTO session_v2 VALUES ('ses_parts_saved', NULL, ?, 'Saved parts', ?, ?)", [
+      home,
+      now - 3000,
+      now - 1000,
+    ]);
+    db.run("INSERT INTO session_message VALUES ('msg_u', 'ses_parts_saved', 'user', 1, ?, ?)", [
+      now - 3000,
+      JSON.stringify({ text: "did the reply survive?" }),
+    ]);
+    db.run(
+      "INSERT INTO session_message VALUES ('msg_a', 'ses_parts_saved', 'assistant', 2, ?, ?)",
+      [now - 2000, JSON.stringify({ content: [] })],
+    );
+    db.run(
+      "INSERT INTO session_part VALUES ('msg_a', 'ses_parts_saved', 0, 'text', NULL, ?, ?, ?)",
+      [now - 2000, now - 2000, JSON.stringify({ type: "text", text: "Yes, it survived." })],
+    );
+    db.close();
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "source-opencode-parts",
+        backend: "opencode",
+        mode: "direct",
+        status: "stopped",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "ses_parts_saved",
+        title: "Saved parts",
+        cwd: home,
+        transcript_path: dbPath,
+        last_activity_at: new Date(now - 1000),
+      })
+      .run();
+    try {
+      const thread = (await (
+        await request("/chat/threads", { sourceSessionId: "source-opencode-parts" })
+      ).json()) as ChatThread;
+      expect(thread.messages.map((message) => [message.role, message.content])).toEqual([
+        ["user", "did the reply survive?"],
+        ["assistant", "Yes, it survived."],
+      ]);
+      const refreshed = await request(`/chat/threads/${thread.id}/refresh`, {});
+      expect(refreshed.status).toBe(200);
+      expect(((await refreshed.json()) as ChatThread).messages.map((m) => m.content)).toEqual([
+        "did the reply survive?",
+        "Yes, it survived.",
+      ]);
+    } finally {
+      rmSync(dbPath);
+    }
+  });
+
   test("should settle a stale running claim instead of showing the session as working", async () => {
     const registry = join(home, ".claude", "sessions");
     const projects = join(home, ".claude", "projects", "-tmp-stale-claim");
@@ -4578,6 +4648,71 @@ for await(const line of createInterface({input:process.stdin})) { const m=JSON.p
     });
     expect(continued.events).toContainEqual({ type: "text", text: "OpenCode through API" });
     expect(continued.events.filter((event) => event.type === "error")).toEqual([]);
+  } finally {
+    writeFileSync(globalConfigPath(), previous);
+    resetConfig();
+  }
+});
+
+test("opencode chat starts on the agent default when the saved model was removed", async () => {
+  const previous = readFileSync(globalConfigPath(), "utf8");
+  const source = join(home, "opencode-stale-model.ts");
+  const script = process.platform === "win32" ? join(home, "opencode-stale-model.exe") : source;
+  writeFileSync(
+    source,
+    `#!/usr/bin/env bun
+import {createInterface} from 'node:readline';
+const emit=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}));
+const configOptions=[{id:'model',name:'Model',category:'model',type:'select',currentValue:'custom-provider/live-model',options:[{value:'custom-provider/live-model',name:'Live model'}]}];
+for await(const line of createInterface({input:process.stdin})) { const m=JSON.parse(line);
+ if(m.method==='initialize')emit({id:m.id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
+ if(m.method==='session/new')emit({id:m.id,result:{sessionId:'stale-opencode-session',configOptions}});
+ if(m.method==='session/set_config_option')emit({id:m.id,error:{code:-32602,message:'Invalid params: model not found: '+m.params.value}});
+ if(m.method==='session/prompt'){emit({method:'session/update',params:{sessionId:'stale-opencode-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Started on default model'}}}});emit({id:m.id,result:{stopReason:'end_turn'}});}
+}`,
+    { mode: 0o755 },
+  );
+  if (process.platform === "win32")
+    expect(
+      Bun.spawnSync([process.execPath, "build", source, "--compile", "--outfile", script], {
+        timeout: 30_000,
+      }).exitCode,
+    ).toBe(0);
+  const initial = readProviderSettings();
+  saveProviderSettings({
+    ...initial,
+    providers: [
+      ...initial.providers.filter((profile) => profile.agent !== "opencode"),
+      {
+        id: "opencode",
+        name: "OpenCode stale model fixture",
+        agent: "opencode",
+        enabled: true,
+        executable: script,
+        model: "removed-provider/gone-model",
+        environment: [],
+      },
+    ],
+  });
+  const prefs = loadConfig().preferences;
+  updateGlobalConfig((raw) => {
+    raw.preferences = { ...prefs, chat: { ...prefs.chat, model: "", mcp: "native" } };
+  });
+  try {
+    const result = await turn({
+      agent: "opencode",
+      messages: [{ role: "user", content: "Hello after model removal" }],
+    });
+    expect(result.response.status).toBe(200);
+    expect(result.events).toContainEqual({ type: "text", text: "Started on default model" });
+    expect(
+      result.events.some(
+        (event) =>
+          event.type === "system_status" &&
+          event.text.includes('Model "removed-provider/gone-model" is not available'),
+      ),
+    ).toBe(true);
+    expect(result.events.filter((event) => event.type === "error")).toEqual([]);
   } finally {
     writeFileSync(globalConfigPath(), previous);
     resetConfig();
