@@ -60,6 +60,20 @@ export default function contextCheckpoint(pi: ExtensionAPI): void {
 
   pi.on("context", (event) => ({ messages: checkpointView(event.messages) }));
 
+  pi.on("tool_result", (event, ctx) => {
+    const tokens = ctx.getContextUsage()?.tokens ?? 0;
+    if (event.toolName === "context_checkpoint" || tokens < limit) return;
+    return {
+      content: [
+        ...event.content,
+        {
+          type: "text",
+          text: `\n[porc] Your context is ${tokens} tokens. Call context_checkpoint next, with a note that carries forward the task, every convention, decision, file and value you still need, and the next step. Then continue.`,
+        },
+      ],
+    };
+  });
+
   pi.on("before_agent_start", (_event, ctx) => {
     const tokens = ctx.getContextUsage()?.tokens ?? 0;
     if (tokens < limit) return;
