@@ -526,7 +526,7 @@ function MobileHistoryRow({
   const meta = [
     model ? null : agent ? agentDisplayName(agent) : null,
     project,
-    host ? host : entry.kind === "archive" ? null : "local",
+    host && host !== "local" ? host : null,
     activityWhen(entry.updatedAt),
   ]
     .filter(Boolean)

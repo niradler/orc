@@ -130,7 +130,7 @@ for (const width of [1440, 390]) {
     await expect(details).toContainText("Created");
     await expect(details).toContainText("/fixture/run");
     await expect(details).toContainText("Opus 5.5");
-    await expect(details).toContainText("Local");
+    await expect(details).not.toContainText("Host");
     await expect(details).not.toContainText("Not recorded");
     const detailsBounds = await details.boundingBox();
     expect(detailsBounds?.x ?? -1).toBeGreaterThanOrEqual(0);

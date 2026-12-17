@@ -1,6 +1,6 @@
 import { Portal } from "@radix-ui/react-tooltip";
 import { Info } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 import { agentDisplayName } from "@/components/AgentIcon";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
@@ -19,12 +19,12 @@ function created(entry: ChatHistoryEntry): string | null {
     return new Date(entry.tab.createdAt).toISOString();
   return null;
 }
-function date(value: string | number | null): string {
-  if (value === null) return "Not recorded";
+function date(value: string | number | null): string | null {
+  if (value === null) return null;
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime())
     ? parsed.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-    : "Not recorded";
+    : null;
 }
 export function SessionHistoryDetails({
   entry,
@@ -53,14 +53,21 @@ export function SessionHistoryDetails({
         {entry.automatic && " · Started automatically"}
       </p>
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
-        <dt className="text-muted-foreground">Created</dt>
-        <dd>{date(created(entry))}</dd>
-        <dt className="text-muted-foreground">Active</dt>
-        <dd>{date(entry.updatedAt || null)}</dd>
-        <dt className="text-muted-foreground">Folder</dt>
-        <dd className="font-mono">{entryCwd(entry) ?? "Not recorded"}</dd>
-        <dt className="text-muted-foreground">Host</dt>
-        <dd>{host || (entry.kind === "archive" ? "Not recorded" : "Local")}</dd>
+        {(
+          [
+            ["Created", date(created(entry))],
+            ["Active", date(entry.updatedAt || null)],
+            ["Folder", entryCwd(entry)],
+            ["Host", host && host !== "local" ? host : null],
+          ] as const
+        ).map(([label, value]) =>
+          value ? (
+            <Fragment key={label}>
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className={label === "Folder" ? "font-mono" : undefined}>{value}</dd>
+            </Fragment>
+          ) : null,
+        )}
       </dl>
     </div>
   );
