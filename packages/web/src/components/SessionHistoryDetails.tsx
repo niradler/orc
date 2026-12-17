@@ -66,14 +66,23 @@ export function SessionHistoryDetails({
   );
 }
 
-let hintTap = Number.NEGATIVE_INFINITY;
+export const tapsDetailsHint = (event: { target: EventTarget; nativeEvent: Event }) => {
+  if (
+    !(event.target instanceof Element) ||
+    !event.target.closest('[data-testid="chat-session-details"]')
+  )
+    return false;
+  const type = (event.nativeEvent as PointerEvent).pointerType;
+  return type ? type !== "mouse" : matchMedia("(pointer: coarse)").matches;
+};
 
-export const onDetailsHint = (event: { target: EventTarget; timeStamp: number }) =>
-  event.target instanceof Element &&
-  !!event.target.closest('[data-testid="chat-session-details"]') &&
-  event.timeStamp - hintTap < 1000;
-
-export function SessionDetailsHint({ label, children }: { label: string; children: ReactNode }) {
+export function SessionDetailsHint({
+  rowFocused,
+  children,
+}: {
+  rowFocused: boolean;
+  children: ReactNode;
+}) {
   const trigger = useRef<HTMLSpanElement>(null);
   const [preview, setPreview] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -83,18 +92,15 @@ export function SessionDetailsHint({ label, children }: { label: string; childre
   };
   return (
     <TooltipProvider>
-      <Tooltip open={pinned || preview} onOpenChange={setPreview} delayDuration={150}>
+      <Tooltip open={pinned || preview || rowFocused} onOpenChange={setPreview} delayDuration={150}>
         <TooltipTrigger asChild>
           <span
             ref={trigger}
-            role="img"
-            aria-label={`About ${label}`}
             data-testid="chat-session-details"
             className="inline-flex size-4 shrink-0 pointer-coarse:-m-1.5 pointer-coarse:size-7 pointer-coarse:p-1.5 items-center justify-center rounded text-outline opacity-0 hover:text-on-surface group-hover:opacity-100 group-focus-within:opacity-100 data-[state=delayed-open]:opacity-100 data-[state=instant-open]:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100"
-            onPointerDown={(event) => {
+            role="presentation"
+            onPointerUp={(event) => {
               if (event.pointerType === "mouse") return;
-              hintTap = event.timeStamp;
-              event.preventDefault();
               setPreview(false);
               setPinned((previous) => !previous);
             }}
@@ -115,6 +121,7 @@ export function SessionDetailsHint({ label, children }: { label: string; childre
             }}
             className="w-80 max-w-[calc(100vw-2rem)] border-control-border bg-surface-high px-3 py-2.5 text-sm leading-relaxed"
             data-testid="chat-session-details-content"
+            onClick={(event) => event.stopPropagation()}
           >
             {children}
           </TooltipContent>

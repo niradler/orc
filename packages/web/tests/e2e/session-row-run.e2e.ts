@@ -141,9 +141,17 @@ for (const width of [1440, 390]) {
       await page.screenshot({
         path: `${process.env.ORC_SCREENSHOT_DIR}/session-row-run-${width}.png`,
       });
+    const active = await withRun.getAttribute("data-active");
+    await details.click();
+    await expect(withRun).toHaveAttribute("data-active", active ?? "false");
     await page.keyboard.press("Escape");
     await expect(details).toHaveCount(0);
     await rowButton.focus();
-    await expect(page.getByTestId("session-history-details")).toHaveCount(0);
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("session-history-details")).toBeVisible();
+    expect(
+      await rowButton.evaluate((el) => el.querySelectorAll("[aria-label^='About']").length),
+    ).toBe(0);
   });
 }

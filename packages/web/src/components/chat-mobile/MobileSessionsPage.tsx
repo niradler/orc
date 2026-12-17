@@ -12,16 +12,16 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { ArchiveResumeForm, ProjectGroup, SubagentList } from "@/components/ChatControls";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
 import {
-  onDetailsHint,
   SessionDetailsHint,
   SessionHistoryDetails,
+  tapsDetailsHint,
 } from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
@@ -513,6 +513,7 @@ function MobileHistoryRow({
   const status = AGENT_STATES[state].label;
   const host = entryHost(entry);
   const model = sessionModelName(entry);
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -551,8 +552,10 @@ function MobileHistoryRow({
         aria-label={`${entry.title} · ${status}${entry.automatic ? " · Automatically started session" : ""}`}
         disabled={pending}
         onClick={(event) => {
-          if (!onDetailsHint(event)) onSelect();
+          if (!tapsDetailsHint(event)) onSelect();
         }}
+        onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setRowFocused(false)}
         className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
       >
         <span className="flex w-full min-w-0 items-center gap-2">
@@ -595,7 +598,7 @@ function MobileHistoryRow({
             {model && <span data-testid="chat-session-run">{model} · </span>}
             {meta}
           </span>
-          <SessionDetailsHint label={entry.title}>
+          <SessionDetailsHint rowFocused={rowFocused}>
             <SessionHistoryDetails entry={entry} state={state} />
           </SessionDetailsHint>
           {entry.kind === "native" && <SessionRunChip session={entry.session} />}

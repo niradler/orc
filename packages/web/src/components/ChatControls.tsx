@@ -23,9 +23,9 @@ import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
 import {
-  onDetailsHint,
   SessionDetailsHint,
   SessionHistoryDetails,
+  tapsDetailsHint,
 } from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
@@ -823,6 +823,7 @@ export function HistoryRow({
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
   const live = entry.kind === "native" ? entry.session : null;
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -853,8 +854,10 @@ export function HistoryRow({
           aria-current={selected ? "true" : undefined}
           disabled={pending}
           onClick={(event) => {
-            if (!onDetailsHint(event)) onSelect();
+            if (!tapsDetailsHint(event)) onSelect();
           }}
+          onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+          onBlur={() => setRowFocused(false)}
           className={sessionRowButtonClass}
         >
           <SessionRowContent
@@ -871,7 +874,7 @@ export function HistoryRow({
             mode={entry.kind === "native" ? entry.session.permission_mode : null}
             model={sessionModelName(entry)}
             details={
-              <SessionDetailsHint label={entry.title}>
+              <SessionDetailsHint rowFocused={rowFocused}>
                 <SessionHistoryDetails entry={entry} state={state} />
               </SessionDetailsHint>
             }
