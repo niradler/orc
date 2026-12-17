@@ -110,10 +110,7 @@ export class AgentProjectAccess {
       if (!(error instanceof NotFoundError || error instanceof ConflictError)) throw error;
     }
     const bindings = db
-      .query<
-        { project_id: string },
-        [string | null, string | null, string, string | null, string | null]
-      >(
+      .query<{ project_id: string }, [string | null, string | null, string, string | null]>(
         `WITH RECURSIVE lineage(id,depth) AS (
         SELECT COALESCE((SELECT spawned_from_session_id FROM gateway_sessions WHERE id=? AND substr(chat_id,1,10)='["channel"'),?),0
         UNION ALL
@@ -131,13 +128,13 @@ export class AgentProjectAccess {
         ORDER BY depth LIMIT 1
       )
       AND NOT EXISTS (
-        SELECT 1 FROM gateway_sessions gs
-        WHERE gs.id = ?
-          AND gs.chat_id = '__task-loop__'
+        SELECT 1 FROM lineage l
+        JOIN gateway_sessions gs ON gs.id = l.id
+        WHERE gs.chat_id = '__task-loop__'
           AND gs.project_id = b.project_id
       )`,
       )
-      .all(source, source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null, source);
+      .all(source, source, ASSISTANT_ID, loadConfig().assistant_state?.project_id ?? null);
     for (const row of bindings) this.blocked.add(row.project_id);
   }
 
@@ -169,18 +166,26 @@ export class AgentProjectAccess {
       return { id: row.id, name: row.name };
     }
     const worker = db
-      .query<{ id: string; name: string }, [string | null, string]>(
-        `SELECT p.id, p.name
-         FROM gateway_sessions gs
-         JOIN projects p ON p.id = gs.project_id
-         JOIN (
-           SELECT project_id FROM assistant_bindings WHERE project_id IS NOT NULL
-           UNION ALL SELECT ?
-         ) b ON b.project_id = gs.project_id
-         WHERE gs.id = ? AND gs.chat_id = '__task-loop__'
-         LIMIT 1`,
+      .query<{ id: string; name: string }, [string, string, string | null]>(
+        `WITH RECURSIVE lineage(id,depth) AS (
+          SELECT COALESCE((SELECT spawned_from_session_id FROM gateway_sessions WHERE id=? AND substr(chat_id,1,10)='["channel"'),?),0
+          UNION ALL
+          SELECT json_extract(t.data,'$.spawnedBy.sessionId'),depth+1
+          FROM lineage l JOIN chat_threads t ON t.id=l.id WHERE depth<8
+        )
+        SELECT p.id, p.name
+        FROM lineage l
+        JOIN gateway_sessions gs ON gs.id = l.id
+        JOIN projects p ON p.id = gs.project_id
+        JOIN (
+          SELECT project_id FROM assistant_bindings WHERE project_id IS NOT NULL
+          UNION ALL SELECT ?
+        ) b ON b.project_id = gs.project_id
+        WHERE gs.chat_id = '__task-loop__'
+        ORDER BY l.depth
+        LIMIT 1`,
       )
-      .get(loadConfig().assistant_state?.project_id ?? null, id);
+      .get(id, id, loadConfig().assistant_state?.project_id ?? null);
     if (!worker) return;
     if (!worker.id || !worker.name)
       throw new ForbiddenError("Persistent agent home is unavailable.");

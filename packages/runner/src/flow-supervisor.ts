@@ -4,6 +4,7 @@ import { createLogger } from "@orcai/core/logger";
 import { getSqlite } from "@orcai/db/client";
 import { executeJob } from "./executor.js";
 import { abortFactoryWorkers, drainFactory } from "./factory-dispatch.js";
+import { triggerTaskCheck } from "./flow-pickup.js";
 import {
   cleanupStaleFlowSessions,
   drainPendingNodes,
@@ -71,7 +72,10 @@ export function startFlowSupervisor(channel?: ChannelService) {
       await cleanupStaleFlowSessions();
       if (stopped) return;
       const released = recoverOrphanedTaskStatuses();
-      if (released) logger.info(`Returned ${released} stale task(s) to todo`);
+      if (released) {
+        logger.info(`Returned ${released} stale task(s) to todo`);
+        triggerTaskCheck();
+      }
       await sweepFlowTimeouts();
       if (stopped) return;
       // Legacy command calls wait for the subprocess. Let subsequent sweeps

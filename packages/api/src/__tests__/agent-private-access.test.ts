@@ -350,6 +350,29 @@ test("project workers run with the private project they belong to", async () => 
         mode,
       ).toBe(403);
     }
+    const chats = new ChatStore(db);
+    const workerChild = {
+      ...builtin,
+      id: crypto.randomUUID(),
+      title: "Worker child",
+      assistant: undefined,
+      runtimeId: "worker-child-native",
+      spawnedBy: { sessionId: "worker-job", at: 1, notify: "none" as const },
+    };
+    chats.save(workerChild);
+    const childRead = await tool(workerChild.id, "memory_read", {
+      name: "worker-note",
+      project: privateName,
+    });
+    expect(childRead.status).toBe(200);
+    expect(await childRead.text()).toContain("worker-private-content");
+    const childList = await tool(workerChild.id, "memory_list", {});
+    expect(childList.status).toBe(200);
+    expect(await childList.text()).toContain("worker-note");
+    expect(
+      (await tool(workerChild.id, "memory_read", { name: "other-note", project: "other-private" }))
+        .status,
+    ).toBe(403);
     addSession("direct-private", "direct", privateId, "__live-sessions__");
     expect(
       (await tool("direct-private", "memory_read", { name: "worker-note", project: privateName }))
