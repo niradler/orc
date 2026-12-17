@@ -77,12 +77,20 @@ test("should label a chat request notification with the originating folder", () 
 
 test("should label a remote session request with its session folder", () => {
   const { db } = fixture();
-  db.exec("CREATE TABLE gateway_sessions (id TEXT PRIMARY KEY, runtime_session_id TEXT, cwd TEXT)");
-  db.query("INSERT INTO gateway_sessions VALUES(?,?,?)").run("gateway-1", "native-1", "/srv/repo");
+  db.exec(
+    "CREATE TABLE gateway_sessions (id TEXT PRIMARY KEY, runtime_session_id TEXT, cwd TEXT,backend TEXT,execution_host TEXT)",
+  );
+  db.query("INSERT INTO gateway_sessions VALUES(?,?,?,?,?)").run(
+    "gateway-1",
+    "native-1",
+    "/srv/repo",
+    question.origin.backend,
+    "remote",
+  );
   const store = new HumanRequestStore(db);
   const request = store.create({
     ...question,
-    origin: { ...question.origin, session_id: "native-1" },
+    origin: { ...question.origin, session_id: "native-1", execution_host: "remote" },
   });
   expect(
     db

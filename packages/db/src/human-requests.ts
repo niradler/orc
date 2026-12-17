@@ -46,7 +46,19 @@ export type HumanRequestStoreOptions = {
 
 function requestSession(db: Database, input: HumanRequestInput) {
   const thread = input.origin.chat_thread_id;
-  if (!thread || !tableExists(db, "chat_threads")) return thread;
+  if (!thread) {
+    if (!tableExists(db, "gateway_sessions")) return;
+    const { backend, execution_host, session_id, native_session_id } = input.origin;
+    const alias = backend === "codex" ? "codex-cli" : backend === "codex-cli" ? "codex" : backend;
+    const matches = db
+      .query<{ id: string }, [string, string, string | null, string, string]>(
+        `SELECT id FROM gateway_sessions WHERE backend IN (?,?) AND execution_host IS ?
+    AND (id=? OR runtime_session_id=?) LIMIT 2`,
+      )
+      .all(backend, alias, execution_host ?? null, session_id, native_session_id ?? session_id);
+    return matches.length === 1 ? matches[0]?.id : undefined;
+  }
+  if (!tableExists(db, "chat_threads")) return thread;
   // Keep the request id and reply target intact while grouping delegated work with its parent.
   return (
     db

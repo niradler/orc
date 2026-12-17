@@ -371,7 +371,11 @@ export class MonitorStore {
             observation?.baseline ?? null,
             id,
           );
-        if (observation?.clearAttention && tableExists(this.db, "notifications"))
+        if (
+          row.delivery === "notify" &&
+          observation?.clearAttention &&
+          tableExists(this.db, "notifications")
+        )
           new NotificationStore(this.db).resolveSource("monitor.failed", id);
         if (event) this.emit(row, event.summary, event.attention, true);
         else if (state === "failed")

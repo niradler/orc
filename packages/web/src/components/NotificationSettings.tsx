@@ -4,6 +4,7 @@ import { Bell, BellOff, Send, Trash2, Volume2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { SearchMultiSelect } from "@/components/SearchMultiSelect";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { useProjects } from "@/hooks/useProjects";
@@ -113,12 +114,6 @@ function ExternalSessions() {
 function SoundSettings() {
   const prefs = useNotificationPrefs();
   const projects = useProjects({ status: "active" });
-  const toggleProject = (id: string, muted: boolean) =>
-    setNotificationPrefs({
-      mutedProjects: muted
-        ? [...prefs.mutedProjects, id]
-        : prefs.mutedProjects.filter((current) => current !== id),
-    });
   const preview = () => {
     unlockNotificationSound();
     window.setTimeout(() => playNeedsYouSound(prefs.volume), 50);
@@ -171,24 +166,22 @@ function SoundSettings() {
           Play test sound
         </Button>
       </div>
-      {(projects.data?.length ?? 0) > 0 && (
-        <fieldset className="space-y-0 sm:space-y-1.5" disabled={!prefs.sound}>
-          <legend className="mb-1 text-sm font-medium">Mute projects</legend>
-          {projects.data?.map((project) => (
-            <label
-              key={project.id}
-              className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0 [@media(pointer:coarse)]:min-h-11"
-            >
-              <input
-                type="checkbox"
-                data-testid={`notification-mute-${project.id}`}
-                checked={prefs.mutedProjects.includes(project.id)}
-                onChange={(event) => toggleProject(project.id, event.target.checked)}
-              />
-              <span className="truncate">{project.name}</span>
-            </label>
-          ))}
-        </fieldset>
+      {projects.data && (projects.data.length > 0 || prefs.mutedProjects.length > 0) && (
+        <div className="max-w-lg">
+          <SearchMultiSelect
+            label="Mute projects"
+            noun="projects"
+            testId="notification-mute"
+            choices={projects.data.map(({ id, name }) => ({ id, label: name }))}
+            value={prefs.mutedProjects}
+            onChange={(mutedProjects) => setNotificationPrefs({ mutedProjects })}
+          />
+        </div>
+      )}
+      {projects.isError && (
+        <p role="alert" className="text-sm">
+          Could not load projects.
+        </p>
       )}
     </div>
   );

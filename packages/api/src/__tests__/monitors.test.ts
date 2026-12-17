@@ -481,6 +481,15 @@ test("unsupported wake target and later failed delivery fall back to the inbox o
   expect(inbox().some((item) => item.body.startsWith("Could not confirm session delivery."))).toBe(
     true,
   );
+  failed = false;
+  await renew();
+  expect(
+    getSqlite()
+      .query(
+        "SELECT requires_action FROM notifications WHERE body LIKE 'Could not confirm session delivery.%'",
+      )
+      .get(),
+  ).toEqual({ requires_action: 1 });
 });
 
 test("repeated source errors back off and fail without recording credentials", async () => {

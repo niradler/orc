@@ -742,3 +742,30 @@ test("opening a session reads its whole group across pages without resolving act
     "item-54",
   ]);
 });
+
+test("native requests group by backend and host and stay actionable when read", async () => {
+  const db = getSqlite();
+  db.exec(`INSERT INTO bridge_chats(id,platform,chat_id) VALUES('native-group','test','native-group');
+ INSERT INTO gateway_sessions(id,chat_id,backend,mode,runtime_session_id,status,execution_host) VALUES
+ ('local-group','native-group','codex','direct','native-group','idle',NULL),
+ ('remote-group','native-group','codex','direct','native-group','idle','dev'),
+ ('other-group','native-group','claude','direct','native-group','idle',NULL);`);
+  const store = new NotificationStore(db);
+  const before = store.list().unread;
+  for (const request_id of ["one", "two"]) {
+    const result = await req(app, "POST", "/human-requests", {
+      kind: "question",
+      prompt: request_id,
+      origin: { backend: "codex-cli", session_id: "native-group", request_id },
+    });
+    expect(result.status).toBe(200);
+  }
+  expect(store.list().unread).toBe(before + 1);
+  expect((await req(app, "POST", "/notifications/read?session_id=local-group")).status).toBe(200);
+  expect(store.list().unread).toBe(before);
+  expect(
+    store
+      .list(100, 0, false, undefined, true)
+      .notifications.filter((n) => n.session_id === "local-group" && n.read_at),
+  ).toHaveLength(2);
+});

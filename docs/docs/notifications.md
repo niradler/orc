@@ -16,7 +16,7 @@ After 24 hours without new notifications in a session, passive updates move to *
 
 ## Sound, push and channels
 
-Sound starts off on new devices. Use the speaker in the bell menu or phone inbox to enable or mute it. **Settings → Notifications** controls volume and project muting. ORC plays at most one chime in 15 seconds. Browser push requires granting notification permission in the browser and may depend on the browser or operating system being active. Configured Telegram or Slack connections can forward selected notifications. Channel setup and inbound rules are managed in **Settings → Connections → Channels**.
+Sound starts off on new devices. Use the speaker in the bell menu or phone inbox to enable or mute it. **Settings → Notifications** controls volume and project muting. Under **Mute projects**, search by name and select one or more projects. Select the × beside a project to restore its sound. You can edit the list even when sound is off. ORC plays at most one chime in 15 seconds. Browser push requires granting notification permission in the browser and may depend on the browser or operating system being active. Configured Telegram or Slack connections can forward selected notifications. Channel setup and inbound rules are managed in **Settings → Connections → Channels**.
 
 ### Forward notifications
 
