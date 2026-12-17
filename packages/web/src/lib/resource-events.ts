@@ -196,6 +196,9 @@ export function mergeLiveRows<T extends LiveRow>(
   return { ...current, sessions: rows.slice(0, limit) };
 }
 
+const livePatchCounts = new WeakMap<Query, number>();
+const fullReads = (query: Query) => query.state.dataUpdateCount - (livePatchCounts.get(query) ?? 0);
+
 async function patchLiveQueries(client: QueryClient, ids: string[]): Promise<void> {
   const queries = client
     .getQueryCache()
@@ -206,16 +209,17 @@ async function patchLiveQueries(client: QueryClient, ids: string[]): Promise<voi
       if (!patch) return;
       if (query.state.fetchStatus === "fetching") await query.promise?.catch(() => {});
       if (query.state.data === undefined) return;
-      const before = query.state.dataUpdatedAt;
+      const before = fullReads(query);
       try {
         const chunks = [];
         for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
         const fresh = (await Promise.all(chunks.map(patch.fetch))).flatMap((page) => page.sessions);
         if (client.getQueryCache().get(query.queryHash) !== query) return;
-        if (query.state.dataUpdatedAt !== before) return;
+        if (fullReads(query) !== before) return;
         client.setQueryData<{ sessions: LiveRow[] }>(query.queryKey, (current) =>
           current ? mergeLiveRows(current, ids, fresh, patch.limit) : current,
         );
+        livePatchCounts.set(query, (livePatchCounts.get(query) ?? 0) + 1);
       } catch {
         await client.invalidateQueries(
           { queryKey: query.queryKey, exact: true },
@@ -258,23 +262,6 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
   ];
   const refreshed = refreshQueries(client, (key, query) => {
     const root = String(key[0]);
-    const aggregate =
-      root === "usage-report" || (root === "sessions" && Boolean(livePatchOf(query)));
-    const deferred = pending.changes.some(
-      ({ resource, sessions }) =>
-        (resource === "usage" && root === "usage-report") ||
-        (resource === "session-activity" && !sessions && root === "sessions" && aggregate),
-    );
-    const immediate = pending.changes.some(
-      ({ resource }) =>
-        resource !== "session-activity" &&
-        resource !== "usage" &&
-        QUERY_ROOTS[resource].includes(root),
-    );
-    if (aggregate && !immediate) {
-      if (deferred) deferAggregate(client, query);
-      return false;
-    }
     const own =
       root === "session" ||
       root === "session-cache" ||
@@ -284,7 +271,7 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
         ["live-one", "children", "transcript", "messages", "lineage", "subagents"].includes(
           String(key[1]),
         ));
-    return pending.changes.some(({ resource, sessions }) => {
+    const refreshes = ({ resource, sessions }: PendingRefresh["changes"][number]) => {
       if (
         (resource === "flows" || resource === "scratchpads") &&
         root === "sessions" &&
@@ -305,7 +292,28 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
       return !(
         root === "sessions" && ["transcript", "messages", "subagents"].includes(String(key[1]))
       );
-    });
+    };
+    const aggregate =
+      root === "usage-report" || (root === "sessions" && Boolean(livePatchOf(query)));
+    if (!aggregate) return pending.changes.some(refreshes);
+    if (
+      pending.changes.some(
+        (change) =>
+          change.resource !== "session-activity" &&
+          change.resource !== "usage" &&
+          refreshes(change),
+      )
+    )
+      return true;
+    if (
+      pending.changes.some(
+        (change) =>
+          (change.resource === "usage" && root === "usage-report") ||
+          (change.resource === "session-activity" && refreshes(change)),
+      )
+    )
+      deferAggregate(client, query);
+    return false;
   });
   Promise.all([refreshed, patchIds.length ? patchLiveQueries(client, patchIds) : undefined]).then(
     () => pending.resolve(),

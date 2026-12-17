@@ -343,3 +343,99 @@ describe("usage report on the event stream", () => {
     }
   });
 });
+
+describe("live patch review cases", () => {
+  test("overlapping patches both land when each request outlasts the burst window", async () => {
+    const gates: (() => void)[] = [];
+    const list = liveList(
+      () => [row("a", "2026-12-17T10:00:00Z", 1), row("b", "2026-12-17T09:00:00Z", 1)],
+      async (ids) => {
+        await new Promise<void>((done) => gates.push(done));
+        return ids.map((id) =>
+          row(id, id === "a" ? "2026-12-17T10:00:00Z" : "2026-12-17T09:00:00Z", 5),
+        );
+      },
+    );
+    try {
+      await list.observer.refetch();
+      const first = invalidateResources(list.client, ["session-activity"], ["a"]);
+      void flushResourceChanges(list.client);
+      await new Promise((done) => setTimeout(done, 0));
+      const second = invalidateResources(list.client, ["session-activity"], ["b"]);
+      void flushResourceChanges(list.client);
+      await new Promise((done) => setTimeout(done, 0));
+      expect(gates.length).toBe(2);
+      gates[0]?.();
+      await first;
+      gates[1]?.();
+      await second;
+      expect(list.calls.full).toBe(1);
+      expect(list.observer.getCurrentResult().data?.sessions).toEqual([
+        row("a", "2026-12-17T10:00:00Z", 5),
+        row("b", "2026-12-17T09:00:00Z", 5),
+      ]);
+    } finally {
+      list.unsubscribe();
+      list.client.clear();
+    }
+  });
+
+  test("a chat message event in the same burst keeps the list on the 15s window", async () => {
+    jest.useFakeTimers();
+    const list = liveList(
+      () => [row("a", "2026-12-17T10:00:00Z")],
+      () => [],
+    );
+    let messageReads = 0;
+    const messages = new QueryObserver(list.client, {
+      queryKey: ["sessions", "messages", "s1"],
+      queryFn: async () => ++messageReads,
+    });
+    const stop = messages.subscribe(() => {});
+    try {
+      await Promise.all([list.observer.refetch(), messages.refetch()]);
+      const refreshed = invalidateResources(list.client, ["session-activity", "session-messages"]);
+      jest.advanceTimersByTime(400);
+      await refreshed;
+      expect(list.calls.full).toBe(1);
+      expect(messageReads).toBe(2);
+      jest.advanceTimersByTime(15_000);
+      await settle();
+      expect(list.calls.full).toBe(2);
+    } finally {
+      stop();
+      list.unsubscribe();
+      list.client.clear();
+    }
+  });
+
+  test("an active-only list is not reloaded by unscoped activity", async () => {
+    jest.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
+    });
+    let reads = 0;
+    const livePatch: LivePatch = { limit: 5000, fetch: async () => ({ sessions: [] }) };
+    const observer = new QueryObserver(client, {
+      queryKey: ["sessions", "live", true, undefined, false],
+      queryFn: async () => {
+        reads++;
+        return { sessions: [] };
+      },
+      meta: { livePatch },
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await observer.refetch();
+      const refreshed = invalidateResources(client, ["session-activity"]);
+      jest.advanceTimersByTime(400);
+      await refreshed;
+      jest.advanceTimersByTime(30_000);
+      await settle();
+      expect(reads).toBe(1);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+});
