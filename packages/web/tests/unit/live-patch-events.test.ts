@@ -439,3 +439,26 @@ describe("live patch review cases", () => {
     }
   });
 });
+
+test("a list no one is viewing is marked stale instead of patched, and reloads when shown again", async () => {
+  const list = liveList(
+    () => [row("a", "2026-12-17T10:00:00Z", 1)],
+    () => [],
+  );
+  try {
+    await list.observer.refetch();
+    list.unsubscribe();
+    await invalidateResources(list.client, ["session-activity"], ["a"]);
+    expect(list.calls.patch).toEqual([]);
+    expect(list.calls.full).toBe(1);
+    const again = list.observer.subscribe(() => {});
+    await new Promise((done) => setTimeout(done, 0));
+    await list.client
+      .getQueryCache()
+      .find({ queryKey: ["sessions", "live", false, undefined, false] })?.promise;
+    expect(list.calls.full).toBe(2);
+    again();
+  } finally {
+    list.client.clear();
+  }
+});

@@ -207,6 +207,10 @@ async function patchLiveQueries(client: QueryClient, ids: string[]): Promise<voi
     queries.map(async (query) => {
       const patch = livePatchOf(query);
       if (!patch) return;
+      if (!query.getObserversCount()) {
+        await client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+        return;
+      }
       if (query.state.fetchStatus === "fetching") await query.promise?.catch(() => {});
       if (query.state.data === undefined) return;
       const before = fullReads(query);
