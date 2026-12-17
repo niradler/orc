@@ -28,7 +28,8 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/orc.ts"
+      "./extensions/orc.ts",
+      "./extensions/context-checkpoint.ts"
     ],
     "themes": [
       "./themes/*.json"
