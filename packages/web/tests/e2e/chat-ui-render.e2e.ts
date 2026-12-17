@@ -2015,3 +2015,41 @@ for (const width of [390, 1440]) {
     await expect(inspector.getByTestId("session-inspector-tasks-toggle")).toBeVisible();
   });
 }
+
+test("a chat diagram draws once and keeps the page width steady while the chat re-renders", async ({
+  page,
+}) => {
+  await mockApi(page, [], "Plan:\n\n```mermaid\nflowchart LR\n  Read --> Edit --> Ship\n```\n");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const diagram = page.locator('[data-streamdown="mermaid"] svg').first();
+  await expect(diagram).toBeVisible();
+  await page.evaluate(() => {
+    const probe = { draws: 0, widths: new Set<number>() };
+    (window as unknown as { __mermaidProbe: typeof probe }).__mermaidProbe = probe;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof HTMLElement && node.id.startsWith("dmermaid-")) probe.draws++;
+    }).observe(document.body, { childList: true });
+    const sample = () => {
+      probe.widths.add(document.documentElement.clientWidth);
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  for (const width of [1276, 1280, 1272, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(1500);
+  const probe = await page.evaluate(() => {
+    const { draws, widths } = (
+      window as unknown as { __mermaidProbe: { draws: number; widths: Set<number> } }
+    ).__mermaidProbe;
+    return { draws, widths: [...widths].sort() };
+  });
+  expect(probe.draws).toBe(0);
+  expect(probe.widths).toEqual([1272, 1276, 1280]);
+  await expect(diagram).toBeVisible();
+});

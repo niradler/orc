@@ -230,6 +230,10 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   const filePreview = useContext(ChatFilePreviewContext);
   const linkPreview = preview || filePreview;
   const linkSettings = useMemo(() => ({ wikiLinks, previewLinks }), [wikiLinks, previewLinks]);
+  const mermaidOptions = useMemo(
+    () => ({ config: { theme: theme === "dark" ? ("dark" as const) : ("default" as const) } }),
+    [theme],
+  );
   return (
     <MarkdownLinkContext.Provider value={linkSettings}>
       <Streamdown
@@ -254,7 +258,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
             }
           : {})}
         shikiTheme={["github-light", "github-dark"]}
-        mermaid={{ config: { theme: theme === "dark" ? "dark" : "default" } }}
+        mermaid={mermaidOptions}
         controls={{
           table: false,
           code: { copy: true, download: false },
