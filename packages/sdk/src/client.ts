@@ -7,7 +7,6 @@ import type {
   ChannelSend,
   ChannelView,
 } from "@orcai/core/channels";
-import { loadConfig, resolveApiBase } from "@orcai/core/config";
 import type { GithubSyncState } from "@orcai/core/github-sync";
 import type {
   HumanRequest,
@@ -105,6 +104,7 @@ import type {
   SkillSyncResult,
 } from "@orcai/core/skill-import-types";
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orcai/core/usage";
+import { resolveApiBase, resolveApiSecret } from "./config.js";
 import type {
   AgentBackendInfo,
   AgentFull,
@@ -279,9 +279,8 @@ async function call<T>(
 }
 
 export function createOrcClient(options?: OrcClientOptions) {
-  const config = loadConfig();
-  const baseUrl = options?.baseUrl ?? resolveApiBase(config);
-  const secret = options?.secret ?? config.api.secret;
+  const baseUrl = options?.baseUrl ?? resolveApiBase();
+  const secret = options?.secret ?? resolveApiSecret();
   const headers = {
     ...identityHeaders(options),
     ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
