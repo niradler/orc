@@ -4,6 +4,7 @@ import { ulid } from "@orcai/core/ids";
 import { type Monitor, MonitorSchema, monitorDefaults } from "@orcai/core/monitors";
 
 import { AuditLog } from "./audit.js";
+import { NotificationStore, tableExists } from "./notifications.js";
 import { SessionMessageStore } from "./session-messages.js";
 
 export function installMonitors(db: Database): void {
@@ -83,6 +84,7 @@ function view(row: Row): Monitor {
 export type Observation = {
   baseline: string;
   terminal: boolean;
+  clearAttention?: boolean;
   initialStatus?: string | undefined;
   event?: { summary: string; attention: boolean } | undefined;
 };
@@ -369,6 +371,8 @@ export class MonitorStore {
             observation?.baseline ?? null,
             id,
           );
+        if (observation?.clearAttention && tableExists(this.db, "notifications"))
+          new NotificationStore(this.db).resolveSource("monitor.failed", id);
         if (event) this.emit(row, event.summary, event.attention, true);
         else if (state === "failed")
           this.emit(row, "Monitor stopped after three errors. Check the source.", true, false);

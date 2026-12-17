@@ -44,6 +44,18 @@ export type HumanRequestStoreOptions = {
   secretRateLimitWindowMs?: number;
 };
 
+function requestSession(db: Database, input: HumanRequestInput) {
+  const thread = input.origin.chat_thread_id;
+  if (!thread || !tableExists(db, "chat_threads")) return thread;
+  // Keep the request id and reply target intact while grouping delegated work with its parent.
+  return (
+    db
+      .query<{ parent: string | null }, [string]>(
+        "SELECT CASE WHEN json_valid(data) THEN json_extract(data,'$.spawnedBy.sessionId') END AS parent FROM chat_threads WHERE id=?",
+      )
+      .get(thread)?.parent ?? thread
+  );
+}
 /**
  * The folder a request came from, for a label when no project owns it. Only
  * server-known folders count: agent-supplied paths must never become titles.
@@ -126,6 +138,7 @@ export class HumanRequestStore {
       {
         type: "human.request",
         source_key: `human:${id}`,
+        session_id: requestSession(this.db, input),
         source_id: id,
         title:
           input.title ??

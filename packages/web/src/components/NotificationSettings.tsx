@@ -1,5 +1,8 @@
 import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orcai/core/push";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, BellOff, Send, Trash2, Volume2 } from "lucide-react";
+import { useState } from "react";
+import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -71,6 +74,42 @@ function TopicToggles({ device }: { device: PushDevice }) {
   );
 }
 
+function ExternalSessions() {
+  const [pending, setPending] = useState<boolean | null>(null);
+  const client = useQueryClient();
+  const preferences = useQuery({ queryKey: ["workspace-preferences"], queryFn: api.settings.get });
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.settings.save({ notify_external_sessions: enabled }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["workspace-preferences"] }),
+    onSettled: () => setPending(null),
+  });
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-2">
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            data-testid="notification-external"
+            disabled={!preferences.data || save.isPending}
+            checked={pending ?? preferences.data?.notify_external_sessions ?? false}
+            onChange={(e) => {
+              setPending(e.target.checked);
+              save.mutate(e.target.checked);
+            }}
+          />
+          Also notify for sessions started outside ORC
+        </label>
+        <HelpPopover label="External sessions" testId="notification-external-help">
+          Applies to this workspace. By default only sessions started or resumed in ORC send alerts.
+          External sessions remain visible in Sessions.
+        </HelpPopover>
+      </div>
+      {(save.error || preferences.error) && (
+        <p role="alert">{(save.error ?? preferences.error)?.message}</p>
+      )}
+    </div>
+  );
+}
 function SoundSettings() {
   const prefs = useNotificationPrefs();
   const projects = useProjects({ status: "active" });
@@ -89,8 +128,8 @@ function SoundSettings() {
       <div className="flex items-center gap-1">
         <h3 className="text-sm font-medium">Sound</h3>
         <HelpPopover label="Sound" testId="notification-sound-help">
-          A short chime plays in this browser when work needs you. Completed work stays silent;
-          updates remain in the notification menu.
+          Sound is off by default. Enable it to hear a short chime when work needs you. Completed
+          work stays silent.
         </HelpPopover>
       </div>
       <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0 [@media(pointer:coarse)]:min-h-11">
@@ -232,6 +271,7 @@ export function NotificationSettings() {
           {error}
         </p>
       )}
+      <ExternalSessions />
       <SoundSettings />
       {others.length > 0 && (
         <div className="mt-6">
