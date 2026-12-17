@@ -1,3 +1,4 @@
+import { signalProcessGroup, windowsJobGroup } from "@orcai/core/background-jobs";
 import {
   execHostFor,
   type HostProcess,
@@ -60,6 +61,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     settle = resolve;
   });
   let releaseRun = settle;
+  let group: ReturnType<typeof windowsJobGroup>;
   const runId = opts.runId ?? ulid();
   // The API trigger path pre-creates the run row as "pending" before calling
   // us, so a row to mark "failed" exists even if setup below throws.
@@ -345,6 +347,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         stdin: stdinBytes,
       });
     } else {
+      group = windowsJobGroup();
       const local = Bun.spawn({
         cmd: argv,
         cwd: opts.execution?.cwd ?? commandDirectory ?? process.cwd(),
@@ -352,18 +355,23 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         stdout: "pipe",
         stderr: "pipe",
         stdin: stdinBytes,
-        timeout,
-        killSignal: "SIGKILL",
+        // On Windows the timer below must stop the tree before the shell exits.
+        ...(process.platform === "win32" ? {} : { timeout, killSignal: "SIGKILL" as const }),
         windowsHide: true,
         detached: process.platform !== "win32",
       });
+      group?.attach(local.pid);
       handle = {
         proc: local,
         kill: () => {
-          try {
-            if (process.platform === "win32") local.kill();
-            else process.kill(-local.pid, "SIGKILL");
-          } catch {}
+          if (group) {
+            if (!group.terminate() && local.exitCode === null)
+              signalProcessGroup(local.pid, "SIGKILL");
+          } else {
+            try {
+              process.kill(-local.pid, "SIGKILL");
+            } catch {}
+          }
         },
       };
     }
@@ -557,6 +565,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     logger.error(`Job run ${runId} crashed: ${msg}`);
     throw new Error(msg);
   } finally {
+    group?.close();
     releaseRun();
     if (runRowExists) {
       try {
