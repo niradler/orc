@@ -819,7 +819,6 @@ export function HistoryRow({
   const tab = entry.kind === "local" ? entry.tab : null;
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
-  const status = AGENT_STATES[state].label;
   const live = entry.kind === "native" ? entry.session : null;
   const testId = terminal
     ? "chat-open-terminal"
@@ -918,9 +917,6 @@ export function HistoryRow({
         </button>
         <span className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=delayed-open]]:opacity-100 has-[[data-state=instant-open]]:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100">
           <HelpPopover label={entry.title} testId="chat-session-details" side="bottom">
-            <p className="mb-1 font-medium">
-              {agent || "Unknown provider"} · {status}
-            </p>
             <SessionHistoryDetails entry={entry} state={state} />
           </HelpPopover>
         </span>

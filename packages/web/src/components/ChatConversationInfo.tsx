@@ -293,24 +293,29 @@ function SessionTools({ tools, started }: { tools: AgentCapabilities["tools"]; s
       </span>
     );
   const groups = [
-    ...(tools.builtin ? [{ name: "Built-in", status: undefined, tools: tools.builtin }] : []),
-    ...tools.mcp,
+    ...(tools.builtin ? [{ name: "Built-in", tools: tools.builtin }] : []),
+    ...tools.mcp.filter((server) => server.tools.length),
   ];
+  const idle = tools.mcp.filter((server) => !server.tools.length);
   return (
-    <span data-testid="chat-session-tools" className="block space-y-1">
+    <span data-testid="chat-session-tools" className="block max-h-72 space-y-1 overflow-y-auto">
       {groups.map((group) => (
         <details key={group.name} data-testid="chat-session-tool-group">
           <summary className="cursor-pointer">
             {group.name}
-            <span className="text-muted-foreground">
-              {group.status ? ` · ${group.status}` : ""} · {group.tools.length}
-            </span>
+            <span className="text-muted-foreground"> · {group.tools.length}</span>
           </summary>
           <span className="block pl-4 font-mono text-xs text-muted-foreground wrap-break-word">
-            {group.tools.join(", ") || "None"}
+            {group.tools.join(", ")}
           </span>
         </details>
       ))}
+      {idle.length > 0 && (
+        <span data-testid="chat-session-tools-idle" className="block text-muted-foreground">
+          No tools:{" "}
+          {idle.map((server) => `${server.name} (${server.status ?? "unknown"})`).join(", ")}
+        </span>
+      )}
     </span>
   );
 }

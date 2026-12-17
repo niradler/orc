@@ -107,30 +107,13 @@ export function claudeToolInventory(
       if (builtin.length < 500) builtin.push(tool);
       continue;
     }
+    const prefix = (name: string) => `mcp__${name.replace(/[^A-Za-z0-9_-]/g, "_")}__`;
     const server = mcp
-      .filter((entry) => tool.startsWith(`mcp__${entry.name}__`))
+      .filter((entry) => tool.startsWith(prefix(entry.name)))
       .sort((a, b) => b.name.length - a.name.length)[0];
     const owner = server ?? { name: parts[1] ?? "", tools: [] };
     if (!server && mcp.length < 100) mcp.push(owner);
-    if (owner.tools.length < 500) owner.tools.push(tool.slice(`mcp__${owner.name}__`.length));
+    if (owner.tools.length < 500) owner.tools.push(tool.slice(prefix(owner.name).length));
   }
   return { builtin, mcp };
-}
-
-export function codexToolInventory(servers: unknown): NonNullable<AgentCapabilities["tools"]> {
-  const list = Array.isArray(servers) ? servers : [];
-  return {
-    mcp: list.slice(0, 100).flatMap((server) => {
-      if (!server || typeof server !== "object") return [];
-      const { name, runtimeStatus, tools } = server as Record<string, unknown>;
-      if (typeof name !== "string") return [];
-      return [
-        {
-          name,
-          ...(typeof runtimeStatus === "string" ? { status: runtimeStatus } : {}),
-          tools: Object.keys(tools && typeof tools === "object" ? tools : {}).slice(0, 500),
-        },
-      ];
-    }),
-  };
 }
