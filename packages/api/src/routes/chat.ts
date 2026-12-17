@@ -174,6 +174,7 @@ import {
   inventoryInstructions,
   inventoryTools,
   requireProfile,
+  saveAgentSettings,
 } from "../sessions/agent-definitions.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
@@ -2882,8 +2883,10 @@ app.openapi(
   (c) => {
     const thread = requireThread(c.req.valid("param").id);
     const body = c.req.valid("json");
-    if (thread.assistant)
-      throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    if (thread.assistant) {
+      if (body.agentOptions !== undefined || body.sendWhileRunning !== undefined)
+        throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    }
     // Launch options rebuild the next turn, so they wait for the running one. The
     // send preference only steers the composer and applies immediately.
     if (body.agentOptions !== undefined) {
@@ -2906,6 +2909,12 @@ app.openapi(
           "This conversation is running on another process. Try again when the turn ends.",
         );
       thread.config.model = body.model;
+      if (thread.assistant) {
+        const id = thread.assistant.id;
+        const settings = { ...assistantSettings(id).settings, model: body.model };
+        if (id === ASSISTANT_ID) saveAssistantSettings(settings);
+        else saveAgentSettings(id, settings);
+      }
     }
     // A send preference is not conversation activity, so it does not reorder recents.
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();

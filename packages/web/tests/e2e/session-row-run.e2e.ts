@@ -112,7 +112,9 @@ for (const width of [1440, 390]) {
     ).toHaveCount(0);
     if (width < 640)
       expect((await rowButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
-    await rowButton.focus();
+    await rowButton.hover();
+    await expect(page.getByTestId("session-history-details")).toHaveCount(0);
+    await withRun.getByTestId("chat-session-details").click();
     const details = page.getByTestId("session-history-details");
     await expect(details).toBeVisible();
     await expect(details).toContainText("Created");

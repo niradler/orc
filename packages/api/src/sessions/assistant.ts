@@ -335,7 +335,7 @@ export function assistantLaunch(
   const launch = createHash("sha256")
     .update(
       JSON.stringify([
-        config,
+        { ...config, model: undefined },
         provider && providerEffectiveHome(provider),
         instructions,
         ...(tools ? [tools] : []),
