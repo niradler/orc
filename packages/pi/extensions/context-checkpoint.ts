@@ -37,7 +37,7 @@ export default function contextCheckpoint(pi: ExtensionAPI): void {
       name: "context_checkpoint",
       label: "Checkpoint",
       description:
-        "Replace the conversation so far with your note, to keep your context short and focused. Call it each time you finish a subtask, or once you have read output you no longer need verbatim. Everything before the checkpoint is dropped, except the original task, so the note must hold all you still need: what is done and verified, decisions and why, files changed, exact values, paths, commands and errors you will need again, and the next step.",
+        "Replace the conversation so far with a handoff note. After this call, every earlier turn is deleted except the original task and the user's latest message. You continue from the note alone, so anything left out is lost. Write it in these sections:\n## User rules\nEvery instruction, convention and constraint the user gave, quoted word for word. Copy this section forward unchanged from your previous note, then add new ones.\n## Done\nWhat is finished and how you verified it (command and result).\n## Files\nEvery file you created, changed or must read again: path and what it holds now.\n## Values\nExact numbers, IDs, paths, commands and outputs you will reuse.\n## Decisions and dead ends\nWhat you chose and why; approaches that failed, one line each, so you do not retry them.\n## Errors\nErrors seen and how each was fixed, or that it is still open.\n## Next\nThe current request in the user's words and your next step.\nStart from your previous note and update it; do not drop anything it still needs. Leave out raw tool output and anything one command can re-derive.",
       promptSnippet: "context_checkpoint: replace history with a note after each subtask",
       parameters: Type.Object({
         note: Type.String({ description: "Self-contained working state for continuing the task." }),
@@ -68,7 +68,8 @@ export default function contextCheckpoint(pi: ExtensionAPI): void {
         ...event.content,
         {
           type: "text",
-          text: `\n[porc] Your context is ${tokens} tokens. Call context_checkpoint next, with a note that carries forward the task, every convention, decision, file and value you still need, and the next step. Then continue.`,
+          text: `
+[porc] Your context is ${tokens} tokens. Call context_checkpoint now, before any other tool. Update your previous note section by section and copy its User rules forward word for word.`,
         },
       ],
     };
@@ -81,7 +82,7 @@ export default function contextCheckpoint(pi: ExtensionAPI): void {
       message: {
         customType: "context-checkpoint",
         display: false,
-        content: `Your context is ${tokens} tokens. Before anything else, call context_checkpoint with a note that carries forward every convention, rule, decision, file and value the rest of this session still needs, then handle the new message.`,
+        content: `Your context is ${tokens} tokens. Before anything else, call context_checkpoint: update your previous note section by section and copy its User rules forward word for word. Then handle the new message.`,
       },
     };
   });
