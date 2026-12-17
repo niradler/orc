@@ -128,6 +128,8 @@ describe("resource events", () => {
       const reportBaseline = reportReads;
       const quotaBaseline = quotaReads;
       await invalidateResources(client, ["usage"]);
+      expect(reportReads).toBe(reportBaseline);
+      await flushResourceChanges(client);
       expect(reportReads).toBe(reportBaseline + 1);
       expect(quotaReads).toBe(quotaBaseline);
     } finally {
