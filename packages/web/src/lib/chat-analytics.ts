@@ -1,4 +1,8 @@
-import type { ChatTurnStat, ChatTurnUsage } from "@orcai/core/chat-analytics";
+import type {
+  ChatContextBreakdownCategoryId,
+  ChatTurnStat,
+  ChatTurnUsage,
+} from "@orcai/core/chat-analytics";
 
 /** One color and label per token bucket, shared by the map, timeline strip and legends. */
 export const TOKEN_KINDS = [
@@ -11,6 +15,19 @@ export const TOKEN_KINDS = [
 
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 export type TokenKindKey = TokenKind["key"];
+
+export const CONTEXT_CATEGORY_COLORS: Record<ChatContextBreakdownCategoryId, string> = {
+  baseline: "var(--color-series-6)",
+  files: "var(--color-series-1)",
+  shell: "var(--color-series-3)",
+  skills: "var(--color-series-5)",
+  agents: "var(--color-series-4)",
+  mcp: "var(--color-series-2)",
+  web: "var(--color-progress)",
+  tools: "var(--color-warning)",
+  messages: "var(--color-primary)",
+  reasoning: "var(--color-secondary)",
+};
 
 export const OUTCOME_KEYS = [
   "completed",

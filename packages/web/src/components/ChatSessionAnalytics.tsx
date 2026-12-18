@@ -1,5 +1,7 @@
 import {
   type ChatAnalytics,
+  type ChatContextBreakdown,
+  type ChatContextBreakdownCategory,
   type ChatModelUsageStat,
   type ChatSkillStat,
   type ChatToolStat,
@@ -15,6 +17,7 @@ import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/chat-activity";
 import {
+  CONTEXT_CATEGORY_COLORS,
   formatCompactDateTime,
   formatShare,
   formatTurnClock,
@@ -40,6 +43,11 @@ const TokenMap = lazy(() =>
 const TurnStrip = lazy(() =>
   import("@/components/ChatAnalyticsCharts").then((module) => ({
     default: module.ChatTurnStrip,
+  })),
+);
+const ContextMap = lazy(() =>
+  import("@/components/ChatAnalyticsCharts").then((module) => ({
+    default: module.ChatContextMap,
   })),
 );
 
@@ -153,6 +161,12 @@ export function ChatSessionAnalytics({
   const compactions = compactionList.length;
   const peak = timeline.reduce((highest, point) => Math.max(highest, point.context_tokens), 0);
   const estimated = usage.usageSource === "estimated";
+  const breakdown = data.contextBreakdown ?? null;
+  const skillTokens = new Map(
+    (breakdown?.categories.find((category) => category.id === "skills")?.items ?? []).map(
+      (item) => [item.label, item.tokens] as const,
+    ),
+  );
   const hasTurnUsage = data.turnTimeline.some((turn) => turn.usage !== null);
   const hasTurnDuration = data.turnTimeline.some((turn) => turn.durationMs !== null);
 
@@ -278,6 +292,10 @@ export function ChatSessionAnalytics({
               tone={data.toolFailures > 0 ? "error" : undefined}
             />
           </dl>
+
+          {breakdown && breakdown.categories.length > 0 && (
+            <ContextBreakdownSection breakdown={breakdown} />
+          )}
 
           <section
             aria-labelledby="chat-analytics-tokens-heading"
@@ -558,7 +576,8 @@ export function ChatSessionAnalytics({
                 </h3>
                 <HelpPopover label="Tool analytics" testId="chat-analytics-tools-help">
                   Calls and failures are counted from the activity ORC recorded for each turn.
-                  Imported history may not mark every failure.{" "}
+                  Imported history may not mark every failure. Context tokens from file, shell,
+                  agent, MCP, web and other tools are estimated under Context breakdown.{" "}
                   {data.tools.length > 8 ? "The list shows the eight most used tools." : ""}
                 </HelpPopover>
               </div>
@@ -591,13 +610,18 @@ export function ChatSessionAnalytics({
                 </h3>
                 <HelpPopover label="Skill analytics" testId="chat-analytics-skills-help">
                   Counted from the tool calls that load a skill: Claude's Skill tool, ORC
-                  skill_read, and reads of a skill's SKILL.md file.
+                  skill_read, and reads of a skill's SKILL.md file. Tokens estimate the loaded skill
+                  text in the current context.
                 </HelpPopover>
               </div>
               {data.skills.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No skills loaded in this chat yet.</p>
               ) : (
-                <SkillTable skills={data.skills} />
+                <SkillTable
+                  skills={data.skills}
+                  tokens={skillTokens}
+                  estimated={breakdown?.estimated ?? false}
+                />
               )}
             </section>
           </div>
@@ -1118,24 +1142,182 @@ function CompactionTable({
   );
 }
 
-function SkillTable({ skills }: { skills: ChatSkillStat[] }) {
+function ContextBreakdownSection({ breakdown }: { breakdown: ChatContextBreakdown }) {
+  const estimated = breakdown.estimated;
+  return (
+    <section
+      aria-labelledby="chat-analytics-context-breakdown-heading"
+      data-testid="chat-context-breakdown"
+      className="space-y-2 border-t border-border pt-4"
+    >
+      <div className="flex items-center gap-1">
+        <h3 id="chat-analytics-context-breakdown-heading" className="text-sm font-medium">
+          Context breakdown
+        </h3>
+        <HelpPopover label="Context breakdown" testId="chat-analytics-context-breakdown-help">
+          Estimates what fills the current context from the stored transcript, then reconciles to
+          the context size the agent recorded. Select a row to see its largest files, commands,
+          skills or messages. System &amp; tools is the share left after transcript content,
+          including prompt instructions, tool definitions, compaction summaries and any content the
+          stored transcript clipped.
+        </HelpPopover>
+      </div>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {breakdown.contextTokens !== null
+          ? `Latest context ${formatTokenCount(breakdown.contextTokens, false)} tokens`
+          : `Estimated ${formatTokenCount(breakdown.totalTokens, true)} tokens from the transcript`}
+      </p>
+      {breakdown.warning && (
+        <p role="status" className="text-xs text-warning">
+          {breakdown.warning}
+        </p>
+      )}
+      <Suspense fallback={<div className="h-28 animate-pulse rounded-md bg-surface-high" />}>
+        <ContextMap breakdown={breakdown} />
+      </Suspense>
+      <div
+        data-testid="chat-context-breakdown-list"
+        className="rounded-md border border-border px-2.5 py-0.5 sm:px-3"
+      >
+        {breakdown.categories.map((category) => (
+          <ContextBreakdownRow key={category.id} category={category} estimated={estimated} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ContextBreakdownRow({
+  category,
+  estimated,
+}: {
+  category: ChatContextBreakdownCategory;
+  estimated: boolean;
+}) {
+  const color = CONTEXT_CATEGORY_COLORS[category.id];
+  const expandable = category.items.length > 0;
+  const tokens = formatTokenCount(category.tokens, estimated);
+  const share = formatShare(category.share);
+  const content = (
+    <>
+      {expandable ? (
+        <ChevronDown
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+        />
+      ) : (
+        <span className="size-3.5 shrink-0" />
+      )}
+      <span
+        aria-hidden="true"
+        className="size-2 shrink-0 rounded-full"
+        style={{ background: color }}
+      />
+      <span className="min-w-0 flex-1 truncate text-on-surface" title={category.label}>
+        {category.label}
+      </span>
+      <span
+        aria-hidden="true"
+        className="hidden h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-muted sm:block sm:w-24"
+      >
+        <span
+          className="block h-full rounded-full"
+          style={{
+            width: `${Math.min(100, Math.max(0, category.share * 100))}%`,
+            background: color,
+          }}
+        />
+      </span>
+      <span className="w-10 shrink-0 text-right font-medium text-on-surface tabular-nums">
+        {tokens}
+      </span>
+      <span className="w-11 shrink-0 text-right text-muted-foreground tabular-nums">{share}</span>
+    </>
+  );
+  if (!expandable) {
+    return (
+      <div
+        data-testid="chat-context-category"
+        data-category={category.id}
+        className="flex min-h-11 items-center gap-2 border-t border-border/60 py-1.5 text-xs first:border-t-0 sm:min-h-8"
+      >
+        {content}
+      </div>
+    );
+  }
+  return (
+    <details
+      data-testid="chat-context-category"
+      data-category={category.id}
+      className="group border-t border-border/60 first:border-t-0"
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-1.5 text-xs hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus sm:min-h-8 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        {content}
+      </summary>
+      <ul className="space-y-1 border-t border-border/60 px-2 py-2 text-xs tabular-nums">
+        {category.items.map((item) => (
+          <li
+            key={item.label}
+            data-testid="chat-context-item"
+            className="flex min-w-0 items-baseline justify-between gap-3 text-muted-foreground"
+          >
+            <span
+              className="min-w-0 truncate font-mono text-[11px] text-on-surface"
+              title={item.label}
+            >
+              {item.label}
+            </span>
+            <span className="shrink-0 whitespace-nowrap">
+              {item.count > 1 && (
+                <span className="mr-1.5 text-muted-foreground">x{count.format(item.count)}</span>
+              )}
+              <span className="text-on-surface">{formatTokenCount(item.tokens, estimated)}</span>
+            </span>
+          </li>
+        ))}
+        {category.itemTotal > category.items.length && (
+          <li className="text-muted-foreground">
+            + {count.format(category.itemTotal - category.items.length)} more
+          </li>
+        )}
+      </ul>
+    </details>
+  );
+}
+
+function SkillTable({
+  skills,
+  tokens,
+  estimated,
+}: {
+  skills: ChatSkillStat[];
+  tokens: Map<string, number>;
+  estimated: boolean;
+}) {
   return (
     <table data-testid="chat-skill-table" className="w-full text-xs tabular-nums">
       <thead>
         <tr className="text-left text-muted-foreground">
           <th className="pb-1 font-normal">Skill</th>
           <th className="pb-1 text-right font-normal">Loads</th>
+          <th className="pb-1 text-right font-normal">Tokens</th>
         </tr>
       </thead>
       <tbody>
-        {skills.map((skill) => (
-          <tr key={skill.name} data-testid="chat-skill-row" className="border-t border-border/60">
-            <td className="max-w-56 truncate py-1.5 font-mono text-xs" title={skill.name}>
-              {skill.name}
-            </td>
-            <td className="py-1.5 text-right">{count.format(skill.loads)}</td>
-          </tr>
-        ))}
+        {skills.map((skill) => {
+          const skillTokenCount = tokens.get(skill.name);
+          return (
+            <tr key={skill.name} data-testid="chat-skill-row" className="border-t border-border/60">
+              <td className="max-w-56 truncate py-1.5 font-mono text-xs" title={skill.name}>
+                {skill.name}
+              </td>
+              <td className="py-1.5 text-right">{count.format(skill.loads)}</td>
+              <td className="py-1.5 text-right text-muted-foreground">
+                {skillTokenCount === undefined ? "-" : formatTokenCount(skillTokenCount, estimated)}
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );

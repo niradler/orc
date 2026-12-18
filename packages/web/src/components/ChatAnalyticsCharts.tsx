@@ -1,4 +1,9 @@
-import type { ChatContextAnalytics, ChatTurnStat, ChatTurnUsage } from "@orcai/core/chat-analytics";
+import type {
+  ChatContextAnalytics,
+  ChatContextBreakdown,
+  ChatTurnStat,
+  ChatTurnUsage,
+} from "@orcai/core/chat-analytics";
 import { useState } from "react";
 import {
   Area,
@@ -18,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/chat-activity";
 import {
+  CONTEXT_CATEGORY_COLORS,
   formatCompactDateTime,
   formatShare,
   formatTurnClock,
@@ -188,6 +194,56 @@ export function ChatTokenMap({
           </span>
         ))}
       </figcaption>
+    </figure>
+  );
+}
+
+// ============================================================================
+// CONTEXT MAP (treemap of what fills the current context)
+// ============================================================================
+
+export function ChatContextMap({ breakdown }: { breakdown: ChatContextBreakdown }) {
+  const items = breakdown.categories.filter((category) => category.tokens > 0);
+  if (!items.length) return null;
+  const data: TokenMapDatum[] = items.map((category) => ({
+    name: category.label,
+    value: category.tokens,
+    color: CONTEXT_CATEGORY_COLORS[category.id],
+    share: category.share,
+  }));
+  const estimated = breakdown.estimated;
+  return (
+    <figure data-testid="chat-context-map" className="w-full min-w-0">
+      <div className="h-28 w-full min-w-0 rounded-md border border-border bg-surface p-1.5 sm:h-32">
+        <ResponsiveContainer width="100%" height="100%">
+          <Treemap
+            data={data}
+            dataKey="value"
+            nameKey="name"
+            aspectRatio={1.618}
+            nodeGap={2}
+            isAnimationActive={false}
+            content={(node) => tokenTile(node, estimated)}
+          >
+            <Tooltip
+              content={({ active, payload }) => {
+                const datum = active
+                  ? (payload?.[0]?.payload as TokenMapDatum | undefined)
+                  : undefined;
+                if (!datum) return null;
+                return (
+                  <div className={TOOLTIP_CLASS}>
+                    <p className="font-medium text-on-surface">{datum.name}</p>
+                    <p>
+                      {formatTokenCount(datum.value, estimated)} tokens · {formatShare(datum.share)}
+                    </p>
+                  </div>
+                );
+              }}
+            />
+          </Treemap>
+        </ResponsiveContainer>
+      </div>
     </figure>
   );
 }

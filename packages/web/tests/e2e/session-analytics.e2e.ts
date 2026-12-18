@@ -267,6 +267,81 @@ function buildAnalytics(now: number) {
         ],
       },
     },
+    contextBreakdown: {
+      contextTokens: 48_000,
+      estimatedTokens: 46_500,
+      totalTokens: 48_000,
+      estimated: false,
+      warning: null,
+      categories: [
+        {
+          id: "baseline",
+          label: "System & tools",
+          tokens: 16_000,
+          share: 16_000 / 48_000,
+          count: 1,
+          items: [],
+          itemTotal: 0,
+        },
+        {
+          id: "files",
+          label: "Files",
+          tokens: 12_400,
+          share: 12_400 / 48_000,
+          count: 4,
+          items: [
+            { label: "src/cart/total.ts", tokens: 9_200, count: 3 },
+            { label: "src/cart/rounding.test.ts", tokens: 3_200, count: 1 },
+          ],
+          itemTotal: 2,
+        },
+        {
+          id: "shell",
+          label: "Shell",
+          tokens: 8_600,
+          share: 8_600 / 48_000,
+          count: 3,
+          items: [
+            { label: "bun test src/cart", tokens: 6_100, count: 2 },
+            { label: "git status", tokens: 2_500, count: 1 },
+          ],
+          itemTotal: 2,
+        },
+        {
+          id: "skills",
+          label: "Skills",
+          tokens: 5_400,
+          share: 5_400 / 48_000,
+          count: 1,
+          items: [{ label: "orc-sdlc", tokens: 5_400, count: 1 }],
+          itemTotal: 1,
+        },
+        {
+          id: "messages",
+          label: "Messages",
+          tokens: 4_000,
+          share: 4_000 / 48_000,
+          count: 6,
+          items: [
+            {
+              label: "User: Switch to Opus and write the fix plus tests.",
+              tokens: 2_400,
+              count: 3,
+            },
+          ],
+          itemTotal: 6,
+        },
+        {
+          id: "reasoning",
+          label: "Reasoning",
+          tokens: 1_600,
+          share: 1_600 / 48_000,
+          count: 2,
+          items: [{ label: "Checked the rounding boundary", tokens: 1_600, count: 1 }],
+          itemTotal: 1,
+        },
+      ],
+    },
   };
 }
 
@@ -303,6 +378,35 @@ for (const viewport of [
     await expect(dialog.getByTestId("chat-analytics-cache-hit-rate")).toContainText("83.4%");
     await expect(dialog.getByTestId("chat-analytics-cache-savings")).toContainText("$1.24");
     await expect(dialog.getByTestId("chat-analytics-total-cost")).toContainText("$0.97+");
+
+    const breakdown = dialog.getByTestId("chat-context-breakdown");
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).toContainText("Latest context 48k tokens");
+    await expect(breakdown.getByTestId("chat-context-map")).toBeVisible();
+    await expect(breakdown).toContainText("System & tools");
+    await expect(breakdown).toContainText("Files");
+    await expect(breakdown).toContainText("Shell");
+    await expect(breakdown).toContainText("Skills");
+    await expect(breakdown).toContainText("12k");
+    const filesRow = breakdown.locator(
+      '[data-testid="chat-context-category"][data-category="files"]',
+    );
+    await filesRow.locator("summary").click();
+    await expect(filesRow).toContainText("src/cart/total.ts");
+    await expect(filesRow).toContainText("x3");
+    if (CAPTURE_DIR) {
+      await breakdown.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-breakdown.png`,
+        animations: "disabled",
+      });
+    }
+
+    const skillTable = dialog.getByTestId("chat-skill-table");
+    await skillTable.scrollIntoViewIfNeeded();
+    await expect(skillTable).toContainText("orc-sdlc");
+    await expect(skillTable).toContainText("5k");
 
     const tokenMap = dialog.getByTestId("chat-token-map");
     await expect(tokenMap).toBeVisible();
@@ -377,11 +481,13 @@ for (const viewport of [
     const exported = JSON.parse(await readFile(downloadPath, "utf8"));
     expect(exported.messages).toBe(6);
     expect(exported.usage.totals.total).toBe(200_200);
+    expect(exported.contextBreakdown.categories[0].id).toBe("baseline");
 
     await dialog.getByTestId("chat-analytics-raw-toggle").click();
     const raw = dialog.getByTestId("chat-analytics-raw");
     await expect(raw).toBeVisible();
     await expect(raw).toContainText('"messages": 6');
+    await expect(raw).toContainText('"contextBreakdown"');
     await expect(raw).toContainText('"turnTimeline"');
     await dialog.getByTestId("chat-analytics-raw-toggle").click();
     await expect(dialog.getByTestId("chat-analytics-total-tokens")).toContainText("200k");

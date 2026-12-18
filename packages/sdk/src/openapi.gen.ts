@@ -4817,7 +4817,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent. */
+        /** @description Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent. */
         get: {
             parameters: {
                 query?: never;
@@ -5008,6 +5008,28 @@ export interface paths {
                                         output_tokens: number | null;
                                     }[] | null;
                                 };
+                            } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
                             } | null;
                         };
                     };
@@ -29663,6 +29685,28 @@ export interface paths {
                                         output_tokens: number | null;
                                     }[] | null;
                                 };
+                            } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
                             } | null;
                         };
                     };

@@ -247,7 +247,7 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
 | `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model, effort, runtime options, native tool allowlist, permission mode and handoff thresholds |
 | `POST` | `/chat/assistant/thread` | The current ORC Assistant session, created on first use |
-| `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
+| `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context breakdown, cache and compaction analytics |
 | `POST` | `/chat/stream` | Stream a chat turn |
 | `GET` `POST` | `/terminals` | List / start terminals |
 | `GET` `PATCH` `DELETE` | `/terminals/{id}` | Read / rename / kill |
