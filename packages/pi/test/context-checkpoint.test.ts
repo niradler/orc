@@ -3,6 +3,7 @@ import { checkpointView } from "../extensions/context-checkpoint.js";
 
 const user = (content: string) => ({ role: "user", content, timestamp: 1 });
 const tool = (content: string) => ({ role: "toolResult", content, timestamp: 1 });
+const saved = { ...tool("saved"), toolCallId: "c", toolName: "context_checkpoint", isError: false };
 const assistant = (...content: object[]) => ({ role: "assistant", content, timestamp: 1 });
 const checkpoint = (note: string) =>
   assistant(
@@ -16,18 +17,31 @@ describe("checkpointView", () => {
     expect(checkpointView(history)).toBe(history);
   });
 
+  test("a pending, failed, mismatched or blank checkpoint cannot hide history", () => {
+    const start = [user("task"), tool("essential context")];
+    for (const tail of [
+      [checkpoint("note")],
+      [checkpoint("note"), { ...saved, isError: true }],
+      [checkpoint("note"), { ...saved, toolCallId: "other" }],
+      [checkpoint(" "), saved],
+    ]) {
+      const history = [...start, ...tail];
+      expect(checkpointView(history)).toBe(history);
+    }
+  });
+
   test("keeps the task, the latest note and everything after the latest checkpoint", () => {
     const history = [
       user("task"),
       assistant({ type: "toolCall", id: "a", name: "bash", arguments: {} }),
       tool("huge output"),
       checkpoint("first"),
-      tool("saved"),
+      saved,
       assistant({ type: "toolCall", id: "b", name: "bash", arguments: {} }),
       tool("more output"),
       user("next request"),
       checkpoint("second"),
-      tool("saved"),
+      saved,
       assistant({ type: "text", text: "next" }),
     ];
     const view = checkpointView(history);

@@ -1,28 +1,48 @@
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-type Message = { role: string };
+type Message = { role: string; toolCallId?: string; toolName?: string; isError?: boolean };
 type Parts = { content: Block[]; timestamp?: number };
-type Block = { type: string; name?: string; arguments?: { note?: unknown } };
+type Block = { type: string; id?: string; name?: string; arguments?: { note?: unknown } };
 
 export function checkpointView<T extends Message>(messages: T[]): T[] {
-  const at = messages.findLastIndex(
-    (m) =>
-      m.role === "assistant" &&
-      Array.isArray((m as unknown as Parts).content) &&
-      (m as unknown as Parts).content.some(
-        (b) => b.type === "toolCall" && b.name === "context_checkpoint",
-      ),
-  );
-  if (at < 0) return messages;
+  let at = -1;
+  let note: string | undefined;
+  const saved = new Set<string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message) continue;
+    if (message.role === "toolResult") {
+      if (
+        message.toolName === "context_checkpoint" &&
+        message.toolCallId &&
+        message.isError === false
+      )
+        saved.add(message.toolCallId);
+      continue;
+    }
+    const content = (message as unknown as Parts).content;
+    if (message.role === "assistant" && Array.isArray(content)) {
+      const block = content.findLast(
+        (b) => b.type === "toolCall" && b.name === "context_checkpoint" && b.id && saved.has(b.id),
+      );
+      const value = block?.arguments?.note;
+      if (typeof value === "string" && value.trim()) {
+        at = i;
+        note = value;
+        break;
+      }
+    }
+    saved.clear();
+  }
+  if (at < 0 || !note) return messages;
   const call = messages[at] as unknown as T & Parts;
-  const note = call.content.find((b) => b.name === "context_checkpoint")?.arguments?.note;
   const users = messages.slice(0, at).filter((m) => m.role === "user");
   const task = users[0];
   const current = users.length > 1 ? users.slice(-1) : [];
   const noteMessage = {
     role: "user",
-    content: `Checkpoint note. Earlier turns were removed and this note replaces them:\n\n${String(note ?? "")}`,
+    content: `Checkpoint note. Earlier turns were removed and this note replaces them:\n\n${note}`,
     timestamp: call.timestamp,
   } as unknown as T;
   const stripped = { ...call, content: call.content.filter((b) => b.type !== "thinking") };
@@ -40,7 +60,11 @@ export default function contextCheckpoint(pi: ExtensionAPI): void {
         "Replace the conversation so far with a handoff note. After this call, every earlier turn is deleted except the original task and the user's latest message. You continue from the note alone, so anything left out is lost. Write it in these sections:\n## User rules\nEvery instruction, convention and constraint the user gave, quoted word for word. Copy this section forward unchanged from your previous note, then add new ones.\n## Done\nWhat is finished and how you verified it (command and result).\n## Files\nEvery file you created, changed or must read again: path and what it holds now.\n## Values\nExact numbers, IDs, paths, commands and outputs you will reuse.\n## Decisions and dead ends\nWhat you chose and why; approaches that failed, one line each, so you do not retry them.\n## Errors\nErrors seen and how each was fixed, or that it is still open.\n## Next\nThe current request in the user's words and your next step.\nStart from your previous note and update it; do not drop anything it still needs. Leave out raw tool output and anything one command can re-derive.",
       promptSnippet: "context_checkpoint: replace history with a note after each subtask",
       parameters: Type.Object({
-        note: Type.String({ description: "Self-contained working state for continuing the task." }),
+        note: Type.String({
+          minLength: 1,
+          pattern: "\\S",
+          description: "Self-contained working state for continuing the task.",
+        }),
       }),
       async execute(_id, params) {
         return {
