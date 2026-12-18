@@ -1,11 +1,11 @@
 import base64
 import secrets
 import unittest
+from types import SimpleNamespace
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-from radio import Session
+from radio import Outbox, Session, controls
 
 
 class RadioTest(unittest.TestCase):
@@ -40,6 +40,49 @@ class RadioTest(unittest.TestCase):
         self.assertEqual(self.link.unpack(packet), b"status")
         with self.assertRaises(InvalidTag):
             self.link.unpack(packet)
+
+
+class SchedulingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_replies_precede_latest_snapshot_in_order(self):
+        box = Outbox()
+        box.put(b'{"sessions":{},"t":1}')
+        box.put(b'{"ack":"respond","seq":4}')
+        box.put(b'{"sessions":{},"t":2}')
+        box.put(b'{"ack":"read","seq":5}')
+        self.assertEqual(await box.get(), b'{"ack":"respond","seq":4}')
+        self.assertEqual(await box.get(), b'{"ack":"read","seq":5}')
+        self.assertEqual(await box.get(), b'{"sessions":{},"t":2}')
+        self.assertFalse(box.ready.is_set())
+
+
+class ControlTests(unittest.TestCase):
+    def test_false_and_zero_are_not_omitted(self):
+        self.assertEqual(
+            controls(SimpleNamespace(volume=0, sleep=False, mute=False)),
+            [
+                {"cmd": "control", "field": "volume", "value": 0},
+                {"cmd": "control", "field": "mute", "value": False},
+                {"cmd": "control", "field": "sleep", "value": False},
+            ],
+        )
+
+    def test_chime_is_explicit_and_last(self):
+        self.assertEqual(controls(SimpleNamespace(chime=None)), [])
+        self.assertEqual(
+            [
+                item["field"]
+                for item in controls(
+                    SimpleNamespace(
+                        chime=True,
+                        volume=80,
+                        mute=False,
+                        brightness=90,
+                        orientation="portrait",
+                    )
+                )
+            ],
+            ["volume", "brightness", "orientation", "mute", "chime"],
+        )
 
 
 if __name__ == "__main__":

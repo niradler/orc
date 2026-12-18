@@ -2,6 +2,7 @@
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <atomic>
 #include <mbedtls/base64.h>
 #include <mbedtls/gcm.h>
 
@@ -16,6 +17,7 @@ NimBLECharacteristic *channel, *hello;
 WiFiServer server(7718, 1);
 WiFiClient client;
 uint32_t lastWifi;
+std::atomic<uint16_t> notifySize{20};
 QueueHandle_t queue;
 struct Packet {
   uint16_t size;
@@ -119,9 +121,10 @@ struct Session {
       client.print(wire);
       return;
     }
-    for (size_t i = 0; i < wire.length(); i += 20) {
+    const size_t width = notifySize.load();
+    for (size_t i = 0; i < wire.length(); i += width) {
       channel->notify((const uint8_t *)wire.c_str() + i,
-                      std::min(size_t(20), wire.length() - i));
+                      std::min(width, wire.length() - i));
       delay(10);
     }
   }
@@ -133,7 +136,16 @@ String nonce() {
 }
 class Callbacks : public NimBLEServerCallbacks,
                   public NimBLECharacteristicCallbacks {
+  void onConnect(NimBLEServer *server, ble_gap_conn_desc *conn) override {
+    // 15–30 ms, no skipped connection events, 5 s supervision timeout.
+    server->updateConnParams(conn->conn_handle, 12, 24, 0, 500);
+  }
+  void onMTUChange(uint16_t mtu, ble_gap_conn_desc *) override {
+    if (mtu >= 23)
+      notifySize.store(std::min<int>(240, mtu - 3));
+  }
   void onConnect(NimBLEServer *) override {
+    notifySize.store(20);
     String challenge = nonce();
     Packet p = {};
     memcpy(p.bytes, challenge.c_str(), 24);
@@ -158,6 +170,22 @@ const char *linkName(Link l) {
 String stationAddress() {
   return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
 }
+bool configureNetwork(JsonObjectConst config) {
+  if (!config["ssid"].is<const char *>() || !config["pass"].is<const char *>())
+    return false;
+  JsonString name = config["ssid"], password = config["pass"];
+  if (name.size() < 1 || name.size() > 32 || password.size() < 8 ||
+      password.size() > 63 || strlen(name.c_str()) != name.size() ||
+      strlen(password.c_str()) != password.size())
+    return false;
+  // Use one record so a power interruption cannot mix two networks.
+  String record;
+  serializeJson(config, record);
+  if (record.length() > 768 ||
+      prefs.putString("network", record) != record.length())
+    return false;
+  return true;
+}
 bool pairDevice(JsonObjectConst config) {
   const char *k = config["key"] | "";
   uint8_t decoded[32];
@@ -172,6 +200,7 @@ bool pairDevice(JsonObjectConst config) {
     return false;
   if (prefs.putBytes("key", decoded, 32) != 32)
     return false;
+  prefs.putString("network", "");
   prefs.putString("ssid", name);
   prefs.putString("pass", password);
   return true;
@@ -182,13 +211,14 @@ void beginLinks() {
            prefs.getBytes("key", key, 32) == 32;
   if (!paired)
     return;
-  queue = xQueueCreate(16, sizeof(Packet));
+  queue = xQueueCreate(32, sizeof(Packet));
   NimBLEDevice::init("ORC Buddy");
   auto *s = NimBLEDevice::createServer();
   s->setCallbacks(&callbacks, false);
   auto *service = s->createService(serviceId);
   channel = service->createCharacteristic(
-      channelId, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);
+      channelId, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
+                     NIMBLE_PROPERTY::NOTIFY);
   channel->setCallbacks(&callbacks);
   hello = service->createCharacteristic(helloId, NIMBLE_PROPERTY::READ);
   service->start();
@@ -197,11 +227,20 @@ void beginLinks() {
   ad->setScanResponse(true);
   ad->start();
   String name = prefs.getString("ssid", "");
+  String password = prefs.getString("pass", "");
+  String record = prefs.getString("network", "");
+  if (record.length()) {
+    StaticJsonDocument<1024> network;
+    if (deserializeJson(network, record))
+      return;
+    name = network["ssid"].as<String>();
+    password = network["pass"].as<String>();
+  }
   if (name.length()) {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
-    WiFi.begin(name.c_str(), prefs.getString("pass", "").c_str());
+    WiFi.begin(name.c_str(), password.c_str());
     server.begin();
   }
 }

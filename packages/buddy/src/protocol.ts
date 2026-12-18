@@ -60,7 +60,7 @@ export const BuddySnapshotSchema = z
           })
           .strict(),
       )
-      .max(6),
+      .max(50),
     unread: z.number().int().nonnegative(),
     tokens_today: z.number().int().nonnegative().nullable(),
   })
@@ -68,10 +68,12 @@ export const BuddySnapshotSchema = z
 export type BuddySnapshot = z.infer<typeof BuddySnapshotSchema>;
 
 /** Device → bridge. Every command expects a matching ack. */
+const actionSeq = z.number().int().min(1).max(0xffffffff).optional();
 export const BuddyCommandSchema = z.discriminatedUnion("cmd", [
   z
     .object({
       cmd: z.literal("respond"),
+      seq: actionSeq,
       id: z.string().min(1).max(300),
       decision: z.enum(["approve", "deny"]),
     })
@@ -79,17 +81,19 @@ export const BuddyCommandSchema = z.discriminatedUnion("cmd", [
   z
     .object({
       cmd: z.literal("answer"),
+      seq: actionSeq,
       id: z.string().min(1).max(300),
       choice: z.string().min(1).max(2000),
     })
     .strict(),
-  z.object({ cmd: z.literal("read"), id: z.string().min(1).max(300) }).strict(),
+  z.object({ cmd: z.literal("read"), seq: actionSeq, id: z.string().min(1).max(300) }).strict(),
   z.object({ cmd: z.literal("ping") }).strict(),
 ]);
 export type BuddyCommand = z.infer<typeof BuddyCommandSchema>;
 
 export const BuddyAckSchema = z
   .object({
+    seq: actionSeq,
     ack: z.string().min(1).max(40),
     ok: z.boolean(),
     error: z.string().max(300).optional(),

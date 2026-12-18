@@ -45,7 +45,20 @@ int item = 0, choice = 0, notice = 0;
 uint32_t received, drawn, pressed, toastAt, lastTap;
 bool connected = false, muted = true, down = false, waiting = false,
      dirty = true, hasTouch = false;
-String toast, decision, selected, requestCopy;
+String toast, decision, selected, requestCopy, pendingCommand, pendingId;
+uint32_t actionSeq = 0, lastResultMs = 0;
+bool uncertain = false;
+// Keep submitted inbox actions locked until ORC stops offering them, even if
+// their result arrives before the next feed update or the link drops.
+String submitted[20];
+bool submittedAlready(const String &id) {
+  if (id.isEmpty())
+    return false;
+  for (const auto &entry : submitted)
+    if (entry == id)
+      return true;
+  return false;
+}
 int16_t startX, startY;
 constexpr uint16_t bg = 0x0863, panel = 0x1106, dim = 0x9517, white = 0xefdf,
                    mint = 0x4f79, blue = 0x655f, amber = 0xfe0a, red = 0xfb70,
@@ -279,6 +292,7 @@ void details() {
     safe = wrap(prompt, promptY, layout.wide ? 3 : 5) &&
            r["actionable"].as<bool>() && printable(header) &&
            canvas.textWidth(header, 2) <= layout.content();
+    safe = safe && !submittedAlready(r["id"].as<String>());
     bool approval = r["kind"] == "approval";
     String option = r["choices"][choice] | "";
     if (!approval && (!printable(option) ||
@@ -339,7 +353,15 @@ void draw() {
     home();
   else
     details();
-  if (toast.length()) {
+  if (waiting) {
+    int y = layout.height() / 2;
+    box(layout.half() - 109, y - 35, 218, 70, panel);
+    text(millis() - lastTap < 2500 ? "Sending..." : "Waiting for ORC",
+         layout.half(), y - 12, mint, 4);
+    text("No need to tap again", layout.half(), y + 14, white);
+    box(layout.half() - 88 + int((millis() - lastTap) / 10 % 135), y + 27, 42,
+        3, mint, 1);
+  } else if (toast.length()) {
     if (millis() - toastAt < 2000) {
       box(layout.half() - 104, layout.height() / 2 - 25, 208, 50, blue);
       text(toast, layout.half(), layout.height() / 2, ink);
@@ -352,6 +374,24 @@ void draw() {
 }
 void sendCommand(String cmd, String id) {
   StaticJsonDocument<1024> doc;
+  if (waiting || (uncertain && pendingId == id))
+    return;
+  if (cmd != "read") {
+    if (submittedAlready(id))
+      return;
+    for (auto &entry : submitted) {
+      if (entry.isEmpty()) {
+        entry = id;
+        break;
+      }
+    }
+  }
+  pendingCommand = cmd;
+  pendingId = id;
+  uncertain = false;
+  if (!++actionSeq)
+    ++actionSeq;
+  doc["seq"] = actionSeq;
   doc["cmd"] = cmd;
   doc["id"] = id;
   if (cmd == "respond")
@@ -362,23 +402,82 @@ void sendCommand(String cmd, String id) {
   serializeJson(doc, out);
   waiting = true;
   lastTap = millis();
-  reply(active, out);
-  message("Sending...");
   page = Home;
+  toast = "";
+  draw();
+  reply(active, out);
+}
+int brightness = 100;
+bool sleeping = false;
+void backlight() { ledcWrite(0, sleeping ? 0 : (brightness * 255 + 50) / 100); }
+void rotateDisplay(bool wide) {
+  if (wide == layout.wide)
+    return;
+  bool prior = layout.wide;
+  if (orient(wide))
+    displayPrefs.putBool("wide", layout.wide);
+  else if (!orient(prior))
+    ESP.restart();
+  if (page == Confirm)
+    page = Inbox;
+  safe = false;
+  requestCopy = "";
+  down = false;
+
+  dirty = true;
+}
+void setSleeping(bool value) {
+  sleeping = value;
+  if (value) {
+    page = Home;
+    requestCopy = "";
+    safe = false;
+    down = false;
+  }
+  dirty = true;
+  backlight();
+}
+bool control(JsonObjectConst d) {
+  const char *field = d["field"] | "";
+  auto v = d["value"];
+  if (d.size() != 3 || !d.containsKey("value"))
+    return false;
+  if (!strcmp(field, "volume") && v.is<int>()) {
+    if (!sound::setVolume(v.as<int>()))
+      return false;
+    displayPrefs.putUChar("volume", sound::volume);
+    return true;
+  }
+  if (!strcmp(field, "mute") && v.is<bool>()) {
+    muted = v.as<bool>();
+    dirty = true;
+    return true;
+  }
+  if (!strcmp(field, "chime") && v == true && v.is<bool>() && sound::ready &&
+      !muted && sound::volume) {
+    return sound::chime();
+  }
+  if (!strcmp(field, "brightness") && v.is<int>() && v.as<int>() >= 1 &&
+      v.as<int>() <= 100) {
+    brightness = v.as<int>();
+    backlight();
+    return true;
+  }
+  if (!strcmp(field, "sleep") && v.is<bool>()) {
+    setSleeping(v.as<bool>());
+    return true;
+  }
+  if (!strcmp(field, "orientation") && (v == "landscape" || v == "portrait")) {
+    bool wide = v == "landscape";
+    rotateDisplay(wide);
+    return layout.wide == wide;
+  }
+  return false;
 }
 void tap(int x, int y, uint32_t duration) {
   dirty = true;
   if (y < 34 && x < 64) {
-    bool prior = layout.wide;
-    if (orient(!prior))
-      displayPrefs.putBool("wide", layout.wide);
-    else if (!orient(prior))
-      ESP.restart();
-    if (page == Confirm)
-      page = Inbox;
-    safe = false;
-    requestCopy = "";
-    down = false;
+    rotateDisplay(!layout.wide);
     return;
   }
   const int action = layout.actions(), nav = layout.nav();
@@ -391,6 +490,12 @@ void tap(int x, int y, uint32_t duration) {
   }
   if (!connected || waiting || millis() - received > 30000 || toast.length())
     return;
+  if (uncertain && page != Home && onAction &&
+      (page == Activity ? news()[notice]["id"] : tasks()[item]["id"]) ==
+          pendingId) {
+    message("Verify in ORC");
+    return;
+  }
   if (page == Home) {
     if (y >= nav && y < nav + 41) {
       page = x < layout.half() ? Inbox : Activity;
@@ -459,13 +564,44 @@ void receiveLine(const String &line, Link link) {
       Serial.println("{\"ack\":\"pair\",\"ok\":false}");
     return;
   }
+  if (d["cmd"] == "control") {
+    bool ok = control(d);
+    reply(link, ok ? R"({"ack":"control","ok":true})"
+                   : R"({"ack":"control","ok":false})");
+    return;
+  }
+  if (d["cmd"] == "network") {
+    bool ok = link == BLE && d.size() == 3 && configureNetwork(d);
+    reply(link, ok ? R"({"ack":"network","ok":true})"
+                   : R"({"ack":"network","ok":false})");
+    incoming->clear();
+    if (ok) {
+      delay(450);
+      ESP.restart();
+    }
+    return;
+  }
   if (d["cmd"] == "status") {
-    StaticJsonDocument<384> s;
+    StaticJsonDocument<768> s;
     s["ack"] = "status";
     s["ok"] = true;
     s["touch"] = hasTouch;
     s["audio"] = sound::ready;
     s["muted"] = muted;
+    s["volume"] = sound::volume;
+    s["brightness"] = brightness;
+    s["sleeping"] = sleeping;
+    int mv = 0;
+    for (int i = 0; i < 8; ++i)
+      mv += analogReadMilliVolts(PIN_BAT_ADC);
+    mv /= 4;
+    if (mv >= 3000 && mv <= 4350) {
+      s["battery_mv"] = mv;
+      s["battery_pct_estimate"] =
+          constrain(map(mv, 3300, 4200, 0, 100), 0, 100);
+    }
+    s["waiting"] = waiting;
+    s["last_result_ms"] = lastResultMs;
     s["uptime"] = millis();
     s["psram"] = ESP.getPsramSize();
     s["heap"] = ESP.getFreeHeap();
@@ -534,8 +670,14 @@ void receiveLine(const String &line, Link link) {
     return;
   }
 #endif
-  if (d["ack"].is<const char *>() && link == active && waiting) {
+  if (d["ack"].is<const char *>()) {
+    if (link != active || (!waiting && !uncertain) ||
+        d["ack"] != pendingCommand || d["seq"] != actionSeq ||
+        !d["ok"].is<bool>())
+      return;
+    lastResultMs = millis() - lastTap;
     waiting = false;
+    uncertain = false;
     message(d["ok"] ? "Saved in ORC" : "Check ORC");
     return;
   }
@@ -562,15 +704,31 @@ void receiveLine(const String &line, Link link) {
     }
   }
   std::swap(state, incoming);
+  for (auto &entry : submitted) {
+    if (entry.isEmpty())
+      continue;
+    bool visible = false;
+    for (auto r : tasks()) {
+      if (r["id"] == entry) {
+        visible = true;
+        break;
+      }
+    }
+    if (!visible)
+      entry = "";
+  }
   active = link;
   received = millis();
   connected = true;
   dirty = true;
+  if (alert && sleeping)
+    setSleeping(false);
   if (alert && !muted)
     sound::chime();
   reply(link, "{\"ack\":\"snapshot\",\"ok\":true}");
 }
 void setup() {
+  actionSeq = esp_random();
   Serial.setRxBufferSize(4096);
   Serial.begin(115200);
   pinMode(TFT_BL, OUTPUT);
@@ -589,10 +747,13 @@ void setup() {
   state = new DynamicJsonDocument(131072);
   incoming = new DynamicJsonDocument(131072);
   hasTouch = touch::begin();
-  sound::begin();
+  if (sound::begin())
+    sound::setVolume(displayPrefs.getUChar("volume", 50));
   beginLinks();
   draw();
-  digitalWrite(TFT_BL, HIGH);
+  ledcSetup(0, 5000, 8);
+  ledcAttachPin(TFT_BL, 0);
+  backlight();
   Serial.println("ORC Buddy ready");
 }
 void loop() {
@@ -604,9 +765,10 @@ void loop() {
     state->clear();
     dirty = true;
   }
-  if (waiting && now - lastTap > 6000) {
+  if (waiting && (now - lastTap > 30000 || !connected)) {
     waiting = false;
-    message("Check ORC");
+    uncertain = true;
+    message("Verify in ORC");
   }
   int16_t x, y;
   if (hasTouch && touch::read(x, y)) {
@@ -621,11 +783,14 @@ void loop() {
       startY = -100;
   } else if (down) {
     down = false;
-    if (startY >= 0 && now - pressed >= 25)
+    if (sleeping)
+      setSleeping(false);
+    else if (startY >= 0 && now - pressed >= 25)
       tap(startX, startY, now - pressed);
   }
-  if (dirty ||
-      now - drawn >= (page == Home || down || toast.length() ? 75 : 1000))
+  if (!sleeping &&
+      (dirty ||
+       now - drawn >= (page == Home || down || toast.length() ? 75 : 1000)))
     draw();
   delay(5);
 }

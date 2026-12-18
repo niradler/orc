@@ -87,9 +87,10 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
   const send = (value: unknown) => {
     if (!stopped) void transport.send(encodeLine(value));
   };
-  const ack = (command: string, ok: boolean, error?: string, data?: unknown) =>
+  const ack = (command: string, ok: boolean, error?: string, data?: unknown, seq?: number) =>
     send({
       ack: command,
+      ...(seq !== undefined ? { seq } : {}),
       ok,
       ...(error ? { error: error.slice(0, 300) } : {}),
       ...(data !== undefined ? { data } : {}),
@@ -272,6 +273,7 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
     await api.respondHuman(id, { kind: "question", answer: choice });
   }
 
+  const inFlight = new Set<string>();
   transport.onMessage((value) => {
     const ackParsed = BuddyAckSchema.safeParse(value);
     if (ackParsed.success) {
@@ -286,6 +288,14 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
       return;
     }
     const command = parsed.data;
+    const result = (ok: boolean, error?: string) =>
+      ack(command.cmd, ok, error, undefined, "seq" in command ? command.seq : undefined);
+    const key = command.cmd === "ping" ? null : command.id;
+    if (key && inFlight.has(key)) {
+      result(false, "Request already in progress.");
+      return;
+    }
+    if (key) inFlight.add(key);
     void (async () => {
       try {
         if (command.cmd !== "ping" && Date.now() - sentAt > BUDDY_LINK_TIMEOUT_MS)
@@ -304,19 +314,21 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
         }
         if (command.cmd === "respond") {
           await handleRespond(command.id, command.decision);
-          ack("respond", true);
+          result(true);
         } else if (command.cmd === "answer") {
           await handleAnswer(command.id, command.choice);
-          ack("answer", true);
+          result(true);
         } else if (command.cmd === "read") {
           await api.markRead(command.id);
-          ack("read", true);
+          result(true);
         } else {
           ack("ping", true, undefined, { t: Math.floor(Date.now() / 1000) });
         }
         if (command.cmd !== "ping") scheduleRefresh();
       } catch {
-        ack(command.cmd, false, "Action failed. Check ORC.");
+        result(false, "Action failed. Check ORC.");
+      } finally {
+        if (key) inFlight.delete(key);
       }
     })();
   });

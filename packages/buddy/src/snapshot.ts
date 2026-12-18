@@ -190,9 +190,10 @@ export function composeSnapshot(input: SnapshotInput): BuddySnapshot {
   else if (sessions.some((session) => session.status === "error")) mood = "error";
   else if ((input.celebrateUntil ?? 0) > now) mood = "celebrate";
 
+  const isUnread = (n: OrcNotification) => n.read_at === null && n.dismissed_at === null;
   const recent = [...notifications]
-    .sort((a, b) => b.created_at - a.created_at)
-    .slice(0, 6)
+    .sort((a, b) => Number(isUnread(b)) - Number(isUnread(a)) || b.created_at - a.created_at)
+    .slice(0, Math.min(50, Math.max(6, input.unread)))
     .map((notification) => {
       const at = new Date(notification.created_at);
       const hh = String(at.getHours()).padStart(2, "0");
@@ -200,7 +201,7 @@ export function composeSnapshot(input: SnapshotInput): BuddySnapshot {
       return {
         id: notification.id,
         line: truncate(`${hh}:${mm} ${notification.title}`, 160),
-        unread: notification.read_at === null && notification.dismissed_at === null,
+        unread: isUnread(notification),
       };
     });
 

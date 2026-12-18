@@ -6,7 +6,7 @@ Connect a Freenove FNK0104B to your computer by USB. Run `orc buddy --list-ports
 orc buddy --device COM3
 ```
 
-The display shows live session counts, active work, daily token usage and alerts. Tap **Inbox** to review an item. Tap **Feed** to see recent notifications and mark one read. Buddy starts muted. Tap **Muted** for a short chime and audible alerts, or **Sound** to mute again. A disconnected Buddy clears its live view after 30 seconds without a fresh snapshot.
+The display shows live session counts, active work, daily token usage and alerts. Tap **Inbox** to review an item. Tap **Feed** to review notifications and mark one read. The badge shows the total unread count. Buddy puts unread items first within the latest 50 notifications. Buddy starts muted. Tap **Muted** for a short chime and audible alerts, or **Sound** to mute again. A disconnected Buddy clears its live view after 30 seconds without a fresh snapshot.
 
 Tap **ORC** in the top left to switch between portrait and landscape, even when offline. Buddy remembers the layout after a restart. Turning the display during confirmation cancels the selection. Review the request again to send a response.
 
@@ -32,7 +32,7 @@ From the repository root with Bun dependencies installed, run `bun scripts/buddy
 
 1. Open **Inbox**. Use **Next** and **Prev** to move between requests.
 2. For a permission, check the action and choose **Allow** or **Deny**. For a single-choice question, use **>** to cycle through options and tap the one you want.
-3. Check the confirmation screen. Hold the action for one second and release. Wait for **Saved in ORC**. If confirmation fails, check the original request in ORC before trying again.
+3. Check the confirmation screen. Hold the action for one second and release. Wait for **Saved in ORC**. **Waiting for ORC** means your response is still pending. If you see **Verify in ORC** or **Check ORC**, check the original request there. Buddy blocks repeat submissions while the item remains on screen.
 
 Long or unsupported text, complex actions, free text, multiple selections and native terminal waits require review in ORC. Secret requests stay off the device. Anyone holding a paired Buddy can act on displayed requests. Keep the device and its USB connection trusted. Restrict a bridge with `--project <id>` to avoid showing unrelated work. Account-wide token usage is hidden in this mode.
 
@@ -49,9 +49,11 @@ python radio.py --ble
 
 Pairing generates a new key, provisions it over USB and restarts the board. This adapter manages one Buddy per user. Pairing replaces the host key in `~/.orc/buddy.key`. Keep the key private. Re-pairing the same board invalidates the old key.
 
-For Wi-Fi, pair with `python radio.py --pair COM3 --setup-wifi` and enter a 2.4 GHz network and password at the prompts. The board shows its address when offline. Run `python radio.py --wifi <device-ip>`. The computer connects to TCP port 7718 on the board. Use a trusted network. Pair again without Wi-Fi to clear the stored network settings. The pairing key and Wi-Fi settings are stored in device flash without hardware-backed encryption.
+For a paired Buddy, stop the bridge and run `python radio.py --ble --setup-wifi` to configure Wi-Fi over encrypted Bluetooth. To configure it during USB pairing, use `python radio.py --pair COM3 --setup-wifi` and enter a 2.4 GHz network and password at the prompts. The board shows its address when offline. Run `python radio.py --wifi <device-ip>`. The computer connects to TCP port 7718 on the board. Use a trusted network. Pair again without Wi-Fi to clear the stored network settings. The pairing key and Wi-Fi settings are stored in device flash without hardware-backed encryption.
 
 Use one bridge at a time. The wireless adapter authenticates the device, then launches `orc buddy --stdio`. Pass `--project <id>` to the adapter to limit visibility. For a source checkout use `python radio.py --ble --bridge bun ../../packages/cli/src/index.ts`. Stop with Ctrl+C. If USB disconnects, start the bridge again once the port returns.
+
+To change settings, stop the bridge first. For example, run `python radio.py --ble --volume 65 --no-mute --chime` to test the speaker. Use `--mute` to silence it. Volume ranges from 0 to 100 and persists across restarts. Buddy always starts muted. Use `--brightness 75` (1–100), `--orientation landscape` or `--orientation portrait`, and `--sleep` or `--no-sleep` to control the display. A tap wakes the display. Use `--check` to see device status. Battery percentage is a voltage-based estimate and may read high on USB power.
 
 ## Bridge options
 
@@ -68,4 +70,4 @@ Each snapshot carries `v`, Unix seconds `t`, `mood`, `sessions`, `needs_you`, `r
 {"cmd":"respond","id":"request-id","decision":"deny"}
 ```
 
-Other commands are `answer` with `id` and `choice`, `read` with `id`, and `ping`. The bridge responds with `ack` naming the command and a boolean `ok`. Chat requests use `chat:<runId>:<requestId>`. A device must never act on a display-only item.
+Other commands are `answer` with `id` and `choice`, `read` with `id`, and `ping`. The bridge responds with `ack` naming the command and a boolean `ok`. For `respond`, `answer` and `read`, it echoes the optional nonzero 32-bit unsigned `seq` number. Update the bridge before the firmware so each confirmation can be matched to its action. Chat requests use `chat:<runId>:<requestId>`. A device must never act on a display-only item.

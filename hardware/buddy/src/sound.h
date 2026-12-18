@@ -4,10 +4,31 @@
 #include <driver/i2s.h>
 
 namespace sound {
+constexpr int amplifierPin = 1;
+inline void enableAmplifier(bool enabled) {
+  // Freenove FNK0104B AP_ENABLE is active low.
+  digitalWrite(amplifierPin, enabled ? LOW : HIGH);
+}
 static bool ready;
+static int volume = 50;
+inline bool setVolume(int level) {
+  if (!ready || level < 0 || level > 100)
+    return false;
+  // Preserve the original gain at 50 and cap the DAC at unity.
+  uint8_t gain = level == 0   ? 0
+                 : level < 50 ? 60 + 2 * level
+                              : 160 + (level - 50) * 31 / 50;
+  Wire.beginTransmission(0x18);
+  Wire.write(0x32);
+  Wire.write(gain);
+  if (Wire.endTransmission())
+    return false;
+  volume = level;
+  return true;
+}
 inline bool begin() {
-  pinMode(1, OUTPUT);
-  digitalWrite(1, LOW);
+  pinMode(amplifierPin, OUTPUT);
+  enableAmplifier(false);
   i2s_config_t cfg = {};
   cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
   cfg.sample_rate = 16000;
@@ -40,11 +61,11 @@ inline bool begin() {
   }
   return ready = true;
 }
-inline void chime() {
-  if (!ready)
-    return;
-  digitalWrite(1, HIGH);
-  delay(10);
+inline bool chime() {
+  if (!ready || !volume)
+    return false;
+  enableAmplifier(true);
+  delay(30);
   for (int note : {660, 990}) {
     int16_t samples[128];
     for (int i = 0; i < 1600; i += 64) {
@@ -53,11 +74,17 @@ inline void chime() {
         samples[2 * j] = samples[2 * j + 1] =
             int16_t(5000 * sin(2 * PI * note * t) * sin(10 * PI * t));
       }
-      size_t sent;
-      i2s_write(I2S_NUM_0, samples, sizeof(samples), &sent, pdMS_TO_TICKS(30));
+      size_t sent = 0;
+      if (i2s_write(I2S_NUM_0, samples, sizeof(samples), &sent,
+                    pdMS_TO_TICKS(30)) != ESP_OK ||
+          sent != sizeof(samples)) {
+        enableAmplifier(false);
+        return false;
+      }
     }
   }
   delay(55);
-  digitalWrite(1, LOW);
+  enableAmplifier(false);
+  return true;
 }
 } // namespace sound

@@ -9,3 +9,4 @@ void pollLinks();
 void reply(Link link, const String &line);
 bool pairDevice(JsonObjectConst config);
 String stationAddress();
+bool configureNetwork(JsonObjectConst config);

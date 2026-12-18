@@ -206,6 +206,18 @@ describe("composeSnapshot", () => {
     expect(snapshot.unread).toBe(1);
   });
 
+  test("the feed keeps all twelve unread entries ahead of newer read notifications", () => {
+    const unread = Array.from({ length: 12 }, (_, i) =>
+      notification({ id: `pending-${i}`, created_at: NOW - i - 1 }),
+    );
+    const snapshot = compose({
+      notifications: [notification({ id: "read", read_at: NOW }), ...unread],
+      unread: 12,
+    });
+    expect(snapshot.unread).toBe(12);
+    expect(snapshot.recent.map((entry) => entry.id)).toEqual(unread.map((entry) => entry.id));
+  });
+
   test("snapshotBodyEqual ignores the timestamp", () => {
     const a = compose();
     const b = { ...a, t: a.t + 10 };

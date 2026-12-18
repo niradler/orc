@@ -204,8 +204,17 @@ describe("runBridge", () => {
       waiting: [],
     });
     const bridge = await runBridge({ api, transport, debounceMs: 5, keepaliveMs: 60_000 });
-    transport.emit({ cmd: "respond", id: "req1", decision: "approve" });
+    transport.emit({ cmd: "respond", id: "req1", decision: "approve", seq: 41 });
+    transport.emit({ cmd: "respond", id: "req1", decision: "approve", seq: 42 });
     await settle();
+    expect(calls.respondHuman).toHaveBeenCalledTimes(1);
+    expect(transport.sent).toContainEqual({ ack: "respond", ok: true, seq: 41 });
+    expect(transport.sent).toContainEqual({
+      ack: "respond",
+      ok: false,
+      seq: 42,
+      error: "Request already in progress.",
+    });
     expect(calls.respondHuman).toHaveBeenCalledWith("req1", { kind: "approval", approved: true });
     expect(transport.sent.some((value) => (value as { ack?: string }).ack === "respond")).toBe(
       true,
