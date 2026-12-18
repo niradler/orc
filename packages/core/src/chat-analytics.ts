@@ -90,6 +90,52 @@ export const ChatContextAnalyticsSchema = z.object({
 });
 export type ChatContextAnalytics = z.infer<typeof ChatContextAnalyticsSchema>;
 
+export const ChatContextBreakdownCategoryIdSchema = z.enum([
+  "baseline",
+  "files",
+  "shell",
+  "skills",
+  "agents",
+  "mcp",
+  "web",
+  "tools",
+  "messages",
+  "reasoning",
+]);
+export type ChatContextBreakdownCategoryId = z.infer<typeof ChatContextBreakdownCategoryIdSchema>;
+
+export const ChatContextBreakdownItemSchema = z.object({
+  label: z.string(),
+  tokens: z.number().int().nonnegative(),
+  count: z.number().int().positive(),
+});
+export type ChatContextBreakdownItem = z.infer<typeof ChatContextBreakdownItemSchema>;
+
+export const ChatContextBreakdownCategorySchema = z.object({
+  id: ChatContextBreakdownCategoryIdSchema,
+  label: z.string(),
+  tokens: z.number().int().nonnegative(),
+  share: z.number().finite().min(0).max(1),
+  count: z.number().int().nonnegative(),
+  items: z.array(ChatContextBreakdownItemSchema),
+  itemTotal: z.number().int().nonnegative(),
+});
+export type ChatContextBreakdownCategory = z.infer<typeof ChatContextBreakdownCategorySchema>;
+
+export const ChatContextBreakdownSchema = z.object({
+  /** Latest context size recorded by the agent, when available. */
+  contextTokens: z.number().int().nonnegative().nullable(),
+  /** Raw transcript estimate before reconciling with contextTokens. */
+  estimatedTokens: z.number().int().nonnegative(),
+  /** Denominator the category tokens are reconciled to. */
+  totalTokens: z.number().int().nonnegative(),
+  /** True when values are estimated or scaled rather than exact transcript or measured counts. */
+  estimated: z.boolean(),
+  warning: z.string().nullable(),
+  categories: z.array(ChatContextBreakdownCategorySchema),
+});
+export type ChatContextBreakdown = z.infer<typeof ChatContextBreakdownSchema>;
+
 export const ChatAnalyticsSchema = z.object({
   messages: z.number().int().nonnegative(),
   userMessages: z.number().int().nonnegative(),
@@ -121,6 +167,7 @@ export const ChatAnalyticsSchema = z.object({
   turnTimelineTruncated: z.boolean(),
   usage: ChatUsageSummarySchema.default(EMPTY_CHAT_USAGE_SUMMARY),
   context: ChatContextAnalyticsSchema.nullable(),
+  contextBreakdown: ChatContextBreakdownSchema.nullable().default(null),
 });
 export type ChatAnalytics = z.infer<typeof ChatAnalyticsSchema>;
 export type ChatTurnOutcome = ChatTurnStat["outcome"];

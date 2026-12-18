@@ -2801,7 +2801,7 @@ app.openapi(
     path: "/chat/threads/{id}/analytics",
     tags: ["Chat"],
     description:
-      "Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent.",
+      "Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent.",
     request: { params },
     responses: {
       200: {
