@@ -253,14 +253,18 @@ export function readChatAnalytics(
 
     const turn = message.turn;
     if (!turn) continue;
-    const outcome = turn.outcome ?? "running";
+    const finishedAt = turn.finishedAt;
+    const durationMs =
+      turn.durationMs ??
+      (finishedAt !== undefined ? Math.max(0, finishedAt - turn.startedAt) : null);
+    const outcome = turn.outcome ?? (finishedAt !== undefined ? "completed" : "running");
     outcomes[outcome] += 1;
-    if (turn.durationMs !== undefined) durations.push(turn.durationMs);
+    if (durationMs !== null) durations.push(durationMs);
     turnEntries.push({
       index: turnEntries.length + 1,
       startedAt: turn.startedAt,
-      finishedAt: turn.finishedAt,
-      durationMs: turn.durationMs ?? null,
+      finishedAt,
+      durationMs,
       messageTimestamp: message.timestamp,
       outcome,
       toolCalls: messageTools,

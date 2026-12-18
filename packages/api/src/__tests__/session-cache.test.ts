@@ -211,6 +211,7 @@ test("should measure Codex context as the request's total tokens against its rep
     context_tokens: 351_805,
     context_window: 475_000,
   });
+  expect(result.requests).toBe(1);
   expect(result.timeline?.[0]?.context_tokens).toBe(351_805);
 });
 
@@ -319,7 +320,7 @@ test("should read Pi usage and context edits on the active branch", () => {
   ]);
 });
 
-test("should read OpenCode request usage from its database", async () => {
+test("should read OpenCode request usage and compaction context from its database", async () => {
   const rows = [
     {
       id: "m1",
@@ -335,6 +336,12 @@ test("should read OpenCode request usage from its database", async () => {
     {
       id: "m2",
       type: "compaction",
+      time_created: 1_500,
+      data: JSON.stringify({ reason: "auto", summary: "summary" }),
+    },
+    {
+      id: "m3",
+      type: "assistant",
       time_created: 2_000,
       data: JSON.stringify({
         role: "assistant",
@@ -344,7 +351,7 @@ test("should read OpenCode request usage from its database", async () => {
       }),
     },
     {
-      id: "m3",
+      id: "m4",
       type: "compaction",
       time_created: 3_000,
       data: JSON.stringify({ trigger: "manual" }),
@@ -375,17 +382,15 @@ test("should read OpenCode request usage from its database", async () => {
   expect(result.latest?.context_tokens).toBe(25);
   expect(result.timeline?.map((point) => point.context_tokens)).toEqual([564, 25]);
   expect(result.compactions).toEqual([
-    // The compaction message records no reason, so the trigger stays unknown.
     {
-      recorded_at: new Date(2_000).toISOString(),
-      pre_tokens: null,
-      post_tokens: null,
-      trigger: null,
+      recorded_at: new Date(1_500).toISOString(),
+      pre_tokens: 564,
+      post_tokens: 25,
+      trigger: "auto",
     },
-    // An explicit stored reason is honoured rather than guessed.
     {
       recorded_at: new Date(3_000).toISOString(),
-      pre_tokens: null,
+      pre_tokens: 25,
       post_tokens: null,
       trigger: "manual",
     },

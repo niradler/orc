@@ -288,15 +288,26 @@ async function readOpenCodeUsageDetail(
     `SELECT id, type, data, time_created FROM session_message WHERE session_id = '${sessionId}' AND type IN ('assistant', 'compaction') ORDER BY seq`,
   );
   let rows: OpenCodeUsageRow[];
-  let compactions: { time: number; trigger: "manual" | "auto" | null }[];
+  let compactions: {
+    index: number;
+    id: string;
+    time: number;
+    trigger: "manual" | "auto" | null;
+  }[];
   if (current.length) {
     rows = current;
-    compactions = current
-      .filter((row) => row.type === "compaction")
-      .map((row) => ({
-        time: row.time_created,
-        trigger: recordedTrigger(parsedObject(row.data).reason ?? parsedObject(row.data).trigger),
-      }));
+    compactions = current.flatMap((row, index) => {
+      if (row.type !== "compaction") return [];
+      const data = parsedObject(row.data);
+      return [
+        {
+          index,
+          id: row.id,
+          time: row.time_created,
+          trigger: recordedTrigger(data.reason ?? data.trigger),
+        },
+      ];
+    });
   } else {
     rows = (
       await openCodeRows<OpenCodeUsageRow & { role: string | null }>(
@@ -346,11 +357,32 @@ async function readOpenCodeUsageDetail(
       });
     }
   }
+  const eventContext = new Map(
+    usage.events.map((event) => [
+      event.key,
+      event.inputTokens +
+        event.outputTokens +
+        event.reasoningTokens +
+        event.cacheReadTokens +
+        event.cacheWriteTokens,
+    ]),
+  );
+  const compactionIds = new Set(compactions.map((entry) => entry.id));
+  const contextByRow = rows.map((row) =>
+    compactionIds.has(row.id) ? null : (eventContext.get(row.id) ?? null),
+  );
+  const neighborContext = (index: number, step: -1 | 1) => {
+    for (let at = index + step; at >= 0 && at < contextByRow.length; at += step) {
+      const value = contextByRow[at];
+      if (value !== null && value !== undefined) return value;
+    }
+    return null;
+  };
   result.compactions = compactions.map((entry) => ({
     recorded_at:
       Number.isFinite(entry.time) && entry.time > 0 ? new Date(entry.time).toISOString() : null,
-    pre_tokens: null,
-    post_tokens: null,
+    pre_tokens: neighborContext(entry.index, -1),
+    post_tokens: neighborContext(entry.index, 1),
     trigger: entry.trigger,
   }));
   if (timeline.length) result.timeline = downsample(timeline);
@@ -561,7 +593,10 @@ export function readSessionUsageDetail(backend: string, bytes: Uint8Array): Sess
     const compaction = compactions[index];
     if (compaction) compaction.post_tokens = timeline[at]?.context_tokens ?? null;
   });
-  if (timeline.length) result.timeline = downsample(timeline);
+  if (timeline.length) {
+    result.requests ??= timeline.length;
+    result.timeline = downsample(timeline);
+  }
   return { cache: result, requests };
 }
 

@@ -22,9 +22,12 @@ const CATEGORY_LABELS: Record<ChatContextBreakdownCategoryId, string> = {
   reasoning: "Reasoning",
 };
 
-const SKILL_FILE = /\bskills\/([\w.:-]+)\/SKILL\.md\b/;
+const SKILL_FILE = /\bskills[\\/]([\w.:-]+)[\\/]SKILL\.md\b/;
 const SKILL_FILE_READ =
-  /\b(?:cat|head|tail|less|bat|sed)\b[^|;&\n]*?\bskills\/([\w.:-]+)\/SKILL\.md\b/;
+  /\b(?:cat|head|tail|less|bat|sed|Get-Content|gc|type)\b[^|;&\n]*?\bskills[\\/]([\w.:-]+)[\\/]SKILL\.md\b/i;
+const SKILL_READ_CALL = /\bskill_read\b['"]?\s*,\s*\{[^{}]*?\bname\s*:\s*['"]([\w.:-]+)['"]/i;
+const SKILL_TOOL_INVOKE =
+  /\bname\s*:\s*['"]skill_read['"]\s*,\s*arguments\s*:\s*\{[^{}]*?\bname\s*:\s*['"]([\w.:-]+)['"]/i;
 
 const FILE_TOOLS = new Set([
   "read",
@@ -124,15 +127,26 @@ function text(value: unknown): string | null {
 
 export function skillLoaded(name: string, input: string): string | null {
   const args = parsed(input);
-  if (name === "Skill") return text(args.skill);
-  if (name === "skill_read" || name.endsWith("__skill_read")) return text(args.name);
-  if (name === "tool_invoke" || name.endsWith("__tool_invoke")) {
+  const lower = name.toLowerCase();
+  if (lower === "skill") return text(args.skill);
+  if (lower === "skill_read" || lower.endsWith("__skill_read")) return text(args.name);
+  if (lower === "tool_invoke" || lower.endsWith("__tool_invoke")) {
     const call = args.arguments && typeof args.arguments === "object" ? args.arguments : {};
-    return args.name === "skill_read" ? text((call as Record<string, unknown>).name) : null;
+    return text(args.name)?.toLowerCase() === "skill_read"
+      ? text((call as Record<string, unknown>).name)
+      : null;
   }
-  if (name === "Read") return SKILL_FILE.exec(text(args.file_path) ?? "")?.[1] ?? null;
+  if (lower === "read" || lower === "read_file" || lower === "readfile") {
+    const path = text(args.file_path) ?? text(args.filePath) ?? text(args.path);
+    return path ? (SKILL_FILE.exec(path)?.[1] ?? null) : null;
+  }
   if (/\bsed\s+(?:-[a-zA-Z]*\s+)*-i|>\s*\S*SKILL\.md/.test(input)) return null;
-  return SKILL_FILE_READ.exec(input)?.[1] ?? null;
+  return (
+    SKILL_FILE_READ.exec(input)?.[1] ??
+    SKILL_TOOL_INVOKE.exec(input)?.[1] ??
+    SKILL_READ_CALL.exec(input)?.[1] ??
+    null
+  );
 }
 
 function estimateTokens(chars: number): number {
