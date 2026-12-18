@@ -171,7 +171,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
     | {
         time: string | null;
         block: ToolUse;
-        commands: number;
+        completedItems: number;
         reads: Map<string, ToolUse>;
       }
     | undefined;
@@ -184,8 +184,8 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
     // Keep unknown or mixed work under the wrapper, and pair each native read with its own output.
     if (codeMode && line.type === "event_msg" && p.type === "item_completed") {
       const item = p.item as Record<string, unknown> | undefined;
+      if (pending) pending.completedItems++;
       if (item?.type === "CommandExecution") {
-        if (pending) pending.commands++;
         const action = codexExploration(item.parsed_cmd);
         if (
           action &&
@@ -214,17 +214,17 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
     }
     if (line.type !== "response_item") continue;
     if (pending) {
-      const { time, block, commands, reads } = pending;
+      const { time, block, completedItems, reads } = pending;
       pending = undefined;
       const matched = p.type === "custom_tool_call_output" && p.call_id === block.id;
       const native = [...reads.values()];
-      if (matched && commands === 1 && native[0]) {
+      if (matched && completedItems === 1 && native[0] && native[0].result === undefined) {
         block.name = native[0].name;
         block.input = native[0].input;
         yield { role: "assistant", time, blocks: [block] };
       } else {
         const complete = native.filter((tool) => tool.result !== undefined);
-        if (matched && commands > 0 && complete.length === commands) {
+        if (matched && completedItems > 0 && complete.length === completedItems) {
           yield { role: "assistant", time, blocks: complete };
           continue;
         }
@@ -281,7 +281,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
       };
       if (kind === "custom_tool_call" && block.name === "exec" && block.id) {
         codeMode = true;
-        pending = { time, block, commands: 0, reads: new Map() };
+        pending = { time, block, completedItems: 0, reads: new Map() };
       } else yield { role: "assistant", time, blocks: [block] };
     }
   }
