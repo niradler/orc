@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
+import { createHash } from "node:crypto";
 import type { HumanRequest } from "@orcai/core/human-requests";
 import { type BuddyTransport, runBridge } from "./bridge.js";
 import type { BuddyApi, ChatWaitingEntry } from "./orc.js";
@@ -210,6 +211,49 @@ describe("runBridge", () => {
       true,
     );
     await bridge.stop();
+  });
+
+  test("a mixed thread shows each permission once and keeps durable restrictions", async () => {
+    const key = (id: string) => createHash("sha256").update(id).digest("hex");
+    const frames = [
+      { type: "thread", runId: "run", thread: { title: "Check", projectId: "p1" } },
+      ...["durable", "live"].map((requestId) => ({
+        type: "permission_request",
+        data: { requestId, tool: "Bash", command: "bun test" },
+      })),
+    ];
+    mockFetch(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`));
+    const record = approval("req");
+    record.input.origin.chat_thread_id = "t1";
+    record.input.origin.native_request_key = key("durable");
+    record.input.action = undefined;
+    const { api, calls } = fakeApi({
+      sessions: [],
+      notifications: { notifications: [], unread: 0, has_more: false },
+      humanRequests: [record],
+      waiting: ["durable", "live"].map((id) => ({
+        thread_id: "t1",
+        title: "Check",
+        agent: "codex",
+        request_key: key(id),
+        kind: "approval",
+        native_session_id: null,
+        host: null,
+      })),
+    });
+    const transport = fakeTransport();
+    const bridge = await runBridge({ api, transport, debounceMs: 5 });
+    try {
+      await settle();
+      expect(bridge.snapshot()?.needs_you.map((item) => [item.id, item.actionable])).toEqual([
+        ["chat:run:live", true],
+        ["req", false],
+      ]);
+      transport.emit({ cmd: "respond", id: "chat:run:durable", decision: "approve" });
+      expect(calls.chatPermission).not.toHaveBeenCalled();
+    } finally {
+      await bridge.stop();
+    }
   });
 
   test("respond routes a chat approval captured from the live replay", async () => {

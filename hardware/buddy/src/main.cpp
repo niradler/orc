@@ -4,6 +4,7 @@
 #include "touch.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <TFT_eSPI.h>
 
 namespace {
@@ -13,6 +14,33 @@ DynamicJsonDocument *state, *incoming;
 Link active = USB;
 enum Screen { Home, Inbox, Activity, Confirm };
 Screen page = Home;
+Preferences displayPrefs;
+struct Layout {
+  bool wide;
+  int width() const { return wide ? 320 : 240; }
+  int height() const { return wide ? 240 : 320; }
+  int nav() const { return height() - 51; }
+  int actions() const { return wide ? 140 : 214; }
+  int half() const { return width() / 2; }
+  int confirmX() const { return wide ? 122 : 99; }
+  int nextX() const { return wide ? 218 : 167; }
+  int prevX() const { return wide ? 115 : 98; }
+  int optionX() const { return width() - 58; }
+  int content() const { return width() - 40; }
+  void map(int16_t &x, int16_t &y) const {
+    if (wide) {
+      int16_t rawX = x;
+      x = y;
+      y = SCREEN_W - 1 - rawX;
+    }
+  }
+} layout{false};
+bool orient(bool wide) {
+  layout.wide = wide;
+  lcd.setRotation(wide ? 1 : 0);
+  canvas.deleteSprite();
+  return canvas.createSprite(layout.width(), layout.height()) != nullptr;
+}
 int item = 0, choice = 0, notice = 0;
 uint32_t received, drawn, pressed, toastAt, lastTap;
 bool connected = false, muted = true, down = false, waiting = false,
@@ -70,7 +98,7 @@ bool wrap(String s, int y, int lines, uint16_t color = white) {
   for (int row = 0; row < lines && s.length(); row++) {
     int count = 0, space = 0;
     while (count < int(s.length()) &&
-           canvas.textWidth(s.substring(0, count + 1), 2) <= 200) {
+           canvas.textWidth(s.substring(0, count + 1), 2) <= layout.content()) {
       if (s[count] == ' ')
         space = count + 1;
       count++;
@@ -80,7 +108,7 @@ bool wrap(String s, int y, int lines, uint16_t color = white) {
     if (!count)
       return false;
     if (row == lines - 1 && count < int(s.length())) {
-      text(fit(s, 200), 20, y, color, 2, ML_DATUM);
+      text(fit(s, layout.content()), 20, y, color, 2, ML_DATUM);
       return false;
     }
     text(s.substring(0, count), 20, y, color, 2, ML_DATUM);
@@ -96,39 +124,41 @@ void sparkle(int x, int y, int size, uint16_t color) {
   }
 }
 void face(String mood, uint16_t accent) {
+  const int cx = layout.wide ? 90 : 120;
+  const int orbit = layout.wide ? 79 : 97;
   float t = millis() / 560.f;
   int y = 96 + int(4 * sin(t));
   int look = mood == "busy" ? int(6 * sin(2 * t)) : 0;
   bool blink = (millis() % 3600) < 145;
   for (int r = 61; r > 28; r -= 2)
-    canvas.fillEllipse(120, 96, 42 + r, r,
+    canvas.fillEllipse(cx, 96, orbit - 55 + r, r,
                        canvas.alphaBlend((61 - r) * 2, accent, bg));
   for (int i = 0; i < 36; i++) {
     float a = i * PI / 18;
     int radius = i % 3 ? 2 : 4;
     uint16_t shade =
         canvas.alphaBlend(45 + int(40 * (1 + cos(a * 2 - t))), accent, bg);
-    canvas.drawLine(120 + int(97 * cos(a)), 96 + int(57 * sin(a)),
-                    120 + int((97 + radius) * cos(a)),
+    canvas.drawLine(cx + int(orbit * cos(a)), 96 + int(57 * sin(a)),
+                    cx + int((orbit + radius) * cos(a)),
                     96 + int((57 + radius) * sin(a)), shade);
   }
   for (int i = 0; i < 6; i++) {
     float a = t * .48f + i * PI / 3;
-    canvas.fillCircle(120 + int(85 * cos(a)), 96 + int(53 * sin(a)),
+    canvas.fillCircle(cx + int((orbit - 12) * cos(a)), 96 + int(53 * sin(a)),
                       i % 2 ? 2 : 1, i % 2 ? accent : dim);
   }
-  sparkle(31, y - 30, 4 + int(2 * cos(t)), accent);
-  sparkle(204, y + 22, 5, white);
-  canvas.fillEllipse(120, 150, 40 + int(4 * sin(t)), 4, 0x1148);
-  canvas.drawWideLine(120, y - 34, 128, y - 49, 4, dim);
-  canvas.fillCircle(128, y - 49, 6, accent);
-  canvas.fillCircle(126, y - 51, 2, white);
-  box(52, y - 14, 136, 30, accent, 9);
-  box(60, y - 37, 120, 77, 0x84b6, 29);
-  box(60, y - 39, 120, 74, white, 29);
-  box(68, y - 30, 104, 58, 0x21cc, 23);
-  box(70, y - 28, 100, 54, ink, 22);
-  for (int x : {99, 141}) {
+  sparkle(cx - orbit + 8, y - 30, 4 + int(2 * cos(t)), accent);
+  sparkle(cx + orbit - 10, y + 22, 5, white);
+  canvas.fillEllipse(cx, 150, 40 + int(4 * sin(t)), 4, 0x1148);
+  canvas.drawWideLine(cx, y - 34, cx + 8, y - 49, 4, dim);
+  canvas.fillCircle(cx + 8, y - 49, 6, accent);
+  canvas.fillCircle(cx + 6, y - 51, 2, white);
+  box(cx - 68, y - 14, 136, 30, accent, 9);
+  box(cx - 60, y - 37, 120, 77, 0x84b6, 29);
+  box(cx - 60, y - 39, 120, 74, white, 29);
+  box(cx - 52, y - 30, 104, 58, 0x21cc, 23);
+  box(cx - 50, y - 28, 100, 54, ink, 22);
+  for (int x : {cx - 21, cx + 21}) {
     if (blink || !connected)
       box(x - 9, y, 18, 4, accent, 2);
     else if (mood == "celebrate") {
@@ -141,12 +171,12 @@ void face(String mood, uint16_t accent) {
     canvas.drawFastHLine(x - 7, y + 13, 14, 0x3aaf);
   }
   if (mood == "attention")
-    canvas.drawCircle(120, y + 9, 4, accent);
+    canvas.drawCircle(cx, y + 9, 4, accent);
   else if (mood == "error")
-    canvas.drawFastHLine(114, y + 10, 13, red);
+    canvas.drawFastHLine(cx - 6, y + 10, 13, red);
   else
     for (int i = -6; i <= 6; i++)
-      canvas.fillCircle(120 + i, y + 11 - i * i / 10, 1, accent);
+      canvas.fillCircle(cx + i, y + 11 - i * i / 10, 1, accent);
 }
 void home() {
   String mood = connected ? (*state)["mood"].as<String>() : "offline";
@@ -162,16 +192,28 @@ void home() {
                  : mood == "error"     ? "Check ORC"
                                        : "All clear";
   canvas.setFreeFont(&FreeSansBold12pt7b);
-  text(label, 120, 174, accent, 1);
+  text(label, layout.wide ? 90 : 120, layout.wide ? 168 : 174, accent, 1);
   canvas.setTextFont(2);
   if (!connected) {
+    if (layout.wide) {
+      box(182, 48, 128, 117, panel);
+      text("Start the", 246, 72, dim);
+      text("ORC bridge", 246, 94, mint);
+      text("USB / BLE / WiFi", 246, 132, white);
+      String ip = stationAddress();
+      text(ip.length() ? ip : "Waiting for live data", 160, 210, dim);
+      return;
+    }
     text("Start the ORC bridge", 120, 213);
     text("USB   /   Bluetooth   /   WiFi", 120, 236, dim);
     String ip = stationAddress();
     text(ip.length() ? ip : "Waiting for live data", 120, 280, dim);
     return;
   }
-  box(10, 198, 220, 60, panel);
+  if (layout.wide)
+    box(182, 42, 128, 136, panel);
+  else
+    box(10, 198, 220, 60, panel);
   auto stats = (*state)["sessions"];
   String values[] = {compact(stats["total"] | 0), compact(stats["working"] | 0),
                      (*state)["tokens_today"].isNull()
@@ -179,94 +221,128 @@ void home() {
                          : compact((*state)["tokens_today"] | 0L)};
   const char *labels[] = {"Sessions", "Active", "Tokens"};
   for (int i = 0; i < 3; i++) {
+    if (layout.wide) {
+      int y = 65 + i * 45;
+      if (i)
+        canvas.drawFastHLine(192, y - 23, 108, 0x222a);
+      text(labels[i], 192, y, dim, 2, ML_DATUM);
+      text(values[i], 300, y, white,
+           canvas.textWidth(values[i], 4) <= 49 ? 4 : 2, MR_DATUM);
+      continue;
+    }
     int x = 47 + i * 73;
     if (i)
       canvas.drawFastVLine(x - 37, 211, 34, 0x222a);
     text(values[i], x, 216, white, canvas.textWidth(values[i], 4) > 70 ? 2 : 4);
     text(labels[i], x, 241, dim);
   }
-  button("Inbox  " + String(tasks().size()), 10, 268, 107,
-         tasks().size() ? amber : panel);
-  button("Feed  " + compact((*state)["unread"] | 0), 123, 268, 107);
+  button("Inbox  " + String(tasks().size()), 10, layout.nav(),
+         layout.half() - 13, tasks().size() ? amber : panel);
+  button("Feed  " + compact((*state)["unread"] | 0), layout.half() + 3,
+         layout.nav(), layout.half() - 13);
 }
 bool safe = false;
 void details() {
   bool feed = page == Activity;
   int total = feed ? news().size() : tasks().size();
   int index = feed ? notice : item;
-  text(feed ? "Activity" : "Inbox", 12, 52, white, 4, ML_DATUM);
-  text(total ? String(index + 1) + " / " + String(total) : "0", 224, 52, dim, 2,
-       MR_DATUM);
-  box(10, 75, 220, 130, panel);
+  int top = layout.wide ? 36 : 75;
+  int action = layout.actions(), nav = layout.nav(), half = layout.half();
+  int titleY = top + 17, promptY = top + 40;
+  String position = total ? String(index + 1) + " / " + String(total) : "0";
+  if (layout.wide) {
+    text((feed ? String("Feed  ") : String("Inbox  ")) + position, 155, 17,
+         white);
+  } else {
+    text(feed ? "Activity" : "Inbox", 12, 52, white, 4, ML_DATUM);
+    text(position, 224, 52, dim, 2, MR_DATUM);
+  }
+  box(10, top, layout.width() - 20, action - top - 8, panel);
   safe = false;
   if (!total)
-    text(feed ? "No recent updates" : "You're caught up", 120, 138, mint);
+    text(feed ? "No recent updates" : "You're caught up", half,
+         (top + action) / 2, mint);
   else if (feed) {
     auto n = news()[notice];
-    text(n["unread"].as<bool>() ? "UNREAD" : "READ", 20, 94, mint, 2, ML_DATUM);
-    wrap(n["line"].as<String>(), 120, 4);
+    text(n["unread"].as<bool>() ? "UNREAD" : "READ", 20, titleY, mint, 2,
+         ML_DATUM);
+    wrap(n["line"].as<String>(), promptY, layout.wide ? 3 : 4);
     if (n["unread"])
-      button("Mark read", 10, 214, 220, mint);
+      button("Mark read", 10, action, layout.width() - 20, mint);
   } else {
     auto r = tasks()[item];
     String project = r["project"] | "ORC";
     String title = r["title"] | "";
     String prompt = r["hint"] | "";
     String header = project + " / " + title;
-    text(fit(header, 200), 20, 94, amber, 2, ML_DATUM);
-    safe = wrap(prompt, 119, 5) && r["actionable"].as<bool>() &&
-           printable(header) && canvas.textWidth(header, 2) <= 200;
+    text(fit(header, layout.content()), 20, titleY, amber, 2, ML_DATUM);
+    safe = wrap(prompt, promptY, layout.wide ? 3 : 5) &&
+           r["actionable"].as<bool>() && printable(header) &&
+           canvas.textWidth(header, 2) <= layout.content();
     bool approval = r["kind"] == "approval";
     String option = r["choices"][choice] | "";
-    if (!approval && (!printable(option) || canvas.textWidth(option, 2) > 152 ||
+    if (!approval && (!printable(option) ||
+                      canvas.textWidth(option, 2) > layout.optionX() - 30 ||
                       option.isEmpty()))
       safe = false;
     if (page == Confirm && safe) {
-      button("Cancel", 10, 214, 83);
+      button("Cancel", 10, action, layout.confirmX() - 16);
       button(decision == "deny" ? "Hold to deny"
              : approval         ? "Hold to allow"
                                 : "Hold to send",
-             99, 214, 131, decision == "deny" ? red : mint);
-      text(fit(approval ? "Check the request above" : option, 214), 120, 286,
-           white);
-      if (down && startX >= 99 && startY >= 214 && startY < 255)
-        box(99, 258, min(131, int((millis() - pressed) * 131 / 850)), 3, white,
-            1);
+             layout.confirmX(), action, layout.width() - layout.confirmX() - 10,
+             decision == "deny" ? red : mint);
+      text(fit(approval ? "Check the request above" : option,
+               layout.width() - 26),
+           half, nav + 20, white);
+      if (down && startX >= layout.confirmX() && startY >= action &&
+          startY < action + 41)
+        box(layout.confirmX(), action + 43,
+            int(min(850UL, millis() - pressed) *
+                (layout.width() - layout.confirmX() - 10) / 850),
+            3, white, 1);
       return;
     }
     if (!safe)
-      text("Review in ORC", 120, 234, amber);
+      text("Review in ORC", half, action + 20, amber);
     else if (approval) {
-      button("Deny", 10, 214, 107, red);
-      button("Allow", 123, 214, 107, mint);
+      button("Deny", 10, action, half - 13, red);
+      button("Allow", half + 3, action, half - 13, mint);
     } else {
-      button(option, 10, 214, 166, mint);
-      button(">", 182, 214, 48);
+      button(option, 10, action, layout.optionX() - 16, mint);
+      button(">", layout.optionX(), action, 48);
     }
   }
-  button("Home", 10, 268, 82);
+  button("Home", 10, nav, layout.prevX() - 16);
   if (total > 1) {
-    button("Prev", 98, 268, 63);
-    button("Next", 167, 268, 63);
+    button("Prev", layout.prevX(), nav, layout.nextX() - layout.prevX() - 6);
+    button("Next", layout.nextX(), nav, layout.width() - layout.nextX() - 10);
   }
 }
 void draw() {
   canvas.fillSprite(bg);
-  canvas.fillCircle(16, 17, 4, connected ? mint : dim);
-  text("ORC", 27, 17, white, 2, ML_DATUM);
-  text(connected ? linkName(active) : "OFFLINE", 84, 17, dim);
+  box(5, 3, 56, 28, panel, 7);
+  text("ORC", 10, 17, white, 2, ML_DATUM);
+  canvas.drawRoundRect(39, 10, 10, 15, 2, mint);
+  canvas.drawRoundRect(42, 15, 15, 10, 2, mint);
+  bool compactBar = layout.wide && page != Home;
+  if (!compactBar) {
+    canvas.fillCircle(70, 17, 3, connected ? mint : dim);
+    text(connected ? linkName(active) : "Offline", 97, 17, dim);
+  }
   float voltage = analogReadMilliVolts(PIN_BAT_ADC) * 0.002f;
   if (voltage > 3 && voltage < 4.35)
-    text(String(voltage, 2) + "V", 151, 17, dim);
-  text(muted ? "Muted" : "Sound", 229, 17, muted ? dim : mint, 2, MR_DATUM);
+    text(String(voltage, 2) + "V", layout.width() - 90, 17, dim);
+  text(muted ? "Muted" : "Sound", layout.width() - 11, 17, muted ? dim : mint,
+       2, MR_DATUM);
   if (page == Home)
     home();
   else
     details();
   if (toast.length()) {
     if (millis() - toastAt < 2000) {
-      box(16, 131, 208, 50, blue);
-      text(toast, 120, 156, ink);
+      box(layout.half() - 104, layout.height() / 2 - 25, 208, 50, blue);
+      text(toast, layout.half(), layout.height() / 2, ink);
     } else
       toast = "";
   }
@@ -292,7 +368,22 @@ void sendCommand(String cmd, String id) {
 }
 void tap(int x, int y, uint32_t duration) {
   dirty = true;
-  if (y < 35 && x >= 180) {
+  if (y < 34 && x < 64) {
+    bool prior = layout.wide;
+    if (orient(!prior))
+      displayPrefs.putBool("wide", layout.wide);
+    else if (!orient(prior))
+      ESP.restart();
+    if (page == Confirm)
+      page = Inbox;
+    safe = false;
+    requestCopy = "";
+    down = false;
+    return;
+  }
+  const int action = layout.actions(), nav = layout.nav();
+  bool onAction = y >= action && y < action + 41;
+  if (y < 35 && x >= layout.width() - 60) {
     muted = !muted;
     if (!muted)
       sound::chime();
@@ -301,14 +392,14 @@ void tap(int x, int y, uint32_t duration) {
   if (!connected || waiting || millis() - received > 30000 || toast.length())
     return;
   if (page == Home) {
-    if (y >= 268 && y < 310) {
-      page = x < 120 ? Inbox : Activity;
+    if (y >= nav && y < nav + 41) {
+      page = x < layout.half() ? Inbox : Activity;
       item = notice = choice = 0;
     }
     return;
   }
   if (page == Confirm) {
-    if (y >= 214 && y < 255 && x >= 99 && duration >= 850 && safe) {
+    if (onAction && x >= layout.confirmX() && duration >= 850 && safe) {
       String current;
       serializeJson(tasks()[item], current);
       if (current == requestCopy)
@@ -316,7 +407,7 @@ void tap(int x, int y, uint32_t duration) {
                     tasks()[item]["id"].as<String>());
       else
         page = Home;
-    } else if (x < 94 || y < 214 || y >= 255)
+    } else if (x < layout.confirmX() || !onAction)
       page = Inbox;
     else
       message("Hold for 1 second");
@@ -324,28 +415,28 @@ void tap(int x, int y, uint32_t duration) {
   }
   bool feed = page == Activity;
   int count = feed ? news().size() : tasks().size();
-  if (y >= 268 && y < 310) {
-    if (x < 93)
+  if (y >= nav && y < nav + 41) {
+    if (x < layout.prevX() - 5)
       page = Home;
     else if (count > 1) {
       int &i = feed ? notice : item;
-      i = (i + (x >= 167 ? 1 : count - 1)) % count;
+      i = (i + (x >= layout.nextX() ? 1 : count - 1)) % count;
       choice = 0;
     }
-  } else if (y >= 214 && y < 255 && count) {
+  } else if (onAction && count) {
     if (feed) {
       if (news()[notice]["unread"])
         sendCommand("read", news()[notice]["id"].as<String>());
     } else if (safe) {
       auto r = tasks()[item];
       bool approval = r["kind"] == "approval";
-      if (!approval && x >= 182) {
+      if (!approval && x >= layout.optionX()) {
         choice = (choice + 1) % r["choices"].size();
         return;
       }
-      if (approval && x > 116 && x < 123)
+      if (approval && x > layout.half() - 4 && x < layout.half() + 3)
         return;
-      decision = approval ? (x < 120 ? "deny" : "approve") : "answer";
+      decision = approval ? (x < layout.half() ? "deny" : "approve") : "answer";
       selected = r["choices"][choice] | "";
       requestCopy = "";
       serializeJson(r, requestCopy);
@@ -382,6 +473,8 @@ void receiveLine(const String &line, Link link) {
     s["live"] = connected;
     s["link"] = linkName(active);
     s["screen"] = int(page);
+    s["width"] = layout.width();
+    s["height"] = layout.height();
     String out;
     serializeJson(s, out);
     reply(link, out);
@@ -391,15 +484,18 @@ void receiveLine(const String &line, Link link) {
   if (link == USB && d["cmd"] == "panel") {
     draw();
     int matches = 0;
-    for (int y = 8; y < 320; y += 16)
-      for (int x = 8; x < 240; x += 16)
+    for (int y = 8; y < layout.height(); y += 16)
+      for (int x = 8; x < layout.width(); x += 16)
         if (lcd.readPixel(x, y) == canvas.readPixel(x, y))
           matches++;
     Serial.printf("LCD matches %d/300\n", matches);
     return;
   }
   if (link == USB && d["cmd"] == "tap") {
-    tap(d["x"], d["y"], d["ms"] | 100);
+    int16_t x = d["x"], y = d["y"];
+    if (d["raw"] == true)
+      layout.map(x, y);
+    tap(x, y, d["ms"] | 100);
     draw();
     return;
   }
@@ -480,8 +576,8 @@ void setup() {
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, LOW);
   lcd.init();
-  lcd.setRotation(0);
-  if (!psramFound() || !canvas.createSprite(240, 320)) {
+  displayPrefs.begin("buddy-display", false);
+  if (!psramFound() || !orient(displayPrefs.getBool("wide", false))) {
     lcd.fillScreen(TFT_BLACK);
     lcd.drawString("PSRAM unavailable", 15, 120, 2);
     digitalWrite(TFT_BL, HIGH);
@@ -514,6 +610,7 @@ void loop() {
   }
   int16_t x, y;
   if (hasTouch && touch::read(x, y)) {
+    layout.map(x, y);
     if (!down) {
       down = true;
       pressed = now;

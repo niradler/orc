@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { HumanRequest } from "@orcai/core/human-requests";
 import { type BuddyApi, chatAnswerFromChoice, subscribeEvents, watchChatThread } from "./orc.js";
 import {
@@ -72,6 +73,7 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
   let projects: { id: string; name: string }[] = [];
   let tokensToday: number | null = null;
   const chatPending = new Map<string, ChatPendingRequest[]>();
+  const mirrored = new Set<string>();
   const watchers = new Map<string, AbortController>();
   const seenDone = new Set<string>();
   let celebrateUntil = 0;
@@ -94,8 +96,12 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
     } satisfies BuddyAck);
 
   function allChatPending(): ChatPendingRequest[] {
-    const all = [...chatPending.values()].flat();
-    return projectId ? all.filter((request) => request.projectId === projectId) : all;
+    return [...chatPending.values()].flat().filter((request) => {
+      if (projectId && request.projectId !== projectId) return false;
+      // A thread can contain both durable requests and live-only prompts.
+      const key = createHash("sha256").update(request.requestId).digest("hex");
+      return !mirrored.has(`${request.threadId}:${key}`);
+    });
   }
 
   function compose(): BuddySnapshot {
@@ -150,7 +156,19 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
         }
       }
 
-      syncWatchers(waiting.map((entry) => entry.thread_id));
+      // Prefer durable inbox records. Replaying the same request from chat
+      // would duplicate it and could expose a snoozed or display-only action.
+      mirrored.clear();
+      for (const request of requests) {
+        const origin = request.input.origin;
+        if (origin.chat_thread_id && origin.native_request_key)
+          mirrored.add(`${origin.chat_thread_id}:${origin.native_request_key}`);
+      }
+      syncWatchers(
+        waiting
+          .filter((entry) => !mirrored.has(`${entry.thread_id}:${entry.request_key}`))
+          .map((entry) => entry.thread_id),
+      );
 
       const snapshot = compose();
       while (
