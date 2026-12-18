@@ -28,6 +28,17 @@ export function channelsCommand() {
     });
 
   cmd
+    .command("rm")
+    .description("Remove a channel connection and its stored credentials")
+    .argument("<id>", "Connection ID")
+    .action(async (id: string) => {
+      const { error } = await createOrcClient().channels.remove(id);
+      if (error) fail(error);
+      if (isJson()) return jsonOut({ removed: id });
+      console.log(`Removed channel ${id}.`);
+    });
+
+  cmd
     .command("send")
     .description("Send a message to a configured destination")
     .requiredOption("--connection <id>", "Connection ID")

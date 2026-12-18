@@ -18,6 +18,8 @@ After 24 hours without new notifications in a session, passive updates move to *
 
 Sound starts off on new devices. Use the speaker in the bell menu or phone inbox to enable or mute it. **Settings → Notifications** controls volume and project muting. Under **Mute projects**, search by name and select one or more projects. Select the × beside a project to restore its sound. You can edit the list even when sound is off. ORC plays at most one chime in 15 seconds. Browser push requires granting notification permission in the browser and may depend on the browser or operating system being active. Configured Telegram or Slack connections can forward selected notifications. Channel setup and inbound rules are managed in **Settings → Connections → Channels**.
 
+To remove a connection, edit it and choose **Remove connection**. This stops the connection and deletes its recipients, routing rules and stored credentials.
+
 ### Forward notifications
 
 Choose a connection, recipient and event type. Trigger a matching event and check that the recipient gets the notification and can open the link.

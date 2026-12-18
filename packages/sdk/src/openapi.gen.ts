@@ -14813,6 +14813,7 @@ export interface paths {
                                 key: string;
                                 label: string;
                                 env: string;
+                                env_set: boolean;
                             }[];
                             documentation: string;
                             capabilities: {
@@ -15413,7 +15414,27 @@ export interface paths {
             };
         };
         post?: never;
-        delete?: never;
+        /** Remove a channel connection, its routes and stored credentials */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connection removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;

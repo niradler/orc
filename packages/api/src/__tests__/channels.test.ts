@@ -155,6 +155,7 @@ afterAll(async () => {
 test("channel APIs require authentication, including setup and discovery", async () => {
   for (const [path, method] of [
     ["/channels", "GET"],
+    ["/channels/test", "DELETE"],
     ["/channels/providers", "GET"],
     ["/channels/slack-manifest", "GET"],
     ["/channels/slack-user/session", "POST"],
@@ -167,6 +168,33 @@ test("channel APIs require authentication, including setup and discovery", async
     ["/channels/notification-deliveries", "GET"],
   ] as const)
     expect((await app.request(`/api${path}`, { method })).status).toBe(401);
+});
+
+test("channel providers report whether credential environment variables are set", async () => {
+  const previous = process.env.ORC_TELEGRAM_TOKEN;
+  process.env.ORC_TELEGRAM_TOKEN = "private-env-fixture";
+  try {
+    const providers = (await (await request("/channels/providers")).json()) as Array<{
+      id: string;
+      credentials: Array<{ key: string; env: string; env_set: boolean }>;
+    }>;
+    expect(providers.find((provider) => provider.id === "telegram")?.credentials[0]).toMatchObject({
+      key: "token",
+      env: "ORC_TELEGRAM_TOKEN",
+      env_set: true,
+    });
+    expect(JSON.stringify(providers)).not.toContain("private-env-fixture");
+  } finally {
+    if (previous === undefined) delete process.env.ORC_TELEGRAM_TOKEN;
+    else process.env.ORC_TELEGRAM_TOKEN = previous;
+  }
+  const providers = (await (await request("/channels/providers")).json()) as Array<{
+    id: string;
+    credentials: Array<{ key: string; env_set: boolean }>;
+  }>;
+  expect(providers.find((provider) => provider.id === "telegram")?.credentials[0]?.env_set).toBe(
+    false,
+  );
 });
 
 test("slack-user session fill reads the local desktop app and reports safe errors", async () => {
@@ -392,6 +420,124 @@ test("Otherwise persists last and previews without bypassing approved sender che
       .connection("fallback-test")
       .routes.at(-1)?.condition,
   ).toEqual({ always: true });
+});
+
+test("DELETE /channels/{id} stops the connection and removes routes, credentials and notification state", async () => {
+  let stopped = 0;
+  const deleteService = new ChannelService(new ChannelStore(db), () => ({
+    ...transport,
+    stop: async () => {
+      stopped++;
+    },
+  }));
+  const deleteApp = new Hono();
+  deleteApp.onError((err, c) =>
+    c.json(
+      { error: err instanceof OrcError ? err.message : "Request failed" },
+      err instanceof OrcError ? (err.statusCode as 400 | 403 | 404 | 409) : 500,
+    ),
+  );
+  deleteApp.use("/api/*", bearerAuth("test-secret"));
+  deleteApp.route(
+    "/api",
+    createChannelsRouter(() => deleteService),
+  );
+  const id = "delete-me";
+  const send = (method = "GET") => deleteApp.request(`/api/channels/${id}`, { method, headers });
+  await deleteService.start();
+  try {
+    await deleteService.save({
+      id,
+      name: "Remove me",
+      provider: "telegram",
+      enabled: true,
+      credentials: { token: "delete-me-token" },
+      targets: [
+        {
+          id: "me",
+          name: "Nir",
+          chat_id: "123",
+          user_ids: ["nir"],
+          inbound: true,
+          notifications: { enabled: true },
+        },
+      ],
+      routes: [
+        {
+          id: "ignore",
+          name: "Ignore",
+          condition: { field: "is_direct", op: "is", value: true },
+          action: { type: "ignore" },
+        },
+      ],
+    });
+    const now = Date.now();
+    expect(
+      db
+        .query("SELECT 1 FROM notification_destinations WHERE connection=? AND target=?")
+        .get(id, "me"),
+    ).not.toBeNull();
+    db.query(
+      `INSERT INTO notification_deliveries
+      (notification_id,connection_id,target_id,destination,status,next_at,created_at,expires_at)
+      VALUES('notice',?,?,?,'pending',?,?,?)`,
+    ).run(id, "me", "dest", now, now, now + 60_000);
+    db.query("INSERT INTO notification_receipt_pins VALUES(?,?,?)").run(id, "idem", now + 60_000);
+    expect(deleteService.list().some((channel) => channel.id === id)).toBe(true);
+    expect((await send("DELETE")).status).toBe(204);
+    expect(stopped).toBe(1);
+    expect(deleteService.list().some((channel) => channel.id === id)).toBe(false);
+    expect((await send("DELETE")).status).toBe(404);
+    expect(
+      (
+        await deleteApp.request(`/api/channels/${id}/targets`, {
+          method: "GET",
+          headers,
+        })
+      ).status,
+    ).toBe(404);
+    for (const table of [
+      "channels",
+      "channel_targets",
+      "channel_routes",
+      "channel_pairings",
+      "channel_receipts",
+      "channel_inbound",
+      "channel_cursors",
+      "channel_actions",
+    ])
+      expect(
+        db
+          .query(
+            `SELECT 1 FROM ${table} WHERE ${table === "channels" ? "id" : table === "channel_targets" || table === "channel_routes" ? "channel_id" : "connection"}=?`,
+          )
+          .get(id),
+      ).toBeNull();
+    for (const table of [
+      "notification_destinations",
+      "notification_deliveries",
+      "notification_receipt_pins",
+    ])
+      expect(
+        db
+          .query(
+            `SELECT 1 FROM ${table} WHERE ${table === "notification_destinations" ? "connection" : table === "notification_deliveries" ? "connection_id" : "connection"}=?`,
+          )
+          .get(id),
+      ).toBeNull();
+    const recreated = await deleteService.save({
+      id,
+      name: "Fresh",
+      provider: "telegram",
+      enabled: false,
+      credentials: {},
+      targets: [],
+      routes: [],
+    });
+    expect(recreated.revision).toBe(1);
+  } finally {
+    await deleteService.stop();
+  }
 });
 
 test("queues signed GitHub comments and applies recipient, thread and rule checks", async () => {

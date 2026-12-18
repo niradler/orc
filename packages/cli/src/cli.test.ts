@@ -904,7 +904,10 @@ describe("CLI - channels send through a fake Telegram API", () => {
 
   afterAll(async () => {
     try {
-      await save(false);
+      const listed = await fetch(`http://127.0.0.1:${port}/api/channels`, {
+        headers: { Authorization: `Bearer ${SECRET}` },
+      }).then((res) => res.json() as Promise<Array<{ id: string }>>);
+      if (listed.some((channel) => channel.id === connection.id)) await save(false);
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -954,6 +957,18 @@ describe("CLI - channels send through a fake Telegram API", () => {
     expect(unknown.exitCode).toBe(1);
     expect(unknown.stderr).toMatch(/^Error: /);
     expect(telegram.filter((call) => call.method === "sendMessage")).toHaveLength(1);
+  });
+
+  test("orc channels rm removes the connection", async () => {
+    const removed = await cli("channels", "rm", "cli-telegram");
+    expect(removed.stderr).toBe("");
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toContain("Removed channel cli-telegram.");
+    const listed = await cli("channels", "list");
+    expect(listed.stdout).not.toContain("cli-telegram");
+    const missing = await cli("channels", "rm", "cli-telegram");
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toMatch(/^Error: /);
   });
 });
 

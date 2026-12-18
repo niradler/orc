@@ -253,6 +253,56 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`Remove channel connection with confirmation at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await apiPatch(request, "/settings", { theme: "dark" });
+    await gotoView(page, "settings");
+    await settingsSection(page, "channels");
+    await page.getByTestId("channel-add").click();
+    const id = tid("channel-remove");
+    try {
+      await page.getByTestId("channel-id").fill(id);
+      await page.getByTestId("channel-name").fill(`Remove me ${width}`);
+      await page.getByTestId("channel-credential-token").fill("private-remove-token");
+      await page.getByTestId("channel-save").click();
+      await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
+      const editor = page.getByTestId("channel-editor").filter({ visible: true });
+      await editor.getByTestId("channel-remove").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `../../.claude/docs/channels-remove-control-${width}.png` });
+      await editor.getByTestId("channel-remove").click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText("Remove connection");
+      await page.screenshot({ path: `../../.claude/docs/channels-remove-confirm-${width}.png` });
+      await dialog.getByTestId("confirm-dialog-cancel").click();
+      await expect(page.getByTestId(`channel-row-${id}`)).toBeVisible();
+      await toggleThemeInPlace(page);
+      await editor.getByTestId("channel-remove").scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: `../../.claude/docs/channels-remove-control-light-${width}.png`,
+      });
+      await editor.getByTestId("channel-remove").click();
+      await expect(dialog).toContainText("Remove connection");
+      await page.screenshot({
+        path: `../../.claude/docs/channels-remove-confirm-light-${width}.png`,
+      });
+      await dialog.getByTestId("confirm-dialog-cancel").click();
+      await expect(page.getByTestId(`channel-row-${id}`)).toBeVisible();
+      await toggleThemeInPlace(page);
+      await editor.getByTestId("channel-remove").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Connection removed." }),
+      ).toBeVisible();
+      await expect(page.getByTestId(`channel-row-${id}`)).toHaveCount(0);
+      const remaining = await apiGet<Array<{ id: string }>>(request, "/channels");
+      expect(remaining.some((channel) => channel.id === id)).toBe(false);
+    } finally {
+      await apiDelete(request, `/channels/${encodeURIComponent(id)}`).catch(() => {});
+    }
+  });
+}
+
 test("Slack setup shows its own credentials and native onboarding", async ({ page }) => {
   await gotoView(page, "settings");
   await settingsSection(page, "channels");
@@ -268,6 +318,7 @@ test("Slack setup shows its own credentials and native onboarding", async ({ pag
 for (const width of [1440, 390]) {
   test(`Slack user session setup shows session credentials and self-pairing guidance at ${width}px`, async ({
     page,
+    request,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "settings");
@@ -275,13 +326,43 @@ for (const width of [1440, 390]) {
     await page.getByRole("combobox", { name: "New channel provider" }).selectOption("slack-user");
     await page.getByTestId("channel-add").click();
     await expect(page.getByTestId("channel-credential-token")).toBeVisible();
+    await expect(page.getByTestId("channel-credential-token")).toHaveAttribute(
+      "placeholder",
+      "Enter user token (xoxc)",
+    );
     await expect(page.getByTestId("channel-credential-cookie")).toBeVisible();
+    await expect(page.getByTestId("channel-credential-cookie")).toHaveAttribute(
+      "placeholder",
+      "Enter session cookie (d)",
+    );
     await expect(page.getByTestId("channel-slack-user-fill")).toBeVisible();
     await expect(page.getByTestId("channel-slack-user-help")).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy Slack app manifest" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Pair my Slack" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Use ORC_SLACK_USER_TOKEN" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Use ORC_SLACK_USER_COOKIE" })).toBeVisible();
+    const providers = await apiGet<
+      Array<{ id: string; credentials: Array<{ key: string; env: string; env_set: boolean }> }>
+    >(request, "/channels/providers");
+    const slackUser = providers.find((provider) => provider.id === "slack-user");
+    for (const [key, env] of [
+      ["token", "ORC_SLACK_USER_TOKEN"],
+      ["cookie", "ORC_SLACK_USER_COOKIE"],
+    ] as const) {
+      const envSet = slackUser?.credentials.find((field) => field.key === key)?.env_set;
+      if (envSet) {
+        await page.getByRole("button", { name: `Use ${env}` }).click();
+        const input = page.getByTestId(`channel-credential-${key}`);
+        await expect(input).toHaveValue(`env:${env}`);
+        await expect(input).toHaveAttribute("readonly", "");
+        await expect(page.getByRole("button", { name: "Enter a value" }).first()).toBeVisible();
+        if (key === "token")
+          await page.screenshot({
+            path: `../../.claude/docs/channels-slack-user-env-${width}.png`,
+          });
+        await page.getByRole("button", { name: "Enter a value" }).first().click();
+      } else {
+        await expect(page.getByRole("button", { name: `Use ${env}` })).toHaveCount(0);
+      }
+    }
     await page.screenshot({
       path: `../../.claude/docs/channels-slack-user-setup-${width}.png`,
     });

@@ -337,6 +337,47 @@ test("Telegram polling conflicts remain stopped until an explicit configuration 
   db.close();
 });
 
+test("provider failures surface readable messages in the connection list, verify and receipts", async () => {
+  const db = new Database(":memory:");
+  const service = new ChannelService(new ChannelStore(db), () => ({
+    identity: async () => {
+      throw new ProviderFailure("http_401_code_401");
+    },
+    send: async () => {
+      throw new ProviderFailure("http_401_code_401");
+    },
+    edit: async () => {
+      throw new ProviderFailure("http_401_code_401");
+    },
+    start: async () => {},
+    stop: async () => {},
+  }));
+  await service.save({
+    id: "bad-token",
+    name: "Bad token",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "bad" },
+    targets: [{ id: "me", name: "Me", chat_id: "1" }],
+  });
+  expect(service.list()[0]?.error).toBe(
+    "Telegram rejected the bot token. Check the token from @BotFather and save the connection again.",
+  );
+  await expect(service.verify("bad-token")).rejects.toThrow("Telegram rejected the bot token");
+  const receipt = await service.send({
+    connection: "bad-token",
+    target: "me",
+    message: { text: "hello" },
+  });
+  expect(receipt).toMatchObject({
+    status: "failed",
+    error:
+      "Telegram rejected the bot token. Check the token from @BotFather and save the connection again.",
+  });
+  await service.stop();
+  db.close();
+});
+
 test("a transport stuck in error is restarted with backoff and saving restarts only a failing one", async () => {
   const db = new Database(":memory:");
   let now = 1_000_000;

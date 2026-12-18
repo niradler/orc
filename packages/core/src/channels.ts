@@ -80,7 +80,7 @@ export const ChannelCapabilities = [
 export type ChannelProviderInfo = {
   id: ChannelProviderId;
   name: string;
-  credentials: { key: string; label: string; env: string }[];
+  credentials: { key: string; label: string; env: string; env_set?: boolean }[];
   documentation: string;
   capabilities: Record<(typeof ChannelCapabilities)[number], boolean>;
   setup: string[];

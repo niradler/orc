@@ -198,6 +198,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 | `GET` | `/channels/{id}/retries` | List retryable GitHub comments |
 | `POST` | `/channels/{id}/retries/{retryId}` | Queue a retry for a failed GitHub agent startup |
 | `GET` | `/channels`, `/channels/providers` | Channels and providers |
+| `PUT` `DELETE` | `/channels/{id}` | Save or remove a connection; removal stops the transport and deletes its routes, recipients and stored credentials |
 | `POST` | `/channels/{id}/route-test` | Preview the first matching inbound rule, without invoking an agent |
 | `POST` | `/channels/messages` | Send a message to a fixed destination; `*` (any chat) destinations only carry replies and refuse API sends |
 | `GET` `PUT` | `/channels/notification-policy` | Read/save global forwarding opt-in and ORC link origin |
