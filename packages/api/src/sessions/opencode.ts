@@ -54,6 +54,51 @@ function openCodeModel(raw: string | null | undefined): string | null {
   }
 }
 
+async function openCodeArchivedIds(
+  runtime: HostRuntime,
+  path: string,
+  table: "session" | "session_v2",
+): Promise<string[]> {
+  try {
+    const rows = await runtime.sqliteQuery<{ id: string }>(
+      path,
+      `SELECT id FROM ${table} WHERE time_archived IS NOT NULL`,
+    );
+    return rows.map((row) => row.id);
+  } catch (error) {
+    if (/no such (table|column)/i.test(error instanceof Error ? error.message : String(error)))
+      return [];
+    throw error;
+  }
+}
+
+async function openCodeRunningSessions(
+  runtime: HostRuntime,
+  path: string,
+  ids: string[],
+): Promise<Map<string, boolean>> {
+  if (!ids.length) return new Map();
+  const list = ids.map((id) => `'${id}'`).join(",");
+  try {
+    const rows = await runtime.sqliteQuery<{
+      id: string;
+      time_busy: number | null;
+      time_idle: number | null;
+    }>(path, `SELECT id, time_busy, time_idle FROM session_v2 WHERE id IN (${list})`);
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        typeof row.time_busy === "number" &&
+          row.time_busy > (typeof row.time_idle === "number" ? row.time_idle : -1),
+      ]),
+    );
+  } catch (error) {
+    if (/no such (table|column)/i.test(error instanceof Error ? error.message : String(error)))
+      return new Map();
+    throw error;
+  }
+}
+
 /** Older OpenCode versions lack model/cache columns; fall back to the shared subset. */
 async function sessionRows(
   runtime: HostRuntime,
@@ -124,13 +169,21 @@ export function opencodeAdapter(
       // still holds conversations created before the migration, so read both.
       const tail = `WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT ${SESSION_LIMIT}`;
       const childTail = `WHERE parent_id IS NOT NULL ORDER BY time_updated DESC LIMIT ${SESSION_LIMIT}`;
-      const current = await sessionRows(runtime, path, "session_v2", tail);
-      const legacy = await sessionRows(runtime, path, "session", tail);
+      const archived = new Set([
+        ...(await openCodeArchivedIds(runtime, path, "session_v2")),
+        ...(await openCodeArchivedIds(runtime, path, "session")),
+      ]);
+      const current = (await sessionRows(runtime, path, "session_v2", tail)).filter(
+        (row) => !archived.has(String(row.id)),
+      );
+      const legacy = (await sessionRows(runtime, path, "session", tail)).filter(
+        (row) => !archived.has(String(row.id)),
+      );
       const parents = new Set([...current, ...legacy].map((row) => row.id));
       const candidates = [
         ...(await sessionRows(runtime, path, "session_v2", childTail)),
         ...(await sessionRows(runtime, path, "session", childTail)),
-      ];
+      ].filter((row) => !archived.has(String(row.id)));
       const children: typeof candidates = [];
       for (let grew = true; grew; ) {
         grew = false;
@@ -189,6 +242,11 @@ export function opencodeAdapter(
           if (row && !row.title?.trim() && !counts.get(row.id)) parsedRows.splice(index, 1);
         }
       }
+      const running = await openCodeRunningSessions(
+        runtime,
+        path,
+        parsedRows.map((row) => row.id),
+      );
       const records: SessionRecord[] = [];
       for (const row of parsedRows) {
         const tokens =
@@ -198,22 +256,30 @@ export function opencodeAdapter(
           (row.tokens_cache_read ?? 0) +
           (row.tokens_cache_write ?? 0);
         const model = openCodeModel(row.model);
+        const lifecycleRunning = running.get(row.id);
         const record: SessionRecord = {
           backend: "opencode",
           externalId: row.id,
           ...(row.parent_id ? { parentId: row.parent_id } : {}),
           title: oneLine(row.title || row.id, 120),
           cwd: row.directory || null,
-          // OpenCode persists the session row as the turn and its parts advance,
-          // so recent writes are the only cross-version liveness signal: its
-          // lifecycle columns (time_busy/time_idle) stay stale after a turn.
+          // Modern OpenCode tracks execution in time_busy/time_idle. Older
+          // databases lack those columns, so recent writes remain the fallback.
           ...(asking.has(row.id)
             ? {
                 status: "running",
                 pendingHuman: true,
                 waitingFor: { reason: "question", tool: null },
               }
-            : { status: statusFromMtime(row.time_updated), pendingHuman: false }),
+            : {
+                status:
+                  lifecycleRunning === undefined
+                    ? statusFromMtime(row.time_updated)
+                    : lifecycleRunning
+                      ? "running"
+                      : "stopped",
+                pendingHuman: false,
+              }),
           createdAt: new Date(row.time_created),
           lastActivityAt: new Date(row.time_updated),
           transcriptPath: path,
@@ -308,6 +374,98 @@ function normalizeV2Part(raw: unknown): Record<string, unknown> | null {
   };
 }
 
+function compactionPart(data: unknown): Record<string, unknown> {
+  const record = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  return {
+    type: "compaction",
+    ...(typeof record.status === "string" ? { status: record.status } : {}),
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    ...(typeof record.summary === "string" ? { summary: record.summary } : {}),
+    ...(record.error !== undefined ? { error: record.error } : {}),
+  };
+}
+
+/** OpenCode 2.6+ records `!command` shell turns as their own message type. */
+function shellPart(data: unknown): Record<string, unknown> {
+  const record = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const output =
+    record.output && typeof record.output === "object"
+      ? (record.output as { output?: unknown }).output
+      : record.output;
+  const failed =
+    record.status === "timeout" ||
+    record.status === "killed" ||
+    (typeof record.exit === "number" && record.exit !== 0);
+  return {
+    type: "tool",
+    tool: "shell",
+    ...(typeof record.shellID === "string" ? { callID: record.shellID } : {}),
+    state: {
+      status: record.status === "running" ? "running" : failed ? "error" : "completed",
+      input: { command: typeof record.command === "string" ? record.command : "" },
+      ...(typeof output === "string" ? { output } : {}),
+    },
+  };
+}
+
+function sessionErrorText(error: unknown): string {
+  if (typeof error === "string") return error.trim();
+  if (error && typeof error === "object") {
+    const record = error as { message?: unknown; type?: unknown };
+    if (typeof record.message === "string" && record.message.trim()) return record.message.trim();
+    if (typeof record.type === "string" && record.type.trim()) return record.type.trim();
+  }
+  return "";
+}
+
+function modelRefText(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  const model = raw as { providerID?: unknown; id?: unknown };
+  if (typeof model.id !== "string" || !model.id) return "";
+  return typeof model.providerID === "string" && model.providerID
+    ? `${model.providerID}/${model.id}`
+    : model.id;
+}
+
+/** Session events OpenCode 2.6+ shows as transcript notices instead of model messages. */
+function v2Notice(type: string, data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const description = typeof record.description === "string" ? record.description.trim() : "";
+  if (type === "system") return description || "Instructions updated";
+  if (type === "synthetic") return description || null;
+  if (type === "skill") {
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    return name ? `Skill ${name}` : null;
+  }
+  if (type === "idle") {
+    const error = sessionErrorText(record.error);
+    return error ? `Error: ${error}` : null;
+  }
+  if (type === "agent-switched") {
+    const agent = typeof record.agent === "string" ? record.agent : "";
+    if (!agent) return null;
+    const previous = typeof record.previous === "string" ? record.previous : "";
+    return previous && previous !== agent
+      ? `Switched agent from ${previous} to ${agent}`
+      : `Switched agent to ${agent}`;
+  }
+  if (type === "model-switched") {
+    const model = modelRefText(record.model);
+    if (!model) return null;
+    const previous = modelRefText(record.previous);
+    return previous && previous !== model
+      ? `Switched model from ${previous} to ${model}`
+      : `Switched model to ${model}`;
+  }
+  if (type === "location-switched") {
+    const location = record.location as { directory?: unknown } | undefined;
+    const directory = typeof location?.directory === "string" ? location.directory : "";
+    return directory ? `Moved to ${directory}` : null;
+  }
+  return null;
+}
+
 /** Normalizes an OpenCode 2.2+ message (inline parts) into the legacy part shapes. */
 function v2Parts(data: unknown): Record<string, unknown>[] {
   const parts: Record<string, unknown>[] = [];
@@ -326,6 +484,14 @@ function v2Parts(data: unknown): Record<string, unknown>[] {
     }
   }
   return parts;
+}
+
+function noticeLine(time: number, text: string): string {
+  return JSON.stringify({
+    time,
+    message: { role: "system" },
+    parts: [{ type: "text", text }],
+  });
 }
 
 /** Serializes one session's messages and parts as JSON lines for the opencode transcript reader. */
@@ -357,14 +523,66 @@ export async function opencodeTranscriptBytes(
       list.push(part);
       partsByMessage.set(row.mid, list);
     }
-    const v2Lines = messages.map((row) => {
+    const v2Lines: string[] = [];
+    const noticeTypes = new Set([
+      "system",
+      "synthetic",
+      "skill",
+      "idle",
+      "agent-switched",
+      "model-switched",
+      "location-switched",
+    ]);
+    for (const row of messages) {
+      const data = safeJson(row.mdata);
+      if (row.mtype === "compaction") {
+        v2Lines.push(
+          JSON.stringify({
+            time: row.mt,
+            message: { role: "compaction" },
+            parts: [compactionPart(data)],
+          }),
+        );
+        continue;
+      }
+      if (row.mtype === "shell") {
+        v2Lines.push(
+          JSON.stringify({
+            time: row.mt,
+            message: { role: "shell" },
+            parts: [shellPart(data)],
+          }),
+        );
+        continue;
+      }
+      if (noticeTypes.has(row.mtype)) {
+        const notice = v2Notice(row.mtype, data);
+        if (notice) v2Lines.push(noticeLine(row.mt, notice));
+        continue;
+      }
       const stored = partsByMessage.get(row.mid);
-      return JSON.stringify({
-        time: row.mt,
-        message: { role: row.mtype },
-        parts: stored?.length ? stored : v2Parts(safeJson(row.mdata)),
-      });
-    });
+      const parts = stored?.length ? stored : v2Parts(data);
+      if (parts.length) {
+        v2Lines.push(
+          JSON.stringify({
+            time: row.mt,
+            message: { role: row.mtype },
+            parts,
+          }),
+        );
+      }
+      if (row.mtype !== "assistant" || !data || typeof data !== "object") continue;
+      const record = data as { error?: unknown; retry?: { attempt?: unknown; error?: unknown } };
+      if (record.retry && typeof record.retry === "object") {
+        const attempt = typeof record.retry.attempt === "number" ? record.retry.attempt : null;
+        const error = sessionErrorText(record.retry.error) || "retrying";
+        v2Lines.push(noticeLine(row.mt, `Retry${attempt ? ` attempt ${attempt}` : ""}: ${error}`));
+      } else if (record.error !== undefined) {
+        const error = sessionErrorText(record.error);
+        if (error === "Step interrupted") v2Lines.push(noticeLine(row.mt, "Interrupted"));
+        else if (error) v2Lines.push(noticeLine(row.mt, `Error: ${error}`));
+      }
+    }
     return new TextEncoder().encode(v2Lines.join("\n"));
   }
   const rows = await queryTable<PartRow>(

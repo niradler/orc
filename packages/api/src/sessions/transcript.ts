@@ -17,7 +17,7 @@ export type TranscriptBlock =
 
 export type TranscriptTurn = {
   index: number;
-  role: "user" | "assistant" | "tool" | "system";
+  role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   model?: string;
   blocks: TranscriptBlock[];
@@ -292,6 +292,10 @@ type OpenCodePart = {
   synthetic?: boolean;
   tool?: string;
   callID?: string;
+  status?: string;
+  reason?: string;
+  summary?: string;
+  error?: unknown;
   state?: {
     status?: string;
     input?: unknown;
@@ -301,6 +305,16 @@ type OpenCodePart = {
   };
 };
 
+function openCodeCompactionError(error: unknown): string {
+  if (typeof error === "string") return error.trim();
+  if (error && typeof error === "object") {
+    const record = error as { message?: unknown; type?: unknown };
+    if (typeof record.message === "string" && record.message.trim()) return record.message.trim();
+    if (typeof record.type === "string" && record.type.trim()) return record.type.trim();
+  }
+  return "";
+}
+
 async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
     const message = (line.message ?? {}) as { role?: string };
@@ -308,25 +322,57 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
     const blocks: TranscriptBlock[] = [];
     for (const part of parts) {
       if (!part || typeof part !== "object") continue;
-      if (part.type === "text" && part.text && !part.synthetic)
+      if (part.type === "compaction") {
+        const summary = typeof part.summary === "string" ? part.summary.trim() : "";
+        if (part.status === "failed") {
+          const error = openCodeCompactionError(part.error);
+          blocks.push({
+            type: "text",
+            text: error ? `Compaction failed: ${error}` : "Compaction failed.",
+          });
+        } else if (part.status === "running")
+          blocks.push({ type: "text", text: "Compacting context…" });
+        else if (summary) blocks.push({ type: "text", text: cut(summary, TEXT_MAX) });
+      } else if (part.type === "text" && part.text && !part.synthetic)
         blocks.push({ type: "text", text: cut(part.text, TEXT_MAX) });
       else if (part.type === "reasoning" && part.text)
         blocks.push({ type: "thinking", text: cut(part.text, TEXT_MAX) });
       else if (part.type === "tool") {
         const output = part.state?.output ?? part.state?.content ?? part.state?.error;
+        const errorMessage =
+          output && typeof output === "object" && !Array.isArray(output)
+            ? (output as { message?: unknown }).message
+            : undefined;
         blocks.push({
           type: "tool_use",
           name: part.tool ?? "tool",
           input: cut(stringify(part.state?.input ?? ""), TOOL_INPUT_MAX),
           ...(part.callID ? { id: part.callID } : {}),
-          ...(output != null ? { result: cut(resultText(output), TOOL_RESULT_MAX) } : {}),
+          ...(output != null
+            ? {
+                result: cut(
+                  typeof errorMessage === "string" && errorMessage.trim()
+                    ? errorMessage
+                    : resultText(output),
+                  TOOL_RESULT_MAX,
+                ),
+              }
+            : {}),
         });
       }
     }
     if (!blocks.length) continue;
     yield {
       role:
-        message.role === "user" ? "user" : message.role === "assistant" ? "assistant" : "system",
+        message.role === "user"
+          ? "user"
+          : message.role === "assistant"
+            ? "assistant"
+            : message.role === "compaction"
+              ? "compaction"
+              : message.role === "shell"
+                ? "tool"
+                : "system",
       time: typeof line.time === "number" ? new Date(line.time).toISOString() : null,
       blocks,
     };

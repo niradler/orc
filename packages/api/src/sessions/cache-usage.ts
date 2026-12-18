@@ -295,7 +295,7 @@ async function readOpenCodeUsageDetail(
       .filter((row) => row.type === "compaction")
       .map((row) => ({
         time: row.time_created,
-        trigger: recordedTrigger(parsedObject(row.data).trigger),
+        trigger: recordedTrigger(parsedObject(row.data).reason ?? parsedObject(row.data).trigger),
       }));
   } else {
     rows = (

@@ -354,6 +354,176 @@ test("should index OpenCode compaction requests instead of dropping their tokens
   ]);
 });
 
+test("should use OpenCode lifecycle columns, hide archived sessions and render shell turns", async () => {
+  const modernPath = join(dir, "modern.db");
+  const modern = new Database(modernPath);
+  const now = Date.now();
+  modern.run(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT,
+    model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, tokens_input INTEGER,
+    tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER,
+    time_busy INTEGER, time_idle INTEGER, time_archived INTEGER)`);
+  modern.run(
+    "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL)",
+  );
+  modern.run(
+    "INSERT INTO session_v2 VALUES ('ses_busy', NULL, '/work/modern', 'Running long task', NULL, ?, ?, 0, 0, 0, 0, 0, ?, NULL, NULL)",
+    [now - 600_000, now - 300_000, now - 1000],
+  );
+  modern.run(
+    "INSERT INTO session_v2 VALUES ('ses_recent_idle', NULL, '/work/modern', 'Recently finished', NULL, ?, ?, 0, 0, 0, 0, 0, ?, ?, NULL)",
+    [now - 60_000, now, now - 5000, now - 1000],
+  );
+  modern.run(
+    "INSERT INTO session_v2 VALUES ('ses_archived', NULL, '/work/modern', 'Archived work', NULL, ?, ?, 0, 0, 0, 0, 0, NULL, NULL, ?)",
+    [now - 60_000, now, now],
+  );
+  const v2 = (id: string, type: string, seq: number, time: number, data: object) =>
+    modern.run("INSERT INTO session_message VALUES (?, 'ses_busy', ?, ?, ?, ?)", [
+      id,
+      type,
+      seq,
+      time,
+      JSON.stringify(data),
+    ]);
+  v2("msg_shell", "shell", 1, now - 900_000, {
+    shellID: "sh_1",
+    command: "git status",
+    status: "exited",
+    exit: 0,
+    output: { output: "On branch master", cursor: 16, size: 16, truncated: false },
+  });
+  v2("msg_synthetic_hidden", "synthetic", 2, now - 899_000, {
+    text: "model-only synthetic prompt",
+    description: "",
+  });
+  v2("msg_system", "system", 3, now - 898_000, {
+    text: "model-facing instructions",
+    description: "Instructions updated",
+  });
+  v2("msg_skill", "skill", 4, now - 897_000, {
+    skill: "sk_review",
+    name: "review",
+    text: "skill instructions",
+  });
+  v2("msg_assistant_error", "assistant", 5, now - 896_000, {
+    content: [{ type: "text", text: "Partial answer" }],
+    error: { type: "provider", message: "overloaded" },
+  });
+  v2("msg_idle", "idle", 6, now - 895_000, {
+    outcome: "failed",
+    error: { type: "provider", message: "rate limited" },
+  });
+  v2("msg_switch", "agent-switched", 7, now - 894_000, {
+    agent: "build",
+    previous: "plan",
+  });
+  v2("msg_synthetic", "synthetic", 8, now - 893_000, {
+    text: "subagent completion prompt",
+    description: "Subagent finished",
+  });
+  modern.close();
+
+  const records = await opencodeAdapter(modernPath, runtime).list(new Map());
+  expect(
+    records
+      .map((record) => [record.externalId, record.status])
+      .sort(([a], [b]) => String(a).localeCompare(String(b))),
+  ).toEqual([
+    ["ses_busy", "running"],
+    ["ses_recent_idle", "stopped"],
+  ]);
+  const bytes = await loadTranscriptBytes(runtime, "opencode", modernPath, "ses_busy");
+  const page = await readTranscriptBytes(bytes, "opencode", "opencode-modern-test", {});
+  expect(page.turns).toEqual([
+    {
+      index: 0,
+      role: "tool",
+      time: new Date(now - 900_000).toISOString(),
+      blocks: [
+        {
+          type: "tool_use",
+          id: "sh_1",
+          name: "shell",
+          input: '{"command":"git status"}',
+          result: "On branch master",
+        },
+      ],
+    },
+    {
+      index: 1,
+      role: "system",
+      time: new Date(now - 898_000).toISOString(),
+      blocks: [{ type: "text", text: "Instructions updated" }],
+    },
+    {
+      index: 2,
+      role: "system",
+      time: new Date(now - 897_000).toISOString(),
+      blocks: [{ type: "text", text: "Skill review" }],
+    },
+    {
+      index: 3,
+      role: "assistant",
+      time: new Date(now - 896_000).toISOString(),
+      blocks: [{ type: "text", text: "Partial answer" }],
+    },
+    {
+      index: 4,
+      role: "system",
+      time: new Date(now - 896_000).toISOString(),
+      blocks: [{ type: "text", text: "Error: overloaded" }],
+    },
+    {
+      index: 5,
+      role: "system",
+      time: new Date(now - 895_000).toISOString(),
+      blocks: [{ type: "text", text: "Error: rate limited" }],
+    },
+    {
+      index: 6,
+      role: "system",
+      time: new Date(now - 894_000).toISOString(),
+      blocks: [{ type: "text", text: "Switched agent from plan to build" }],
+    },
+    {
+      index: 7,
+      role: "system",
+      time: new Date(now - 893_000).toISOString(),
+      blocks: [{ type: "text", text: "Subagent finished" }],
+    },
+  ]);
+});
+
+test("should read a structured OpenCode tool error message", async () => {
+  const line = {
+    time: 9500,
+    message: { role: "assistant" },
+    parts: [
+      {
+        type: "tool",
+        callID: "call_denied",
+        tool: "bash",
+        state: {
+          status: "error",
+          input: { command: "rm -rf ." },
+          error: { type: "permission", message: "permission denied" },
+        },
+      },
+    ],
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(line));
+  const page = await readTranscriptBytes(bytes, "opencode", "opencode-error-test", {});
+  expect(page.turns[0]?.blocks).toEqual([
+    {
+      type: "tool_use",
+      id: "call_denied",
+      name: "bash",
+      input: '{"command":"rm -rf ."}',
+      result: "permission denied",
+    },
+  ]);
+});
+
 test("should render an OpenCode transcript with thinking, paired tool output and no synthetic text", async () => {
   const bytes = await loadTranscriptBytes(runtime, "opencode", dbPath, "ses_main");
   const page = await readTranscriptBytes(bytes, "opencode", "opencode-test", {});
@@ -409,6 +579,39 @@ test("should render a v2 OpenCode transcript with inline parts", async () => {
         { type: "text", text: "The index is stale." },
       ],
     },
+    {
+      index: 2,
+      role: "compaction",
+      time: new Date(8600).toISOString(),
+      blocks: [{ type: "text", text: "compacted context" }],
+    },
+  ]);
+});
+
+test("should render running and failed OpenCode compaction rows", async () => {
+  const lines = [
+    {
+      time: 9100,
+      message: { role: "compaction" },
+      parts: [{ type: "compaction", status: "running" }],
+    },
+    {
+      time: 9200,
+      message: { role: "compaction" },
+      parts: [
+        {
+          type: "compaction",
+          status: "failed",
+          error: { type: "compaction.failed", message: "provider rejected the summary" },
+        },
+      ],
+    },
+  ];
+  const bytes = new TextEncoder().encode(lines.map((line) => JSON.stringify(line)).join("\n"));
+  const page = await readTranscriptBytes(bytes, "opencode", "opencode-compaction-test", {});
+  expect(page.turns.map((turn) => [turn.role, turn.blocks])).toEqual([
+    ["compaction", [{ type: "text", text: "Compacting context…" }]],
+    ["compaction", [{ type: "text", text: "Compaction failed: provider rejected the summary" }]],
   ]);
 });
 

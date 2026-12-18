@@ -59,6 +59,19 @@ The plugin checks tool calls, prompts, compaction and available idle events. A m
 
 Blocking hook failures reject the action; observation failures do not. If ORC is offline, blocking rules still run against the local database. Hooks are not an operating-system sandbox. See [Agent rules](./agent-rules.md).
 
+## Use OpenCode in ORC chat
+
+OpenCode 2.x sessions support the following chat features:
+
+| Action | Result |
+| --- | --- |
+| Choose **Compact context** or send `/compact` | Compacts the session context, shows progress and errors in the chat, and keeps the summary in the session transcript. |
+| Open the slash-command menu | Lists OpenCode commands and skills, plus the built-in `/compact` command. |
+| Continue a saved session | Resumes in the original folder, including when the session moved to another folder. |
+| Delegate work to subagents | Streams child-session activity inline as subagent blocks. |
+
+Earlier OpenCode 2.x versions keep working, with fallbacks for compaction markers, session loading and child-session updates.
+
 ## Add ORC tools and find sessions
 
 The plugin enforces rules but does not add MCP tools. Configure the ORC MCP server separately to use context, memories, skills and tasks. See [Connect agents](./connect-agents.md). OpenCode session history appears in ORC's Chat session list; see [Live agent sessions](./live-sessions.md).

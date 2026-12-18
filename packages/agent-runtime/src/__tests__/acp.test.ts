@@ -29,7 +29,8 @@ afterEach(async () => {
 });
 function fixture(opts: Partial<SessionOpts> = {}, mode = "normal", initial?: AgentCapabilities) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "orc-direct-acp-")));
-  if (mode === "moved-session") mkdirSync(join(cwd, "moved"), { recursive: true });
+  if (mode === "moved-session" || mode === "resume-moved-session")
+    mkdirSync(join(cwd, "moved"), { recursive: true });
   const script = join(cwd, "peer.ts");
   writeFileSync(
     script,
@@ -40,17 +41,20 @@ const emit=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}));
 const update=(sessionId,update)=>emit({method:'session/update',params:{sessionId,update}});
 let promptId; const promptIds=[]; let session='native-acp'; let answered=0; const mode=${JSON.stringify(mode)};
 const moved=join(process.cwd(),'moved');
+const caps=mode==='moved-session'?{list:{}}:mode==='resume-moved-session'?{list:{},resume:{}}:mode==='resume-session'?{list:{},resume:{},close:{}}:mode==='resume-missing'?{resume:{},close:{}}:mode==='session-close'?{close:{}}:mode==='delete-fail'?{delete:{}}:undefined;
 const ask=id=>emit({id,method:'session/request_permission',params:{sessionId:session,toolCall:{toolCallId:'late',title:'Late action',kind:'execute'},options:[{optionId:'allow',name:'Allow',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]}});
 for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line);appendFileSync('wire.ndjson',line+'\\n');
  if(m.id==='client-access') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.error)}});emit({id:promptId,result:{stopReason:'end_turn'}});continue;}
  if(m.id==='late-cancel') {emit({id:promptId,result:{stopReason:'cancelled'}});continue;}
- if(m.method==='initialize') emit({id:m.id,result:{protocolVersion:mode==='bad-version'?99:1,...(mode==='steer-extension'||mode==='steer-decline'||mode==='deny-continue'?{_meta:{steering:{supported:true}}}:{}),agentCapabilities:{loadSession:mode!=='no-resume',...(mode==='moved-session'?{sessionCapabilities:{list:{}}}:{}),...(mode==='delete-fail'?{sessionCapabilities:{delete:{}}}:{}),promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
+ if(m.method==='initialize') emit({id:m.id,result:{protocolVersion:mode==='bad-version'?99:1,...(mode==='steer-extension'||mode==='steer-decline'||mode==='deny-continue'?{_meta:{steering:{supported:true}}}:{}),agentCapabilities:{loadSession:mode!=='no-resume',...(caps?{sessionCapabilities:caps}:{}),promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
  else if(m.method==='session/new') {emit({id:m.id,result:{sessionId:session,...(mode==='model-effort'?{configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'default',options:[{value:'big-model',name:'Big model'}]},{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'default',options:[{value:'none',name:'None'},{value:'high',name:'High'}]}]}:{}),...(mode==='model'||mode==='delete-fail'?{configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'default',options:[{value:'test-model',name:'Test model'}]}]}:{}),...(['effort','effort-switch','child-updates','child-permission'].includes(mode)?{configOptions:[{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'default',options:[{value:'none',name:'None'},{value:'high',name:'High'},{value:'default',name:'Default'}]}]}:{})}});if(mode==='idle-permission')setTimeout(()=>ask('late-idle'),20);}
  else if(m.method==='session/set_config_option') { if(mode==='delete-fail'){emit({id:m.id,error:{code:-32602,message:'Invalid params: model not found: '+m.params.value}});continue;} emit({id:m.id,result:{configOptions:mode==='model-effort'&&m.params.configId==='model'?[{id:'model',name:'Model',category:'model',type:'select',currentValue:m.params.value,options:[{value:'big-model',name:'Big model'}]},{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'low',options:[{value:'low',name:'Low'},{value:'max',name:'Max'}]}]:[]}}); }
  else if(m.method==='session/delete') emit({id:m.id,result:{}});
  else if(m.method==='session/list') emit({id:m.id,result:{sessions:[{sessionId:session,cwd:moved,title:'Moved'}]}});
  else if(m.method==='session/load') { if(mode==='missing-session') {emit({id:m.id,error:{code:-32602,message:'Invalid params: session not found: '+m.params.sessionId,data:{sessionId:m.params.sessionId}}});continue;} if(mode==='moved-session'&&m.params.cwd!==moved) {session=m.params.sessionId;emit({id:m.id,error:{code:-32602,message:'Invalid params: session '+m.params.sessionId+' does not belong to cwd: '+m.params.cwd,data:{sessionId:m.params.sessionId,cwd:m.params.cwd}}});continue;} session=m.params.sessionId;update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'OLD HISTORY'}});emit({id:m.id,result:{}}); }
+ else if(m.method==='session/resume') { if(mode==='resume-missing') {emit({id:m.id,error:{code:-32602,message:'Invalid params: session not found: '+m.params.sessionId,data:{sessionId:m.params.sessionId}}});continue;} if(mode==='resume-moved-session'&&m.params.cwd!==moved) {session=m.params.sessionId;emit({id:m.id,error:{code:-32602,message:'Invalid params: session '+m.params.sessionId+' does not belong to cwd: '+m.params.cwd,data:{sessionId:m.params.sessionId,cwd:m.params.cwd}}});continue;} session=m.params.sessionId;emit({id:m.id,result:{configOptions:[]}}); }
+ else if(m.method==='session/close') emit({id:m.id,result:{}});
  else if(m.method==='session/prompt') {
   promptId=m.id;promptIds.push(m.id);
   if(mode==='exit') { process.exit(2); }
@@ -65,6 +69,60 @@ for await (const line of createInterface({input:process.stdin})) {
   else if(mode==='usage') {update(session,{sessionUpdate:'usage_update',used:0,size:0});update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'USAGE'}});update(session,{sessionUpdate:'usage_update',used:19828,size:200000,cost:{amount:0,currency:'USD'}});emit({id:promptId,result:{stopReason:'end_turn'}});}
   else if(mode==='effort') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'EFFORT OK'}});emit({id:promptId,result:{stopReason:'end_turn'}});}
   else if(mode==='effort-switch') {update(session,{sessionUpdate:'config_option_update',configOptions:[{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'low',options:[{value:'low',name:'Low'},{value:'medium',name:'Medium'}]}]});update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'SWITCHED'}});emit({id:promptId,result:{stopReason:'end_turn'}});}
+  else if(mode==='compaction') {
+   update(session,{sessionUpdate:'compaction_update',compactionId:'cmp_1',status:'in_progress'});
+   update(session,{sessionUpdate:'compaction_summary_chunk',compactionId:'cmp_1',content:{type:'text',text:'Summary'}});
+   update(session,{sessionUpdate:'compaction_update',compactionId:'cmp_1',status:'completed',summary:[{type:'text',text:'Summary'}]});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
+  else if(mode==='compaction-failed') {
+   update(session,{sessionUpdate:'compaction_update',compactionId:'cmp_fail',status:'in_progress'});
+   update(session,{sessionUpdate:'compaction_update',compactionId:'cmp_fail',status:'failed',error:'provider rejected the summary'});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
+  else if(mode==='compaction-legacy') {
+   update(session,{sessionUpdate:'session_info_update',_meta:{'opencode/compaction':{status:'started',messageId:'cmp_legacy',reason:'manual'}}});
+   update(session,{sessionUpdate:'session_info_update',_meta:{'opencode/compaction':{status:'completed',messageId:'cmp_legacy',reason:'manual',summary:'Legacy summary'}}});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
+  else if(mode==='compaction-legacy-cancel') {
+   update(session,{sessionUpdate:'session_info_update',_meta:{'opencode/compaction':{status:'started',messageId:'cmp_cancel',reason:'manual'}}});
+   update(session,{sessionUpdate:'session_info_update',_meta:{'opencode/compaction':{status:'failed',messageId:'cmp_cancel',reason:'manual',error:{type:'aborted',message:'Cancelled'}}}});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
+  else if(mode==='retry') {
+   update(session,{sessionUpdate:'session_info_update',_meta:{'opencode/retry':{attempt:1,nextRetryAt:new Date(Date.now()+4000).toISOString(),error:{type:'provider.transport',message:'stream disconnected'}}}});
+   update(session,{sessionUpdate:'session_info_update',_meta:{'opencode/retry':null}});
+   update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'RETRIED'}});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
+  else if(mode==='stop-max-tokens') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PARTIAL'}});emit({id:promptId,result:{stopReason:'max_tokens'}});}
+  else if(mode==='stop-refusal') emit({id:promptId,result:{stopReason:'refusal'}});
+  else if(mode==='stop-retry') emit({id:promptId,result:{stopReason:'cancelled',_meta:{'opencode/retry':{attempt:2,nextRetryAt:new Date(Date.now()+1000).toISOString(),error:{type:'provider.rate-limit',message:'Rate limited'}}}}});
+  else if(mode==='child-ext') {
+   const child={rootSessionId:session,childSessionId:'ses_child',parentSessionId:session,depth:1,title:'Explore the codebase'};
+   const notify=payload=>emit({method:'opencode/session/child_update',params:payload});
+   notify({...child,type:'status',status:'created'});
+   notify({...child,type:'status',status:'running'});
+   notify({rootSessionId:'other-root',childSessionId:'ses_other',parentSessionId:'other-root',depth:1,type:'status',status:'created',title:'Wrong'});
+   const meta={'opencode/child-session':{id:'ses_child',parentID:session,depth:1,title:'Explore the codebase'}};
+   notify({...child,type:'update',update:{sessionUpdate:'tool_call',toolCallId:'ses_child:read-1',title:'Explore the codebase: Read file',kind:'read',status:'pending',rawInput:{path:'b.txt'},_meta:meta}});
+   notify({...child,type:'update',update:{sessionUpdate:'tool_call_update',toolCallId:'ses_child:read-1',status:'completed',rawOutput:'child file contents',_meta:meta}});
+   notify({...child,type:'update',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'CHILD ANSWER'},_meta:meta}});
+   notify({...child,type:'status',status:'completed'});
+   update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PARENT ANSWER'}});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
+  else if(mode==='child-ext-fail') {
+   const child={rootSessionId:session,childSessionId:'ses_child',parentSessionId:session,depth:1,title:'Broken child'};
+   const notify=payload=>emit({method:'opencode/session/child_update',params:payload});
+   notify({...child,type:'status',status:'running'});
+   notify({...child,type:'status',status:'failed',error:{type:'provider',message:'provider exploded'}});
+   notify({...child,childSessionId:'ses_null',title:'Null error',type:'status',status:'running'});
+   notify({rootSessionId:session,childSessionId:'ses_null',parentSessionId:session,depth:1,type:'status',status:'failed',error:null});
+   update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PARENT ANSWER'}});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+  }
   else if(mode==='child-chatty') {
    const child={id:'ses_child',parentID:session,depth:1,title:'Long delegation'};
    update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'x'.repeat(90000)},_meta:{'opencode/child-session':child}});
@@ -134,6 +192,23 @@ for await (const line of createInterface({input:process.stdin})) {
   owned.push({ cwd, session });
   return { session, cwd };
 }
+function wire(
+  cwd: string,
+): Array<{ method?: string; params?: { sessionId?: string; cwd?: string } }> {
+  const path = join(cwd, "wire.ndjson");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          method?: string;
+          params?: { sessionId?: string; cwd?: string };
+        },
+    );
+}
 async function run(session: AcpSession, decision: PermissionResult = "approved") {
   const events: AgentEvent[] = [];
   for await (const event of session.events()) {
@@ -178,6 +253,7 @@ for (const decision of ["approved", "denied", "session"] as const) {
       .map((line) => JSON.parse(line));
     expect(wire.find((m) => m.method === "initialize").params.clientCapabilities).toEqual({
       elicitation: { form: {} },
+      session: { compaction: {} },
       _meta: { "opencode/child-session-updates": true },
     });
     expect(session.capabilities.questions).toBe(true);
@@ -237,6 +313,185 @@ test("ACP refuses unsupported resume and protocol versions without creating anot
     expect(readFileSync(join(cwd, "wire.ndjson"), "utf8")).not.toContain("session/new");
     expect(session.alive()).toBe(false);
   }
+});
+
+test("ACP prefers session/resume without history replay when the agent advertises it", async () => {
+  const { session, cwd } = fixture({ runtimeSessionId: "saved-session" }, "resume-session");
+  await session.initialize();
+  expect(session.capabilities.resume).toBe(true);
+  await session.send("Continue");
+  const events = await run(session);
+  expect(events.some((e) => e.type === "text" && /OLD HISTORY/.test(e.data))).toBe(false);
+  expect(session.getRuntimeSessionId()).toBe("saved-session");
+  const messages = wire(cwd);
+  expect(messages.some((m) => m.method === "session/load")).toBe(false);
+  expect(messages.find((m) => m.method === "session/resume")?.params).toMatchObject({
+    sessionId: "saved-session",
+    cwd,
+  });
+});
+
+test("ACP follows a moved session through session/resume", async () => {
+  const { session, cwd } = fixture({ runtimeSessionId: "saved-session" }, "resume-moved-session");
+  await session.initialize();
+  expect(session.getRuntimeSessionId()).toBe("saved-session");
+  const resumes = wire(cwd).filter((m) => m.method === "session/resume");
+  expect(resumes.map((m) => m.params?.cwd)).toEqual([cwd, join(cwd, "moved")]);
+});
+
+test("ACP reports a missing session through session/resume as unavailable", async () => {
+  const { session } = fixture({ runtimeSessionId: "saved-session" }, "resume-missing");
+  const initialized = session.initialize();
+  await expect(initialized).rejects.toBeInstanceOf(NativeSessionUnavailableError);
+  await expect(initialized).rejects.toThrow(
+    "ACP session/resume failed: Invalid params: session not found: saved-session",
+  );
+});
+
+test("ACP closes the agent session when the agent supports session/close", async () => {
+  const { session, cwd } = fixture({}, "session-close");
+  await session.initialize();
+  await session.close();
+  const close = wire(cwd).find((m) => m.method === "session/close");
+  expect(close?.params).toEqual({ sessionId: "native-acp" });
+});
+
+test("ACP does not send session/close for a session that was never attached", async () => {
+  const { session, cwd } = fixture({ runtimeSessionId: "saved-session" }, "resume-missing");
+  await expect(session.initialize()).rejects.toBeInstanceOf(NativeSessionUnavailableError);
+  expect(wire(cwd).some((m) => m.method === "session/close")).toBe(false);
+});
+
+test("ACP reports OpenCode compaction lifecycle and marks the turn compacted", async () => {
+  const { session } = fixture({}, "compaction");
+  await session.initialize();
+  await session.send("/compact");
+  const events = await run(session);
+  const statuses = events
+    .filter((e) => e.type === "system_status")
+    .map((e) => (e.type === "system_status" ? e.data : ""));
+  expect(statuses).toEqual(["Compacting context…", "Context compacted."]);
+  expect(events.find((e) => e.type === "result")?.data).toMatchObject({ compacted: true });
+});
+
+test("ACP reports legacy OpenCode compaction markers through the same lifecycle", async () => {
+  const { session } = fixture({}, "compaction-legacy");
+  await session.initialize();
+  await session.send("/compact");
+  const events = await run(session);
+  const statuses = events
+    .filter((e) => e.type === "system_status")
+    .map((e) => (e.type === "system_status" ? e.data : ""));
+  expect(statuses).toEqual(["Compacting context…", "Context compacted."]);
+  expect(events.find((e) => e.type === "result")?.data).toMatchObject({ compacted: true });
+});
+
+test("ACP reports a failed compaction without marking the turn compacted", async () => {
+  const { session } = fixture({}, "compaction-failed");
+  await session.initialize();
+  await session.send("/compact");
+  const events = await run(session);
+  const statuses = events
+    .filter((e) => e.type === "system_status")
+    .map((e) => (e.type === "system_status" ? e.data : ""));
+  expect(statuses).toEqual([
+    "Compacting context…",
+    "Compaction failed: provider rejected the summary",
+  ]);
+  const result = events.find((e) => e.type === "result");
+  expect(result?.type === "result" && result.data.compacted).not.toBe(true);
+});
+
+test("ACP maps an aborted legacy compaction to cancelled", async () => {
+  const { session } = fixture({}, "compaction-legacy-cancel");
+  await session.initialize();
+  await session.send("/compact");
+  const events = await run(session);
+  const statuses = events
+    .filter((e) => e.type === "system_status")
+    .map((e) => (e.type === "system_status" ? e.data : ""));
+  expect(statuses).toEqual(["Compacting context…", "Compaction cancelled."]);
+  const result = events.find((e) => e.type === "result");
+  expect(result?.type === "result" && result.data.compacted).not.toBe(true);
+});
+
+test("ACP reports OpenCode retry scheduling and clears it on the next step", async () => {
+  const { session } = fixture({}, "retry");
+  await session.initialize();
+  await session.send("Connect");
+  const events = await run(session);
+  const statuses = events
+    .filter((e) => e.type === "system_status")
+    .map((e) => (e.type === "system_status" ? e.data : ""));
+  expect(statuses).toHaveLength(1);
+  expect(statuses[0]).toMatch(/^Retrying in \d+s \(attempt 1\): stream disconnected$/);
+  expect(events.some((e) => e.type === "text" && e.data === "RETRIED")).toBe(true);
+});
+
+test("ACP treats OpenCode stop limits and refusals as statuses, not errors", async () => {
+  for (const [mode, message] of [
+    ["stop-max-tokens", "The response stopped at the model's output limit."],
+    ["stop-refusal", "The model refused to continue this request."],
+  ] as const) {
+    const { session } = fixture({}, mode);
+    await session.initialize();
+    await session.send("Go");
+    const events = await run(session);
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(events).toContainEqual({ type: "system_status", data: message });
+    expect(events.some((e) => e.type === "result")).toBe(true);
+  }
+});
+
+test("ACP surfaces a retry pending on an interrupted OpenCode turn", async () => {
+  const { session } = fixture({}, "stop-retry");
+  await session.initialize();
+  await session.send("Go");
+  const events = await run(session);
+  expect(events).toContainEqual({ type: "system_status", data: "ACP turn stopped." });
+  expect(events).toContainEqual({
+    type: "system_status",
+    data: "A retry was still pending (attempt 2): Rate limited.",
+  });
+});
+
+test("ACP streams OpenCode extension child updates with lifecycle statuses", async () => {
+  const { session } = fixture({}, "child-ext");
+  await session.initialize();
+  await session.send("Delegate the exploration");
+  const events = await run(session);
+  const subagents = events.filter((e) => e.type === "subagent");
+  expect(subagents.length).toBeGreaterThan(0);
+  expect(new Set(subagents.map((event) => event.data.id))).toEqual(new Set(["ses_child"]));
+  const last = subagents[subagents.length - 1];
+  expect(last?.data).toMatchObject({
+    id: "ses_child",
+    title: "Explore the codebase",
+    status: "completed",
+    text: "CHILD ANSWER",
+  });
+  const tools = last?.data.activity.filter((item) => item.type === "tool") ?? [];
+  expect(tools).toHaveLength(1);
+  expect(tools[0]).toMatchObject({ id: "ses_child:read-1", result: "child file contents" });
+  const text = events
+    .filter((e) => e.type === "text")
+    .map((e) => e.data)
+    .join("");
+  expect(text).toBe("PARENT ANSWER");
+});
+
+test("ACP surfaces OpenCode child failures and tolerates a null error", async () => {
+  const { session } = fixture({}, "child-ext-fail");
+  await session.initialize();
+  await session.send("Delegate the exploration");
+  const events = await run(session);
+  const latest = new Map<string, Extract<AgentEvent, { type: "subagent" }>["data"]>();
+  for (const event of events) if (event.type === "subagent") latest.set(event.data.id, event.data);
+  expect(latest.get("ses_child")).toMatchObject({ status: "failed" });
+  expect(latest.get("ses_child")?.activity).toContainEqual(
+    expect.objectContaining({ type: "status", text: "Failed: provider exploded" }),
+  );
+  expect(latest.get("ses_null")).toMatchObject({ status: "failed", title: "Null error" });
 });
 
 test("ACP grants a session approval with the agent's allow_always option", async () => {
