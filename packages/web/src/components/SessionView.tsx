@@ -30,6 +30,7 @@ const ROLE_STYLE: Record<Turn["role"], string> = {
   assistant: "border-border/65",
   tool: "border-border/65 bg-transparent",
   system: "border-border/65 bg-transparent",
+  compaction: "border-border/65 bg-transparent",
 };
 
 const PREVIEW_KEYS = [
@@ -569,6 +570,13 @@ export function SessionView({
                       <details open={matched || undefined}>
                         <summary className="cursor-pointer font-label text-xs font-medium text-outline hover:text-on-surface">
                           injected context
+                        </summary>
+                        <div className="mt-2 space-y-2">{blocks}</div>
+                      </details>
+                    ) : turn.role === "compaction" ? (
+                      <details open={matched || undefined}>
+                        <summary className="cursor-pointer font-label text-xs font-medium text-outline hover:text-on-surface">
+                          compaction summary
                         </summary>
                         <div className="mt-2 space-y-2">{blocks}</div>
                       </details>

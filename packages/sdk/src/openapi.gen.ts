@@ -29959,7 +29959,7 @@ export interface paths {
                             turns: {
                                 index: number;
                                 /** @enum {string} */
-                                role: "user" | "assistant" | "tool" | "system";
+                                role: "user" | "assistant" | "tool" | "system" | "compaction";
                                 time: string | null;
                                 blocks: ({
                                     /** @enum {string} */

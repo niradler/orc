@@ -1,6 +1,8 @@
 import {
   type ClientCapabilities,
   type ClientConnection,
+  type CloseSessionRequest,
+  type CloseSessionResponse,
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   client,
@@ -18,6 +20,8 @@ import {
   RequestError,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type ResumeSessionRequest,
+  type ResumeSessionResponse,
   type SessionConfigOption,
   type SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
@@ -90,6 +94,45 @@ function thoughtLevelOption(
 }
 
 type ChildSessionMeta = { id: string; title?: string; parentId?: string };
+
+const RetryStatusSchema = z.object({
+  attempt: z.number().int().nonnegative(),
+  nextRetryAt: z.string(),
+  error: z.object({ type: z.string(), message: z.string() }).partial().optional(),
+});
+type RetryStatus = z.infer<typeof RetryStatusSchema>;
+
+/** OpenCode 2.6+ streams child sessions through an extension notification. */
+const ChildSessionUpdateSchema = z.discriminatedUnion("type", [
+  z.object({
+    rootSessionId: z.string().min(1),
+    childSessionId: z.string().min(1),
+    parentSessionId: z.string().min(1),
+    depth: z.number().int().nonnegative(),
+    title: z.string().nullish(),
+    type: z.literal("update"),
+    update: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    rootSessionId: z.string().min(1),
+    childSessionId: z.string().min(1),
+    parentSessionId: z.string().min(1),
+    depth: z.number().int().nonnegative(),
+    title: z.string().nullish(),
+    type: z.literal("status"),
+    status: z.enum(["created", "running", "completed", "failed", "interrupted"]),
+    error: z.object({ type: z.string(), message: z.string() }).partial().nullish(),
+  }),
+]);
+
+function retryStatus(value: unknown): RetryStatus | null {
+  const parsed = RetryStatusSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function retryDetail(retry: RetryStatus): string {
+  return retry.error?.message?.trim() || retry.error?.type?.trim() || "";
+}
 
 const CursorQuestionSchema = z.object({
   title: z.string().optional(),
@@ -246,7 +289,7 @@ type ChildState = {
   parentId?: string;
   title?: string;
   startedAt: number;
-  status: "running" | "completed" | "failed";
+  status: "running" | "completed" | "failed" | "stopped";
   parse: (line: string) => AgentEvent[];
   activity: ChatSubagentActivity;
   text: string;
@@ -281,6 +324,9 @@ export class AcpSession implements AgentSession {
   private moveNoted = false;
   private sessionList = false;
   private canDeleteSession = false;
+  private canResumeSession = false;
+  private canCloseSession = false;
+  private sessionAttached = false;
   private readonly openCode: boolean;
   /** OpenCode 2.x steers through `_session/steering`; a second prompt is rejected. */
   private steeringExtension = false;
@@ -299,6 +345,9 @@ export class AcpSession implements AgentSession {
   private readonly reasons: string[] = [];
   private readonly rejected = new Set<string>();
   private replaying = false;
+  private turnCompacted = false;
+  /** Compaction IDs already announced in the current turn, so patches do not repeat status. */
+  private readonly compactions = new Map<string, string>();
   private failure: string | undefined;
   private stderr = stderrTail(null);
   private outputBytes = 0;
@@ -307,6 +356,9 @@ export class AcpSession implements AgentSession {
   private parse = createAcpxParser();
   /** Live child sessions (OpenCode subagents), keyed by their native session id. */
   private readonly children = new Map<string, ChildState>();
+  // OpenCode can finish the launcher and parent prompt while a child is still working.
+  private readonly openChildren = new Set<string>();
+  private childrenSettled: (() => void) | undefined;
   /** Task tool calls shown as subagents when the agent does not stream the child session. */
   private readonly tasks = new Map<string, ChatSubagentPayload>();
   /** Notices from session setup; send() clears the queue, so they wait for the turn. */
@@ -351,6 +403,7 @@ export class AcpSession implements AgentSession {
 
   private fail(message: string, withStderr = true): void {
     if (this.failure || this.closed) return;
+    this.childrenSettled?.();
     this.failure = withStderr ? this.stderr.append(message) : message;
     if (!this.done) this.queue.push({ type: "error", data: this.failure });
     this.done = true;
@@ -632,12 +685,7 @@ export class AcpSession implements AgentSession {
     if (plan) this.push(plan);
   }
 
-  /**
-   * Child-session updates arrive on the parent's session id, tagged with the
-   * child's identity. They accumulate into one inline transcript block per child
-   * instead of mixing into the parent's text and tool stream.
-   */
-  private childUpdate(meta: ChildSessionMeta, params: { update: unknown }): void {
+  private ensureChild(meta: ChildSessionMeta): ChildState {
     let state = this.children.get(meta.id);
     if (!state) {
       const adopted = [...this.tasks.values()].find(
@@ -658,6 +706,16 @@ export class AcpSession implements AgentSession {
       this.children.set(meta.id, state);
     }
     if (meta.title) state.title = meta.title;
+    return state;
+  }
+
+  /**
+   * Child-session updates arrive on the parent's session id, tagged with the
+   * child's identity. They accumulate into one inline transcript block per child
+   * instead of mixing into the parent's text and tool stream.
+   */
+  private childUpdate(meta: ChildSessionMeta, params: { update: unknown }): void {
+    const state = this.ensureChild(meta);
     const events = state.parse(JSON.stringify({ method: "session/update", params }));
     let discrete = false;
     for (const event of events) {
@@ -671,6 +729,136 @@ export class AcpSession implements AgentSession {
     // Text and thinking stream into the block silently; pushing every chunk would
     // resend the whole transcript each time. Discrete tool events carry it live.
     if (discrete) this.pushChild(state);
+  }
+
+  /** OpenCode 2.6+ reports child updates and lifecycle through an extension notification. */
+  private extensionChildUpdate(value: unknown): void {
+    if (this.replaying || this.closed || this.done) return;
+    const parsed = ChildSessionUpdateSchema.safeParse(value);
+    if (!parsed.success) return;
+    const payload = parsed.data;
+    if (payload.rootSessionId !== this.runtimeId) return;
+    const meta: ChildSessionMeta = {
+      id: payload.childSessionId.slice(0, 200),
+      ...(payload.title ? { title: payload.title.slice(0, 200) } : {}),
+      ...(payload.parentSessionId && payload.parentSessionId !== this.runtimeId
+        ? { parentId: payload.parentSessionId.slice(0, 200) }
+        : {}),
+    };
+    if (payload.type === "update") {
+      this.childUpdate(meta, { update: payload.update });
+      return;
+    }
+    if (payload.status === "created" || payload.status === "running")
+      this.openChildren.add(meta.id);
+    else if (this.openChildren.delete(meta.id) && !this.openChildren.size) this.childrenSettled?.();
+    const existing = this.children.get(meta.id);
+    const state = this.ensureChild(meta);
+    if (payload.status === "created") {
+      state.status = "running";
+      this.pushChild(state);
+      return;
+    }
+    if (payload.status === "running") {
+      if (existing && existing.status === "running") return;
+      state.status = "running";
+      this.pushChild(state);
+      return;
+    }
+    state.status =
+      payload.status === "completed"
+        ? "completed"
+        : payload.status === "failed"
+          ? "failed"
+          : "stopped";
+    if (payload.status === "failed") {
+      const detail = payload.error?.message?.trim();
+      if (detail)
+        state.activity = [
+          ...state.activity,
+          { type: "status", id: ulid(), text: `Failed: ${detail}`.slice(0, 2000) },
+        ].slice(-CHAT_SUBAGENT_MAX_ITEMS) as ChatSubagentActivity;
+    }
+    this.pushChild(state);
+  }
+
+  private compactionUpdate(compactionId: string, status: string, error?: string): void {
+    const previous = this.compactions.get(compactionId);
+    this.compactions.set(compactionId, status);
+    if (status === "in_progress") {
+      if (previous !== "in_progress")
+        this.push({ type: "system_status", data: "Compacting context…" });
+      return;
+    }
+    if (status === "completed") {
+      if (previous === "completed") return;
+      this.turnCompacted = true;
+      this.push({ type: "system_status", data: "Context compacted." });
+      return;
+    }
+    if (status === "failed") {
+      if (previous === "failed") return;
+      const detail = error?.trim();
+      this.push({
+        type: "system_status",
+        data: detail ? `Compaction failed: ${detail}` : "Compaction failed.",
+      });
+      return;
+    }
+    if (status === "cancelled") {
+      if (previous === "cancelled") return;
+      this.push({ type: "system_status", data: "Compaction cancelled." });
+    }
+  }
+
+  private sessionInfoUpdate(update: { _meta?: Record<string, unknown> | null }): void {
+    const meta = update._meta;
+    if (!meta) return;
+    const compaction = meta["opencode/compaction"];
+    if (compaction && typeof compaction === "object") {
+      const record = compaction as { status?: unknown; messageId?: unknown; error?: unknown };
+      if (typeof record.messageId === "string" && record.messageId) {
+        const errorObject =
+          record.error && typeof record.error === "object"
+            ? (record.error as { type?: unknown; message?: unknown })
+            : undefined;
+        const errorMessage =
+          typeof errorObject?.message === "string"
+            ? errorObject.message
+            : typeof record.error === "string"
+              ? record.error
+              : undefined;
+        const errorType = typeof errorObject?.type === "string" ? errorObject.type : "";
+        const status =
+          record.status === "started"
+            ? "in_progress"
+            : record.status === "completed"
+              ? "completed"
+              : record.status === "failed"
+                ? errorType === "aborted" || errorType === "compaction.interrupted"
+                  ? "cancelled"
+                  : "failed"
+                : "";
+        if (status) this.compactionUpdate(record.messageId, status, errorMessage);
+      }
+    }
+    if ("opencode/retry" in meta) {
+      const retry = retryStatus(meta["opencode/retry"]);
+      if (!retry) return;
+      const at = Date.parse(retry.nextRetryAt);
+      const seconds = Number.isFinite(at) ? Math.max(0, Math.ceil((at - Date.now()) / 1000)) : null;
+      const wait =
+        seconds === null
+          ? "Retrying the model request"
+          : seconds > 0
+            ? `Retrying in ${seconds}s`
+            : "Retrying now";
+      const detail = retryDetail(retry);
+      this.push({
+        type: "system_status",
+        data: `${wait} (attempt ${retry.attempt})${detail ? `: ${detail}` : ""}`,
+      });
+    }
   }
 
   private pushChild(state: ChildState): void {
@@ -732,8 +920,9 @@ export class AcpSession implements AgentSession {
     this.push({ type: "subagent", data: next });
   }
 
-  /** The parent's task call finished, so the child it names is done too. */
+  /** Older agents only signal completion through the parent task call. */
   private finishChild(id: string, failed: boolean): void {
+    if (this.openChildren.has(id)) return;
     const state = this.children.get(id);
     if (state?.status !== "running") return;
     state.status = failed ? "failed" : "completed";
@@ -769,6 +958,13 @@ export class AcpSession implements AgentSession {
         .onNotification("session/update", ({ params }) => {
           if (this.replaying || this.closed || params.sessionId !== this.runtimeId || this.done)
             return;
+          // Projected child updates carry the parent's session id and must route to
+          // the child before any parent-only update handling.
+          const child = childSessionMeta(params.update);
+          if (child) {
+            this.childUpdate(child, params);
+            return;
+          }
           if (params.update.sessionUpdate === "config_option_update") {
             // A model change can change the effort levels the session offers.
             const choices = effortChoicesOf(thoughtLevelOption(params.update.configOptions ?? []));
@@ -784,6 +980,23 @@ export class AcpSession implements AgentSession {
               this.contextWindow = params.update.size;
             return;
           }
+          if (params.update.sessionUpdate === "session_info_update") {
+            this.sessionInfoUpdate(params.update);
+            return;
+          }
+          if (params.update.sessionUpdate === "compaction_update") {
+            this.compactionUpdate(
+              params.update.compactionId,
+              params.update.status,
+              typeof params.update.error === "string" ? params.update.error : undefined,
+            );
+            return;
+          }
+          if (params.update.sessionUpdate === "compaction_summary_chunk") {
+            if (!this.compactions.has(params.update.compactionId))
+              this.compactionUpdate(params.update.compactionId, "in_progress");
+            return;
+          }
           if (
             this.reasons.length &&
             this.capabilities.steering === true &&
@@ -797,11 +1010,6 @@ export class AcpSession implements AgentSession {
                 data: "The agent kept working before your reason arrived. Send it as a message.",
               }),
             );
-          const child = childSessionMeta(params.update);
-          if (child) {
-            this.childUpdate(child, params);
-            return;
-          }
           this.watchQuestionTool(params.update);
           const events = this.parse(JSON.stringify({ method: "session/update", params }));
           for (const event of events) {
@@ -828,6 +1036,11 @@ export class AcpSession implements AgentSession {
               data: `Agent returned ${params.update.content.type} content; view it in the native agent.`,
             });
         })
+        .onNotification(
+          "opencode/session/child_update",
+          (params: unknown) => params,
+          ({ params }) => this.extensionChildUpdate(params),
+        )
         .onRequest(
           "cursor/ask_question",
           (params) => CursorQuestionSchema.parse(params),
@@ -864,6 +1077,9 @@ export class AcpSession implements AgentSession {
       const agent = this.connection.agent;
       const clientCapabilities: ClientCapabilities = {
         elicitation: { form: {} },
+        // Advertise the ID-addressed compaction contract so OpenCode streams
+        // compaction lifecycle and summary updates instead of legacy markers.
+        session: { compaction: {} },
         // OpenCode streams subagent activity on the parent session only when the
         // client opts in; other ACP agents ignore the unknown key.
         _meta: { "opencode/child-session-updates": true },
@@ -884,10 +1100,12 @@ export class AcpSession implements AgentSession {
           ?.supported === true;
       this.sessionList = native?.sessionCapabilities?.list != null;
       this.canDeleteSession = native?.sessionCapabilities?.delete != null;
+      this.canResumeSession = native?.sessionCapabilities?.resume != null;
+      this.canCloseSession = native?.sessionCapabilities?.close != null;
       this.capabilities = {
         ...this.capabilities,
         source: "negotiated",
-        resume: native?.loadSession === true,
+        resume: native?.loadSession === true || this.canResumeSession,
         images: native?.promptCapabilities?.image === true,
         mcp: native?.mcpCapabilities?.http === true,
         // `session/fork` is unstable in ACP, so only trust the negotiated handshake.
@@ -933,26 +1151,33 @@ export class AcpSession implements AgentSession {
               "This ACP agent cannot resume saved sessions; the original identity was preserved.",
             );
           const sessionId = this.runtimeId;
-          const load = (cwd: string) =>
-            agent.request<LoadSessionResponse>("session/load", {
-              ...common,
-              cwd,
-              sessionId,
-            });
-          let loaded: LoadSessionResponse;
+          const method = this.canResumeSession ? "session/resume" : "session/load";
+          const restore = (cwd: string): Promise<ResumeSessionResponse | LoadSessionResponse> =>
+            method === "session/resume"
+              ? agent.request<ResumeSessionResponse, ResumeSessionRequest>("session/resume", {
+                  ...common,
+                  cwd,
+                  sessionId,
+                })
+              : agent.request<LoadSessionResponse>("session/load", {
+                  ...common,
+                  cwd,
+                  sessionId,
+                });
+          let loaded: ResumeSessionResponse | LoadSessionResponse;
           try {
-            loaded = await this.request(load(this.effectiveCwd), "session/load");
+            loaded = await this.request(restore(this.effectiveCwd), method);
           } catch (error) {
             // OpenCode can move a session into a worktree it created, so the folder
             // recorded by ORC no longer owns the session. Ask the agent where it
-            // lives and load it there instead of losing the conversation.
+            // lives and resume it there instead of losing the conversation.
             const saved = await this.savedDirectory(sessionId).catch(() => null);
             if (!saved || saved === this.effectiveCwd) {
               if (
                 saved !== null &&
                 error instanceof Error &&
                 error.message ===
-                  `ACP session/load failed: Invalid params: session not found: ${sessionId}`
+                  `ACP ${method} failed: Invalid params: session not found: ${sessionId}`
               ) {
                 throw new NativeSessionUnavailableError(error.message, { cause: error });
               }
@@ -960,12 +1185,13 @@ export class AcpSession implements AgentSession {
             }
             if (!(await hostIsDirectory(sessionExecHost(this.opts), saved)))
               throw new Error(
-                `ACP session/load failed: the session moved to ${saved}, which is no longer available on the execution host.`,
+                `ACP ${method} failed: the session moved to ${saved}, which is no longer available on the execution host.`,
               );
-            loaded = await this.request(load(saved), "session/load");
+            loaded = await this.request(restore(saved), method);
             this.movedFrom = this.effectiveCwd;
             this.effectiveCwd = saved;
           }
+          this.sessionAttached = true;
           configOptions = loaded?.configOptions ?? [];
         } else if (this.opts.forkSourceRuntimeId) {
           if (!this.capabilities.fork)
@@ -982,6 +1208,7 @@ export class AcpSession implements AgentSession {
           if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(forked.sessionId))
             throw new Error("ACP returned an invalid forked session identity.");
           this.runtimeId = forked.sessionId;
+          this.sessionAttached = true;
           configOptions = forked.configOptions ?? [];
         } else {
           const created = await this.request(
@@ -991,6 +1218,7 @@ export class AcpSession implements AgentSession {
           if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(created.sessionId))
             throw new Error("ACP returned an invalid session identity.");
           this.runtimeId = created.sessionId;
+          this.sessionAttached = true;
           configOptions = created.configOptions ?? [];
         }
       } finally {
@@ -1125,8 +1353,11 @@ export class AcpSession implements AgentSession {
     this.done = false;
     this.queue.length = 0;
     this.outputBytes = 0;
+    this.turnCompacted = false;
+    this.compactions.clear();
     this.parse = createAcpxParser();
     this.children.clear();
+    this.openChildren.clear();
     this.tasks.clear();
     this.todos.clear();
     this.clearQuestionSurfaceTimers();
@@ -1173,16 +1404,59 @@ export class AcpSession implements AgentSession {
         // Let final session/update frames flush before this turn stops accepting them.
         await Promise.resolve();
         if (this.closed || this.failure) return;
-        if (result.stopReason === "cancelled")
+        while (
+          result.stopReason === "end_turn" &&
+          this.openChildren.size &&
+          !this.cancelling &&
+          !this.failure &&
+          !this.closed
+        ) {
+          await new Promise<void>((resolve) => {
+            this.childrenSettled = resolve;
+          });
+          this.childrenSettled = undefined;
+        }
+        if (this.closed || this.failure) return;
+        const stopReason = this.cancelling ? "cancelled" : result.stopReason;
+        if (stopReason === "cancelled")
           this.push({ type: "system_status", data: "ACP turn stopped." });
-        else if (result.stopReason !== "end_turn")
-          this.push({ type: "error", data: `ACP turn ended: ${result.stopReason}` });
+        else if (stopReason === "max_tokens")
+          this.push({
+            type: "system_status",
+            data: "The response stopped at the model's output limit.",
+          });
+        else if (stopReason === "max_turn_requests")
+          this.push({
+            type: "system_status",
+            data: "The response stopped at the agent's turn request limit.",
+          });
+        else if (stopReason === "refusal")
+          this.push({
+            type: "system_status",
+            data: "The model refused to continue this request.",
+          });
+        else if (stopReason !== "end_turn")
+          this.push({ type: "error", data: `ACP turn ended: ${stopReason}` });
+        const pendingRetry = retryStatus(result._meta?.["opencode/retry"]);
+        if (pendingRetry) {
+          const detail = retryDetail(pendingRetry);
+          this.push({
+            type: "system_status",
+            data: `A retry was still pending (attempt ${pendingRetry.attempt})${detail ? `: ${detail}` : ""}.`,
+          });
+        }
+        const graceful =
+          stopReason === "end_turn" ||
+          stopReason === "max_tokens" ||
+          stopReason === "max_turn_requests" ||
+          stopReason === "refusal";
         // Close any child block whose task call never reported completion.
         for (const state of this.children.values())
           if (state.status === "running") {
-            state.status =
-              result.stopReason === "end_turn" || result.stopReason === "cancelled"
-                ? "completed"
+            state.status = graceful
+              ? "completed"
+              : stopReason === "cancelled"
+                ? "stopped"
                 : "failed";
             this.pushChild(state);
           }
@@ -1194,12 +1468,7 @@ export class AcpSession implements AgentSession {
             this.taskUpdate({
               sessionUpdate: "tool_call_update",
               toolCallId: task.id,
-              status:
-                result.stopReason === "end_turn"
-                  ? "completed"
-                  : result.stopReason === "cancelled"
-                    ? "cancelled"
-                    : "failed",
+              status: graceful ? "completed" : stopReason === "cancelled" ? "cancelled" : "failed",
             });
         this.push({
           type: "result",
@@ -1208,6 +1477,7 @@ export class AcpSession implements AgentSession {
             usage: result.usage,
             ...(this.contextWindow ? { contextWindow: this.contextWindow } : {}),
             ...(this.movedFrom ? { cwd: this.effectiveCwd } : {}),
+            ...(this.turnCompacted ? { compacted: true } : {}),
           },
         });
         this.done = true;
@@ -1334,6 +1604,7 @@ export class AcpSession implements AgentSession {
   async interrupt(): Promise<void> {
     if (!this.busy || !this.connection || !this.runtimeId) return;
     this.cancelling = true;
+    this.childrenSettled?.();
     this.reasons.length = 0;
     this.cancelPending();
     await this.connection.agent.notify("session/cancel", { sessionId: this.runtimeId });
@@ -1348,10 +1619,35 @@ export class AcpSession implements AgentSession {
         });
     }
   }
+  /** Release a capable agent's attached session so it can cancel and clean up before exit. */
+  private async closeNativeSession(): Promise<void> {
+    if (
+      !this.canCloseSession ||
+      !this.sessionAttached ||
+      this.failure ||
+      !this.connection ||
+      !this.runtimeId
+    )
+      return;
+    const connection = this.connection;
+    const sessionId = this.runtimeId;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 6000);
+      timer.unref();
+      connection.agent
+        .request<CloseSessionResponse, CloseSessionRequest>("session/close", { sessionId })
+        .catch(() => {})
+        .finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+    });
+  }
   async close(): Promise<void> {
     if (this.closed) return;
     // An explicit Stop already cancelled the turn; do not cancel a second time.
     if (!this.cancelling) await this.interrupt().catch(() => {});
+    await this.closeNativeSession();
     this.closed = true;
     this.clearQuestionSurfaceTimers();
     this.cancelPending();

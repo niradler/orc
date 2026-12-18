@@ -341,7 +341,7 @@ export type TranscriptBlock =
   | { type: "tool_result"; text: string; forId?: string };
 export type TranscriptTurn = {
   index: number;
-  role: "user" | "assistant" | "tool" | "system";
+  role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   blocks: TranscriptBlock[];
 };

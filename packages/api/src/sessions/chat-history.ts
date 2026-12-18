@@ -15,7 +15,7 @@ export function chatHistory(
   const messages: ChatMessage[] = [];
   const timed = new Set<ChatMessage>();
   for (const [index, turn] of turns.entries()) {
-    if (turn.role === "system") continue;
+    if (turn.role === "system" || turn.role === "compaction") continue;
     const raw = turn.blocks
       .filter((block) => block.type === "text")
       .map((block) => block.text)

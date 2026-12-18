@@ -93,8 +93,9 @@ describe("native command discovery", () => {
     ]);
   }, 20_000);
 
-  test("OpenCode commands come from its server's command list, authenticated and scoped to the folder", async () => {
-    const server = `const auth="Basic "+btoa("opencode:"+process.env.OPENCODE_SERVER_PASSWORD);const s=Bun.serve({hostname:"127.0.0.1",port:0,fetch(r){const u=new URL(r.url);if(r.headers.get("authorization")!==auth)return new Response("",{status:401});if(u.pathname!=="/command"||u.searchParams.get("directory")!==process.cwd())return new Response("",{status:404});return Response.json(${JSON.stringify(opencodeCommands)});}});console.log("opencode server listening on http://127.0.0.1:"+s.port);`;
+  test("OpenCode commands merge its command and skill catalogs, authenticated and scoped to the folder", async () => {
+    const fixture = opencodeCommands;
+    const server = `const password=process.env.OPENCODE_PASSWORD;if(!password||password!==process.env.OPENCODE_SERVER_PASSWORD)process.exit(3);const auth="Basic "+btoa("opencode:"+password);const fixture=${JSON.stringify(fixture)};const s=Bun.serve({hostname:"127.0.0.1",port:0,fetch(r){const u=new URL(r.url);if(r.headers.get("authorization")!==auth)return new Response("",{status:401});if(u.searchParams.get("location[directory]")!==process.cwd())return new Response("",{status:404});if(u.pathname==="/api/command")return Response.json(fixture.commands);if(u.pathname==="/api/skill")return Response.json(fixture.skills);return new Response("",{status:404});}});console.log("server listening on http://127.0.0.1:"+s.port);`;
     const commands = await readOpenCodeCommands(
       { kind: "local" },
       [process.execPath, "-e", server, "--"],
@@ -103,9 +104,10 @@ describe("native command discovery", () => {
     expect(
       commands.map(({ token, source, argumentHint }) => ({ token, source, argumentHint })),
     ).toEqual([
-      { token: "/init", source: "command", argumentHint: "$ARGUMENTS" },
-      { token: "/review", source: "command", argumentHint: "$ARGUMENTS" },
-      { token: "/hello", source: "command", argumentHint: "$1" },
+      { token: "/init", source: "command", argumentHint: "" },
+      { token: "/review", source: "command", argumentHint: "" },
+      { token: "/hello", source: "command", argumentHint: "" },
+      { token: "/compact", source: "builtin", argumentHint: "" },
       { token: "/customize-opencode", source: "skill", argumentHint: "" },
     ]);
   }, 20_000);
