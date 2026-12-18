@@ -41,6 +41,9 @@ export const chat_threads = sqliteTable(
     index("chat_threads_runtime_idx")
       .on(sql`json_extract(${t.data}, '$.runtimeId')`)
       .where(sql`json_valid(${t.data})`),
+    index("chat_threads_parent_idx")
+      .on(sql`json_extract(${t.data}, '$.spawnedBy.sessionId')`)
+      .where(sql`json_valid(${t.data})`),
   ],
 );
 

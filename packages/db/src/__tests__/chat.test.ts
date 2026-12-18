@@ -325,6 +325,19 @@ test("activity searches both chat indexes after upgrade and tracks identity chan
     expect(plan).toContain("SEARCH chat_threads USING INDEX chat_threads_source_idx");
     expect(plan).toContain("SEARCH chat_threads USING INDEX chat_threads_runtime_idx");
     expect(plan).not.toContain("SCAN chat_threads");
+    const childPlan = db
+      .query<{ detail: string }, string[]>(
+        `EXPLAIN QUERY PLAN SELECT id, json_extract(data, '$.spawnedBy.prompt') IS NOT NULL
+         FROM chat_threads WHERE json_valid(data)
+         AND json_extract(data, '$.spawnedBy.sessionId') IN (?, ?)
+         ORDER BY updated_at DESC LIMIT 200`,
+      )
+      .all("s", "r");
+    expect(
+      childPlan.some((row) =>
+        row.detail.includes("SEARCH chat_threads USING INDEX chat_threads_parent_idx"),
+      ),
+    ).toBe(true);
     db.exec(`UPDATE chat_threads SET data='{"sourceId":"local"}' WHERE id='both'`);
     expect(store.relatedSessionIds(["s"], [])).toEqual(["s", "r"]);
     expect(store.relatedSessionIds(["local"], [])).toEqual(["local", "both"]);

@@ -34,6 +34,8 @@ export function installChat(sqlite: Database): void {
     ON chat_threads(json_extract(data, '$.sourceId')) WHERE json_valid(data)`);
   sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_runtime_idx
     ON chat_threads(json_extract(data, '$.runtimeId')) WHERE json_valid(data)`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_parent_idx
+    ON chat_threads(json_extract(data, '$.spawnedBy.sessionId')) WHERE json_valid(data)`);
   sqlite.exec(`CREATE TABLE IF NOT EXISTS assistant_bindings (
     instance_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL UNIQUE,
