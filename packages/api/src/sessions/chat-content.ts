@@ -284,13 +284,8 @@ function addActivity(
     addItem(categories, "reasoning", clip(activity.text, 64) || "Thinking", activity.text.length);
     return;
   }
-  if (activity.type === "subagent") {
-    const label = clip(activity.title || activity.id, 64);
-    if (activity.text) {
-      addItem(categories, "agents", label, activity.text.length);
-    }
-    return;
-  }
+  // Subagent replies arrive in the parent transcript as the spawning tool's
+  // result. Counting the mirrored subagent text again would double charge Agents.
 }
 
 function currentContextMessages(
@@ -305,8 +300,7 @@ function currentContextMessages(
   }
   const messages = thread.messages.filter((message) => message.automation !== "idle_compaction");
   if (!Number.isFinite(cutoff)) return messages;
-  const after = messages.filter((message) => message.timestamp >= cutoff);
-  return after.length > 0 ? after : messages;
+  return messages.filter((message) => message.timestamp >= cutoff);
 }
 
 function rawCategories(thread: ChatThread, context: ChatContextAnalytics | null) {
@@ -326,22 +320,62 @@ function rawCategories(thread: ChatThread, context: ChatContextAnalytics | null)
   return categories;
 }
 
-function scaleItems(items: Map<string, RawItem>, scale: number) {
-  return [...items.entries()]
-    .map(([label, item]) => ({
-      label,
-      tokens: Math.max(1, Math.round(item.tokens * scale)),
-      count: item.count,
-    }))
-    .sort((left, right) => right.tokens - left.tokens || left.label.localeCompare(right.label));
+type RawEntry = {
+  id: ChatContextBreakdownCategoryId;
+  label: string;
+  item: RawItem;
+};
+
+/** Largest-remainder apportionment keeps every item integer and the total exact. */
+function allocateTokens(
+  entries: RawEntry[],
+  targetTokens: number,
+  rawTotal: number,
+): Map<ChatContextBreakdownCategoryId, Map<string, number>> {
+  const result = new Map<ChatContextBreakdownCategoryId, Map<string, number>>();
+  if (targetTokens <= 0 || rawTotal <= 0) return result;
+  const shares = entries.map((entry) => {
+    const product = entry.item.tokens * targetTokens;
+    return { entry, tokens: Math.floor(product / rawTotal), remainder: product % rawTotal };
+  });
+  let remaining = targetTokens - shares.reduce((sum, share) => sum + share.tokens, 0);
+  const order = [...shares].sort((left, right) => {
+    if (right.remainder !== left.remainder) return right.remainder - left.remainder;
+    if (right.entry.item.tokens !== left.entry.item.tokens)
+      return right.entry.item.tokens - left.entry.item.tokens;
+    if (left.entry.id !== right.entry.id) return left.entry.id.localeCompare(right.entry.id);
+    return left.entry.label.localeCompare(right.entry.label);
+  });
+  for (const share of order) {
+    if (remaining <= 0) break;
+    share.tokens += 1;
+    remaining -= 1;
+  }
+  for (const { entry, tokens } of shares) {
+    if (tokens <= 0) continue;
+    let bucket = result.get(entry.id);
+    if (!bucket) {
+      bucket = new Map();
+      result.set(entry.id, bucket);
+    }
+    bucket.set(entry.label, tokens);
+  }
+  return result;
 }
 
 function buildCategories(
   categories: Map<ChatContextBreakdownCategoryId, RawCategory>,
-  scale: number,
   totalTokens: number,
-  extra: { baselineTokens?: number } = {},
+  options: { scaledFrom?: number; baselineTokens?: number } = {},
 ): ChatContextBreakdownCategory[] {
+  const entries: RawEntry[] = [];
+  for (const [id, bucket] of categories) {
+    for (const [label, item] of bucket.items) entries.push({ id, label, item });
+  }
+  const allocated =
+    options.scaledFrom !== undefined
+      ? allocateTokens(entries, totalTokens, options.scaledFrom)
+      : null;
   const result: Array<{
     id: ChatContextBreakdownCategoryId;
     tokens: number;
@@ -351,19 +385,32 @@ function buildCategories(
   }> = [];
 
   for (const [id, bucket] of categories) {
-    const items = scaleItems(bucket.items, scale);
-    const tokens = items.reduce((sum, item) => sum + item.tokens, 0);
+    const items = allocated
+      ? [...(allocated.get(id) ?? [])].map(([label, tokens]) => ({
+          label,
+          tokens,
+          count: bucket.items.get(label)?.count ?? 1,
+        }))
+      : [...bucket.items].map(([label, item]) => ({
+          label,
+          tokens: item.tokens,
+          count: item.count,
+        }));
+    const sorted = items
+      .filter((item) => item.tokens > 0)
+      .sort((left, right) => right.tokens - left.tokens || left.label.localeCompare(right.label));
+    const tokens = sorted.reduce((sum, item) => sum + item.tokens, 0);
     if (tokens <= 0) continue;
     result.push({
       id,
       tokens,
       count: bucket.count,
-      items: items.slice(0, MAX_ITEMS_PER_CATEGORY),
-      itemTotal: items.length,
+      items: sorted.slice(0, MAX_ITEMS_PER_CATEGORY),
+      itemTotal: sorted.length,
     });
   }
 
-  const baselineTokens = extra.baselineTokens ?? 0;
+  const baselineTokens = options.baselineTokens ?? 0;
   if (baselineTokens > 0) {
     result.push({
       id: "baseline",
@@ -379,7 +426,7 @@ function buildCategories(
     id: category.id,
     label: CATEGORY_LABELS[category.id],
     tokens: category.tokens,
-    share: totalTokens > 0 ? Math.min(1, category.tokens / totalTokens) : 0,
+    share: totalTokens > 0 ? category.tokens / totalTokens : 0,
     count: category.count,
     items: category.items,
     itemTotal: category.itemTotal,
@@ -411,7 +458,7 @@ export function buildContextBreakdown(
       totalTokens,
       estimated: true,
       warning: null,
-      categories: buildCategories(categories, 1, totalTokens),
+      categories: buildCategories(categories, totalTokens),
     };
   }
 
@@ -422,39 +469,23 @@ export function buildContextBreakdown(
       totalTokens: measured,
       estimated: false,
       warning: null,
-      categories: buildCategories(categories, 1, measured, {
+      categories: buildCategories(categories, measured, {
         baselineTokens: measured - estimatedTokens,
       }),
     };
   }
 
   const over = (estimatedTokens - measured) / measured;
-  const scale = measured / estimatedTokens;
-  const categoriesOut = buildCategories(categories, scale, measured);
-  const scaledTotal = categoriesOut.reduce((sum, category) => sum + category.tokens, 0);
-  const difference = measured - scaledTotal;
-  if (difference !== 0 && categoriesOut[0]) {
-    categoriesOut[0] = {
-      ...categoriesOut[0],
-      tokens: Math.max(0, categoriesOut[0].tokens + difference),
-    };
-    for (const category of categoriesOut) {
-      category.share = Math.min(1, category.tokens / measured);
-    }
-    categoriesOut.sort(
-      (left, right) => right.tokens - left.tokens || left.id.localeCompare(right.id),
-    );
-  }
   const percent = Math.round(over * 100);
   return {
     contextTokens: measured,
     estimatedTokens,
     totalTokens: measured,
-    estimated: false,
+    estimated: true,
     warning:
       over > 0.05
         ? `Transcript estimates are ${percent}% above the recorded context; values are scaled to match.`
         : null,
-    categories: categoriesOut,
+    categories: buildCategories(categories, measured, { scaledFrom: estimatedTokens }),
   };
 }

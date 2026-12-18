@@ -129,7 +129,7 @@ export const ChatContextBreakdownSchema = z.object({
   estimatedTokens: z.number().int().nonnegative(),
   /** Denominator the category tokens are reconciled to. */
   totalTokens: z.number().int().nonnegative(),
-  /** True when no measured context size anchored the estimate. */
+  /** True when values are estimated or scaled rather than exact transcript or measured counts. */
   estimated: z.boolean(),
   warning: z.string().nullable(),
   categories: z.array(ChatContextBreakdownCategorySchema),

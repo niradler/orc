@@ -590,10 +590,8 @@ export function ChatSessionAnalytics({
                   <ToolList tools={data.tools.slice(0, 8)} totalCalls={data.toolCalls} />
                   {data.toolTotal > 8 && (
                     <p className="text-xs text-muted-foreground">
-                      + {count.format(data.toolTotal - 8)} more tools with fewer calls
-                      {data.toolTotal > data.tools.length
-                        ? `; showing the ${count.format(data.tools.length)} most used.`
-                        : "."}
+                      + {count.format(data.toolTotal - 8)} more tools with fewer calls; showing the
+                      8 most used.
                     </p>
                   )}
                 </>
