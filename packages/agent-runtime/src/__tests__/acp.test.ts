@@ -99,6 +99,20 @@ for await (const line of createInterface({input:process.stdin})) {
   else if(mode==='stop-max-tokens') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PARTIAL'}});emit({id:promptId,result:{stopReason:'max_tokens'}});}
   else if(mode==='stop-refusal') emit({id:promptId,result:{stopReason:'refusal'}});
   else if(mode==='stop-retry') emit({id:promptId,result:{stopReason:'cancelled',_meta:{'opencode/retry':{attempt:2,nextRetryAt:new Date(Date.now()+1000).toISOString(),error:{type:'provider.rate-limit',message:'Rate limited'}}}}});
+  else if(mode==='background-child') {
+   const child={rootSessionId:session,childSessionId:'ses_child',parentSessionId:session,depth:1,title:'Read fixture'};
+   const notify=payload=>emit({method:'opencode/session/child_update',params:{...child,...payload}});
+   notify({type:'status',status:'created'});
+   const nested={childSessionId:'ses_nested',parentSessionId:'ses_child',depth:2};
+   notify({...nested,type:'status',status:'running'});
+   update(session,{sessionUpdate:'tool_call_update',toolCallId:'launch',status:'completed',rawOutput:{sessionId:'ses_child'}});
+   emit({id:promptId,result:{stopReason:'end_turn'}});
+   setTimeout(()=>{
+    notify({type:'update',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'LATE CHILD'}}});
+    notify({type:'status',status:'completed'});
+    setTimeout(()=>notify({...nested,type:'status',status:'failed',error:{type:'provider',message:'Nested failed'}}),30);
+   },50);
+  }
   else if(mode==='child-ext') {
    const child={rootSessionId:session,childSessionId:'ses_child',parentSessionId:session,depth:1,title:'Explore the codebase'};
    const notify=payload=>emit({method:'opencode/session/child_update',params:payload});
@@ -453,6 +467,24 @@ test("ACP surfaces a retry pending on an interrupted OpenCode turn", async () =>
     type: "system_status",
     data: "A retry was still pending (attempt 2): Rate limited.",
   });
+});
+
+test("ACP keeps a background child alive after the launch tool and parent prompt finish", async () => {
+  const { session } = fixture({}, "background-child");
+  await session.initialize();
+  await session.send("Delegate a read");
+  const events = await run(session);
+  const children = events.filter((event) => event.type === "subagent");
+  expect(
+    children.filter((event) => event.data.status === "completed").map((event) => event.data.text),
+  ).toEqual(["LATE CHILD"]);
+  expect(children.at(-1)?.data).toMatchObject({
+    id: "ses_nested",
+    parentId: "ses_child",
+    status: "failed",
+    activity: [expect.objectContaining({ text: "Failed: Nested failed" })],
+  });
+  expect(events.at(-1)?.type).toBe("result");
 });
 
 test("ACP streams OpenCode extension child updates with lifecycle statuses", async () => {

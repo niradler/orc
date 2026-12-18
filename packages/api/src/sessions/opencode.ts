@@ -361,6 +361,20 @@ type PartRow = { mid: string; mt: number; mdata: string; pdata: string | null };
 type MessageRow = { mid: string; mt: number; mtype: string; mdata: string };
 type MessagePartRow = { mid: string; ordinal: number; pdata: string };
 
+const BackgroundResult = z.object({
+  metadata: z.object({
+    source: z.literal("subagent"),
+    childID: z.string().min(1),
+    state: z.enum(["completed", "failed", "interrupted"]),
+  }),
+  text: z.string(),
+});
+const BackgroundTool = z
+  .object({
+    metadata: z.object({ sessionID: z.string().min(1) }),
+  })
+  .passthrough();
+
 function normalizeV2Part(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== "object") return null;
   const part = raw as Record<string, unknown>;
@@ -522,6 +536,28 @@ export async function opencodeTranscriptBytes(
       const list = partsByMessage.get(row.mid) ?? [];
       list.push(part);
       partsByMessage.set(row.mid, list);
+    }
+    // The launcher only reports that work started. The later synthetic message
+    // carries the actual result and is otherwise omitted from chat history.
+    const results = new Map<string, string>();
+    for (const row of messages) {
+      if (row.mtype !== "synthetic") continue;
+      const result = BackgroundResult.safeParse(safeJson(row.mdata));
+      if (!result.success) continue;
+      const text = result.data.text
+        .replace(/^<background-result\b[^>]*>/, "")
+        .replace(/<\/background-result>\s*$/, "")
+        .trim();
+      if (text) results.set(result.data.metadata.childID, text);
+    }
+    for (const parts of partsByMessage.values()) {
+      for (const part of parts) {
+        if (part.tool !== "subagent") continue;
+        const state = BackgroundTool.safeParse(part.state);
+        if (!state.success) continue;
+        const output = results.get(state.data.metadata.sessionID);
+        if (output) part.state = { ...state.data, output };
+      }
     }
     const v2Lines: string[] = [];
     const noticeTypes = new Set([

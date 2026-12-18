@@ -716,6 +716,27 @@ test("should read OpenCode 2.5 session_part rows when inline content is empty", 
     "INSERT INTO session_v2 VALUES ('ses_empty', NULL, '/work/parts', NULL, ?, ?, 0, 0, 0)",
     [now - 4000, now - 1000],
   );
+  part(3, now - 1600, {
+    type: "tool",
+    id: "call_child",
+    name: "subagent",
+    state: {
+      status: "completed",
+      input: {},
+      metadata: { sessionID: "ses_child" },
+      content: [{ type: "text", text: "Working in background" }],
+    },
+  });
+  parts.run(
+    "INSERT INTO session_message VALUES ('msg_result', 'ses_parts', 'synthetic', 3, ?, ?)",
+    [
+      now - 1500,
+      JSON.stringify({
+        metadata: { source: "subagent", childID: "ses_child", state: "completed" },
+        text: '<background-result kind="subagent">\nLate child answer\n</background-result>',
+      }),
+    ],
+  );
   parts.close();
 
   const bytes = await loadTranscriptBytes(runtime, "opencode", partsPath, "ses_parts");
@@ -741,6 +762,13 @@ test("should read OpenCode 2.5 session_part rows when inline content is empty", 
           result: "bad config",
         },
         { type: "text", text: "The config is stale." },
+        {
+          type: "tool_use",
+          id: "call_child",
+          name: "subagent",
+          input: "{}",
+          result: "Late child answer",
+        },
       ],
     },
   ]);

@@ -356,6 +356,9 @@ export class AcpSession implements AgentSession {
   private parse = createAcpxParser();
   /** Live child sessions (OpenCode subagents), keyed by their native session id. */
   private readonly children = new Map<string, ChildState>();
+  // OpenCode can finish the launcher and parent prompt while a child is still working.
+  private readonly openChildren = new Set<string>();
+  private childrenSettled?: () => void;
   /** Task tool calls shown as subagents when the agent does not stream the child session. */
   private readonly tasks = new Map<string, ChatSubagentPayload>();
   /** Notices from session setup; send() clears the queue, so they wait for the turn. */
@@ -400,6 +403,7 @@ export class AcpSession implements AgentSession {
 
   private fail(message: string, withStderr = true): void {
     if (this.failure || this.closed) return;
+    this.childrenSettled?.();
     this.failure = withStderr ? this.stderr.append(message) : message;
     if (!this.done) this.queue.push({ type: "error", data: this.failure });
     this.done = true;
@@ -745,6 +749,9 @@ export class AcpSession implements AgentSession {
       this.childUpdate(meta, { update: payload.update });
       return;
     }
+    if (payload.status === "created" || payload.status === "running")
+      this.openChildren.add(meta.id);
+    else if (this.openChildren.delete(meta.id) && !this.openChildren.size) this.childrenSettled?.();
     const existing = this.children.get(meta.id);
     const state = this.ensureChild(meta);
     if (payload.status === "created") {
@@ -913,8 +920,9 @@ export class AcpSession implements AgentSession {
     this.push({ type: "subagent", data: next });
   }
 
-  /** The parent's task call finished, so the child it names is done too. */
+  /** Older agents only signal completion through the parent task call. */
   private finishChild(id: string, failed: boolean): void {
+    if (this.openChildren.has(id)) return;
     const state = this.children.get(id);
     if (state?.status !== "running") return;
     state.status = failed ? "failed" : "completed";
@@ -1349,6 +1357,7 @@ export class AcpSession implements AgentSession {
     this.compactions.clear();
     this.parse = createAcpxParser();
     this.children.clear();
+    this.openChildren.clear();
     this.tasks.clear();
     this.todos.clear();
     this.clearQuestionSurfaceTimers();
@@ -1395,7 +1404,20 @@ export class AcpSession implements AgentSession {
         // Let final session/update frames flush before this turn stops accepting them.
         await Promise.resolve();
         if (this.closed || this.failure) return;
-        const stopReason = result.stopReason;
+        while (
+          result.stopReason === "end_turn" &&
+          this.openChildren.size &&
+          !this.cancelling &&
+          !this.failure &&
+          !this.closed
+        ) {
+          await new Promise<void>((resolve) => {
+            this.childrenSettled = resolve;
+          });
+          this.childrenSettled = undefined;
+        }
+        if (this.closed || this.failure) return;
+        const stopReason = this.cancelling ? "cancelled" : result.stopReason;
         if (stopReason === "cancelled")
           this.push({ type: "system_status", data: "ACP turn stopped." });
         else if (stopReason === "max_tokens")
@@ -1582,6 +1604,7 @@ export class AcpSession implements AgentSession {
   async interrupt(): Promise<void> {
     if (!this.busy || !this.connection || !this.runtimeId) return;
     this.cancelling = true;
+    this.childrenSettled?.();
     this.reasons.length = 0;
     this.cancelPending();
     await this.connection.agent.notify("session/cancel", { sessionId: this.runtimeId });
