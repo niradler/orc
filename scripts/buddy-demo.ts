@@ -3,14 +3,15 @@
  * database, with no configured agent, shell execution or production data.
  */
 import assert from "node:assert/strict";
-import { req, setupTestApp, teardownTestApp } from "../../packages/api/src/__tests__/helpers";
-import { type BuddyTransport, runBridge } from "../../packages/buddy/src/bridge";
-import { createBuddyApi } from "../../packages/buddy/src/orc";
-import { LineDecoder } from "../../packages/buddy/src/protocol";
-import { openSerialTransport } from "../../packages/buddy/src/transports/serial";
+import { req, setupTestApp, teardownTestApp } from "../packages/api/src/__tests__/helpers";
+import { type BuddyTransport, runBridge } from "../packages/buddy/src/bridge";
+import { createBuddyApi } from "../packages/buddy/src/orc";
+import { LineDecoder } from "../packages/buddy/src/protocol";
+import { openSerialTransport } from "../packages/buddy/src/transports/serial";
 
 const port = process.argv[2];
-if (!port) throw Error("Specify a USB port, --check, or use radio.py --bridge bun demo.ts");
+if (!port)
+  throw Error("Specify a USB port, --check, or use radio.py --bridge bun scripts/buddy-demo.ts");
 const check = port === "--check";
 const stdio = port === "buddy" && process.argv[3] === "--stdio";
 const app = setupTestApp();

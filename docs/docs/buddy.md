@@ -24,7 +24,7 @@ Close other serial monitors before starting the bridge. For USB, use the npm or 
 
 ## Try a safe demo
 
-From the repository root with Bun dependencies installed, run `bun hardware/buddy/demo.ts COM3` instead of the live bridge. The demo creates a test approval and a colour choice in a temporary, in-memory ORC database. Neither choice runs a command. The terminal shows the recorded responses. Run it again to start over. For Bluetooth, use `python hardware/buddy/radio.py --ble --bridge bun hardware/buddy/demo.ts` after pairing. The adapter restarts the demo when it ends. Stop it with Ctrl+C.
+From the repository root with Bun dependencies installed, run `bun scripts/buddy-demo.ts COM3` instead of the live bridge. The demo creates a test approval and a colour choice in a temporary, in-memory ORC database. Neither choice runs a command. The terminal shows the recorded responses. Run it again to start over. For Bluetooth, use `python hardware/buddy/radio.py --ble --bridge bun scripts/buddy-demo.ts` after pairing. The adapter restarts the demo when it ends. Stop it with Ctrl+C.
 
 ## Answer a request
 
