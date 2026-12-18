@@ -117,9 +117,11 @@ export function usePinnedScroll({
     if (anchor.key === resetKey) {
       element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
       lastTop.current = element.scrollTop;
+      // Prepending local history changes the count without a network loading state.
+      setReleasedAt(count);
     }
     held.current = null;
-  }, [restoring, resetKey]);
+  }, [restoring, resetKey, count]);
 
   return {
     pinned,

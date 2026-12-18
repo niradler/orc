@@ -2276,7 +2276,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Include chats whose session a human hid from the list */
+                    /** @description Include chats a human hid from the list */
                     include_hidden?: "true" | "false";
                 };
                 header?: never;

@@ -2019,6 +2019,13 @@ function useChatStore(desktopViewport: boolean) {
 
 type ChatStore = ReturnType<typeof useChatStore>;
 
+// Start on a user turn so a page never splits a grouped assistant response.
+function previousPage(messages: ChatMessage[], end: number) {
+  let start = Math.max(0, end - 60);
+  while (start > 0 && messages[start]?.role === "assistant") start--;
+  return start;
+}
+
 function useChatSurfaceController(
   store: ChatStore,
   surface: ChatSurface,
@@ -2147,7 +2154,33 @@ function useChatSurfaceController(
     (agent: string, options: ChatAgentOptions) => store.applyAgentOptions(surface, agent, options),
     [store.applyAgentOptions, surface],
   );
-  const loadOlder = useCallback(() => store.loadOlder(surface), [store.loadOlder, surface]);
+  // Imported history already has a provider cursor. Saved chats have the whole
+  // transcript in memory, but only the visible page needs a rendering runtime.
+  const threadId = tab.thread?.id;
+  const [page, setPage] = useState<{ id: string | undefined; start: number }>({
+    id: undefined,
+    start: 0,
+  });
+  let start = page.start;
+  if (page.id !== threadId || (start >= tab.messages.length && start > 0)) {
+    start =
+      threadId && tab.historyBefore === null ? previousPage(tab.messages, tab.messages.length) : 0;
+    setPage({ id: threadId, start });
+  }
+  const displayMessages = useMemo(
+    () => (start ? tab.messages.slice(start) : tab.messages),
+    [start, tab.messages],
+  );
+  const loadOlder = useCallback(
+    async (messageId?: string) => {
+      if (!start) return store.loadOlder(surface);
+      // Follow an inventory link in one render instead of mounting every intervening page.
+      const target = messageId ? tab.messages.findIndex((message) => message.id === messageId) : -1;
+      const end = messageId ? target + 1 : start;
+      setPage({ id: threadId, start: previousPage(tab.messages, end) });
+    },
+    [start, store.loadOlder, surface, threadId, tab.messages],
+  );
   const steer = useCallback(() => store.steer(surface), [store.steer, surface]);
   const respondPermission = useCallback(
     (decision: "approved" | "session" | "denied", feedback?: string) =>
@@ -2179,6 +2212,8 @@ function useChatSurfaceController(
     selectProvider,
     showThread,
     messages: tab.messages,
+    displayMessages,
+    hiddenMessages: start,
     draft: tab.draft,
     files: tab.files,
     addFiles,
@@ -2362,7 +2397,7 @@ const asThreadMessage = (message: ThreadMessageLike) => message;
 
 function useSurfaceRuntime(chat: ChatController) {
   const messages = useMemo<ThreadMessageLike[]>(() => {
-    const history = groupChatMessages(chat.messages).messages.map(toThreadMessage);
+    const history = groupChatMessages(chat.displayMessages).messages.map(toThreadMessage);
     if (chat.streaming)
       history.push({
         id: chat.streamingId,
@@ -2380,7 +2415,7 @@ function useSurfaceRuntime(chat: ChatController) {
       });
     return history;
   }, [
-    chat.messages,
+    chat.displayMessages,
     chat.streaming,
     chat.streamingId,
     chat.streamingAgent,

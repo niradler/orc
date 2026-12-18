@@ -1369,6 +1369,36 @@ describe("native chat runtime", () => {
       "<orc-context>\nsource: webchat\nroute: /tasks\n</orc-context>\n\n/var/log/app.log shows 500s",
     );
   });
+  test("only consecutive native text turns on the same dashboard route reuse context", async () => {
+    const context = { source: "webchat", route: "/chat?project=all" };
+    const messages = [{ role: "user", content: "where am I?" }];
+    const opened = (await turn({ context, messages })).events[0];
+    if (opened?.type !== "thread") throw new Error("No conversation");
+    expect(calls.at(-1)?.prompt).toContain("route: /chat?project=all");
+    const threadId = opened.thread.id;
+    const follow = async (next = context, content = "again") => {
+      await turn({ threadId, context: next, messages: [{ role: "user", content }] });
+      return calls.at(-1)?.prompt;
+    };
+    expect(await follow()).toBe("again");
+    const changed = { ...context, route: "/tasks" };
+    expect(await follow(changed)).toContain("route: /tasks");
+    expect(await follow(changed)).toBe("again");
+    const voice = { ...changed, voice: true };
+    expect(await follow(voice)).toContain("voice:");
+    expect(await follow(voice)).toContain("voice:");
+    expect(await follow(changed)).toContain("route: /tasks");
+    expect(await follow(changed, "/compact")).toBe("/compact");
+    expect(await follow(changed)).toContain("route: /tasks");
+    failResume = true;
+    try {
+      expect(await follow(changed)).toContain("route: /tasks");
+    } finally {
+      failResume = false;
+    }
+    await turn({ context: changed, messages });
+    expect(calls.at(-1)?.prompt).toContain("route: /tasks");
+  });
   test("web chat context reaches the agent but is not stored in the conversation", async () => {
     const result = await turn({
       messages: [{ role: "user", content: "what am I looking at?" }],

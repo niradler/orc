@@ -348,7 +348,8 @@ export function ChatPanel({
 }: ChatPanelProps) {
   const {
     surface,
-    messages,
+    displayMessages: messages,
+    hiddenMessages,
     streamingId,
     streaming,
     reconnecting,
@@ -363,7 +364,7 @@ export function ChatPanel({
     config,
     ready,
     thread,
-    historyBefore,
+    historyBefore: nativeHistoryBefore,
     loadingHistory,
     loadOlder,
     permission,
@@ -398,6 +399,7 @@ export function ChatPanel({
     projectId,
     openThread,
   } = useChat();
+  const historyBefore = hiddenMessages || nativeHistoryBefore;
   const assistantSessions = useContext(AssistantSessionContext);
   const assistant = !!thread?.assistant;
   const namedInstance =
@@ -721,24 +723,27 @@ export function ChatPanel({
     viewId ? { id: viewId, session: viewed } : undefined,
   );
   const [, setSearchParams] = useSearchParams();
-  const checkout = fullscreen && thread ? context.gitCheckout : undefined;
+  // Session context can reconstruct the checkout on every draft edit. Keep the
+  // preview provider stable so typing does not reparse every Markdown message.
+  const checkoutId =
+    fullscreen && thread && context.gitCheckout?.cwd ? context.gitCheckout.id : undefined;
   const openChatFile = useCallback(
     async (target: string, line?: number) => {
-      if (!checkout?.cwd) return;
+      if (!checkoutId) return;
       const location = window.location.href;
       const resolved = await queryClient.fetchQuery({
-        queryKey: ["checkout-resolve", checkout.id, target],
-        queryFn: () => api.git.resolveFile(checkout.id, target),
+        queryKey: ["checkout-resolve", checkoutId, target],
+        queryFn: () => api.git.resolveFile(checkoutId, target),
         staleTime: 10_000,
         retry: false,
       });
       if (resolved.directory) throw new Error(`${target} is a folder.`);
       if (window.location.href === location)
         setSearchParams((current) =>
-          inspectorFileParams(current, { terminalId: checkout.id, path: resolved.path, line }),
+          inspectorFileParams(current, { terminalId: checkoutId, path: resolved.path, line }),
         );
     },
-    [checkout, queryClient, setSearchParams],
+    [checkoutId, queryClient, setSearchParams],
   );
   // The drawer can take the conversation's space; collapsing or closing it
   // returns the column to the chat instead of leaving a half-empty screen.
@@ -2418,7 +2423,7 @@ export function ChatPanel({
     </ThreadPrimitive.Root>
   );
   return (
-    <ChatFilePreviewContext.Provider value={checkout ? openChatFile : null}>
+    <ChatFilePreviewContext.Provider value={checkoutId ? openChatFile : null}>
       {panelContent}
     </ChatFilePreviewContext.Provider>
   );

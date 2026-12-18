@@ -19,7 +19,7 @@ export function useInventoryJump(
     if (!id || !active || loadingHistory) return;
     const displayId = groupChatMessages(messages).displayId.get(id);
     if (!displayId && historyBefore !== null && !error) {
-      void loadOlder();
+      void loadOlder(id);
       return;
     }
     if (!viewport) return;

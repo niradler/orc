@@ -358,6 +358,14 @@ type ResidentSessionEntry = {
 
 const MAX_RESIDENT_SESSIONS = 2;
 const residentSessions = new Map<string, ResidentSessionEntry>();
+// Only the immediately preceding successful native turn can supply the route.
+// Keep a bounded digest in this daemon, never a stored copy of a dashboard URL.
+const deliveredRoutes = new Map<string, string>();
+function routeDigest(thread: ChatThread, epoch: number, context: ChatTurnContext) {
+  return createHash("sha256")
+    .update(JSON.stringify([epoch, thread.backend, thread.host, thread.runtimeId, context.route]))
+    .digest("hex");
+}
 let residentReaper: ReturnType<typeof setInterval> | null = null;
 let drainingChatTurns = false;
 
@@ -4369,6 +4377,7 @@ async function beginTurn(
     let timedOut = false;
     let receivedResult = false;
     let commandTurn = false;
+    let webContext: ChatTurnContext | undefined;
     let preserveResidentWork = false;
     let toolsPending = 0;
     const subagents = new Map<string, string>();
@@ -4971,7 +4980,24 @@ async function beginTurn(
           await settleHeld();
         };
 
-        await consumeSessionEvents(sent);
+        if (
+          setup.context &&
+          !setup.context.voice &&
+          !commandTurn &&
+          !setup.background &&
+          !setup.idleCompaction &&
+          (thread.backend === "codex-cli" || thread.backend === "claude")
+        )
+          webContext = setup.context;
+        const sameRoute =
+          webContext &&
+          runtimeIdAtStart &&
+          !handedOff &&
+          !prefix &&
+          !recoveryNote &&
+          thread.runtimeId === runtimeIdAtStart &&
+          deliveredRoutes.get(thread.id) === routeDigest(thread, observedEpoch, webContext);
+        await consumeSessionEvents(sameRoute ? turn : sent);
 
         const isEmptyTurn = () =>
           receivedResult &&
@@ -5238,6 +5264,20 @@ async function beginTurn(
           thread.turn.backgroundTasks = items.length ? items : undefined;
         } else if (thread.turn) delete thread.turn.backgroundTasks;
         store().saveTurn(thread, leaseEpoch);
+        if (
+          webContext &&
+          thread.runtimeId &&
+          receivedResult &&
+          !noResumableSession &&
+          !compacted &&
+          turnOutcome === "completed"
+        ) {
+          deliveredRoutes.set(thread.id, routeDigest(thread, leaseEpoch, webContext));
+          if (deliveredRoutes.size > 128) {
+            const oldest = deliveredRoutes.keys().next().value;
+            if (oldest !== undefined) deliveredRoutes.delete(oldest);
+          }
+        }
         if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
           if (
