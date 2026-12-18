@@ -62,3 +62,5 @@ Blocking hook failures reject the action; observation failures do not. If ORC is
 ## Add ORC tools and find sessions
 
 The plugin enforces rules but does not add MCP tools. Configure the ORC MCP server separately to use context, memories, skills and tasks. See [Connect agents](./connect-agents.md). OpenCode session history appears in ORC's Chat session list; see [Live agent sessions](./live-sessions.md).
+
+If an OpenCode provider removes a saved model, ORC starts the chat on OpenCode's current default model and shows a status note instead of failing the start.

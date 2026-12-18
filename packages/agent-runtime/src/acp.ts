@@ -280,6 +280,8 @@ export class AcpSession implements AgentSession {
   private contextWindow: number | undefined;
   private moveNoted = false;
   private sessionList = false;
+  private canDeleteSession = false;
+  private readonly openCode: boolean;
   /** OpenCode 2.x steers through `_session/steering`; a second prompt is rejected. */
   private steeringExtension = false;
   /**
@@ -327,7 +329,9 @@ export class AcpSession implements AgentSession {
     initial: AgentCapabilities = ACP_CAPABILITIES,
     private readonly guardNativeQuestions = false,
     private readonly allowOtherAnswers = false,
+    openCode = false,
   ) {
+    this.openCode = openCode || opts.acpAgent === "opencode";
     this.capabilities = { ...initial };
     this.runtimeId = opts.runtimeSessionId;
     this.effectiveCwd = opts.cwd;
@@ -879,6 +883,7 @@ export class AcpSession implements AgentSession {
         (initialized as { _meta?: { steering?: { supported?: boolean } } })._meta?.steering
           ?.supported === true;
       this.sessionList = native?.sessionCapabilities?.list != null;
+      this.canDeleteSession = native?.sessionCapabilities?.delete != null;
       this.capabilities = {
         ...this.capabilities,
         source: "negotiated",
@@ -1000,15 +1005,36 @@ export class AcpSession implements AgentSession {
           throw new Error(
             "This ACP agent does not expose model selection. Clear the explicit model or use ACPX.",
           );
-        const changed = await this.request(
-          agent.request<SetSessionConfigOptionResponse>("session/set_config_option", {
-            sessionId: this.runtimeId,
-            configId: model.id,
-            value: this.opts.model,
-          }),
-          "session/set_config_option",
-        );
-        if (changed?.configOptions?.length) configOptions = changed.configOptions;
+        const choices =
+          model.type === "select"
+            ? model.options.flatMap((entry) => ("group" in entry ? entry.options : [entry]))
+            : [];
+        // A provider that removes a model from its config leaves saved defaults
+        // stale. OpenCode can still start with its own default; another agent
+        // rejects an id it did not advertise because its ids may be ambiguous.
+        if (
+          this.openCode &&
+          choices.length &&
+          !choices.some((entry) => entry.value === this.opts.model)
+        ) {
+          const fallback =
+            model.currentValue && model.currentValue !== "default"
+              ? ` (${model.currentValue})`
+              : "";
+          this.setupNotes.push(
+            `Model "${this.opts.model}" is not available for this agent; using the agent default${fallback}.`,
+          );
+        } else {
+          const changed = await this.request(
+            agent.request<SetSessionConfigOptionResponse>("session/set_config_option", {
+              sessionId: this.runtimeId,
+              configId: model.id,
+              value: this.opts.model,
+            }),
+            "session/set_config_option",
+          );
+          if (changed?.configOptions?.length) configOptions = changed.configOptions;
+        }
       }
       const mode = configOptions.find(
         (option) => option.category === "mode" && option.type === "select",
@@ -1058,6 +1084,27 @@ export class AcpSession implements AgentSession {
           );
       }
     } catch (error) {
+      if (
+        !this.opts.runtimeSessionId &&
+        !this.opts.forkSourceRuntimeId &&
+        this.canDeleteSession &&
+        this.runtimeId &&
+        this.connection
+      ) {
+        const connection = this.connection;
+        const runtimeId = this.runtimeId;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 5000);
+          timer.unref();
+          connection.agent
+            .request("session/delete", { sessionId: runtimeId })
+            .catch(() => {})
+            .finally(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+        });
+      }
       await this.close();
       await this.stderr.settled();
       if (error instanceof NativeSessionUnavailableError) throw error;
@@ -1502,6 +1549,7 @@ function createAcpBackend(builtin?: BuiltinAcpAgent): AgentBackend {
       opts,
       acpCommand(opts, builtin),
       builtin?.capabilities,
+      isOpenCode,
       isOpenCode,
       isOpenCode,
     );
