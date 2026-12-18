@@ -139,7 +139,7 @@ class Callbacks : public NimBLEServerCallbacks,
     memcpy(p.bytes, challenge.c_str(), 24);
     xQueueReset(queue);
     xQueueSend(queue, &p, 0);
-    hello->setValue(challenge.c_str());
+    hello->setValue((const uint8_t *)challenge.c_str(), challenge.length());
   }
   void onWrite(NimBLECharacteristic *c) override {
     auto value = c->getValue();
@@ -178,8 +178,8 @@ bool pairDevice(JsonObjectConst config) {
 }
 void beginLinks() {
   prefs.begin("orc-buddy", false);
-  paired =
-      prefs.getBytesLength("key") == 32 && prefs.getBytes("key", key, 32) == 32;
+  paired = prefs.isKey("key") && prefs.getBytesLength("key") == 32 &&
+           prefs.getBytes("key", key, 32) == 32;
   if (!paired)
     return;
   queue = xQueueCreate(16, sizeof(Packet));
@@ -206,9 +206,15 @@ void beginLinks() {
   }
 }
 void reply(Link link, const String &line) {
-  if (link == USB)
-    Serial.println(line);
-  else
+  if (link == USB) {
+    // A full final USB packet can leave the host waiting for the next write.
+    // JSON permits trailing whitespace. End each frame with a short packet.
+    String frame = line;
+    if ((frame.length() + 1) % 64 == 0)
+      frame += ' ';
+    frame += '\n';
+    Serial.write((const uint8_t *)frame.c_str(), frame.length());
+  } else
     (link == BLE ? ble : wifi).send(line, link);
 }
 void pollLinks() {

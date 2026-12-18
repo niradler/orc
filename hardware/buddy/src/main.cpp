@@ -15,7 +15,7 @@ enum Screen { Home, Inbox, Activity, Confirm };
 Screen page = Home;
 int item = 0, choice = 0, notice = 0;
 uint32_t received, drawn, pressed, toastAt, lastTap;
-bool connected = false, muted = false, down = false, waiting = false,
+bool connected = false, muted = true, down = false, waiting = false,
      dirty = true, hasTouch = false;
 String toast, decision, selected, requestCopy;
 int16_t startX, startY;
@@ -35,7 +35,10 @@ void box(int x, int y, int w, int h, uint16_t color, int radius = 10) {
 }
 void button(String label, int x, int y, int w, uint16_t color = panel) {
   box(x, y, w, 41, color);
-  text(label, x + w / 2, y + 20, color == panel ? white : ink);
+  canvas.setFreeFont(&FreeSansBold9pt7b);
+  text(label, x + w / 2, y + 20, color == panel ? white : ink,
+       canvas.textWidth(label, 1) <= w - 10 ? 1 : 2);
+  canvas.setTextFont(2);
 }
 void message(String s) {
   toast = s;
@@ -97,8 +100,18 @@ void face(String mood, uint16_t accent) {
   int y = 96 + int(4 * sin(t));
   int look = mood == "busy" ? int(6 * sin(2 * t)) : 0;
   bool blink = (millis() % 3600) < 145;
-  for (int i = 0; i < 4; i++)
-    canvas.drawCircle(120, 96, 57 + i * 5, 0x10e6);
+  for (int r = 61; r > 28; r -= 2)
+    canvas.fillEllipse(120, 96, 42 + r, r,
+                       canvas.alphaBlend((61 - r) * 2, accent, bg));
+  for (int i = 0; i < 36; i++) {
+    float a = i * PI / 18;
+    int radius = i % 3 ? 2 : 4;
+    uint16_t shade =
+        canvas.alphaBlend(45 + int(40 * (1 + cos(a * 2 - t))), accent, bg);
+    canvas.drawLine(120 + int(97 * cos(a)), 96 + int(57 * sin(a)),
+                    120 + int((97 + radius) * cos(a)),
+                    96 + int((57 + radius) * sin(a)), shade);
+  }
   for (int i = 0; i < 6; i++) {
     float a = t * .48f + i * PI / 3;
     canvas.fillCircle(120 + int(85 * cos(a)), 96 + int(53 * sin(a)),
@@ -109,6 +122,7 @@ void face(String mood, uint16_t accent) {
   canvas.fillEllipse(120, 150, 40 + int(4 * sin(t)), 4, 0x1148);
   canvas.drawWideLine(120, y - 34, 128, y - 49, 4, dim);
   canvas.fillCircle(128, y - 49, 6, accent);
+  canvas.fillCircle(126, y - 51, 2, white);
   box(52, y - 14, 136, 30, accent, 9);
   box(60, y - 37, 120, 77, 0x84b6, 29);
   box(60, y - 39, 120, 74, white, 29);
@@ -141,13 +155,15 @@ void home() {
                     : mood == "busy"    ? blue
                                         : mint;
   face(mood, accent);
-  String label = !connected            ? "Ready to pair"
+  String label = !connected            ? "Standing by"
                  : mood == "attention" ? "Needs you"
                  : mood == "busy"      ? "Working"
                  : mood == "celebrate" ? "All done!"
                  : mood == "error"     ? "Check ORC"
                                        : "All clear";
-  text(label, 120, 175, accent, 4);
+  canvas.setFreeFont(&FreeSansBold12pt7b);
+  text(label, 120, 174, accent, 1);
+  canvas.setTextFont(2);
   if (!connected) {
     text("Start the ORC bridge", 120, 213);
     text("USB   /   Bluetooth   /   WiFi", 120, 236, dim);
@@ -242,7 +258,7 @@ void draw() {
   float voltage = analogReadMilliVolts(PIN_BAT_ADC) * 0.002f;
   if (voltage > 3 && voltage < 4.35)
     text(String(voltage, 2) + "V", 151, 17, dim);
-  text(muted ? "Mute" : "Sound", 229, 17, muted ? dim : mint, 2, MR_DATUM);
+  text(muted ? "Muted" : "Sound", 229, 17, muted ? dim : mint, 2, MR_DATUM);
   if (page == Home)
     home();
   else
@@ -329,7 +345,7 @@ void tap(int x, int y, uint32_t duration) {
       }
       if (approval && x > 116 && x < 123)
         return;
-      decision = x < 120 ? "deny" : "approve";
+      decision = approval ? (x < 120 ? "deny" : "approve") : "answer";
       selected = r["choices"][choice] | "";
       requestCopy = "";
       serializeJson(r, requestCopy);
@@ -358,6 +374,8 @@ void receiveLine(const String &line, Link link) {
     s["ok"] = true;
     s["touch"] = hasTouch;
     s["audio"] = sound::ready;
+    s["muted"] = muted;
+    s["uptime"] = millis();
     s["psram"] = ESP.getPsramSize();
     s["heap"] = ESP.getFreeHeap();
     s["ip"] = stationAddress();
@@ -370,15 +388,53 @@ void receiveLine(const String &line, Link link) {
     return;
   }
 #ifdef BUDDY_BENCH
+  if (link == USB && d["cmd"] == "panel") {
+    draw();
+    int matches = 0;
+    for (int y = 8; y < 320; y += 16)
+      for (int x = 8; x < 240; x += 16)
+        if (lcd.readPixel(x, y) == canvas.readPixel(x, y))
+          matches++;
+    Serial.printf("LCD matches %d/300\n", matches);
+    return;
+  }
   if (link == USB && d["cmd"] == "tap") {
     tap(d["x"], d["y"], d["ms"] | 100);
     draw();
     return;
   }
   if (link == USB && d["cmd"] == "frame") {
-    draw();
-    Serial.println("FRAME");
-    Serial.write((uint8_t *)canvas.getPointer(), 240 * 320 * 2);
+    // Freeze one frame and read its runs in numbered blocks. Continuous raw
+    // RGB streams can overrun a slow USB host and tear across animations.
+    static uint8_t *runs = (uint8_t *)ps_malloc(240 * 320 * 3);
+    static unsigned length = 0;
+    if (!runs)
+      return;
+    if (d["capture"] == true) {
+      draw();
+      const auto *pixels = (const uint16_t *)canvas.getPointer();
+      length = 0;
+      for (int i = 0; i < 240 * 320;) {
+        int count = 1;
+        while (count < 255 && i + count < 240 * 320 &&
+               pixels[i] == pixels[i + count])
+          count++;
+        runs[length++] = count;
+        runs[length++] = pixels[i] & 255;
+        runs[length++] = pixels[i] >> 8;
+        i += count;
+      }
+    }
+    unsigned offset = d["offset"] | 0U;
+    if (offset < length) {
+      unsigned size = min(768U, length - offset);
+      uint32_t checksum = 0;
+      for (unsigned i = 0; i < size; i++)
+        checksum = checksum * 31 + runs[offset + i];
+      Serial.printf("FRAME %u %u %u %u\n", offset, length, size, checksum);
+      Serial.write(runs + offset, size);
+      Serial.println();
+    }
     return;
   }
 #endif

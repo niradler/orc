@@ -6,7 +6,7 @@ Connect a Freenove FNK0104B to your computer by USB. Run `orc buddy --list-ports
 orc buddy --port COM3
 ```
 
-The display shows live session counts, active work, daily token usage and alerts. Tap **Inbox** to review an item. Tap **Feed** to see recent notifications and mark one read. Tap **Sound** to mute alerts. A disconnected Buddy clears its live view after 30 seconds without a fresh snapshot.
+The display shows live session counts, active work, daily token usage and alerts. Tap **Inbox** to review an item. Tap **Feed** to see recent notifications and mark one read. Buddy starts muted. Tap **Muted** for a short chime and audible alerts, or **Sound** to mute again. A disconnected Buddy clears its live view after 30 seconds without a fresh snapshot.
 
 ## Install the firmware
 
@@ -20,7 +20,7 @@ pio run
 pio run --target upload --upload-port COM3
 ```
 
-Close other serial monitors before starting the bridge. For USB, use the npm or Bun installation with the native serial binding. The standalone binary can run the simulator or a standard input/output adapter.
+Close other serial monitors before starting the bridge. For USB, use the npm or Bun installation with the native serial binding. On Windows, install Node.js on your PATH as well. Bun uses a Node.js helper for serial I/O. The standalone binary can run the simulator or a standard input/output adapter.
 
 ## Try a safe demo
 
