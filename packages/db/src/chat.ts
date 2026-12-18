@@ -29,6 +29,13 @@ export function installChat(sqlite: Database): void {
     "CREATE TABLE IF NOT EXISTS chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
   );
   sqlite.exec("CREATE INDEX IF NOT EXISTS chat_threads_updated_idx ON chat_threads(updated_at)");
+  // Watcher events resolve both identities frequently. Keep malformed legacy rows out of JSON indexes.
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_source_idx
+    ON chat_threads(json_extract(data, '$.sourceId')) WHERE json_valid(data)`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_runtime_idx
+    ON chat_threads(json_extract(data, '$.runtimeId')) WHERE json_valid(data)`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_parent_idx
+    ON chat_threads(json_extract(data, '$.spawnedBy.sessionId')) WHERE json_valid(data)`);
   sqlite.exec(`CREATE TABLE IF NOT EXISTS assistant_bindings (
     instance_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL UNIQUE,
@@ -539,8 +546,14 @@ export class ChatStore {
         ),
       );
     const rows = [...touched, ...parents];
+    if (!rows.length) return [];
     const sources = rows.map((row) => row.id);
     const runtimes = rows.flatMap((row) => row.runtime_session_id ?? []);
+    // SQLite can scan a whole partial index for an OR across the two JSON expressions.
+    const matches = (key: "sourceId" | "runtimeId", values: string[]) =>
+      `SELECT id FROM chat_threads WHERE json_valid(data) AND json_extract(data, '$.${key}') IN (${marks(values)})`;
+    const candidates = [matches("sourceId", sources)];
+    if (runtimes.length) candidates.push(matches("runtimeId", runtimes));
     const threads = this.db
       .query<
         {
@@ -554,8 +567,7 @@ export class ChatStore {
       >(
         `SELECT id, json_extract(data, '$.sourceId') AS sourceId, json_extract(data, '$.runtimeId') AS runtimeId,
            json_extract(data, '$.backend') AS backend, json_extract(data, '$.host') AS host
-         FROM chat_threads WHERE json_valid(data)
-           AND (json_extract(data, '$.sourceId') IN (${marks(sources)}) OR json_extract(data, '$.runtimeId') IN (${marks(runtimes)}))`,
+         FROM chat_threads WHERE id IN (${candidates.join(" UNION ALL ")})`,
       )
       .all(...sources, ...runtimes)
       .filter(

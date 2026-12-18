@@ -33,7 +33,18 @@ export const chat_threads = sqliteTable(
     updated_at: integer("updated_at").notNull(),
     data: text("data").notNull(),
   },
-  (t) => [index("chat_threads_updated_idx").on(t.updated_at)],
+  (t) => [
+    index("chat_threads_updated_idx").on(t.updated_at),
+    index("chat_threads_source_idx")
+      .on(sql`json_extract(${t.data}, '$.sourceId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_runtime_idx")
+      .on(sql`json_extract(${t.data}, '$.runtimeId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_parent_idx")
+      .on(sql`json_extract(${t.data}, '$.spawnedBy.sessionId')`)
+      .where(sql`json_valid(${t.data})`),
+  ],
 );
 
 export const projects = sqliteTable(
