@@ -1,6 +1,9 @@
 import type {
   BrowserAction,
   BrowserSelector,
+  PreviewBrowserData,
+  PreviewBrowserImportKinds,
+  PreviewBrowserImportResult,
   PreviewBrowserState,
   PreviewFile,
   PreviewImportResult,
@@ -8,6 +11,7 @@ import type {
   PreviewPreferences,
   PreviewProfile,
   PreviewProfileChoice,
+  PreviewStoreProfile,
 } from "@orcai/core/desktop-preview";
 import type { NotificationLevel } from "./agent-notifications";
 
@@ -108,7 +112,7 @@ export interface OrcDesktopBridge {
       files: { name: string; data: string }[],
       tab_id?: string,
     ): Promise<unknown>;
-    importStores(): Promise<{ id: string; name: string }[]>;
+    importStores(): Promise<PreviewStoreProfile[]>;
     discoverStore(source_id: string): Promise<PreviewImportSource>;
     display(session_id: string, command: BrowserAction): Promise<unknown>;
     pageDialog(session_id: string, accept: boolean, text?: string): Promise<void>;
@@ -122,7 +126,17 @@ export interface OrcDesktopBridge {
       source_id: string,
       profile_id: string,
       sites: string[],
+      session_id?: string,
     ): Promise<PreviewImportResult>;
+    importBrowserData(
+      source_id: string,
+      profile_id: PreviewProfileChoice,
+      kinds: PreviewBrowserImportKinds,
+      session_id?: string,
+    ): Promise<PreviewBrowserImportResult>;
+    browserData(profile_id: PreviewProfileChoice, session_id?: string): Promise<PreviewBrowserData>;
+    clearBrowserData(profile_id: PreviewProfileChoice, session_id?: string): Promise<void>;
+    fillLogin(session_id: string, login_id: string): Promise<void>;
     profiles(): Promise<PreviewProfile[]>;
     createProfile(name: string): Promise<PreviewProfile>;
     selectProfile(

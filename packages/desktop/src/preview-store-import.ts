@@ -7,24 +7,67 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import type { PreviewImportResult, PreviewImportSource } from "@orcai/core/desktop-preview";
+import type {
+  PreviewImportResult,
+  PreviewImportSource,
+  PreviewStoreProfile,
+} from "@orcai/core/desktop-preview";
 import { userHome } from "@orcai/core/home";
 import type { CookiesSetDetails, Session } from "electron";
 import { z } from "zod";
+import {
+  CHROME_BOOKMARK_LIMIT,
+  CHROME_HISTORY_LIMIT,
+  CHROME_LOGIN_LIMIT,
+  type ChromeBookmarkInput,
+  type ChromeHistoryInput,
+  type ChromeLoginInput,
+  decryptChromePasswords,
+  parseChromeBookmarks,
+  parseChromeHistory,
+  unprotectWindowsBlobs,
+} from "./preview-chrome-data.js";
 
 type Engine = "firefox" | "chromium" | "safari";
+type DataKind = "bookmarks" | "history" | "passwords";
+type DataFile = { file: string; identity: string };
 type Source = {
   id: string;
   name: string;
   root: string;
-  file: string;
   engine: Engine;
   service?: string;
   account?: string;
   application?: string;
-  identity: string;
+  file?: string;
+  identity?: string;
+  blockedReason?: string;
+  data?: Partial<Record<DataKind, DataFile>>;
 };
-export type StoreProfile = { id: string; name: string };
+export type StoreProfile = PreviewStoreProfile;
+export interface PreviewStoreImportOptions {
+  platform?: NodeJS.Platform;
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  unprotectWindows?: (blobs: Buffer[]) => Promise<(Buffer | null)[]>;
+}
+export interface PreviewStoreDataResult {
+  bookmarks: ChromeBookmarkInput[];
+  history: ChromeHistoryInput[];
+  logins: ChromeLoginInput[];
+  skipped: number;
+  warnings: string[];
+}
+
+/** Chromium 127+ on Windows encrypts cookies with a profile-bound ABE key that cannot be copied out. */
+export function windowsAppBoundReason(browser: string, localState: unknown): string | undefined {
+  if (!localState || typeof localState !== "object" || Array.isArray(localState)) return undefined;
+  const osCrypt = (localState as { os_crypt?: unknown }).os_crypt;
+  if (!osCrypt || typeof osCrypt !== "object" || Array.isArray(osCrypt)) return undefined;
+  const key = (osCrypt as { app_bound_encrypted_key?: unknown }).app_bound_encrypted_key;
+  if (typeof key !== "string" || !key) return undefined;
+  return `${browser} on Windows uses app-bound cookie encryption, so ORC cannot copy this profile's cookies from its files. Use the live-browser connection below for logins. Bookmarks, history and saved passwords can still be imported directly.`;
+}
 const run = promisify(execFile);
 export function decryptCookie(
   encrypted: Buffer,
@@ -89,25 +132,31 @@ const scope = (domain: string, path: string, secure: boolean) => ({
 const sameSite = (value: number | null): NonNullable<CookiesSetDetails["sameSite"]> =>
   value === 0 ? "no_restriction" : value === 1 ? "lax" : value === 2 ? "strict" : "unspecified";
 
-async function identity(file: string, root: string): Promise<string> {
+async function identity(file: string, root: string, limit = 64_000_000): Promise<string> {
   const canonicalRoot = await realpath(root),
     canonical = await realpath(file);
   const inside = relative(canonicalRoot, canonical);
   if (isAbsolute(inside) || inside === ".." || inside.startsWith(`..${sep}`))
     throw new Error("Browser profile redirects outside its selected folder");
   const stat = await lstat(file);
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 64_000_000)
-    throw new Error("Unsupported browser cookie store");
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > limit)
+    throw new Error("Unsupported browser profile file");
   return `${canonical}:${stat.dev}:${stat.ino}`;
 }
 
-async function snapshot<T>(source: Source, read: (db: DatabaseSync) => T): Promise<T> {
-  if ((await identity(source.file, source.root)) !== source.identity)
+async function snapshotFile<T>(
+  file: string,
+  root: string,
+  fingerprint: string,
+  read: (db: DatabaseSync) => T,
+  limit = 64_000_000,
+): Promise<T> {
+  if ((await identity(file, root, limit)) !== fingerprint)
     throw new Error("Source profile changed; scan profiles again");
   const folder = await mkdtemp(join(tmpdir(), "orc-cookie-import-"));
   let original: DatabaseSync | undefined, copy: DatabaseSync | undefined;
   try {
-    original = new DatabaseSync(source.file, { readOnly: true });
+    original = new DatabaseSync(file, { readOnly: true });
     await backup(original, join(folder, "snapshot.sqlite"));
     await chmod(join(folder, "snapshot.sqlite"), 0o600);
     original.close();
@@ -119,6 +168,12 @@ async function snapshot<T>(source: Source, read: (db: DatabaseSync) => T): Promi
     original?.close();
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+async function snapshot<T>(source: Source, read: (db: DatabaseSync) => T): Promise<T> {
+  if (!source.file || !source.identity)
+    throw new Error("This browser profile has no readable cookie store");
+  return snapshotFile(source.file, source.root, source.identity, read);
 }
 
 /** Read a Safari binary jar without accepting truncated/overlapping records. */
@@ -192,6 +247,10 @@ export class PreviewStoreImport {
   private selection: { source: Source; token: string; sites: string[]; until: number } | null =
     null;
   private generation = 0;
+  constructor(private readonly options: PreviewStoreImportOptions = {}) {}
+  private platform(): NodeJS.Platform {
+    return this.options.platform ?? process.platform;
+  }
   cancel(): void {
     this.generation++;
     this.selection = null;
@@ -199,12 +258,25 @@ export class PreviewStoreImport {
   has(id: string): boolean {
     return this.selection?.token === id;
   }
+  name(id: string): string {
+    const source = this.sources.get(id);
+    if (!source) throw new Error("Scan browser profiles again");
+    return source.name;
+  }
   async list(): Promise<StoreProfile[]> {
     this.cancel();
     this.sources.clear();
-    const home = userHome(),
-      mac = process.platform === "darwin",
-      win = process.platform === "win32";
+    const platform = this.platform(),
+      win = platform === "win32",
+      mac = platform === "darwin",
+      home = this.options.home ?? userHome(),
+      env = this.options.env ?? process.env,
+      local = env.LOCALAPPDATA ?? home;
+    const windowsChromium = (name: string, path: string) => ({
+      name,
+      root: join(local, path),
+      engine: "chromium" as const,
+    });
     const definitions: {
       name: string;
       root: string;
@@ -216,14 +288,21 @@ export class PreviewStoreImport {
       {
         name: "Firefox",
         root: win
-          ? join(process.env.APPDATA ?? home, "Mozilla/Firefox/Profiles")
+          ? join(env.APPDATA ?? home, "Mozilla/Firefox/Profiles")
           : mac
             ? join(home, "Library/Application Support/Firefox/Profiles")
             : join(home, ".mozilla/firefox"),
         engine: "firefox",
       },
-      ...(!win
+      ...(win
         ? [
+            windowsChromium("Chrome", "Google/Chrome/User Data"),
+            windowsChromium("Edge", "Microsoft/Edge/User Data"),
+            windowsChromium("Brave", "BraveSoftware/Brave-Browser/User Data"),
+            windowsChromium("Chromium", "Chromium/User Data"),
+            windowsChromium("Vivaldi", "Vivaldi/User Data"),
+          ]
+        : [
             {
               name: "Chrome",
               root: mac
@@ -264,8 +343,7 @@ export class PreviewStoreImport {
               account: "Chromium",
               application: "chromium",
             },
-          ]
-        : []),
+          ]),
       ...(mac
         ? [
             {
@@ -313,22 +391,17 @@ export class PreviewStoreImport {
           "chromium",
         ),
       );
-    else
-      definitions.push({
-        name: "Helium",
-        root: join(process.env.LOCALAPPDATA ?? home, "imput/Helium/User Data"),
-        engine: "chromium",
-      });
+    else definitions.push(windowsChromium("Helium", "imput/Helium/User Data"));
     definitions.push({
       name: "Zen",
       root: win
-        ? join(process.env.APPDATA ?? home, "zen/Profiles")
+        ? join(env.APPDATA ?? home, "zen/Profiles")
         : mac
           ? join(home, "Library/Application Support/zen/Profiles")
           : join(home, ".config/zen"),
       engine: "firefox",
     });
-    if (process.platform === "linux")
+    if (platform === "linux")
       definitions.push(
         {
           name: "Firefox (Snap)",
@@ -361,43 +434,93 @@ export class PreviewStoreImport {
             engine: "safari",
           });
     }
+    const blockedRoots = new Map<string, string | undefined>();
     for (const definition of definitions) {
+      const rootKey = `${definition.name}\0${definition.root}`;
+      if (win && definition.engine === "chromium" && !blockedRoots.has(rootKey)) {
+        let localState: unknown;
+        try {
+          localState = JSON.parse(await readFile(join(definition.root, "Local State"), "utf8"));
+        } catch {
+          /* A missing or unreadable Local State cannot claim app-bound encryption. */
+        }
+        blockedRoots.set(rootKey, windowsAppBoundReason(definition.name, localState));
+      }
       const directories =
         definition.engine === "safari"
           ? ["."]
-          : [".", ...(await readdir(definition.root).catch(() => [] as string[]))];
+          : [".", ...(await readdir(definition.root).catch(() => [] as string[])).sort()];
       for (const directory of directories.slice(0, 100)) {
+        const profileDir = resolve(definition.root, directory);
         const paths =
           definition.engine === "firefox"
             ? [join(directory, "cookies.sqlite")]
             : definition.engine === "safari"
               ? ["Cookies.binarycookies"]
               : [join(directory, "Network/Cookies"), join(directory, "Cookies")];
+        let file: string | undefined, fingerprint: string | undefined;
         for (const path of paths) {
-          const file = resolve(definition.root, path);
+          const candidate = resolve(definition.root, path);
           try {
-            const fingerprint = await identity(file, definition.root),
-              id = randomUUID();
-            this.sources.set(id, {
-              ...definition,
-              id,
-              file,
-              identity: fingerprint,
-              name: `${definition.name} · ${directory}`,
-            });
+            fingerprint = await identity(candidate, definition.root);
+            file = candidate;
             break;
           } catch {
             /* An absent/unreadable store is not an import grant. */
           }
         }
+        const data: Partial<Record<DataKind, DataFile>> = {};
+        if (definition.engine === "chromium") {
+          for (const [kind, filename] of [
+            ["bookmarks", "Bookmarks"],
+            ["history", "History"],
+            ["passwords", "Login Data"],
+          ] as const) {
+            const candidate = join(profileDir, filename);
+            try {
+              data[kind] = {
+                file: candidate,
+                identity: await identity(candidate, definition.root, 128_000_000),
+              };
+            } catch {
+              /* Optional profile data files are absent or unusable. */
+            }
+          }
+        }
+        const hasData = Object.keys(data).length > 0;
+        if (!file && !hasData) continue;
+        const id = randomUUID();
+        const blockedReason =
+          file && win && definition.engine === "chromium" ? blockedRoots.get(rootKey) : undefined;
+        this.sources.set(id, {
+          ...definition,
+          id,
+          ...(file && fingerprint ? { file, identity: fingerprint } : {}),
+          name: `${definition.name} · ${directory}`,
+          ...(blockedReason ? { blockedReason } : {}),
+          ...(hasData ? { data } : {}),
+        });
       }
     }
-    return [...this.sources.values()].map(({ id, name }) => ({ id, name }));
+    return [...this.sources.values()].map(({ id, name, blockedReason, ...source }) => ({
+      id,
+      name,
+      ...(blockedReason ? { blockedReason } : {}),
+      capabilities: {
+        cookies: !!source.file,
+        bookmarks: !!source.data?.bookmarks,
+        history: !!source.data?.history,
+        passwords: !!source.data?.passwords,
+      },
+    }));
   }
   async discover(id: string): Promise<PreviewImportSource> {
     this.cancel();
     const source = this.sources.get(id);
     if (!source) throw new Error("Scan browser profiles again");
+    if (source.blockedReason) throw new Error(source.blockedReason);
+    if (!source.file || !source.identity)
+      throw new Error("This browser profile has no readable cookie store");
     const generation = this.generation;
     let domains: string[];
     try {
@@ -426,7 +549,8 @@ export class PreviewStoreImport {
     return { id: token, name: source.name, sites };
   }
   private async keys(source: Source): Promise<Buffer[]> {
-    if (process.platform === "win32") {
+    const platform = this.platform();
+    if (platform === "win32") {
       const path = join(source.root, "Local State");
       if ((await lstat(path)).size > 1_000_000) throw new Error("Invalid browser key metadata");
       const state = z
@@ -476,7 +600,7 @@ export class PreviewStoreImport {
       }
       return [secret];
     }
-    if (process.platform === "darwin") {
+    if (platform === "darwin") {
       const { stdout } = await run(
         "/usr/bin/security",
         ["find-generic-password", "-w", "-s", source.service ?? "", "-a", source.account ?? ""],
@@ -501,6 +625,125 @@ export class PreviewStoreImport {
     }
     return keys;
   }
+  async importData(
+    id: string,
+    kinds: { bookmarks: boolean; history: boolean; passwords: boolean },
+  ): Promise<PreviewStoreDataResult> {
+    const source = this.sources.get(id);
+    if (!source) throw new Error("Scan browser profiles again");
+    const generation = this.generation;
+    const result: PreviewStoreDataResult = {
+      bookmarks: [],
+      history: [],
+      logins: [],
+      skipped: 0,
+      warnings: [],
+    };
+    const requested = (["bookmarks", "history", "passwords"] as const).filter(
+      (kind) => kinds[kind],
+    );
+    if (!requested.length) return result;
+    if (source.engine !== "chromium")
+      throw new Error(
+        "Bookmarks, history and saved passwords can only be imported from Chromium browsers",
+      );
+    for (const kind of requested) {
+      if (generation !== this.generation) throw new Error("Browser import cancelled");
+      const label =
+        kind === "bookmarks" ? "bookmarks" : kind === "history" ? "history" : "saved passwords";
+      const artifact = source.data?.[kind];
+      if (!artifact) throw new Error(`This browser profile has no ${label} to import`);
+      try {
+        if ((await identity(artifact.file, source.root, 128_000_000)) !== artifact.identity)
+          throw new Error("Source profile changed; scan profiles again");
+        if (kind === "bookmarks") {
+          const raw = await readFile(artifact.file, "utf8");
+          if (generation !== this.generation) throw new Error("Browser import cancelled");
+          const parsed = parseChromeBookmarks(JSON.parse(raw), CHROME_BOOKMARK_LIMIT);
+          result.bookmarks = parsed.entries;
+          result.skipped += parsed.skipped;
+        } else if (kind === "history") {
+          const rows = await snapshotFile(
+            artifact.file,
+            source.root,
+            artifact.identity,
+            (db) =>
+              db
+                .prepare(
+                  "SELECT url, title, CAST(last_visit_time AS REAL) AS last_visit_time FROM urls ORDER BY last_visit_time DESC LIMIT 10001",
+                )
+                .all(),
+            128_000_000,
+          );
+          if (generation !== this.generation) throw new Error("Browser import cancelled");
+          const parsed = parseChromeHistory(rows, CHROME_HISTORY_LIMIT);
+          result.history = parsed.entries;
+          result.skipped += parsed.skipped;
+        } else {
+          const rows = await snapshotFile(
+            artifact.file,
+            source.root,
+            artifact.identity,
+            (db) => {
+              const columns = new Set(
+                db
+                  .prepare("PRAGMA table_info(logins)")
+                  .all()
+                  .map((row) => String(row.name)),
+              );
+              for (const column of ["origin_url", "username_value", "password_value"]) {
+                if (!columns.has(column))
+                  throw new Error("Unsupported Chrome saved password store");
+              }
+              return db
+                .prepare(
+                  `SELECT origin_url, username_value, password_value, ${columns.has("blacklisted_by_user") ? "blacklisted_by_user" : "0"} AS blacklisted_by_user FROM logins LIMIT 5001`,
+                )
+                .all();
+            },
+            128_000_000,
+          );
+          if (generation !== this.generation) throw new Error("Browser import cancelled");
+          const platform = this.platform();
+          const parsed = await decryptChromePasswords(rows, {
+            platform,
+            limit: CHROME_LOGIN_LIMIT,
+            ...(platform === "win32"
+              ? { unprotectWindows: this.options.unprotectWindows ?? unprotectWindowsBlobs }
+              : { keys: () => this.keys(source) }),
+          });
+          result.logins = parsed.logins;
+          result.skipped += parsed.skipped;
+          if (parsed.appBound > 0)
+            result.warnings.push(
+              "Some saved passwords use app-bound encryption and were skipped. Sign in again or use the live-browser connection.",
+            );
+          if (parsed.decryptFailed > 0)
+            result.warnings.push(
+              "Some saved passwords could not be decrypted on this account and were skipped.",
+            );
+        }
+      } catch (cause) {
+        if (generation !== this.generation) throw new Error("Browser import cancelled");
+        if (
+          cause instanceof Error &&
+          cause.message === "Source profile changed; scan profiles again"
+        )
+          throw cause;
+        const friendly =
+          kind === "bookmarks"
+            ? "Chrome bookmarks"
+            : kind === "history"
+              ? "Chrome history"
+              : "Chrome saved passwords";
+        throw new Error(
+          `${friendly} could not be read. Close Chrome, then scan browser profiles again.`,
+        );
+      }
+    }
+    if (generation !== this.generation) throw new Error("Browser import cancelled");
+    return result;
+  }
   async transfer(
     id: string,
     sites: string[],
@@ -518,6 +761,9 @@ export class PreviewStoreImport {
       throw new Error("Import selection expired; discover the profile again");
     const { source } = selection,
       generation = this.generation;
+    if (source.blockedReason) throw new Error(source.blockedReason);
+    if (!source.file || !source.identity)
+      throw new Error("This browser profile has no readable cookie store");
     if ((await identity(source.file, source.root)) !== source.identity)
       throw new Error("Source profile changed; scan again");
     const domains = sites.map((site) => new URL(site).hostname);

@@ -795,6 +795,7 @@ function PreviewWorkspace({ children }: { children: ReactNode }) {
   const browser = useMemo<DesktopPreviewContextValue["browser"]>(
     () => ({
       state: storedModel.browser,
+      sessionId: nativeId,
       address,
       setAddress,
       files: storedModel.files,

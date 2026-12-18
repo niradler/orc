@@ -6,9 +6,9 @@ ORC's web dashboard and desktop app provide the same workspace. The desktop app 
 
 Select a project in the header to scope your work. Choose **All projects** for an overview or **Unassigned** to find work without a project.
 
-| Action | Shortcut |
-| --- | --- |
-| Find a command | **Ctrl+K** or **Cmd+K** |
+| Action                                     | Shortcut                  |
+| ------------------------------------------ | ------------------------- |
+| Find a command                             | **Ctrl+K** or **Cmd+K**   |
 | Jump to the next session needing attention | **Alt+J** or **Option+J** |
 
 Change theme, text size and chat width under **Settings → General → Appearance**.
@@ -38,6 +38,16 @@ Open **Tasks** to create work, inspect its status and review submitted results. 
 On a phone, chat and Inspector open as full pages. On desktop, drag a divider to resize a panel or double-click to restore its width.
 
 The desktop app adds a **Browser** tab to the session inspector when available. Browser actions run in the desktop environment. In a browser you can still chat, review tasks and search project knowledge.
+
+### Browser profiles and imports
+
+Each chat uses the shared ORC browser profile unless you pick a named profile or **Temporary · this chat only** in the browser options. Named profiles keep logins and imported data separate and survive restarts; temporary profiles and their imported data last for the current app session.
+
+To import from another browser, open **Browser options → Browser data…** inside the browser panel, or open **Settings → General → Browser → Browser profiles → Import from another browser** and select the target profile there. Scan browser profiles, then choose a source profile:
+
+- **Bookmarks, history and saved passwords** are available for Chromium profiles (Chrome, Edge, Brave, Chromium, Vivaldi). They merge into the target profile. Open the **Bookmarks** and **History** sections of the browser data dialog to visit entries, or use **Fill** in **Saved logins** to fill the matching site's login form in the current browser tab. Saved passwords are encrypted on this computer and are never shown in the list or to agents.
+- **Logins (cookies)** copy cookies for the sites you select. On Windows, Chrome and Edge use app-bound cookie encryption, so ORC cannot copy their cookies from profile files; use the live-browser connection for those logins instead.
+- **Clear imported data** removes the target profile's imported bookmarks, history and saved passwords without signing out its sites. Removing a saved profile or clearing the ORC browser also removes its imported data.
 
 ## Live chat visuals
 
