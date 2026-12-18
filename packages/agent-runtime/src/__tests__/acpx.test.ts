@@ -296,6 +296,24 @@ it("should format execute and read tool output and flag non-zero exit codes", ()
   });
 });
 
+it("keeps OpenCode file text when rawOutput contains only display metadata", () => {
+  const content = [{ type: "content", content: { type: "text", text: "1: LAKE83" } }];
+  expect(
+    formatAcpxToolOutput({
+      status: "completed",
+      content,
+      rawOutput: { metadata: { truncated: false } },
+    }),
+  ).toEqual({ content: "1: LAKE83", isError: false });
+  expect(
+    formatAcpxToolOutput({
+      status: "failed",
+      content,
+      rawOutput: { error: "Denied", metadata: {} },
+    }),
+  ).toEqual({ content: "Denied", isError: true });
+});
+
 it("should explain an acpx MCP config conflict instead of the raw queue error", () => {
   const line = JSON.stringify({
     error: {
