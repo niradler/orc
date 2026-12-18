@@ -429,10 +429,7 @@ export function ChatPanel({
   const answers = session.data?.queued ?? [];
   const sessionChanged = !!session.data?.changed && !streaming && !refreshing;
   const agentRunning =
-    session.data?.live?.status === "running" &&
-    session.data.live.agent !== "codex" &&
-    !session.data.running &&
-    !streaming;
+    session.data?.live?.status === "running" && !session.data.running && !streaming;
   const agentInbox =
     agentRunning && session.data?.live && sessionMessageHookSupported(session.data.live.agent)
       ? session.data.live
@@ -491,9 +488,7 @@ export function ChatPanel({
     () => threadPendingRequests.find((request) => isRequestSnoozed(request)) ?? null,
     [threadPendingRequests],
   );
-  const runClaim =
-    !!session.data?.running ||
-    (session.data?.live?.status === "running" && session.data.live.agent !== "codex");
+  const runClaim = !!session.data?.running || session.data?.live?.status === "running";
   const sessionState: AgentState | null = chatSessionState({
     needsYou: !!permission || !!question || threadPendingRequests.length > 0,
     failed: !!error,
@@ -561,6 +556,11 @@ export function ChatPanel({
   const children = useSessionChildren(thread?.id ?? null);
   const subagents = useSessionSubagents(thread?.sourceId ?? thread?.id ?? null);
   const lastMessage = messages[messages.length - 1];
+  const lastTurnError =
+    lastMessage?.role === "assistant" && lastMessage.turn?.outcome === "failed"
+      ? lastMessage.turn.error
+      : undefined;
+  const bannerError = error && error !== lastTurnError ? error : null;
   const background = chatBackgroundWork(
     streaming ? activity : lastMessage?.role === "assistant" ? (lastMessage.activity ?? []) : [],
     children.data ?? [],
@@ -1769,13 +1769,13 @@ export function ChatPanel({
               text={streamText}
               last={messages[messages.length - 1]}
             />
-            {error && (
+            {bannerError && (
               <div
                 role="alert"
                 data-testid="chat-error"
                 className="shrink-0 max-h-32 overflow-auto border-t border-outline-variant px-4 py-3 text-sm text-error wrap-break-word"
               >
-                {error}
+                {bannerError}
               </div>
             )}
             {snoozedThreadRequest && snoozedThreadRequest.snooze_until !== null && (

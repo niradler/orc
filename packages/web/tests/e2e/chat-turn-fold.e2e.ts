@@ -346,6 +346,41 @@ test("server turn timing and stopped outcome survive reload on a phone", async (
   await page.screenshot({ path: test.info().outputPath("stopped-390.png") });
 });
 
+test("a failed turn shows one error without an empty fold or duplicate banner", async ({
+  page,
+}) => {
+  await installStreamControl(page);
+  await page.goto("/?chat=open");
+  await page.getByTestId("chat-input").fill("Resume the session");
+  await page.getByTestId("chat-send-button").click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as StreamWindow).chatStreams))
+    .toBe(1);
+  const error = "End the original agent session before resuming it in chat.";
+  const finishedAt = Date.now();
+  await push(page, 0, [
+    { type: "error", message: error },
+    {
+      type: "turn",
+      turn: {
+        startedAt: finishedAt - 2000,
+        finishedAt,
+        durationMs: 2000,
+        outcome: "failed",
+        error,
+      },
+    },
+    { type: "done" },
+  ]);
+  const panel = page.getByTestId("chat-panel");
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  await expect(panel.getByTestId("chat-turn-stop")).toHaveText("Failed");
+  await expect(panel.getByTestId("chat-turn-error")).toHaveCount(1);
+  await expect(panel.getByTestId("chat-turn-error")).toHaveText(error);
+  await expect(panel.getByTestId("chat-error")).toHaveCount(0);
+  await expect(panel.getByTestId("chat-turn-fold")).toHaveCount(0);
+});
+
 async function installStreamControl(page: Page) {
   await page.addInitScript(() => {
     const original = window.fetch.bind(window);
