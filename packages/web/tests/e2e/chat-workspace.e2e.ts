@@ -145,7 +145,16 @@ test("the chosen folder decides a new chat's project, not the header selection",
   });
   await page.goto("/?chat=open&project=proj-other");
   await expect(page.getByTestId("chat-input")).toBeEnabled();
-  await expect(page.getByTestId("chat-workspace-folder")).toHaveText("application");
+  const chip = page.getByTestId("chat-workspace-folder");
+  // The project selection seeds its folder first; choosing a recent folder
+  // maps that folder back to its own project.
+  await expect(chip).toHaveText("other");
+  await openWorkspaceFolder(page);
+  await page
+    .getByTestId("chat-workspace-recent-option")
+    .filter({ hasText: "/local/projects/a-long-project-name/packages/application" })
+    .click();
+  await expect(chip).toHaveText("application");
   await page.getByTestId("chat-input").fill("Mapped folder");
   await page.getByTestId("chat-send-button").click();
   await expect.poll(() => launches[0]?.projectId).toBe("proj-app");

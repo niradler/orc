@@ -406,6 +406,13 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(prompts.at(-1)).toContain(PR);
   const old = new ChatStore(getSqlite()).get(a.id);
   expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(4);
+  // Opening the Assistant shows the finished handoff instead of rolling over
+  // before the user sends the next message.
+  const openedAfterHandoff = await current();
+  expect(openedAfterHandoff.id).toBe(a.id);
+  expect(openedAfterHandoff.assistant?.handoff?.status).toBe("ok");
+  const instanceOpen = await req(app, "POST", "/agent-instances/assistant/thread");
+  expect((await instanceOpen.json<ChatThread>()).id).toBe(a.id);
 
   const notify = await req(app, "POST", "/session-messages", {
     session_id: "assistant",

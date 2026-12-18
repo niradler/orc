@@ -44,8 +44,9 @@ function writeProjectFlow(definition: { name: string }): void {
 }
 
 /** Opens the new-task dialog, where the flow picker lives. */
-async function openNewTaskDialog(page: Page) {
+async function openNewTaskDialog(page: Page, projectId: string) {
   await gotoView(page, "tasks");
+  await page.goto(`/tasks?project=${projectId}`);
   await page.getByTestId("new-task-button").click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "Execution", exact: true }).click();
@@ -53,10 +54,15 @@ async function openNewTaskDialog(page: Page) {
 }
 
 test.describe("Flow picker", () => {
+  let project: { id: string };
   test.beforeAll(async ({ request }) => {
+    project = await apiPost<{ id: string }>(request, "/projects", {
+      name: tid("flows"),
+      scope: repoRoot(),
+    });
     writeProjectFlow(SHADOWING_FLOW);
     writeProjectFlow(BROKEN_FLOW);
-    await apiGet(request, "/flows?reload=true");
+    await apiGet(request, `/flows?reload=true&project_id=${project.id}`);
   });
 
   test.afterAll(async ({ request }) => {
@@ -68,13 +74,14 @@ test.describe("Flow picker", () => {
       recursive: true,
       force: true,
     });
-    await apiGet(request, "/flows?reload=true");
+    await apiGet(request, `/flows?reload=true&project_id=${project.id}`);
+    await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
   });
 
   test("built-in flows are offered with their source, and the default is named", async ({
     page,
   }) => {
-    const dialog = await openNewTaskDialog(page);
+    const dialog = await openNewTaskDialog(page, project.id);
     await dialog.getByTestId("new-task-flow").click();
 
     await expect(page.getByRole("option", { name: /^Default \(orc-default\)/ })).toBeVisible();
@@ -86,14 +93,14 @@ test.describe("Flow picker", () => {
   });
 
   test("a project flow shadowing a builtin says so", async ({ page }) => {
-    const dialog = await openNewTaskDialog(page);
+    const dialog = await openNewTaskDialog(page, project.id);
     await dialog.getByTestId("new-task-flow").click();
     await page.getByRole("option", { name: `${SHADOWING_FLOW.name} · project` }).click();
     await expect(dialog.getByTestId("flow-picker-hint")).toContainText("shadows the builtin flow");
   });
 
   test("invalid definitions are surfaced with their validation errors", async ({ page }) => {
-    const dialog = await openNewTaskDialog(page);
+    const dialog = await openNewTaskDialog(page, project.id);
     const panel = dialog.getByTestId("broken-flows");
     await expect(panel).toBeVisible();
     await panel.locator("summary").click();
@@ -108,7 +115,7 @@ test.describe("Flow picker", () => {
   });
 
   test("View flow renders the selected flow's graph, nodes and edges", async ({ page }) => {
-    const dialog = await openNewTaskDialog(page);
+    const dialog = await openNewTaskDialog(page, project.id);
     // With no explicit choice the picker resolves to the configured default.
     await dialog.getByTestId("flow-picker-view").click();
 
@@ -137,7 +144,7 @@ test.describe("Flow picker", () => {
   });
 
   test("View flow follows the picked flow", async ({ page }) => {
-    const dialog = await openNewTaskDialog(page);
+    const dialog = await openNewTaskDialog(page, project.id);
     await dialog.getByTestId("new-task-flow").click();
     await page.getByTestId("flow-option-orc-human-review").click();
     await dialog.getByTestId("flow-picker-view").click();
@@ -157,11 +164,12 @@ test.describe("Flow picker", () => {
       title: tid("pw-flow-view"),
       status: "todo",
       priority: "normal",
+      project_id: project.id,
     });
     try {
       await apiPost(request, `/tasks/${task.id}/flow`, { name: SHADOWING_FLOW.name, start: true });
       await gotoView(page, "tasks");
-      await page.goto(`/tasks/${task.id}`);
+      await page.goto(`/tasks/${task.id}?project=${project.id}`);
 
       await page.getByTestId("flow-run-name").click();
       const detail = page.getByTestId("flow-detail");

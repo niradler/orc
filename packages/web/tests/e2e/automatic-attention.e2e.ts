@@ -1,8 +1,8 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { openChatSurface } from "./_chat-ui";
 import { notificationInbox, repoRoot, reviewAttentionRequest } from "./_helpers";
 
@@ -10,6 +10,15 @@ let server: ChildProcess;
 let base: string;
 let fixtureHome: string;
 const headers = { Authorization: "Bearer attention-fixture-secret" };
+
+/** Pending requests stay available under Needs you after opening chat marks them read. */
+async function showNeedsYou(page: Page): Promise<void> {
+  const toggle = notificationInbox(page)
+    .getByTestId("notifications-needs-you")
+    .filter({ visible: true })
+    .first();
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+}
 
 for (const width of [1440, 390]) {
   test(`notification menu survives a new chat receiving its URL identity at ${width}px`, async ({
@@ -38,6 +47,7 @@ for (const width of [1440, 390]) {
       await page.locator('[data-testid="notification-bell"]:visible').click();
       const menu = notificationInbox(page);
       await expect(menu).toBeVisible();
+      await showNeedsYou(page);
       release();
       // Desktop keeps the chat URL identity beside the open popover; phones
       // review on the full page, which replaces the chat sheet.
@@ -97,17 +107,32 @@ test.beforeAll(async () => {
       { timeout: 10000 },
     )
     .toBe(200);
+  // Observed-session fixtures opt into external session alerts so they test
+  // suppression and cross-host identity instead of the default preference gate.
+  const enabled = await fetch(`${base}/api/settings`, {
+    method: "PATCH",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ notify_external_sessions: true }),
+  });
+  expect(enabled.status).toBe(200);
 });
 test.afterAll(async () => {
   if (server && server.exitCode === null && server.signalCode === null) {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Attention fixture did not exit")), 10000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const exited = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        server.kill("SIGKILL");
+        resolve();
+      }, 10000);
       server.once("exit", () => {
         clearTimeout(timer);
         resolve();
       });
-      server.kill();
     });
+    if (process.platform === "win32")
+      spawnSync("taskkill", ["/F", "/T", "/PID", String(server.pid)], { windowsHide: true });
+    else server.kill();
+    await exited;
   }
   if (fixtureHome) rmSync(fixtureHome, { recursive: true, force: true });
 });
@@ -139,11 +164,13 @@ test("a managed approval survives reload, opens its chat and clears after a chat
   await page.getByTestId("chat-input").press("Enter");
   await expect(page.getByTestId("notification-menu")).toHaveCount(0);
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   const card = page.locator('[data-testid^="attention-request-"]');
   await expect(card).toHaveCount(1);
   await expect(card).toContainText("Managed approval fixture");
   await page.reload();
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   await expect(card).toHaveCount(1);
   await reviewAttentionRequest(card);
   await card.getByTestId("attention-open-chat").click();
@@ -153,9 +180,19 @@ test("a managed approval survives reload, opens its chat and clears after a chat
   await expect(page.getByTestId("notification-menu")).toHaveCount(0);
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
   // The request was marked read when reviewed; its answered card lives in history.
+  const needsYou = page.getByTestId("notifications-needs-you");
+  if ((await needsYou.getAttribute("aria-pressed")) === "true") await needsYou.click();
   await page.getByTestId("notifications-show-read").click();
-  await reviewAttentionRequest(card);
-  await expect(card.getByTestId("attention-response")).toHaveText("Denied");
+  // The finished notice and the answered request share one session group.
+  const groupToggle = page.getByTestId("notification-group-toggle");
+  await expect(groupToggle).toHaveCount(1);
+  if ((await groupToggle.getAttribute("aria-expanded")) !== "true") await groupToggle.click();
+  const answered = page.locator('[data-testid="notification-item"][data-type="human.request"]');
+  await expect(answered).toHaveCount(1);
+  if ((await answered.getByTestId("attention-review").count()) === 0)
+    await answered.getByRole("button", { name: /Review request/ }).click();
+  await reviewAttentionRequest(answered);
+  await expect(answered.getByTestId("attention-response")).toHaveText("Denied");
 });
 
 test("an inbox answer clears the original prompt and suppresses its observed duplicate", async ({
@@ -166,11 +203,13 @@ test("an inbox answer clears the original prompt and suppresses its observed dup
   await page.getByTestId("chat-input").fill("Inbox approval fixture");
   await page.getByTestId("chat-input").press("Enter");
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   const card = page.locator('[data-testid^="attention-request-"]');
   await expect(card).toHaveCount(1);
   await request.post(`${base}/fixture/observed`, { headers, data: "true" });
   await page.reload();
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   await expect(card).toHaveCount(1);
   await expect(
     page.locator('[data-testid="notification-item"][data-type="agent.question"]'),
@@ -201,6 +240,7 @@ test("private questions expose only a chat notice and clear after answering", as
   await page.getByTestId("chat-input").fill("private fixture");
   await page.getByTestId("chat-input").press("Enter");
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   const card = page.locator('[data-testid="notification-item"][data-type="agent.question"]');
   await expect(card).toHaveCount(1);
   await expect(page.getByTestId("notification-menu")).not.toContainText("Private fixture question");
@@ -277,11 +317,13 @@ test("a managed notice cannot hide a question with the same native ID on another
   await page.getByTestId("chat-input").fill("Host-specific approval fixture");
   await page.getByTestId("chat-input").press("Enter");
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   const card = page.locator('[data-testid^="attention-request-"]');
   await expect(card).toHaveCount(1);
   await request.post(`${base}/fixture/other-host`, { headers, data: "true" });
   await page.reload();
   await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await showNeedsYou(page);
   await expect(card).toHaveCount(1);
   await expect(
     page.locator('[data-testid="notification-item"][data-type="agent.question"]'),

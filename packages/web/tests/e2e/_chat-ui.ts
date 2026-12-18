@@ -3,6 +3,9 @@ import { expect, type Page } from "@playwright/test";
 /** Open chat on the current page through the chat=open deep link, without a
  * reload so in-memory drafts, queued edits and workspace panes survive. */
 export async function openChatSurface(page: Page): Promise<void> {
+  // The root URL redirects to Activity after mount. Wait for that navigation
+  // before changing the query so its replace cannot drop the chat=open link.
+  await expect.poll(() => new URL(page.url()).pathname).not.toBe("/");
   await page.evaluate(() => {
     const url = new URL(window.location.href);
     url.searchParams.set("chat", "open");
