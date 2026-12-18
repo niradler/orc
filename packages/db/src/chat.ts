@@ -102,8 +102,8 @@ export class ChatStore {
   latestAssistant(instanceId = "assistant"): ChatThread | null {
     const row = this.db
       .query<{ id: string }, [string]>(
-        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
-          json_extract(data, '$.assistant.id') = ? END
+        `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
+        WHERE ${chatSummary.assistantId} = ?
         ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC LIMIT 1`,
       )
       .get(instanceId);
@@ -129,7 +129,8 @@ export class ChatStore {
          FROM json_each(data, '$.messages') m
          WHERE json_extract(m.value, '$.role') = 'user'
            AND json_extract(m.value, '$.automation') IS NULL LIMIT 1) AS title
-       FROM chat_threads WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') = ? END
+       FROM chat_threads INDEXED BY chat_threads_summary_idx
+       WHERE ${chatSummary.assistantId} = ?
        ORDER BY updated_at DESC, json_extract(data, '$.assistant.startedOrder') DESC`,
       )
       .all(instanceId);
@@ -158,7 +159,8 @@ export class ChatStore {
           selected?.assistant?.id !== instanceId ||
           this.db
             .query(
-              "SELECT 1 FROM chat_threads WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id')=? AND json_extract(data, '$.assistant.previous')=? END LIMIT 1",
+              `SELECT 1 FROM chat_threads INDEXED BY chat_threads_summary_idx
+              WHERE ${chatSummary.assistantId} = ? AND json_extract(data, '$.assistant.previous') = ? LIMIT 1`,
             )
             .get(instanceId, id)
         )
@@ -178,8 +180,8 @@ export class ChatStore {
         `SELECT t.id, json_extract(t.data, '$.runtimeId') AS runtime,
           (SELECT group_concat(json_extract(r.value, '$.runtimeId'), char(31))
              FROM json_each(t.data, '$.providerRefs') r) AS refs
-        FROM chat_threads t WHERE CASE WHEN json_valid(t.data) THEN
-          json_extract(t.data, '$.assistant.id') = ? END`,
+        FROM chat_threads t INDEXED BY chat_threads_summary_idx
+        WHERE ${chatSummary.assistantId} = ?`,
       )
       .all(instanceId);
     const ids = new Set<string>();

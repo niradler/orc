@@ -42,6 +42,7 @@ export const chatSummary = {
     ...Object.values(sessions),
     sendAt,
   ],
+  assistantId: chats.assistantId,
   chats: columns(chats),
   sessions: columns(sessions),
   hidden: sessions.hidden,
