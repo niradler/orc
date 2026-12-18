@@ -16,6 +16,7 @@ export interface DesktopNotification {
   body: string;
   path: string;
   level: NotificationLevel;
+  group?: string;
   /** ORC notification id, echoed back through onOpen so a click can mark it read. */
   id?: string;
 }

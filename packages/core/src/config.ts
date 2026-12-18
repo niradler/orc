@@ -136,6 +136,7 @@ export const OrcConfigSchema = z.object({
       database_size_action: z.enum(["warn", "prune"]).optional(),
       /** Grace days between a pad's expiry and its permanent purge. */
       scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
+      notify_external_sessions: z.boolean().optional(),
       notification_retention_days: z.number().int().min(1).max(3650).optional(),
       audit_retention_days: z.number().int().min(1).max(3650).optional(),
       chat: ChatSettingsSchema.optional(),

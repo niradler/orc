@@ -7,7 +7,7 @@ export interface NotificationPrefs {
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  sound: true,
+  sound: false,
   volume: 0.6,
   mutedProjects: [],
 };

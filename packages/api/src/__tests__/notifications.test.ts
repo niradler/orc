@@ -334,6 +334,9 @@ test("a dismissed question alert does not suppress a new question for the same s
   });
   // dismissSource leaves requires_action set; the dedup must still ignore the row.
   store.dismissSource("flapped");
+  expect((await req(app, "PATCH", "/settings", { notify_external_sessions: true })).status).toBe(
+    200,
+  );
   recordObservedNotification(
     {
       id: "flapped",
@@ -351,6 +354,9 @@ test("a dismissed question alert does not suppress a new question for the same s
     () => true,
   );
   await Bun.sleep(1100);
+  expect((await req(app, "PATCH", "/settings", { notify_external_sessions: false })).status).toBe(
+    200,
+  );
   const active = store.list().notifications.filter((item) => item.source_id === "flapped");
   expect(active).toHaveLength(1);
   expect(active[0]?.type).toBe("agent.question");
@@ -525,6 +531,9 @@ test("should label notifications with the project name or the source folder", as
   new NotificationStore(sqlite).relabelProject("label-project", "Renamed Project");
   expect(title(thread.id)).toBe("Renamed Project · Labelled session");
 
+  expect((await req(app, "PATCH", "/settings", { notify_external_sessions: true })).status).toBe(
+    200,
+  );
   const observedId = `label-${crypto.randomUUID()}`;
   recordObservedNotification(
     {
@@ -544,6 +553,9 @@ test("should label notifications with the project name or the source folder", as
     () => true,
   );
   await Bun.sleep(1100);
+  expect((await req(app, "PATCH", "/settings", { notify_external_sessions: false })).status).toBe(
+    200,
+  );
   expect(title(observedId)).toBe("folder-label · Observed session");
 
   const bare = publishNotification(sqlite, {
@@ -681,4 +693,79 @@ test("answering a chat question marks its chat and request notifications read", 
       .get(key)?.read_at ?? null;
   expect(readAt(`chat:${threadId}:run:q1`)).not.toBeNull();
   expect(readAt(`human:${request.id}`)).not.toBeNull();
+});
+
+test("fresh homes ignore external sessions", async () => {
+  const sqlite = getSqlite();
+  const event = {
+    id: "external-quiet",
+    backend: "codex",
+    host: null,
+    nativeId: "native-quiet",
+    title: "External",
+    projectId: null,
+    previous: "running",
+    status: "idle",
+    waiting: false,
+    wasWaiting: false,
+    activity: Date.now(),
+  };
+  recordObservedNotification(event, () => true);
+  await Bun.sleep(1100);
+  expect(sqlite.query("SELECT 1 FROM notifications WHERE source_id=?").get(event.id)).toBeNull();
+});
+test("opening a session reads its whole group across pages without resolving action or touching another session", async () => {
+  const db = getSqlite();
+  const store = new NotificationStore(db);
+  const now = Date.now();
+  const project_id = "group-test";
+  for (let i = 0; i < 55; i++)
+    store.publish({
+      source_id: `item-${i}`,
+      source_key: `group-${i}`,
+      session_id: i === 54 ? "other" : "owner",
+      title: "Update",
+      type: "monitor.failed",
+      level: "needs-you",
+      requires_action: true,
+      path: "/chat",
+      project_id,
+      created_at: now,
+      expires_at: now + 60000,
+    });
+  expect(store.list(1, 0, false, project_id).unread).toBe(2);
+  expect((await req(app, "POST", "/notifications/read?session_id=")).status).toBe(400);
+  expect((await req(app, "POST", "/notifications/read?session_id=owner")).status).toBe(200);
+  expect(store.list(1, 0, false, project_id).unread).toBe(1);
+  expect(store.list(100, 0, false, project_id, true).notifications).toHaveLength(55);
+  expect(store.list(100, 0, true, project_id).notifications.map((n) => n.source_id)).toEqual([
+    "item-54",
+  ]);
+});
+
+test("native requests group by backend and host and stay actionable when read", async () => {
+  const db = getSqlite();
+  db.exec(`INSERT INTO bridge_chats(id,platform,chat_id) VALUES('native-group','test','native-group');
+ INSERT INTO gateway_sessions(id,chat_id,backend,mode,runtime_session_id,status,execution_host) VALUES
+ ('local-group','native-group','codex','direct','native-group','idle',NULL),
+ ('remote-group','native-group','codex','direct','native-group','idle','dev'),
+ ('other-group','native-group','claude','direct','native-group','idle',NULL);`);
+  const store = new NotificationStore(db);
+  const before = store.list().unread;
+  for (const request_id of ["one", "two"]) {
+    const result = await req(app, "POST", "/human-requests", {
+      kind: "question",
+      prompt: request_id,
+      origin: { backend: "codex-cli", session_id: "native-group", request_id },
+    });
+    expect(result.status).toBe(200);
+  }
+  expect(store.list().unread).toBe(before + 1);
+  expect((await req(app, "POST", "/notifications/read?session_id=local-group")).status).toBe(200);
+  expect(store.list().unread).toBe(before);
+  expect(
+    store
+      .list(100, 0, false, undefined, true)
+      .notifications.filter((n) => n.session_id === "local-group" && n.read_at),
+  ).toHaveLength(2);
 });

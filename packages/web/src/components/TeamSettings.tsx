@@ -6,7 +6,7 @@ import { type ReactNode, useState } from "react";
 import { api, getApiUrl } from "@/api/client";
 import { AgentSettingsFields } from "@/components/AssistantSettingsForm";
 import { HelpPopover } from "@/components/HelpPopover";
-import { TeamAgentPicker } from "@/components/TeamAgentPicker";
+import { SearchMultiSelect } from "@/components/SearchMultiSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useProjects } from "@/hooks/useProjects";
@@ -268,7 +268,11 @@ function Grants({ data, submit }: { data: TeamSettings; submit: Submit }) {
             </>
           )}
         </div>
-        <TeamAgentPicker
+        <SearchMultiSelect
+          label="Agents"
+          noun="agents"
+          testId="team-agent"
+          showIds
           choices={choices}
           value={selected}
           onChange={(next) => {

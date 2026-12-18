@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
 import type { ChatThread } from "@orcai/core/chat";
 import { loadConfig, resetConfig } from "@orcai/core/config";
+import { orcHome } from "@orcai/core/home";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { MemoryStore } from "@orcai/db/memories";
+import { closeKnowledgeService } from "@orcai/knowledge";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -275,6 +278,126 @@ await tools.call("memory_read", {project:"shared",name:"public-note"})
     teardownTestApp();
   }
 }, 15000);
+
+test("project workers run with the private project they belong to", async () => {
+  const previousKnowledgeRoot = process.env.ORC_KNOWLEDGE_ROOT;
+  const app = setupTestApp();
+  process.env.ORC_KNOWLEDGE_ROOT = join(orcHome(), "knowledge");
+  resetConfig();
+  try {
+    const builtin = await (await req(app, "POST", "/chat/assistant/thread")).json<ChatThread>();
+    const db = getSqlite();
+    const privateId = builtin.projectId;
+    if (!privateId) throw new Error("Missing private project");
+    const privateName = db
+      .query<{ name: string }, [string]>("select name from projects where id=?")
+      .get(privateId)?.name;
+    if (!privateName) throw new Error("Missing private project name");
+    const memories = new MemoryStore(db);
+    memories.create({
+      project_id: privateId,
+      name: "worker-note",
+      description: "worker-description",
+      content: "worker-private-content",
+    });
+    const shared = await (await req(app, "POST", "/projects", { name: "worker-shared" })).json<{
+      id: string;
+    }>();
+    memories.create({
+      project_id: shared.id,
+      name: "shared-note",
+      description: "shared-description",
+      content: "shared-content",
+    });
+    const other = await (await req(app, "POST", "/projects", { name: "other-private" })).json<{
+      id: string;
+    }>();
+    db.query("INSERT INTO assistant_bindings(instance_id,project_id) VALUES(?,?)").run(
+      "other-private-owner",
+      other.id,
+    );
+    memories.create({
+      project_id: other.id,
+      name: "other-note",
+      description: "other-description",
+      content: "other-private-content",
+    });
+    const addSession = (id: string, mode: string, projectId: string, chatId = "__task-loop__") =>
+      db
+        .query(
+          "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,project_id) VALUES(?,?,?,?,?,?,'running','worker',?)",
+        )
+        .run(id, "claude", mode, "/tmp", "Worker", chatId, projectId);
+    const tool = (session: string, name: string, args: Record<string, unknown>) =>
+      req(app, "POST", "/mcp/tool", { name, args }, { "X-ORC-Session": session });
+    for (const [id, mode] of [
+      ["worker-job", "job"],
+      ["worker-digest", "kb-digest"],
+      ["worker-flow", "agent:claude"],
+      ["worker-factory", "factory"],
+    ] as const) {
+      addSession(id, mode, privateId);
+      const read = await tool(id, "memory_read", { name: "worker-note", project: privateName });
+      expect(read.status, mode).toBe(200);
+      expect(await read.text(), mode).toContain("worker-private-content");
+      const list = await tool(id, "memory_list", {});
+      expect(list.status, mode).toBe(200);
+      expect(await list.text(), mode).toContain("worker-note");
+      expect((await tool(id, "kb_list", { project: privateName })).status, mode).toBe(200);
+      expect((await tool(id, "job_list", { project: privateName })).status, mode).toBe(200);
+      expect(
+        (await tool(id, "memory_read", { name: "other-note", project: "other-private" })).status,
+        mode,
+      ).toBe(403);
+    }
+    const chats = new ChatStore(db);
+    const workerChild = {
+      ...builtin,
+      id: crypto.randomUUID(),
+      title: "Worker child",
+      assistant: undefined,
+      runtimeId: "worker-child-native",
+      spawnedBy: { sessionId: "worker-job", at: 1, notify: "none" as const },
+    };
+    chats.save(workerChild);
+    const childRead = await tool(workerChild.id, "memory_read", {
+      name: "worker-note",
+      project: privateName,
+    });
+    expect(childRead.status).toBe(200);
+    expect(await childRead.text()).toContain("worker-private-content");
+    const childList = await tool(workerChild.id, "memory_list", {});
+    expect(childList.status).toBe(200);
+    expect(await childList.text()).toContain("worker-note");
+    expect(
+      (await tool(workerChild.id, "memory_read", { name: "other-note", project: "other-private" }))
+        .status,
+    ).toBe(403);
+    addSession("direct-private", "direct", privateId, "__live-sessions__");
+    expect(
+      (await tool("direct-private", "memory_read", { name: "worker-note", project: privateName }))
+        .status,
+    ).toBe(403);
+    addSession("shared-worker", "job", shared.id);
+    expect(
+      (await tool("shared-worker", "memory_read", { name: "worker-note", project: privateName }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await tool("shared-worker", "memory_read", {
+          name: "shared-note",
+          project: "worker-shared",
+        })
+      ).status,
+    ).toBe(200);
+  } finally {
+    await closeKnowledgeService();
+    if (previousKnowledgeRoot === undefined) delete process.env.ORC_KNOWLEDGE_ROOT;
+    else process.env.ORC_KNOWLEDGE_ROOT = previousKnowledgeRoot;
+    teardownTestApp();
+  }
+});
 
 test("Assistant saves and runs only the Flow action approved for the live turn", async () => {
   const previousBase = process.env.ORC_API_BASE;

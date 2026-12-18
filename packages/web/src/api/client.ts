@@ -2029,6 +2029,8 @@ export const api = {
     ) => req<NotificationPage>("GET", "/notifications", undefined, query),
     update: (id: string, update: NotificationUpdate) =>
       req<OrcNotification>("PATCH", `/notifications/${encodeURIComponent(id)}`, update),
+    markSessionRead: (session_id: string) =>
+      req<{ ok: true }>("POST", "/notifications/read", undefined, { session_id }),
     markAllRead: (projectId?: string) =>
       req<{ ok: true }>("POST", "/notifications/read", undefined, { project_id: projectId }),
   },

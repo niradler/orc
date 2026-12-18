@@ -179,7 +179,7 @@ test("should hide legacy duplicates immediately and physically drain them within
   const latest = store.publish({ ...input, type: "agent.finished", created_at: 1200 });
   if (!latest) throw new Error("Missing latest finish");
   const insert = db.query(`INSERT INTO notifications
-    SELECT ?,?,type,source_id,title,body,level,project_id,project_label,path,requires_action,1000,expires_at,NULL,NULL
+    SELECT ?,?,type,source_id,title,body,level,project_id,project_label,path,requires_action,1000,expires_at,NULL,NULL,session_id
     FROM notifications WHERE id=?`);
   db.transaction(() => {
     for (let index = 0; index < 1005; index++)
@@ -233,4 +233,29 @@ test("should list only notifications that still need action, read or not", () =>
   ]);
   store.resolve(input.source_key);
   expect(store.list(50, 0, false, undefined, true).notifications).toEqual([]);
+});
+
+test("only passive session updates age into read history after a full idle day", () => {
+  const { db, store, input } = fixture();
+  for (const [i, session_id, created_at, level] of [
+    [0, "idle", 1000, "done"],
+    [1, "idle", 1000, "needs-you"],
+    [2, "active", 1000, "done"],
+    [3, "active", 2000, "done"],
+  ] as const) {
+    store.publish({
+      ...input,
+      session_id,
+      source_key: `idle:${i}`,
+      created_at,
+      level,
+      expires_at: 100000000,
+      requires_action: level === "needs-you",
+    });
+  }
+  const page = new NotificationStore(db, () => 86401000).list();
+  expect(page.notifications.filter((n) => n.read_at).map((n) => [n.session_id, n.level])).toEqual([
+    ["idle", "done"],
+  ]);
+  expect(page.unread).toBe(2);
 });
