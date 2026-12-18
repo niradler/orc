@@ -1,6 +1,7 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import type { AgentCapabilities } from "@orcai/core/types";
 import { expect, type Page, test } from "@playwright/test";
+import { showSessionSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
 const capabilities: AgentCapabilities = {
@@ -213,6 +214,77 @@ function fixtureThread(id: string, title: string): ChatThread {
     updatedAt: Date.now(),
   };
 }
+
+test("simultaneous replies keep their text across tab switches without rewriting drafts", async ({
+  page,
+}) => {
+  const first = fixtureThread(crypto.randomUUID(), "First stream");
+  const second = fixtureThread(crypto.randomUUID(), "Second stream");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(
+    ({ first, second, secret }) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+      localStorage.setItem(
+        "orc_chat_tabs",
+        JSON.stringify({ threads: [first.id, second.id], active: first.id }),
+      );
+      const original = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        for (const thread of [first, second]) {
+          if (url.pathname === `/api/chat/threads/${thread.id}`) return Response.json(thread);
+          if (url.pathname === `/api/chat/threads/${thread.id}/live`)
+            return new Response(null, { status: 204 });
+        }
+        if (url.pathname !== "/api/chat/stream") return original(input, init);
+        const { threadId } = JSON.parse(String(init?.body));
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              const text = (value: string) =>
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ type: "text", text: value })}\n\n`),
+                );
+              text("Ready.");
+              window.addEventListener("stream-chunk", () => {
+                text(threadId === first.id ? " First" : " Second");
+                text(" chunk.");
+              });
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      };
+    },
+    { first, second, secret: API_SECRET },
+  );
+  await page.goto(`/chat?chatThread=${first.id}`);
+  const select = async (title: string) => {
+    await showSessionSection(page, "recents");
+    await page.getByTestId("chat-session-select").filter({ hasText: title }).click();
+  };
+  const input = page.getByTestId("chat-input").filter({ visible: true });
+  const rows = page.getByTestId("chat-message-content");
+  for (const thread of [first, second]) {
+    await select(thread.title);
+    await input.fill(`Start ${thread.title}`);
+    await input.press("Enter");
+    await expect(rows.last()).toContainText("Ready.");
+  }
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "orc_chat_tabs") sessionStorage.setItem("tabs-written", "true");
+      set.call(this, key, value);
+    };
+    window.dispatchEvent(new Event("stream-chunk"));
+  });
+  await expect(rows.last()).toContainText("Ready. Second chunk.");
+  expect(await page.evaluate(() => sessionStorage.getItem("tabs-written"))).toBeNull();
+  await select(first.title);
+  await expect(rows.last()).toContainText("Ready. First chunk.");
+});
 
 for (const width of [390, 1440]) {
   test(`a steered message keeps its place in the stream at ${width}px @sanity`, async ({

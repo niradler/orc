@@ -67,6 +67,8 @@ export function ChatAgentModelPicker() {
       api.chat.models(config.agent, thread?.id, thread ? undefined : host, cwd, config.providerId),
     enabled: ready,
     ...modelCatalogQuery,
+    // Reuse a healthy thread catalog on return. Warnings and refreshes stay stale.
+    refetchOnMount: true,
   });
   const choices = new Map((catalog.data?.models ?? []).map((entry) => [entry.id, entry.label]));
   for (const entry of config.models.filter((entry) => entry.agent === config.agent))

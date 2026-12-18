@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   consumeResourceEvents,
@@ -6,10 +6,26 @@ import {
   flushResourceChanges,
   invalidateResources,
   parseResources,
+  refreshQueries,
   subscribeResourceChanges,
 } from "../../src/lib/resource-events";
 
 describe("resource events", () => {
+  test("a reconnect invalidates cached sessions in a bounded number of cache scans", async () => {
+    const client = new QueryClient();
+    const cache = client.getQueryCache();
+    for (let id = 0; id < 200; id++) client.setQueryData(["session", id], id);
+    const scans = spyOn(cache, "findAll");
+    try {
+      await refreshQueries(client);
+      expect(cache.getAll().every((query) => query.state.isInvalidated)).toBe(true);
+      expect(scans.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      scans.mockRestore();
+      client.clear();
+    }
+  });
+
   test("mounted first-run views update after background agent discovery", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
@@ -153,7 +169,10 @@ describe("resource events", () => {
     const unsubscribe = observer.subscribe(() => {});
     title = "after";
     try {
-      await invalidateResources(client, ["tasks"]);
+      const pending = invalidateResources(client, ["tasks"]);
+      // Flush before the initial read settles, rather than after the coalescing delay.
+      await flushResourceChanges(client);
+      await pending;
       expect(client.getQueryData(["tasks"])).toBe("after");
     } finally {
       unsubscribe();

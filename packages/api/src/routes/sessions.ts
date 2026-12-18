@@ -952,56 +952,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
     );
   }
 
-  const chatRows =
-    scope === "native"
-      ? []
-      : getSqlite()
-          .query<
-            {
-              id: string;
-              title: string;
-              updatedAt: number;
-              agent: string | null;
-              backend: string | null;
-              runtimeId: string | null;
-              runtimeModel: string | null;
-              model: string | null;
-              sourceId: string | null;
-              host: string | null;
-              cwd: string | null;
-              projectId: string | null;
-              spawnedFrom: string | null;
-              hidden: number;
-              queued: number;
-            },
-            []
-          >(
-            `SELECT id, title, updated_at AS updatedAt,
-              CASE WHEN json_valid(data) AND json_type(data, '$.config.agent') = 'text'
-                THEN json_extract(data, '$.config.agent') END AS agent,
-              CASE WHEN json_valid(data) AND json_type(data, '$.backend') = 'text'
-                THEN json_extract(data, '$.backend') END AS backend,
-              CASE WHEN json_valid(data) AND json_type(data, '$.runtimeId') = 'text'
-                THEN json_extract(data, '$.runtimeId') END AS runtimeId,
-              CASE WHEN json_valid(data) AND json_type(data, '$.runtimeModel') = 'text'
-                THEN json_extract(data, '$.runtimeModel') END AS runtimeModel,
-              CASE WHEN json_valid(data) AND json_type(data, '$.config.model') = 'text'
-                THEN json_extract(data, '$.config.model') END AS model,
-              CASE WHEN json_valid(data) AND json_type(data, '$.sourceId') = 'text'
-                THEN json_extract(data, '$.sourceId') END AS sourceId,
-              CASE WHEN json_valid(data) AND json_type(data, '$.host') = 'text'
-                THEN json_extract(data, '$.host') END AS host,
-              CASE WHEN json_valid(data) AND json_type(data, '$.cwd') = 'text'
-                THEN json_extract(data, '$.cwd') END AS cwd,
-              CASE WHEN json_valid(data) AND json_type(data, '$.projectId') = 'text'
-                THEN json_extract(data, '$.projectId') END AS projectId,
-              CASE WHEN json_valid(data) AND json_type(data, '$.spawnedBy.sessionId') = 'text'
-                THEN json_extract(data, '$.spawnedBy.sessionId') END AS spawnedFrom,
-              CASE WHEN json_valid(data) AND json_extract(data, '$.hidden') = 1 THEN 1 ELSE 0 END AS hidden,
-              CASE WHEN json_valid(data) AND json_extract(data, '$.spawnedBy.prompt') IS NOT NULL THEN 1 ELSE 0 END AS queued
-            FROM chat_threads ORDER BY updated_at DESC`,
-          )
-          .all();
+  const chatRows = scope === "native" ? [] : new ChatStore(getSqlite()).listSessions();
   const gatewayRows =
     scope === "chats"
       ? []

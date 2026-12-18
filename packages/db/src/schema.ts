@@ -13,6 +13,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { chatSummary } from "./chat-summary.js";
 
 const jobAction = customType<{ data: JobAction | null; driverData: string | null }>({
   dataType: () => "text",
@@ -35,6 +36,11 @@ export const chat_threads = sqliteTable(
   },
   (t) => [
     index("chat_threads_updated_idx").on(t.updated_at),
+    index("chat_threads_summary_idx").on(
+      t.updated_at,
+      t.id,
+      ...chatSummary.expressions.map((expression) => sql.raw(expression)),
+    ),
     index("chat_threads_source_idx")
       .on(sql`json_extract(${t.data}, '$.sourceId')`)
       .where(sql`json_valid(${t.data})`),

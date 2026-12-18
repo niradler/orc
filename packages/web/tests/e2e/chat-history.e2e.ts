@@ -56,6 +56,11 @@ for (const width of [1440, 390]) {
         route.fulfill({ status: 204 }),
       );
     }
+    let catalogReads = 0;
+    await page.route("**/api/chat/models?**", (route) => {
+      if (new URL(route.request().url()).searchParams.get("threadId") === id) catalogReads++;
+      return route.fulfill({ json: { models: [{ id: "demo", label: "Demo" }], warning: null } });
+    });
     const url = `/chat?chatThread=${id}`;
     await page.goto(url);
     const rows = page.getByTestId("chat-message");
@@ -88,9 +93,13 @@ for (const width of [1440, 390]) {
     await select("Other history");
     await expect(rows).toHaveCount(1);
     await expect(input).toHaveValue("");
+    expect(catalogReads).toBeGreaterThan(0);
+    const readsBeforeReturn = catalogReads;
     await select("Saved history");
     await expect(rows).toHaveCount(60);
     await expect(input).toHaveValue("Keep this draft");
+    await expect(rows.last()).toContainText("Saved turn 139.");
+    expect(catalogReads).toBe(readsBeforeReturn);
   });
 
   test(`500-turn native history pages, continues and reopens at ${width}px`, async ({

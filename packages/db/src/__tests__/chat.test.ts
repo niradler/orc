@@ -346,3 +346,103 @@ test("activity searches both chat indexes after upgrade and tracks identity chan
     db.close();
   }
 });
+
+test("session lists and queue sweeps use indexed metadata and follow chat updates", () => {
+  const db = new Database(":memory:");
+  try {
+    installChat(db);
+    const store = new ChatStore(db);
+    const insert = db.query("INSERT INTO chat_threads VALUES (?, 'Chat', ?, ?)");
+    insert.run("damaged", 0, "{");
+    insert.run("legacy", 0, '{"cwd":42,"issueStart":{"sendAt":"100"},"hidden":"1"}');
+    const ids = Array.from({ length: 6 }, () => crypto.randomUUID());
+    for (const [index, id] of ids.entries()) {
+      insert.run(
+        id,
+        index + 1,
+        JSON.stringify({
+          id,
+          title: "Chat",
+          updatedAt: index + 1,
+          messages: [],
+          config: { agent: "codex", model: "default" },
+          backend: "codex-cli",
+          cwd: "/somewhere",
+          host: null,
+          sourceId: null,
+          runtimeId: null,
+          hidden: index === 0,
+          issueStart: { prompt: "private issue", sendAt: 100 - index },
+          spawnedBy: { sessionId: "parent", at: 1, prompt: "private spawn" },
+        }),
+      );
+    }
+    const queries = spyOn(db, "query");
+    const sessions = store.listSessions();
+    expect(sessions[0]).toMatchObject({ id: ids[5], queued: 1, hidden: 0, cwd: "/somewhere" });
+    expect(sessions.find((row) => row.id === "legacy")?.cwd).toBeNull();
+    expect(JSON.stringify(sessions)).not.toContain("private");
+    expect(store.list()).toHaveLength(8);
+    expect(store.hiddenIds()).toEqual(new Set<string>(ids.slice(0, 1)));
+    expect(store.pendingIssueStarts().map((t) => t.id)).toEqual(ids.slice(2).reverse());
+    expect(store.pendingSpawns().map((t) => t.id)).toEqual(ids);
+    const statements = queries.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => !sql.startsWith("SELECT data"));
+    queries.mockRestore();
+    expect(statements).toHaveLength(5);
+    for (const sql of statements) {
+      const plan = db.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`).all();
+      expect(plan.some((row) => row.detail.includes("INDEX chat_threads_summary_idx"))).toBe(true);
+    }
+    db.exec(
+      "UPDATE chat_threads SET data=json_remove(data, '$.hidden', '$.spawnedBy.prompt', '$.issueStart') WHERE updated_at > 0",
+    );
+    expect(store.hiddenIds().size).toBe(0);
+    expect(store.pendingSpawns()).toEqual([]);
+    expect(store.pendingIssueStarts()).toEqual([]);
+    expect(store.listSessions().every((row) => !row.queued)).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+
+test("first-send recovery verifies the user ID even with escaped JSON or misleading content", () => {
+  const db = new Database(":memory:");
+  try {
+    installChat(db);
+    const store = new ChatStore(db);
+    const target = "a0199a9c-b116-42cd-a65a-4fe3e565d33c";
+    const legacy = "legacy\nline";
+    const insert = db.query("INSERT INTO chat_threads VALUES (?, 'Chat', ?, ?)");
+    function add(updatedAt: number, messageId: string, role: string, escaped = false) {
+      const id = crypto.randomUUID();
+      const data = JSON.stringify({
+        id,
+        title: "Chat",
+        updatedAt,
+        config: { agent: "codex", model: "default" },
+        backend: "codex-cli",
+        cwd: "/somewhere",
+        host: null,
+        sourceId: null,
+        runtimeId: null,
+        messages: [{ id: messageId, role, content: "demo", timestamp: 1 }],
+      });
+      insert.run(id, updatedAt, escaped ? data.replace(target, `\\u0061${target.slice(1)}`) : data);
+      return id;
+    }
+    const first = add(1, target, "user");
+    expect(store.byMessage(target)?.id).toBe(first);
+    const recovered = add(2, target, "user", true);
+    add(3, target, "assistant");
+    add(4, `${target}-suffix`, "user");
+    insert.run("broken", 5, `{${target}`);
+    expect(store.byMessage(target)?.id).toBe(recovered);
+    expect(store.byMessage(crypto.randomUUID())).toBeNull();
+    const old = add(6, legacy, "user");
+    expect(store.byMessage(legacy)?.id).toBe(old);
+  } finally {
+    db.close();
+  }
+});
