@@ -105,7 +105,12 @@ export function chatHistory(
       timed.has(answer) &&
       answer.timestamp >= prompt.timestamp
     )
-      answer.turn = { startedAt: prompt.timestamp, finishedAt: answer.timestamp };
+      answer.turn = {
+        startedAt: prompt.timestamp,
+        finishedAt: answer.timestamp,
+        durationMs: answer.timestamp - prompt.timestamp,
+        outcome: "completed",
+      };
     answer = undefined;
   };
   for (const message of messages) {

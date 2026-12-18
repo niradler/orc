@@ -205,14 +205,30 @@ function readPiUsageDetail(bytes: Uint8Array): SessionUsageDetail {
     return { cache: result, requests };
   }
   if (!parsed) return { cache: result, requests };
+  const contextByEntry = parsed.branch.map((entry) => {
+    const usage = entry.type === "message" ? entry.message?.usage : undefined;
+    if (!usage) return null;
+    return (
+      Math.round(usage.input ?? 0) +
+      Math.round(usage.cacheRead ?? 0) +
+      Math.round(usage.cacheWrite ?? 0)
+    );
+  });
+  const neighborContext = (index: number, step: -1 | 1): number | null => {
+    for (let at = index + step; at >= 0 && at < contextByEntry.length; at += step) {
+      const value = contextByEntry[at];
+      if (value !== null && value !== undefined) return value;
+    }
+    return null;
+  };
   const compactions: NonNullable<SessionCacheUsage["compactions"]> = [];
-  for (const entry of parsed.branch) {
+  for (const [index, entry] of parsed.branch.entries()) {
     if (entry.type !== "context_edit") continue;
     // Pi's context edits record what changed, never why, so the trigger stays unknown.
     compactions.push({
       recorded_at: timestamp(entry.timestamp),
-      pre_tokens: null,
-      post_tokens: null,
+      pre_tokens: neighborContext(index, -1),
+      post_tokens: neighborContext(index, 1),
       trigger: null,
     });
   }
@@ -288,15 +304,26 @@ async function readOpenCodeUsageDetail(
     `SELECT id, type, data, time_created FROM session_message WHERE session_id = '${sessionId}' AND type IN ('assistant', 'compaction') ORDER BY seq`,
   );
   let rows: OpenCodeUsageRow[];
-  let compactions: { time: number; trigger: "manual" | "auto" | null }[];
+  let compactions: {
+    index: number;
+    id: string;
+    time: number;
+    trigger: "manual" | "auto" | null;
+  }[];
   if (current.length) {
     rows = current;
-    compactions = current
-      .filter((row) => row.type === "compaction")
-      .map((row) => ({
-        time: row.time_created,
-        trigger: recordedTrigger(parsedObject(row.data).reason ?? parsedObject(row.data).trigger),
-      }));
+    compactions = current.flatMap((row, index) => {
+      if (row.type !== "compaction") return [];
+      const data = parsedObject(row.data);
+      return [
+        {
+          index,
+          id: row.id,
+          time: row.time_created,
+          trigger: recordedTrigger(data.reason ?? data.trigger),
+        },
+      ];
+    });
   } else {
     rows = (
       await openCodeRows<OpenCodeUsageRow & { role: string | null }>(
@@ -346,11 +373,32 @@ async function readOpenCodeUsageDetail(
       });
     }
   }
+  const eventContext = new Map(
+    usage.events.map((event) => [
+      event.key,
+      event.inputTokens +
+        event.outputTokens +
+        event.reasoningTokens +
+        event.cacheReadTokens +
+        event.cacheWriteTokens,
+    ]),
+  );
+  const compactionIds = new Set(compactions.map((entry) => entry.id));
+  const contextByRow = rows.map((row) =>
+    compactionIds.has(row.id) ? null : (eventContext.get(row.id) ?? null),
+  );
+  const neighborContext = (index: number, step: -1 | 1) => {
+    for (let at = index + step; at >= 0 && at < contextByRow.length; at += step) {
+      const value = contextByRow[at];
+      if (value !== null && value !== undefined) return value;
+    }
+    return null;
+  };
   result.compactions = compactions.map((entry) => ({
     recorded_at:
       Number.isFinite(entry.time) && entry.time > 0 ? new Date(entry.time).toISOString() : null,
-    pre_tokens: null,
-    post_tokens: null,
+    pre_tokens: neighborContext(entry.index, -1),
+    post_tokens: neighborContext(entry.index, 1),
     trigger: entry.trigger,
   }));
   if (timeline.length) result.timeline = downsample(timeline);
@@ -382,10 +430,34 @@ export function readSessionUsageDetail(backend: string, bytes: Uint8Array): Sess
   const timeline: NonNullable<SessionCacheUsage["timeline"]> = [];
   let codexTotal: number | null = null;
   let codexModel: string | null = null;
+  let codexSegment = 0;
+  let codexWindow: number | null = null;
   result.compactions = compactions;
   const codexCompactedAt: number[] = [];
+  const codexSegmentsUseRecords: boolean[] = [];
+  const codexResponses = new Set<string>();
+  const lines = new TextDecoder().decode(bytes).split("\n");
+  if (backend === "codex") {
+    let hasRecord = false;
+    for (const line of lines) {
+      if (!line.includes('"turn_context"') && !line.includes('"token_usage_record"')) continue;
+      let row: Record<string, unknown>;
+      try {
+        row = object(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (row.type === "turn_context") {
+        codexSegmentsUseRecords.push(hasRecord);
+        hasRecord = false;
+      } else if (row.type === "token_usage_record") {
+        hasRecord = true;
+      }
+    }
+    codexSegmentsUseRecords.push(hasRecord);
+  }
   const seen = new Set<string>();
-  for (const line of new TextDecoder().decode(bytes).split("\n")) {
+  for (const line of lines) {
     let row: Record<string, unknown>;
     try {
       row = object(JSON.parse(line));
@@ -484,6 +556,7 @@ export function readSessionUsageDetail(backend: string, bytes: Uint8Array): Sess
     } else {
       const payload = object(row.payload);
       if (row.type === "session_meta" || row.type === "turn_context") {
+        if (row.type === "turn_context") codexSegment += 1;
         const settings = object(payload.settings);
         codexModel = modelText(payload.model) ?? modelText(settings.model) ?? codexModel;
         continue;
@@ -498,14 +571,85 @@ export function readSessionUsageDetail(backend: string, bytes: Uint8Array): Sess
         codexCompactedAt.push(timeline.length);
         continue;
       }
+      const useRecords = codexSegmentsUseRecords[codexSegment] === true;
+      if (row.type === "token_usage_record") {
+        const id = modelText(payload.response_id);
+        const usage = CodexUsage.safeParse(payload.usage);
+        if (!id || !usage.success || codexResponses.has(id)) continue;
+        codexResponses.add(id);
+        const cached = usage.data.cached_input_tokens;
+        const writes = usage.data.cache_write_input_tokens ?? 0;
+        const input = usage.data.input_tokens;
+        const freshInput = Math.max(0, input - cached - writes);
+        const rawOutput = usage.data.output_tokens ?? 0;
+        const rawReasoning = usage.data.reasoning_output_tokens ?? 0;
+        const output = Math.max(0, rawOutput - rawReasoning);
+        const reasoning = Math.min(rawOutput, rawReasoning);
+        const reqTotal = freshInput + output + cached + writes + reasoning;
+        const context = usage.data.total_tokens ?? input;
+        timeline.push({
+          request: timeline.length + 1,
+          recorded_at: recordedAt,
+          context_tokens: context,
+          cached_input_tokens: cached,
+          output_tokens: usage.data.output_tokens ?? null,
+        });
+        if (reqTotal > 0) {
+          requests.push({
+            recorded_at: recordedAt,
+            ts: recordedAt ? Date.parse(recordedAt) : null,
+            model: codexModel,
+            input_tokens: freshInput,
+            output_tokens: output,
+            cache_read_tokens: cached,
+            cache_write_tokens: writes,
+            reasoning_tokens: reasoning,
+            total_tokens: reqTotal,
+            estimated: false,
+          });
+        }
+        const totals = result.totals ?? {
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          cache_write_tokens: 0,
+        };
+        totals.input_tokens += input;
+        totals.cached_input_tokens += cached;
+        totals.cache_write_tokens =
+          totals.cache_write_tokens !== null ? totals.cache_write_tokens + writes : null;
+        result.totals = totals;
+        result.output_tokens = (result.output_tokens ?? 0) + rawOutput;
+        if (
+          !result.latest ||
+          !recordedAt ||
+          !result.latest.recorded_at ||
+          recordedAt >= result.latest.recorded_at
+        ) {
+          result.latest = {
+            input_tokens: input,
+            cached_input_tokens: cached,
+            cache_write_tokens: usage.data.cache_write_input_tokens ?? null,
+            recorded_at: recordedAt,
+            may_be_cold_after: null,
+            context_tokens: context,
+            context_window: codexWindow,
+          };
+        }
+        continue;
+      }
       if (row.type !== "event_msg" || payload.type !== "token_count") continue;
       const info = object(payload.info);
+      const window = Count.positive().safeParse(info.model_context_window);
+      if (window.success) {
+        codexWindow = window.data;
+        if (result.latest) result.latest.context_window = codexWindow;
+      }
+      if (useRecords) continue;
       const latest = CodexUsage.safeParse(info.last_token_usage);
       if (!latest.success || latest.data.input_tokens === 0) continue;
       const totals = CodexUsage.safeParse(info.total_token_usage);
       const total = totals.success ? totals.data.input_tokens : null;
       const context = latest.data.total_tokens ?? latest.data.input_tokens;
-      const window = Count.positive().safeParse(info.model_context_window);
       if (total === null || total !== codexTotal) {
         timeline.push({
           request: timeline.length + 1,
@@ -561,7 +705,10 @@ export function readSessionUsageDetail(backend: string, bytes: Uint8Array): Sess
     const compaction = compactions[index];
     if (compaction) compaction.post_tokens = timeline[at]?.context_tokens ?? null;
   });
-  if (timeline.length) result.timeline = downsample(timeline);
+  if (timeline.length) {
+    result.requests ??= timeline.length;
+    result.timeline = downsample(timeline);
+  }
   return { cache: result, requests };
 }
 

@@ -414,8 +414,9 @@ export function parseOpenCodeUsage(rows: readonly OpenCodeMessageRow[]): ParsedU
     if (!tokens) continue;
     const cache = tokens.cache as Json | undefined;
     const modelInfo = data.model as Json | undefined;
-    const provider = text(modelInfo?.providerID);
-    const id = text(modelInfo?.id) ?? text(modelInfo?.modelID);
+    const provider = text(modelInfo?.providerID) ?? text(data.providerID);
+    const id =
+      text(modelInfo?.id) ?? text(modelInfo?.modelID) ?? text(data.modelID) ?? text(data.model);
     const time = data.time as Json | undefined;
     const event = emptyEvent(row.id, timestamp(time?.created, row.time_created ?? 0));
     event.model = id ? (provider ? `${provider}/${id}` : id) : null;

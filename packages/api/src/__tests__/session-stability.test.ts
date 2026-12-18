@@ -153,7 +153,9 @@ describe("session stability (#565, #566, #567)", () => {
       ].join("\n");
       const turns = await parseTranscriptContent(jsonl, "claude", "cache-qwen", "v1");
       const history = chatHistory(turns, "claude", "opus");
-      expect(history.find((m) => m.role === "assistant")?.model).toBe("qwen4-max");
+      const answer = history.find((m) => m.role === "assistant");
+      expect(answer?.model).toBe("qwen4-max");
+      expect(answer?.turn).toMatchObject({ durationMs: 1_000, outcome: "completed" });
     } finally {
       registerBackend("claude", () => originalClaude);
     }

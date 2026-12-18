@@ -92,6 +92,38 @@ test("should summarize chat turns and tool activity for every agent", () => {
   ]);
 });
 
+test("should derive completed turns and durations for imported history without explicit outcomes", () => {
+  const analytics = readChatAnalytics(
+    ChatThreadSchema.parse({
+      ...thread,
+      messages: [
+        { id: "q1", role: "user", content: "Question", timestamp: 1_000 },
+        {
+          id: "a1",
+          role: "assistant",
+          content: "Answer",
+          timestamp: 4_000,
+          turn: { startedAt: 1_000, finishedAt: 4_000 },
+        },
+      ],
+    }),
+  );
+  expect(analytics.outcomes).toEqual({
+    completed: 1,
+    stopped: 0,
+    interrupted: 0,
+    failed: 0,
+    running: 0,
+  });
+  expect(analytics.durations).toEqual({
+    averageMs: 3_000,
+    medianMs: 3_000,
+    p95Ms: 3_000,
+    totalMs: 3_000,
+  });
+  expect(analytics.turnTimeline[0]).toMatchObject({ durationMs: 3_000, outcome: "completed" });
+});
+
 test("should recognize a skill load from each agent's own tool call", () => {
   expect(skillLoaded("Skill", '{"skill":"nir-collab"}')).toBe("nir-collab");
   expect(skillLoaded("mcp__orc__skill_read", '{"name":"orc-sdlc"}')).toBe("orc-sdlc");
@@ -102,6 +134,23 @@ test("should recognize a skill load from each agent's own tool call", () => {
   expect(skillLoaded("Read", '{"file_path":"/Users/n/.claude/skills/orc-track/SKILL.md"}')).toBe(
     "orc-track",
   );
+  expect(skillLoaded("read", '{"path":".agents/skills/orc-sdlc/SKILL.md"}')).toBe("orc-sdlc");
+  expect(
+    skillLoaded("exec", "eval(load('orc'))('skill_read',{project:'orc',name:'orc-sdlc'});"),
+  ).toBe("orc-sdlc");
+  expect(
+    skillLoaded(
+      "exec",
+      "await tools.mcp__orc_runtime_x__tool_invoke({name:'skill_read',arguments:{name:'orc-platform'}});",
+    ),
+  ).toBe("orc-platform");
+  expect(
+    skillLoaded(
+      "exec",
+      "Get-Content .agents/skills/orc-build/SKILL.md,.agents/skills/orc-ui/SKILL.md",
+    ),
+  ).toBe("orc-build");
+  expect(skillLoaded("exec", "rg -n 'skill_read' packages")).toBeNull();
   expect(
     skillLoaded(
       "exec",

@@ -211,6 +211,7 @@ test("should measure Codex context as the request's total tokens against its rep
     context_tokens: 351_805,
     context_window: 475_000,
   });
+  expect(result.requests).toBe(1);
   expect(result.timeline?.[0]?.context_tokens).toBe(351_805);
 });
 
@@ -312,14 +313,89 @@ test("should read Pi usage and context edits on the active branch", () => {
   expect(result.compactions).toEqual([
     {
       recorded_at: "2026-11-06T12:10:00.000Z",
-      pre_tokens: null,
-      post_tokens: null,
+      pre_tokens: 1_050,
+      post_tokens: 50,
       trigger: null,
     },
   ]);
 });
 
-test("should read OpenCode request usage from its database", async () => {
+test("should use Codex per-request records and keep the request before compaction", () => {
+  const record = (
+    timestamp: string,
+    responseId: string,
+    input: number,
+    cached: number,
+    output: number,
+    total: number,
+  ) => ({
+    type: "token_usage_record",
+    timestamp,
+    payload: {
+      response_id: responseId,
+      usage: {
+        input_tokens: input,
+        cached_input_tokens: cached,
+        cache_write_input_tokens: 0,
+        output_tokens: output,
+        reasoning_output_tokens: 0,
+        total_tokens: total,
+      },
+    },
+  });
+  const count = (timestamp: string, input: number, cached: number) => ({
+    type: "event_msg",
+    timestamp,
+    payload: {
+      type: "token_count",
+      info: {
+        last_token_usage: { input_tokens: input, cached_input_tokens: cached },
+        total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: 0 },
+        model_context_window: 258_400,
+      },
+    },
+  });
+  const result = readSessionCacheUsage(
+    "codex",
+    bytes([
+      { type: "turn_context", timestamp: "2026-12-18T12:00:00Z", payload: { model: "gpt-6" } },
+      record("2026-12-18T12:00:01Z", "response-1", 180_000, 100_000, 1_000, 181_000),
+      record("2026-12-18T12:00:01Z", "response-1", 180_000, 100_000, 1_000, 181_000),
+      count("2026-12-18T12:00:02Z", 180_000, 100_000),
+      record("2026-12-18T12:04:59Z", "response-2", 200_000, 150_000, 500, 200_500),
+      { type: "compacted", timestamp: "2026-12-18T12:05:00Z", payload: { message: "summary" } },
+      { type: "turn_context", timestamp: "2026-12-18T12:05:00Z", payload: { model: "gpt-6" } },
+      record("2026-12-18T12:06:00Z", "response-3", 22_000, 0, 200, 22_200),
+    ]),
+  );
+  expect(result.requests).toBe(3);
+  expect(result.timeline?.map((point) => point.context_tokens)).toEqual([181_000, 200_500, 22_200]);
+  expect(result.latest).toEqual({
+    input_tokens: 22_000,
+    cached_input_tokens: 0,
+    cache_write_tokens: 0,
+    recorded_at: "2026-12-18T12:06:00.000Z",
+    may_be_cold_after: null,
+    context_tokens: 22_200,
+    context_window: 258_400,
+  });
+  expect(result.totals).toEqual({
+    input_tokens: 402_000,
+    cached_input_tokens: 250_000,
+    cache_write_tokens: 0,
+  });
+  expect(result.output_tokens).toBe(1_700);
+  expect(result.compactions).toEqual([
+    {
+      recorded_at: "2026-12-18T12:05:00.000Z",
+      pre_tokens: 200_500,
+      post_tokens: 22_200,
+      trigger: null,
+    },
+  ]);
+});
+
+test("should read OpenCode request usage and compaction context from its database", async () => {
   const rows = [
     {
       id: "m1",
@@ -335,6 +411,12 @@ test("should read OpenCode request usage from its database", async () => {
     {
       id: "m2",
       type: "compaction",
+      time_created: 1_500,
+      data: JSON.stringify({ reason: "auto", summary: "summary" }),
+    },
+    {
+      id: "m3",
+      type: "assistant",
       time_created: 2_000,
       data: JSON.stringify({
         role: "assistant",
@@ -344,7 +426,7 @@ test("should read OpenCode request usage from its database", async () => {
       }),
     },
     {
-      id: "m3",
+      id: "m4",
       type: "compaction",
       time_created: 3_000,
       data: JSON.stringify({ trigger: "manual" }),
@@ -375,17 +457,15 @@ test("should read OpenCode request usage from its database", async () => {
   expect(result.latest?.context_tokens).toBe(25);
   expect(result.timeline?.map((point) => point.context_tokens)).toEqual([564, 25]);
   expect(result.compactions).toEqual([
-    // The compaction message records no reason, so the trigger stays unknown.
     {
-      recorded_at: new Date(2_000).toISOString(),
-      pre_tokens: null,
-      post_tokens: null,
-      trigger: null,
+      recorded_at: new Date(1_500).toISOString(),
+      pre_tokens: 564,
+      post_tokens: 25,
+      trigger: "auto",
     },
-    // An explicit stored reason is honoured rather than guessed.
     {
       recorded_at: new Date(3_000).toISOString(),
-      pre_tokens: null,
+      pre_tokens: 25,
       post_tokens: null,
       trigger: "manual",
     },
