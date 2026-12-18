@@ -36,13 +36,16 @@ test("a chat created in one tab appears in another tab's session list", async ({
   const sender = await context.newPage();
   await signIn(sender);
   await startChat(sender, `Reply with exactly: ${marker}`);
-  await expect(rows).toHaveCount(1);
+  const pill = watcher.getByTestId("stable-order-pill");
+  await expect(async () => {
+    if (await pill.isVisible()) await pill.click();
+    await expect(rows).toHaveCount(1);
+  }).toPass();
   const assistant = sender.locator('[data-testid="chat-message"][data-role="assistant"]').last();
   await assistant.hover();
   await assistant.getByTestId("chat-message-fork").click();
   await expect(sender.getByTestId("chat-fork-notice")).toBeVisible();
   const forked = rows.filter({ hasText: "(fork)" });
-  const pill = watcher.getByTestId("stable-order-pill");
   await expect(forked.or(pill)).toBeVisible();
   if (await pill.isVisible()) await pill.click();
   await expect(forked).toHaveCount(1);
