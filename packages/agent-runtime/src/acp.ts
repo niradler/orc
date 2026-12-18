@@ -358,7 +358,7 @@ export class AcpSession implements AgentSession {
   private readonly children = new Map<string, ChildState>();
   // OpenCode can finish the launcher and parent prompt while a child is still working.
   private readonly openChildren = new Set<string>();
-  private childrenSettled?: () => void;
+  private childrenSettled: (() => void) | undefined;
   /** Task tool calls shown as subagents when the agent does not stream the child session. */
   private readonly tasks = new Map<string, ChatSubagentPayload>();
   /** Notices from session setup; send() clears the queue, so they wait for the turn. */
