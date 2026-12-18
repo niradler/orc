@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendChatActivity, type ChatMessage } from "@orcai/core/chat";
+import { appendChatActivity, type ChatMessage, chatSystemPrompt } from "@orcai/core/chat";
 import type { TranscriptTurn } from "./transcript.js";
 
 /** Display the imported transcript without replaying it as a new prompt. */
@@ -8,15 +8,20 @@ export function chatHistory(
   agent: string,
   model?: string,
   origin?: { threadId: string; offset: number },
+  system?: string,
 ): ChatMessage[] {
+  // OpenCode ACP stores the webchat instructions and the first prompt as one user message.
+  const prefix = agent === "opencode" ? `${chatSystemPrompt(system, { webchat: true })}\n\n` : null;
   const messages: ChatMessage[] = [];
   const timed = new Set<ChatMessage>();
   for (const [index, turn] of turns.entries()) {
     if (turn.role === "system") continue;
-    const content = turn.blocks
+    const raw = turn.blocks
       .filter((block) => block.type === "text")
       .map((block) => block.text)
       .join("\n");
+    const content =
+      turn.role === "user" && prefix && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
     const timestamp = turn.time ? Date.parse(turn.time) : Number.NaN;
     const turnModel = turn.model ?? model;
     const message: ChatMessage = {

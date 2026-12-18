@@ -28,6 +28,7 @@ import {
   ChatSettingsSchema,
   type ChatThread,
   ChatThreadSchema,
+  chatSystemPrompt,
 } from "@orcai/core/chat";
 import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
 import { userHome } from "@orcai/core/home";
@@ -1858,6 +1859,12 @@ describe("native chat runtime", () => {
         ["user", "did the reply survive?"],
         ["assistant", "Yes, it survived."],
       ]);
+      const native = new Database(dbPath);
+      const prefix = chatSystemPrompt(thread.config.system, { webchat: true });
+      native.run("UPDATE session_message SET data = ? WHERE id = 'msg_u'", [
+        JSON.stringify({ text: `${prefix}\n\ndid the reply survive?` }),
+      ]);
+      native.close();
       const refreshed = await request(`/chat/threads/${thread.id}/refresh`, {});
       expect(refreshed.status).toBe(200);
       expect(((await refreshed.json()) as ChatThread).messages.map((m) => m.content)).toEqual([
