@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
@@ -303,7 +304,14 @@ for (const viewport of [
     await expect(dialog.getByTestId("chat-analytics-cache-savings")).toContainText("$1.24");
     await expect(dialog.getByTestId("chat-analytics-total-cost")).toContainText("$0.97+");
 
+    const tokenMap = dialog.getByTestId("chat-token-map");
+    await expect(tokenMap).toBeVisible();
+    await expect(tokenMap).toContainText("Cache read");
+    await expect(tokenMap).toContainText("Input");
+    await expect(tokenMap).toContainText("77.9%");
+
     const modelSplit = dialog.getByTestId("chat-analytics-model-split");
+    await modelSplit.scrollIntoViewIfNeeded();
     await expect(modelSplit).toBeVisible();
     await expect(modelSplit).toContainText("claude-opus-4-1");
     await expect(modelSplit).toContainText("claude-sonnet-4-5");
@@ -321,6 +329,15 @@ for (const viewport of [
     await expect(tokensChart).toContainText("Cache read");
     await expect(tokensChart).toContainText("Cache write");
 
+    await dialog.getByTestId("chat-turn-mode-duration").click();
+    await expect(dialog.getByTestId("chat-turn-duration-chart")).toBeVisible();
+    await dialog.getByTestId("chat-turn-mode-cache").click();
+    await expect(dialog.getByTestId("chat-turn-cache-chart")).toBeVisible();
+    await expect(dialog.getByTestId("chat-turn-cache-chart")).toContainText("83.4% cache hit");
+    await dialog.getByTestId("chat-turn-mode-tokens").click();
+    await expect(tokensChart).toBeVisible();
+
+    await dialog.getByTestId("chat-turn-details").locator("summary").click();
     if (viewport.width >= 640) {
       const table = dialog.getByTestId("chat-turn-table");
       await expect(table).toBeVisible();
@@ -351,6 +368,24 @@ for (const viewport of [
     }));
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
 
+    const downloadPromise = page.waitForEvent("download");
+    await dialog.getByTestId("chat-analytics-download").click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(`session-analytics-${HOME.chatA}.json`);
+    const downloadPath = await download.path();
+    if (!downloadPath) throw new Error("Analytics download did not save a file");
+    const exported = JSON.parse(await readFile(downloadPath, "utf8"));
+    expect(exported.messages).toBe(6);
+    expect(exported.usage.totals.total).toBe(200_200);
+
+    await dialog.getByTestId("chat-analytics-raw-toggle").click();
+    const raw = dialog.getByTestId("chat-analytics-raw");
+    await expect(raw).toBeVisible();
+    await expect(raw).toContainText('"messages": 6');
+    await expect(raw).toContainText('"turnTimeline"');
+    await dialog.getByTestId("chat-analytics-raw-toggle").click();
+    await expect(dialog.getByTestId("chat-analytics-total-tokens")).toContainText("200k");
+
     if (CAPTURE_DIR) {
       await dialog.evaluate((node) => {
         node.scrollTop = 0;
@@ -366,6 +401,40 @@ for (const viewport of [
         path: `${CAPTURE_DIR}/orc-541-${viewport.label}-turns.png`,
         animations: "disabled",
       });
+      await dialog.getByTestId("chat-analytics-model-split").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-models.png`,
+        animations: "disabled",
+      });
+      await dialog.locator("#chat-analytics-context-heading").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-context.png`,
+        animations: "disabled",
+      });
+      await dialog.getByTestId("chat-analytics-tools-heading").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-tools.png`,
+        animations: "disabled",
+      });
+      await dialog.getByTestId("chat-turn-mode-cache").click();
+      await dialog.getByTestId("chat-turn-cache-chart").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-cache.png`,
+        animations: "disabled",
+      });
+      await dialog.getByTestId("chat-turn-mode-tokens").click();
+      await dialog.getByTestId("chat-analytics-raw-toggle").click();
+      await expect(dialog.getByTestId("chat-analytics-raw")).toBeVisible();
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-raw.png`,
+        animations: "disabled",
+      });
+      await dialog.getByTestId("chat-analytics-raw-toggle").click();
     }
 
     await toggleThemeInPlace(page);
@@ -374,6 +443,16 @@ for (const viewport of [
       clientWidth: node.clientWidth,
     }));
     expect(lightOverflow.scrollWidth).toBeLessThanOrEqual(lightOverflow.clientWidth + 1);
+    if (CAPTURE_DIR) {
+      await dialog.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${CAPTURE_DIR}/orc-541-${viewport.label}-light.png`,
+        animations: "disabled",
+      });
+    }
   });
 }
 

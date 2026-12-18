@@ -564,8 +564,8 @@ for (const width of [1440, 390]) {
           animations: "disabled",
         });
       await page.getByTestId("session-analytics").locator("summary").click();
+      await expect(page.getByTestId("chat-token-map")).toBeVisible();
       await expect(page.getByTestId("chat-context-chart")).toBeVisible();
-      await expect(page.getByTestId("chat-tool-chart")).toBeVisible();
       await expect(page.getByTestId("chat-turn-chart")).toBeVisible();
       await expect(page.getByTestId("chat-analytics-turns")).toContainText("2");
       await page.screenshot({
@@ -574,7 +574,7 @@ for (const width of [1440, 390]) {
           : testInfo.outputPath("chat-session-analytics-desktop.png"),
         animations: "disabled",
       });
-      await page.getByTestId("chat-tool-chart").scrollIntoViewIfNeeded();
+      await page.getByTestId("chat-tool-table").scrollIntoViewIfNeeded();
       await page.waitForTimeout(200);
       await page.screenshot({
         path: CAPTURE

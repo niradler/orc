@@ -23,6 +23,8 @@ Select a file path in a reply or tool call to open it in **Inspector → Files**
 
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
+Select **Session analytics** in a chat, or expand **Analytics** on a live session, to review session usage. The page summarizes tokens, turns, models, context and cache, tools, skills and compactions. Use the turn timeline to switch between tokens, duration and cache views. Select **Raw** to view or copy the JSON payload, and the download icon to save it as `session-analytics-<id>.json`.
+
 For requests requiring a decision, answer them from **Notifications**. See [Agent questions and approvals](./human-requests.md) and [Notifications](./notifications.md).
 
 ## Tasks and activity
