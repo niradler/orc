@@ -26,6 +26,10 @@ On a phone, Assistant opens full screen. Choose **Back to chat** to return to re
 
 Ask for “a developer” to start a temporary worker from a profile. Name an existing persistent agent to continue its conversation. Check which project it will use.
 
+## Where Assistant runs
+
+Assistant sessions, the workers they spawn and their scheduled routines run on the configured [execution host](./configuration.md), like Chat. When ORC runs in a container and `ssh.host` points at another machine, Assistant works on that machine instead of inside the container. Its profile and memory stay with ORC; only the working folder moves to the host. If a routine fails to start, confirm the selected agent is installed on the execution host.
+
 ## Channel replies
 
 In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize the chat and sender, then choose **Set up agent replies**. Select Assistant or another persistent agent. Each channel thread keeps its own transcript.

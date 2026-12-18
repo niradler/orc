@@ -13,6 +13,7 @@ import {
   readChatContext,
   skillLoaded,
 } from "../sessions/chat-analytics";
+import { buildContextBreakdown } from "../sessions/chat-content";
 import { LIVE_CHAT_ID } from "../sessions/common";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -142,6 +143,419 @@ test("should count skill loads per skill, most used first", () => {
     { name: "nir-collab", loads: 2 },
     { name: "orc-track", loads: 1 },
   ]);
+});
+
+test("should break context down by files, shell, skills, agents, MCP, web, other tools, messages, reasoning and system baseline", async () => {
+  const base = now - 300_000;
+  const breakdownThread = ChatThreadSchema.parse({
+    id: "12121212-1212-4212-8212-121212121212",
+    title: "Context breakdown",
+    config: { agent: "claude", model: "claude-sonnet-4-5" },
+    cwd: "/tmp",
+    host: null,
+    runtimeId: "native-breakdown",
+    backend: "claude",
+    sourceId: null,
+    updatedAt: now,
+    messages: [
+      {
+        id: "u1",
+        role: "user",
+        content: "a".repeat(310),
+        timestamp: base,
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "b".repeat(310),
+        timestamp: base + 5_000,
+        activity: [
+          { type: "thinking", id: "th1", text: "c".repeat(310) },
+          {
+            type: "tool",
+            id: "r1",
+            name: "Read",
+            input: '{"file_path":"src/app.ts"}',
+            result: "d".repeat(3_100),
+          },
+          {
+            type: "tool",
+            id: "b1",
+            name: "Bash",
+            input: '{"command":"bun test"}',
+            result: "e".repeat(620),
+          },
+          {
+            type: "tool",
+            id: "s1",
+            name: "Skill",
+            input: '{"skill":"orc-sdlc"}',
+            result: "f".repeat(1_550),
+          },
+          {
+            type: "tool",
+            id: "m1",
+            name: "mcp__orc__context",
+            input: '{"project_id":"proj"}',
+            result: "g".repeat(155),
+          },
+          {
+            type: "tool",
+            id: "ag1",
+            name: "Task",
+            input: '{"description":"Check rounding"}',
+            result: "h".repeat(310),
+          },
+          {
+            type: "tool",
+            id: "w1",
+            name: "WebFetch",
+            input: '{"url":"https://example.com/cart"}',
+            result: "i".repeat(310),
+          },
+          {
+            type: "tool",
+            id: "o1",
+            name: "Custom",
+            input: '{"path":"notes.txt"}',
+            result: "j".repeat(62),
+          },
+          {
+            type: "subagent",
+            id: "sub1",
+            title: "Check rounding",
+            status: "completed",
+            text: "k".repeat(3_100),
+            activity: [],
+          },
+        ],
+      },
+    ],
+  });
+  const transcript = claudeLine("breakdown-1", base + 4_000, "claude-sonnet-4-5", {
+    input_tokens: 5_000,
+    output_tokens: 100,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+  });
+  const analytics = ChatAnalyticsSchema.parse(
+    await chatAnalyticsFor(
+      breakdownThread,
+      {
+        backend: "claude",
+        model: "claude-sonnet-4-5",
+        transcript_path: "/tmp/breakdown.jsonl",
+        runtime_session_id: "native-breakdown",
+      },
+      memoryRuntime(transcript),
+      {},
+    ),
+  );
+  const breakdown = analytics.contextBreakdown;
+  expect(breakdown).not.toBeNull();
+  if (!breakdown) return;
+  expect(breakdown.contextTokens).toBe(5_000);
+  expect(breakdown.totalTokens).toBe(5_000);
+  expect(breakdown.estimated).toBe(false);
+  expect(breakdown.warning).toBeNull();
+  expect(breakdown.categories.map((category) => category.id)).toEqual(
+    expect.arrayContaining([
+      "baseline",
+      "files",
+      "shell",
+      "skills",
+      "agents",
+      "mcp",
+      "web",
+      "tools",
+      "messages",
+      "reasoning",
+    ]),
+  );
+  expect(breakdown.categories.find((category) => category.id === "files")?.items[0]?.label).toBe(
+    "src/app.ts",
+  );
+  expect(breakdown.categories.find((category) => category.id === "shell")?.items[0]?.label).toBe(
+    "bun test",
+  );
+  expect(breakdown.categories.find((category) => category.id === "skills")?.items[0]?.label).toBe(
+    "orc-sdlc",
+  );
+  expect(breakdown.categories.find((category) => category.id === "agents")?.items[0]?.label).toBe(
+    "Check rounding",
+  );
+  // The mirrored subagent text is not charged again on top of the Task tool result.
+  expect(breakdown.categories.find((category) => category.id === "agents")?.tokens).toBeLessThan(
+    200,
+  );
+  expect(breakdown.categories.find((category) => category.id === "mcp")?.items[0]?.label).toBe(
+    "mcp__orc__context",
+  );
+  expect(breakdown.categories.find((category) => category.id === "web")?.items[0]?.label).toBe(
+    "https://example.com/cart",
+  );
+  expect(breakdown.categories.find((category) => category.id === "tools")?.items[0]?.label).toBe(
+    "Custom notes.txt",
+  );
+  expect(breakdown.categories.reduce((sum, category) => sum + category.tokens, 0)).toBe(5_000);
+  expect(breakdown.categories.some((category) => category.id === "baseline")).toBe(true);
+});
+
+test("should scale context breakdown exactly and mark it estimated when transcript content exceeds recorded context", async () => {
+  const base = now - 300_000;
+  const kinds = [
+    { name: "Read", input: (index: number) => `{"file_path":"src/file-${index}.ts"}` },
+    { name: "Bash", input: (index: number) => `{"command":"cmd-${index}"}` },
+    { name: "WebFetch", input: (index: number) => `{"url":"https://example.com/${index}"}` },
+    { name: "Task", input: (index: number) => `{"description":"task ${index}"}` },
+    { name: "mcp__orc__context", input: (index: number) => `{"id":"${index}"}` },
+    { name: "Custom", input: (index: number) => `{"path":"file-${index}"}` },
+  ];
+  const activity = Array.from({ length: 400 }, (_, index) => {
+    const kind = kinds[index % kinds.length];
+    if (!kind) throw new Error("missing tool kind");
+    return {
+      type: "tool" as const,
+      id: `t${index}`,
+      name: kind.name,
+      input: kind.input(index),
+      result: "x".repeat(10),
+    };
+  });
+  const thread = ChatThreadSchema.parse({
+    id: "13131313-1313-4313-8313-131313131313",
+    title: "Scaled breakdown",
+    config: { agent: "claude", model: "claude-sonnet-4-5" },
+    cwd: "/tmp",
+    host: null,
+    runtimeId: "native-breakdown-scaled",
+    backend: "claude",
+    sourceId: null,
+    updatedAt: now,
+    messages: [
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        timestamp: base,
+        activity,
+      },
+    ],
+  });
+  const transcript = claudeLine("scaled-1", base, "claude-sonnet-4-5", {
+    input_tokens: 200,
+    output_tokens: 10,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+  });
+  const analytics = await chatAnalyticsFor(
+    thread,
+    {
+      backend: "claude",
+      model: "claude-sonnet-4-5",
+      transcript_path: "/tmp/scaled.jsonl",
+      runtime_session_id: "native-breakdown-scaled",
+    },
+    memoryRuntime(transcript),
+    {},
+  );
+  const breakdown = analytics.contextBreakdown;
+  expect(breakdown).not.toBeNull();
+  if (!breakdown) return;
+  expect(breakdown.contextTokens).toBe(200);
+  expect(breakdown.totalTokens).toBe(200);
+  expect(breakdown.estimatedTokens).toBeGreaterThan(200);
+  expect(breakdown.estimated).toBe(true);
+  expect(breakdown.warning).toContain("scaled");
+  expect(breakdown.categories.some((category) => category.id === "baseline")).toBe(false);
+  expect(breakdown.categories.reduce((sum, category) => sum + category.tokens, 0)).toBe(200);
+  expect(breakdown.categories.reduce((sum, category) => sum + category.share, 0)).toBeCloseTo(
+    1,
+    10,
+  );
+  for (const category of breakdown.categories) {
+    expect(category.tokens).toBeGreaterThan(0);
+    expect(category.share).toBeGreaterThan(0);
+    expect(category.share).toBeLessThanOrEqual(1);
+    expect(category.items.length).toBeLessThanOrEqual(10);
+    expect(category.itemTotal).toBeGreaterThanOrEqual(category.items.length);
+    for (const item of category.items) expect(item.tokens).toBeGreaterThan(0);
+  }
+});
+
+test("should cap context item lists and report hidden items", () => {
+  const base = now - 300_000;
+  const activity = Array.from({ length: 12 }, (_, index) => ({
+    type: "tool" as const,
+    id: `r${index}`,
+    name: "Read",
+    input: `{"file_path":"src/file-${index}.ts"}`,
+    result: "x".repeat(62),
+  }));
+  const cappedThread = ChatThreadSchema.parse({
+    id: "15151515-1515-4515-8515-151515151515",
+    title: "Capped breakdown",
+    config: { agent: "claude", model: "claude-sonnet-4-5" },
+    cwd: "/tmp",
+    host: null,
+    runtimeId: "native-breakdown-capped",
+    backend: "claude",
+    sourceId: null,
+    updatedAt: now,
+    messages: [
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        timestamp: base,
+        activity,
+      },
+    ],
+  });
+  const files = buildContextBreakdown(cappedThread, null)?.categories.find(
+    (category) => category.id === "files",
+  );
+  expect(files).toBeDefined();
+  expect(files?.items.length).toBe(10);
+  expect(files?.itemTotal).toBe(12);
+  const shownTokens = files?.items.reduce((sum, item) => sum + item.tokens, 0) ?? 0;
+  expect(shownTokens).toBeLessThan(files?.tokens ?? 0);
+});
+
+test("should estimate context breakdown without a recorded context size and exclude compacted history", async () => {
+  const base = now - 300_000;
+  const compactedThread = ChatThreadSchema.parse({
+    id: "14141414-1414-4414-8414-141414141414",
+    title: "Compacted breakdown",
+    config: { agent: "cursor", model: "claude-sonnet-4-5" },
+    cwd: "/tmp",
+    host: null,
+    runtimeId: "native-breakdown-compacted",
+    backend: "cursor",
+    sourceId: null,
+    updatedAt: now,
+    messages: [
+      {
+        id: "old",
+        role: "user",
+        content: "old ".repeat(1_000),
+        timestamp: base,
+      },
+      {
+        id: "new",
+        role: "user",
+        content: "fresh context",
+        timestamp: base + 10_000,
+      },
+    ],
+  });
+  const cursorAnalytics = await chatAnalyticsFor(
+    compactedThread,
+    {
+      backend: "cursor",
+      model: "claude-sonnet-4-5",
+      transcript_path: null,
+      runtime_session_id: "native-breakdown-compacted",
+      tokens_used: 1_000,
+    },
+    memoryRuntime(""),
+    {},
+  );
+  expect(cursorAnalytics.contextBreakdown?.estimated).toBe(true);
+  expect(cursorAnalytics.contextBreakdown?.contextTokens).toBeNull();
+  expect(cursorAnalytics.contextBreakdown?.categories.map((category) => category.id)).toEqual([
+    "messages",
+  ]);
+
+  const claudeThread = ChatThreadSchema.parse({
+    ...compactedThread,
+    config: { agent: "claude", model: "claude-sonnet-4-5" },
+    backend: "claude",
+  });
+  const compactedTranscript = [
+    JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      timestamp: new Date(base + 5_000).toISOString(),
+      compactMetadata: { preTokens: 1_000, postTokens: 100, trigger: "auto" },
+    }),
+    claudeLine("compacted-1", base + 20_000, "claude-sonnet-4-5", {
+      input_tokens: 2_000,
+      output_tokens: 100,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+    }),
+  ].join("\n");
+  const compactedAnalytics = await chatAnalyticsFor(
+    claudeThread,
+    {
+      backend: "claude",
+      model: "claude-sonnet-4-5",
+      transcript_path: "/tmp/compacted.jsonl",
+      runtime_session_id: "native-breakdown-compacted",
+    },
+    memoryRuntime(compactedTranscript),
+    {},
+  );
+  const messagesCategory = compactedAnalytics.contextBreakdown?.categories.find(
+    (category) => category.id === "messages",
+  );
+  expect(messagesCategory?.items[0]?.label).toContain("fresh context");
+  expect(messagesCategory?.items.some((item) => item.label.includes("old"))).toBe(false);
+});
+
+test("should exclude compacted history even when only pre-compaction messages are stored", async () => {
+  const base = now - 300_000;
+  const compactedThread = ChatThreadSchema.parse({
+    id: "16161616-1616-4616-8616-161616161616",
+    title: "Compacted without new messages",
+    config: { agent: "claude", model: "claude-sonnet-4-5" },
+    cwd: "/tmp",
+    host: null,
+    runtimeId: "native-breakdown-compacted-only",
+    backend: "claude",
+    sourceId: null,
+    updatedAt: now,
+    messages: [
+      {
+        id: "old",
+        role: "user",
+        content: "old ".repeat(1_000),
+        timestamp: base,
+      },
+    ],
+  });
+  const transcript = [
+    JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      timestamp: new Date(base + 5_000).toISOString(),
+      compactMetadata: { preTokens: 1_000, postTokens: 100, trigger: "auto" },
+    }),
+    claudeLine("compacted-only-1", base + 20_000, "claude-sonnet-4-5", {
+      input_tokens: 2_000,
+      output_tokens: 100,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+    }),
+  ].join("\n");
+  const analytics = await chatAnalyticsFor(
+    compactedThread,
+    {
+      backend: "claude",
+      model: "claude-sonnet-4-5",
+      transcript_path: "/tmp/compacted-only.jsonl",
+      runtime_session_id: "native-breakdown-compacted-only",
+    },
+    memoryRuntime(transcript),
+    {},
+  );
+  const breakdown = analytics.contextBreakdown;
+  expect(breakdown).not.toBeNull();
+  if (!breakdown) return;
+  expect(breakdown.estimated).toBe(false);
+  expect(breakdown.categories.map((category) => category.id)).toEqual(["baseline"]);
+  expect(breakdown.categories[0]?.tokens).toBe(2_000);
 });
 
 test("should explain an unsupported native context source without failing the chat analytics", async () => {

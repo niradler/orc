@@ -1,6 +1,6 @@
 import { type AgentSession, openAgentSession } from "@orcai/agent-runtime";
 import { agentRunSessionOptions, withAgentRunEffort } from "@orcai/core/agent-run";
-import { execHostFor, hostAlias, resolveExecHost } from "@orcai/core/exec-host";
+import { execHostFor, hostAlias, hostWorkingDir, resolveExecHost } from "@orcai/core/exec-host";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
 import type { JobAction } from "@orcai/core/job-actions";
@@ -76,7 +76,11 @@ export async function runJobAction(
   const sessionId = ulid();
   const host =
     job.settings?.host === undefined ? resolveExecHost() : execHostFor(job.settings.host);
-  const repository = job.working_dir ?? project?.scope ?? process.cwd();
+  // Redirect the repository itself (not just the session cwd) so the workspace prep
+  // and the session share the host-valid dir: prepareJobWorkspace returns it unchanged
+  // in directory mode and derives worktrees from it. A container-local working dir
+  // (the Assistant's routines) does not exist on an SSH host.
+  const repository = await hostWorkingDir(host, job.working_dir ?? project?.scope ?? process.cwd());
   let cwd = repository;
   let workspace: JobWorkspace = { cwd, base: "", managed: false, cleanup: async () => "" };
   await acquireAgentSlot(() => {

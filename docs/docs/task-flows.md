@@ -16,6 +16,8 @@ In **Tasks**, create a task in the project that owns the checkout. Give it a tes
 
 Queue the task when the project and agent are ready. Open the task to follow its graph. If work stays queued, check that the task loop is enabled and the selected agent is available on the execution host.
 
+If a task in `doing` or `queued` has not been updated for longer than the configured worker lifetime limit (`agent_loop.session_max_lifetime_minutes`, 120 minutes by default) and has no active flow, factory run, or worker session, ORC returns it to `todo` and adds a system comment.
+
 ## Answer a review request
 
 Read the current step and inspect the patch and test result. Select an outcome, add a comment and submit. The outcome controls which step runs next. For example, the flow below sends a failed check back to **patch**. A passing check waits at **release** until you approve or hold it.

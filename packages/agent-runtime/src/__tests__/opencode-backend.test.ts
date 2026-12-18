@@ -600,6 +600,29 @@ test("should answer ACP single-select, multi-select, free-text and custom questi
   }
 });
 
+test("a typed free-text answer to an OpenCode choice question is delivered and keeps the turn alive", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "orc-opencode-choice-freetext-"));
+  try {
+    const { argvFile, session } = await startPeer(cwd);
+    try {
+      const { events } = await answerPrompt(session, "single select", () => ({
+        target: ["we have mcp tools, use those"],
+      }));
+      expect(events.some((event) => event.type === "error")).toBe(false);
+      expect(events.some((event) => event.type === "result")).toBe(true);
+      expect(session.alive()).toBe(true);
+      expect(lastAnswer(argvFile)).toEqual({
+        scenario: "single",
+        result: { action: "accept", content: { target: "we have mcp tools, use those" } },
+      });
+    } finally {
+      await session.close();
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+});
+
 test("should decline an unsupported ACP form and surface the native-client message", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "orc-opencode-form-decline-"));
   try {

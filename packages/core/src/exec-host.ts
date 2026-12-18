@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
-import { userHome } from "./home.js";
+import { orcHome, userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import { createLogger } from "./logger.js";
 
@@ -1188,6 +1188,23 @@ export async function expandHostPath(host: ExecHost, path: string): Promise<stri
 
 export async function hostHome(host: ExecHost): Promise<string> {
   return host.kind === "local" ? userHome() : (await probeHost(host)).home;
+}
+
+/**
+ * A working folder that exists on the execution host. ORC's data home is
+ * container-local when ORC runs in Docker, so an SSH host cannot cd into a folder
+ * there (the Assistant's profile scope, or a job/digest pointed at it); such a
+ * folder resolves to the host home instead. The prefix heuristic cannot tell Docker
+ * from a native install, but the blast radius is confined to ORC's own data home.
+ */
+export async function hostWorkingDir(host: ExecHost, cwd: string): Promise<string> {
+  if (host.kind !== "ssh") return cwd;
+  const normalize = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const target = normalize(cwd);
+  const home = normalize(orcHome());
+  const containerLocal =
+    target === home || target.startsWith(`${home}/`) || target.startsWith(`${home}\\`);
+  return containerLocal ? hostHome(host) : cwd;
 }
 
 function pathCheckResult(host: SshExecHost, result: ExecResult): boolean {

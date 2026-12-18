@@ -459,6 +459,13 @@ describe("agent session control", () => {
     const waited = await (await waiting).json<SessionStatus & { timed_out: boolean }>();
     expect(waited).toMatchObject({ status: "idle", timed_out: false });
     expect(waited.last_message).toContain("done: child: fix the flaky");
+    expect(
+      getSqlite()
+        .query(
+          "SELECT 1 FROM notifications WHERE source_id=? AND type IN ('agent.finished','agent.failed')",
+        )
+        .get(child.session_id),
+    ).toBeNull();
     const mails = new SessionMessageStore(getSqlite());
     const inFlight = mails.create(
       { session_id: child.session_id, body: "external follow-up", mode: "queue" },

@@ -1261,6 +1261,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -1759,6 +1767,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             supportsToolAllowlist: boolean;
                         };
@@ -1972,6 +1988,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2496,6 +2520,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2953,6 +2985,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -3413,6 +3453,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -3932,6 +3980,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -4398,6 +4454,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -4753,7 +4817,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent. */
+        /** @description Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent. */
         get: {
             parameters: {
                 query?: never;
@@ -4944,6 +5008,28 @@ export interface paths {
                                         output_tokens: number | null;
                                     }[] | null;
                                 };
+                            } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
                             } | null;
                         };
                     };
@@ -5155,6 +5241,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -5686,6 +5780,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -6341,6 +6443,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -6856,6 +6966,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -13042,6 +13160,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
+                    session_id?: string;
                     project_id?: string;
                 };
                 header?: never;
@@ -13727,6 +13846,7 @@ export interface paths {
                             theme?: "dark" | "light";
                             terminal_font?: string;
                             attention_retention_hours?: number;
+                            notify_external_sessions?: boolean;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
                             monitor_retention_days?: number;
@@ -13894,6 +14014,7 @@ export interface paths {
                         theme?: "dark" | "light";
                         terminal_font?: string;
                         attention_retention_hours?: number;
+                        notify_external_sessions?: boolean;
                         notification_retention_days?: number;
                         audit_retention_days?: number;
                         monitor_retention_days?: number;
@@ -14051,6 +14172,7 @@ export interface paths {
                             theme?: "dark" | "light";
                             terminal_font?: string;
                             attention_retention_hours?: number;
+                            notify_external_sessions?: boolean;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
                             monitor_retention_days?: number;
@@ -14621,7 +14743,7 @@ export interface paths {
                             /** @default [] */
                             types?: string[];
                             /** @default [] */
-                            categories?: ("human" | "agent" | "job")[];
+                            categories?: ("human" | "agent" | "job" | "monitor")[];
                             /** @default [] */
                             levels?: ("needs-you" | "done")[];
                             /** @default [] */
@@ -14842,7 +14964,7 @@ export interface paths {
                                     /** @default [] */
                                     types: string[];
                                     /** @default [] */
-                                    categories: ("human" | "agent" | "job")[];
+                                    categories: ("human" | "agent" | "job" | "monitor")[];
                                     /** @default [] */
                                     levels: ("needs-you" | "done")[];
                                     /** @default [] */
@@ -15028,7 +15150,7 @@ export interface paths {
                                 /** @default [] */
                                 types?: string[];
                                 /** @default [] */
-                                categories?: ("human" | "agent" | "job")[];
+                                categories?: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels?: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -15171,7 +15293,7 @@ export interface paths {
                                     /** @default [] */
                                     types: string[];
                                     /** @default [] */
-                                    categories: ("human" | "agent" | "job")[];
+                                    categories: ("human" | "agent" | "job" | "monitor")[];
                                     /** @default [] */
                                     levels: ("needs-you" | "done")[];
                                     /** @default [] */
@@ -15365,7 +15487,7 @@ export interface paths {
                                 /** @default [] */
                                 types: string[];
                                 /** @default [] */
-                                categories: ("human" | "agent" | "job")[];
+                                categories: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -15562,7 +15684,7 @@ export interface paths {
                                 /** @default [] */
                                 types: string[];
                                 /** @default [] */
-                                categories: ("human" | "agent" | "job")[];
+                                categories: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -21093,6 +21215,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -21590,6 +21720,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -28999,6 +29137,8 @@ export interface paths {
                     /** @description Also return the subagent sessions of the listed sessions; limit counts top-level sessions only */
                     include_children?: "true" | "false";
                     limit?: number;
+                    /** @description Comma-separated session ids: return only those that match the other filters; not with task_id or include_children */
+                    ids?: string;
                 };
                 header?: never;
                 path?: never;
@@ -29016,6 +29156,13 @@ export interface paths {
                             sessions: components["schemas"]["LiveSession"][];
                         };
                     };
+                };
+                /** @description ids combined with task_id or include_children */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -29559,6 +29706,28 @@ export interface paths {
                                         output_tokens: number | null;
                                     }[] | null;
                                 };
+                            } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
                             } | null;
                         };
                     };
@@ -35260,6 +35429,14 @@ export interface components {
                     value: string;
                     label: string;
                 }[];
+                tools?: {
+                    builtin?: string[];
+                    mcp: {
+                        name: string;
+                        status?: string;
+                        tools: string[];
+                    }[];
+                };
             };
             /**
              * @description How the backend reaches its agent: in-process needs no external tool, cli spawns a binary, http calls a service.
@@ -35371,6 +35548,7 @@ export interface components {
             id: string;
             type: string;
             source_id: string;
+            session_id?: string | null;
             title: string;
             body: string;
             /** @enum {string} */

@@ -91,7 +91,9 @@ export async function forwardChannelNotifications(
       const path =
         event.type === "human.request"
           ? `/activity?notifications=open&request=${encodeURIComponent(event.source_id)}`
-          : event.type.startsWith("job.") || event.type.startsWith("agent.")
+          : event.type.startsWith("job.") ||
+              event.type.startsWith("agent.") ||
+              event.type.startsWith("monitor.")
             ? event.path
             : "/activity?notifications=open";
       const link = new URL(path, policy.base_url);

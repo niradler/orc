@@ -5,6 +5,7 @@ import {
   type SessionOpts,
   toolAllowlistBackends,
 } from "@orcai/agent-runtime";
+import { hostWorkingDir, resolveExecHost } from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import { getSqlite } from "@orcai/db/client";
@@ -153,7 +154,11 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
   });
   if (!claim && nothingNew()) return "Skipped: no new input since the last run";
   if (!claim) throw new Error("Another digest run of this knowledge base is in progress");
-  const cwd = projectCwd(claim.kb.project_id);
+  // The digest agent runs on the configured execution host (sessionExecHost default).
+  // A container-local project scope (the Assistant project) does not exist on an SSH
+  // host, so run in the host home instead; keep the recorded session cwd in sync.
+  const cwd = await hostWorkingDir(resolveExecHost(), projectCwd(claim.kb.project_id));
+  sqlite.query("UPDATE gateway_sessions SET cwd=? WHERE id=?").run(cwd, sessionId);
 
   let result: KbDigestAgentResult = { trace: "", runtimeId: null, error: null };
   try {

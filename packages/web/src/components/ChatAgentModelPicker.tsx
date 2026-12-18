@@ -103,7 +103,7 @@ export function ChatAgentModelPicker() {
     !effortChoices.some((choice) => choice.value === effortValue);
   const effort = staleEffort ? null : agentEffort(config);
   useEffect(() => {
-    if (!staleEffort || streaming) return;
+    if (!staleEffort || streaming || thread?.assistant) return;
     const next = withAgentEffort(config, "");
     setConfig(next);
     const options = next.agentOptions[config.agent];
@@ -198,25 +198,26 @@ export function ChatAgentModelPicker() {
     });
     setNaming(null);
   }
-  const fixedModel = !!thread?.assistant || capabilities?.modelSelection === false;
+  const assistant = !!thread?.assistant;
+  const fixedModel = capabilities?.modelSelection === false;
   const modelsDisabled = !ready || fixedModel || savingModel || (streaming && !thread);
 
-  const note = fixedModel
-    ? thread?.assistant
-      ? "The Assistant model is managed in Settings."
-      : `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
-    : streaming
-      ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
-      : thread
-        ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
-        : config.agent === "opencode" && !effortChoices.length
-          ? "Effort levels load from the agent when the session starts."
-          : undefined;
+  const note = assistant
+    ? "Agent and effort are managed in Settings → Assistant. Model changes apply to the next turn."
+    : fixedModel
+      ? `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
+      : streaming
+        ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
+        : thread
+          ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
+          : config.agent === "opencode" && !effortChoices.length
+            ? "Effort levels load from the agent when the session starts."
+            : undefined;
   return (
     <AgentModelPicker
       agent={config.agent}
       agentName={name}
-      providers={providers}
+      providers={assistant ? providers.filter((item) => item === selectedProvider) : providers}
       providerId={config.providerId}
       onProvider={(id) => {
         const profile = providers.find((item) => item.id === id);
@@ -252,130 +253,136 @@ export function ChatAgentModelPicker() {
           `/settings?settingsSection=agents&agentsTab=providers&provider=${encodeURIComponent(id)}`,
         )
       }
-      footer={(close) => (
-        <div data-testid="chat-profiles" className="mt-1.5 border-t border-border pt-1.5">
-          <p className={chipHeading}>Profiles</p>
-          <div className="flex flex-wrap items-center gap-1 px-1">
-            {preferences.profiles.map((profile) => (
-              <span
-                key={profile.id}
-                className="inline-flex min-w-0 items-center overflow-hidden rounded-md border border-border"
-              >
-                <button
-                  type="button"
-                  data-testid={`chat-profile-${profile.id}`}
-                  aria-current={activeProfile?.id === profile.id ? "true" : undefined}
-                  disabled={!ready || streaming}
-                  title={profileSummary(profile)}
-                  onClick={() => {
-                    applyProfile(profile);
-                    close();
-                  }}
-                  className={cn(
-                    profileChip,
-                    "min-w-0 truncate",
-                    activeProfile?.id === profile.id && "bg-surface-highest text-on-surface",
-                  )}
-                >
-                  {profile.name}
-                </button>
-                <button
-                  type="button"
-                  data-testid={`chat-profile-edit-${profile.id}`}
-                  aria-label={`Edit profile ${profile.name}`}
-                  aria-pressed={naming?.id === profile.id}
-                  onClick={() => setNaming({ name: profile.name, id: profile.id })}
-                  className={`${profileChip} border-l border-border text-muted-foreground aria-pressed:bg-surface-highest`}
-                >
-                  <Pencil size={12} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  data-testid={`chat-profile-delete-${profile.id}`}
-                  aria-label={`Delete profile ${profile.name}`}
-                  onClick={() =>
-                    preferences.save((current) => ({
-                      composer_profiles: (current.composer_profiles ?? []).filter(
-                        (item) => item.id !== profile.id,
-                      ),
-                    }))
-                  }
-                  className={`${profileChip} border-l border-border text-muted-foreground`}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </span>
-            ))}
-            {naming === null ? (
-              <button
-                type="button"
-                data-testid="chat-profile-new"
-                onClick={() => setNaming({ name: "" })}
-                className={`${profileChip} gap-1 rounded-md text-muted-foreground`}
-              >
-                <Plus size={12} aria-hidden="true" />
-                Save current
-              </button>
-            ) : (
-              <form
-                className="flex w-full min-w-0 flex-wrap gap-1"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (naming.name.trim()) saveProfile(naming);
-                }}
-              >
-                <Input
-                  data-testid="chat-profile-name"
-                  aria-label="Profile name"
-                  placeholder="Profile name"
-                  autoFocus
-                  maxLength={60}
-                  value={naming.name}
-                  onChange={(event) => setNaming({ ...naming, name: event.target.value })}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setNaming(null);
-                  }}
-                  className="min-w-0 flex-1"
-                />
-                <Button
-                  type="submit"
-                  data-testid="chat-profile-save"
-                  disabled={!naming.name.trim()}
-                  className="min-h-8 px-2"
-                >
-                  Save
-                </Button>
-                {naming.id && (
-                  <label className="flex min-h-8 w-full min-w-0 items-center gap-2 px-1 text-xs text-muted-foreground max-sm:min-h-11 pointer-coarse:min-h-11">
-                    <input
-                      type="checkbox"
-                      data-testid="chat-profile-replace"
-                      checked={!!naming.replace}
-                      onChange={(event) => setNaming({ ...naming, replace: event.target.checked })}
-                    />
-                    <span className="min-w-0 truncate">
-                      Use current: {profileSummary(currentSettings)}
+      footer={
+        assistant
+          ? undefined
+          : (close) => (
+              <div data-testid="chat-profiles" className="mt-1.5 border-t border-border pt-1.5">
+                <p className={chipHeading}>Profiles</p>
+                <div className="flex flex-wrap items-center gap-1 px-1">
+                  {preferences.profiles.map((profile) => (
+                    <span
+                      key={profile.id}
+                      className="inline-flex min-w-0 items-center overflow-hidden rounded-md border border-border"
+                    >
+                      <button
+                        type="button"
+                        data-testid={`chat-profile-${profile.id}`}
+                        aria-current={activeProfile?.id === profile.id ? "true" : undefined}
+                        disabled={!ready || streaming}
+                        title={profileSummary(profile)}
+                        onClick={() => {
+                          applyProfile(profile);
+                          close();
+                        }}
+                        className={cn(
+                          profileChip,
+                          "min-w-0 truncate",
+                          activeProfile?.id === profile.id && "bg-surface-highest text-on-surface",
+                        )}
+                      >
+                        {profile.name}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`chat-profile-edit-${profile.id}`}
+                        aria-label={`Edit profile ${profile.name}`}
+                        aria-pressed={naming?.id === profile.id}
+                        onClick={() => setNaming({ name: profile.name, id: profile.id })}
+                        className={`${profileChip} border-l border-border text-muted-foreground aria-pressed:bg-surface-highest`}
+                      >
+                        <Pencil size={12} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`chat-profile-delete-${profile.id}`}
+                        aria-label={`Delete profile ${profile.name}`}
+                        onClick={() =>
+                          preferences.save((current) => ({
+                            composer_profiles: (current.composer_profiles ?? []).filter(
+                              (item) => item.id !== profile.id,
+                            ),
+                          }))
+                        }
+                        className={`${profileChip} border-l border-border text-muted-foreground`}
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
                     </span>
-                  </label>
+                  ))}
+                  {naming === null ? (
+                    <button
+                      type="button"
+                      data-testid="chat-profile-new"
+                      onClick={() => setNaming({ name: "" })}
+                      className={`${profileChip} gap-1 rounded-md text-muted-foreground`}
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      Save current
+                    </button>
+                  ) : (
+                    <form
+                      className="flex w-full min-w-0 flex-wrap gap-1"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (naming.name.trim()) saveProfile(naming);
+                      }}
+                    >
+                      <Input
+                        data-testid="chat-profile-name"
+                        aria-label="Profile name"
+                        placeholder="Profile name"
+                        autoFocus
+                        maxLength={60}
+                        value={naming.name}
+                        onChange={(event) => setNaming({ ...naming, name: event.target.value })}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape") return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setNaming(null);
+                        }}
+                        className="min-w-0 flex-1"
+                      />
+                      <Button
+                        type="submit"
+                        data-testid="chat-profile-save"
+                        disabled={!naming.name.trim()}
+                        className="min-h-8 px-2"
+                      >
+                        Save
+                      </Button>
+                      {naming.id && (
+                        <label className="flex min-h-8 w-full min-w-0 items-center gap-2 px-1 text-xs text-muted-foreground max-sm:min-h-11 pointer-coarse:min-h-11">
+                          <input
+                            type="checkbox"
+                            data-testid="chat-profile-replace"
+                            checked={!!naming.replace}
+                            onChange={(event) =>
+                              setNaming({ ...naming, replace: event.target.checked })
+                            }
+                          />
+                          <span className="min-w-0 truncate">
+                            Use current: {profileSummary(currentSettings)}
+                          </span>
+                        </label>
+                      )}
+                    </form>
+                  )}
+                </div>
+                {preferences.error && (
+                  <p role="alert" className="px-2 pt-1 text-xs text-error">
+                    {preferences.error.message}
+                  </p>
                 )}
-              </form>
-            )}
-          </div>
-          {preferences.error && (
-            <p role="alert" className="px-2 pt-1 text-xs text-error">
-              {preferences.error.message}
-            </p>
-          )}
-        </div>
-      )}
+              </div>
+            )
+      }
       selectedModel={config.model}
       displayModelLabel={modelName}
       profileName={activeProfile?.name}
-      agents={agents}
+      agents={assistant ? [config.agent] : agents}
       choices={choices}
       descriptions={
         new Map(
@@ -397,6 +404,7 @@ export function ChatAgentModelPicker() {
       note={note}
       started={started}
       onAgent={(agent) => {
+        if (assistant) return false;
         if (agent === config.agent) return false;
         if (started) {
           chat.startAgentConversation(agent);
@@ -409,8 +417,8 @@ export function ChatAgentModelPicker() {
         setSavingModel(true);
         void chat.changeModel(model).finally(() => setSavingModel(false));
       }}
-      hasEfforts={(model) => effortsFor(model).length > 0}
-      efforts={effortChoices}
+      hasEfforts={(model) => !assistant && effortsFor(model).length > 0}
+      efforts={assistant ? [] : effortChoices}
       effort={effortValue}
       onEffort={(value) => {
         const next = withAgentEffort(config, value);
