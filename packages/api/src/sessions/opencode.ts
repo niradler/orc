@@ -369,6 +369,12 @@ const BackgroundResult = z.object({
   }),
   text: z.string(),
 });
+function backgroundText(text: string) {
+  return text
+    .replace(/^<background-result\b[^>]*>/, "")
+    .replace(/<\/background-result>\s*$/, "")
+    .trim();
+}
 const BackgroundTool = z
   .object({
     metadata: z.object({ sessionID: z.string().min(1) }),
@@ -540,15 +546,38 @@ export async function opencodeTranscriptBytes(
     // The launcher only reports that work started. The later synthetic message
     // carries the actual result and is otherwise omitted from chat history.
     const results = new Map<string, string>();
+    const childResults = new Map<string, Map<string, string>>();
     for (const row of messages) {
       if (row.mtype !== "synthetic") continue;
       const result = BackgroundResult.safeParse(safeJson(row.mdata));
       if (!result.success) continue;
-      const text = result.data.text
-        .replace(/^<background-result\b[^>]*>/, "")
-        .replace(/<\/background-result>\s*$/, "")
-        .trim();
+      const text = backgroundText(result.data.text);
       if (text) results.set(result.data.metadata.childID, text);
+    }
+    // OpenCode delivers a grandchild's result to its immediate parent only.
+    // Follow native ownership rather than trusting IDs from tool text.
+    if (results.size) {
+      const nested = await queryTable<{ branch: string; data: string }>(
+        runtime,
+        dbPath,
+        `WITH RECURSIVE children(id, branch) AS (
+          SELECT id, id FROM session_v2 WHERE parent_id = '${sessionId}'
+          UNION
+          SELECT s.id, c.branch FROM session_v2 s JOIN children c ON s.parent_id = c.id
+        )
+        SELECT c.branch, m.data FROM children c
+        JOIN session_message m ON m.session_id = c.id
+        WHERE m.type = 'synthetic' ORDER BY m.time_created, m.seq`,
+      );
+      for (const row of nested) {
+        const result = BackgroundResult.safeParse(safeJson(row.data));
+        if (!result.success) continue;
+        const text = backgroundText(result.data.text);
+        if (!text) continue;
+        const branch = childResults.get(row.branch) ?? new Map<string, string>();
+        branch.set(result.data.metadata.childID, text);
+        childResults.set(row.branch, branch);
+      }
     }
     for (const parts of partsByMessage.values()) {
       for (const part of parts) {
@@ -556,7 +585,12 @@ export async function opencodeTranscriptBytes(
         const state = BackgroundTool.safeParse(part.state);
         if (!state.success) continue;
         const output = results.get(state.data.metadata.sessionID);
-        if (output) part.state = { ...state.data, output };
+        if (!output) continue;
+        const nested = childResults.get(state.data.metadata.sessionID);
+        part.state = {
+          ...state.data,
+          output: nested ? [...new Set([output, ...nested.values()])].join("\n\n") : output,
+        };
       }
     }
     const v2Lines: string[] = [];

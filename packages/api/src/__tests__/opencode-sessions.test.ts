@@ -781,6 +781,41 @@ test("should read OpenCode 2.5 session_part rows when inline content is empty", 
     pendingHuman: true,
     waitingFor: { reason: "question", tool: null },
   });
+
+  const nested = new Database(partsPath);
+  for (const [id, parent] of [
+    ["ses_child", "ses_parts"],
+    ["ses_leaf", "ses_child"],
+    ["ses_other", "ses_ask"],
+  ] as const) {
+    nested.run("INSERT INTO session_v2 VALUES (?, ?, '/work/parts', ?, ?, ?, 0, 0, 0)", [
+      id,
+      parent,
+      id,
+      now - 4000,
+      now - 2000,
+    ]);
+  }
+  for (const [parent, id, text] of [
+    ["ses_child", "ses_leaf", "Leaf answer"],
+    ["ses_other", "ses_private", "Unrelated"],
+  ] as const) {
+    nested.run("INSERT INTO session_message VALUES (?, ?, 'synthetic', 1, ?, ?)", [
+      id,
+      parent,
+      now - 1200,
+      JSON.stringify({
+        metadata: { source: "subagent", childID: id, state: "completed" },
+        text: `<background-result kind="subagent">\n${text}\n</background-result>`,
+      }),
+    ]);
+  }
+  nested.close();
+  const updated = await opencodeTranscriptBytes(runtime, partsPath, "ses_parts");
+  const refreshed = await readTranscriptBytes(updated, "opencode", "nested-result", {});
+  expect(refreshed.turns[1]?.blocks.at(-1)).toMatchObject({
+    result: "Late child answer\n\nLeaf answer",
+  });
 });
 
 test("should reject a session id that could escape the SQL literal", async () => {
