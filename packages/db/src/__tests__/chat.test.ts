@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { ChatStore, installChat } from "../chat.js";
 
 test("chat summaries retain identity without exposing content and tolerate legacy or corrupt JSON", () => {
@@ -285,6 +285,11 @@ test("related session ids reach a subagent's parent and the chats that show eith
     thread.run("parent-chat", JSON.stringify({ backend: "codex-cli", runtimeId: "parent-native" }));
     thread.run("child-chat", JSON.stringify({ sourceId: "child" }));
     thread.run("unrelated", JSON.stringify({ backend: "codex-cli", runtimeId: "elsewhere" }));
+    thread.run(
+      "other-host",
+      JSON.stringify({ backend: "codex", runtimeId: "agent-child", host: "remote" }),
+    );
+    thread.run("other-backend", JSON.stringify({ backend: "claude", runtimeId: "agent-child" }));
     const store = new ChatStore(db);
     expect(new Set(store.relatedSessionIds([], ["/t/child.jsonl"]))).toEqual(
       new Set(["child", "agent-child", "parent-native", "parent", "parent-chat", "child-chat"]),
@@ -292,6 +297,38 @@ test("related session ids reach a subagent's parent and the chats that show eith
     expect(new Set(store.relatedSessionIds(["nested"], []))).toEqual(
       new Set(["nested", "agent-nested", "agent-child", "child", "parent-native", "child-chat"]),
     );
+  } finally {
+    db.close();
+  }
+});
+
+test("activity searches both chat indexes after upgrade and tracks identity changes", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec(`CREATE TABLE chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE gateway_sessions (id TEXT PRIMARY KEY, backend TEXT, runtime_session_id TEXT, parent_session_id TEXT, execution_host TEXT, transcript_path TEXT);
+      INSERT INTO gateway_sessions VALUES ('s', 'codex', 'r', NULL, NULL, NULL), ('local', 'codex', NULL, NULL, NULL, NULL);
+      INSERT INTO chat_threads VALUES ('broken', 'Chat', 1, '{'), ('both', 'Chat', 2, '{"sourceId":"s","runtimeId":"r","backend":"codex"}')`);
+    installChat(db);
+    installChat(db);
+    const store = new ChatStore(db);
+    const queries = spyOn(db, "query");
+    expect(store.relatedSessionIds(["s"], [])).toEqual(["s", "r", "both"]);
+    const sql = queries.mock.calls.find(([query]) => query.includes("FROM chat_threads"))?.[0];
+    queries.mockRestore();
+    expect(sql).toBeDefined();
+    const plan = db
+      .query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${sql}`)
+      .all("s", "r")
+      .map((row) => row.detail)
+      .join("\n");
+    expect(plan).toContain("SEARCH chat_threads USING INDEX chat_threads_source_idx");
+    expect(plan).toContain("SEARCH chat_threads USING INDEX chat_threads_runtime_idx");
+    expect(plan).not.toContain("SCAN chat_threads");
+    db.exec(`UPDATE chat_threads SET data='{"sourceId":"local"}' WHERE id='both'`);
+    expect(store.relatedSessionIds(["s"], [])).toEqual(["s", "r"]);
+    expect(store.relatedSessionIds(["local"], [])).toEqual(["local", "both"]);
+    expect(store.relatedSessionIds(["unknown"], [])).toEqual([]);
   } finally {
     db.close();
   }
