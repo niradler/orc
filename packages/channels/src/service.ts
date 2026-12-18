@@ -344,7 +344,7 @@ export class ChannelService {
     this.connectionFailures.delete(id);
     this.restarts.delete(id);
     this.forced.delete(id);
-    const prefix = `${JSON.stringify(id).slice(0, -1)},`;
+    const prefix = `${JSON.stringify([id]).slice(0, -1)},`;
     for (const key of this.quotas.keys()) if (key.startsWith(prefix)) this.quotas.delete(key);
     for (const key of this.turnEpoch.keys()) if (key.startsWith(prefix)) this.turnEpoch.delete(key);
     changes.publish("channels");
