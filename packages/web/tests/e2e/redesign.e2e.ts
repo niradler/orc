@@ -134,11 +134,13 @@ test("Codex chat streams and keeps history while switching between desktop and m
   );
   await page.getByRole("button", { name: "Close chat", exact: true }).click();
   await expect(page.getByTestId("chat-panel")).toBeHidden();
-  // Below 1280px the chat button opens the Chat page, and the side chat and the
+  // Below 1280px the Chat navigation opens the Chat page, and the side chat and the
   // Chat page hold independent sessions: the closed side chat is not carried over.
   await page.setViewportSize({ width: 390, height: 844 });
-  await openChatSurface(page);
+  await page.getByTestId("mobile-nav-open").click();
+  await page.getByTestId("mobile-nav-drawer").getByTestId("nav-chat").click();
   await expect(page.getByTestId("session-home")).toBeVisible();
+  await expect(page.getByTestId("session-home")).not.toContainText(marker);
   // The phone chat page has no close button: Back returns to the page that opened it.
   await page.goBack();
   await expect(page.getByTestId("session-home")).toHaveCount(0);
