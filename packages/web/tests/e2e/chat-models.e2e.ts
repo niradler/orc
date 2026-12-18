@@ -446,6 +446,7 @@ test("closing an idle chat during a failed model save restores the saved choice"
     hold.resolve();
   }
   await response;
+  await page.getByTestId("chat-session-hidden").click();
   await row.click();
   await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
   await expect(page.getByTestId("chat-model-current")).toHaveText("First model");

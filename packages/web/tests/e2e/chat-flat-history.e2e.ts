@@ -447,7 +447,7 @@ test("loading older history preserves one descending list and does not pin an ol
 });
 
 for (const width of [1440, 390]) {
-  test(`a closed session needing input stays visible in the same flat history at ${width}px`, async ({
+  test(`removing a session needing input hides it until hidden sessions are shown at ${width}px`, async ({
     page,
   }, testInfo) => {
     const config = ChatSettingsSchema.parse({ agent: "codex" });
@@ -514,6 +514,8 @@ for (const width of [1440, 390]) {
       "needs-you",
     );
     await pending.getByTestId("chat-tab-close").click();
+    await expect(pending).toHaveCount(0);
+    await page.getByTestId("chat-session-hidden").click();
     await expect(pending).toBeVisible();
     await expect(pending).toHaveAttribute("data-history-open", "false");
     await expect(pending.getByTestId("chat-session-status")).toHaveAttribute(

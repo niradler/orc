@@ -120,6 +120,20 @@ test("a chat whose session was hidden leaves the list unless hidden sessions are
   expect(await ids("?include_hidden=true")).toContain(id);
 });
 
+test("a chat hidden directly leaves the list unless hidden sessions are asked for", async () => {
+  const sqlite = getSqlite();
+  const id = crypto.randomUUID();
+  sqlite
+    .query("INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, 1, ?)")
+    .run(id, "Hidden chat", JSON.stringify({ hidden: true }));
+  const ids = async (query: string) =>
+    (
+      (await (await req(app, "GET", `/chat/threads${query}`)).json()).threads as { id: string }[]
+    ).map((thread) => thread.id);
+  expect(await ids("")).not.toContain(id);
+  expect(await ids("?include_hidden=true")).toContain(id);
+});
+
 test("every saved chat is listed, not only the newest hundred", async () => {
   const insert = getSqlite().query(
     "INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, ?, '{}')",

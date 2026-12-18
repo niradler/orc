@@ -90,6 +90,7 @@ export function useUpdateLiveSession() {
       qc.invalidateQueries({ queryKey: ["sessions"] });
       qc.invalidateQueries({ queryKey: ["chat-resume-sessions"] });
       qc.invalidateQueries({ queryKey: ["chat-threads"] });
+      qc.invalidateQueries({ queryKey: ["chat-resume-archive"] });
     },
   });
 }
