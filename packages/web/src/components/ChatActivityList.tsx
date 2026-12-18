@@ -277,7 +277,7 @@ export function ChatActivityList({
   // The window belongs to this turn only: the fold instance is the message's.
   const [showAll, setShowAll] = useState(false);
   const windowed = windowChatItems(visible, showAll);
-  if (!items.length && outcome !== "stopped" && outcome !== "failed") return null;
+  if (!items.length && outcome !== "stopped") return null;
   const summary = foldSummary(fold, live, outcome);
   const update = (next: ActivityPrefs) => {
     setPrefs(next);

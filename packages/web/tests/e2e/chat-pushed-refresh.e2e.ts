@@ -235,6 +235,59 @@ for (const width of [1440, 390]) {
   });
 }
 
+test("a Codex turn running in its own agent queues messages for that session", async ({ page }) => {
+  const state: SessionState = {
+    changed: false,
+    running: false,
+    queued: [],
+    live: { id: "live-codex", agent: "codex", status: "running" },
+  };
+  const inbox: Record<string, unknown>[] = [];
+  await page.route("**/api/sessions/live/live-codex/messages", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: inbox } });
+    const { body } = route.request().postDataJSON() as { body: string };
+    const message = {
+      id: `msg-${inbox.length + 1}`,
+      project_id: null,
+      target_session_id: "live-codex",
+      target_native_id: "native-runtime",
+      target_backend: "codex",
+      sender_kind: "human",
+      sender_session_id: null,
+      sender_native_id: null,
+      sender_backend: null,
+      sender_label: "human relay (ORC web)",
+      body,
+      position: inbox.length,
+      hop: 0,
+      state: "queued",
+      delivered_via: null,
+      delivery_error: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      delivered_at: null,
+    };
+    inbox.push(message);
+    return route.fulfill({ json: { message, target: { id: "live-codex" } } });
+  });
+  const chat = await openPushedChat(page, "codex", state, reply("Codex finished"));
+  const input = page.getByTestId("chat-input");
+  const send = page.getByTestId("chat-send-button");
+  await expect(page.getByTestId("chat-agent-running")).toContainText("Running in its own agent");
+  await input.fill("Check the queued work");
+  await expect(send).toBeEnabled();
+  await expect(send).toHaveAccessibleName("Queue for its next safe point");
+  await input.press("Enter");
+  await expect.poll(() => inbox.length).toBe(1);
+  expect(inbox[0]?.body).toBe("Check the queued work");
+  await expect(input).toHaveValue("");
+  await expect(page.getByTestId("session-messages")).toContainText("1 queued");
+  state.live = { id: "live-codex", agent: "codex", status: "idle" };
+  await chat.pushSessions();
+  await expect(page.getByTestId("chat-agent-running")).toHaveCount(0);
+  await expect(send).toHaveAccessibleName("Send message");
+});
+
 test("an agent without a delivery hook blocks sending while it runs", async ({ page }) => {
   const state: SessionState = {
     changed: false,
