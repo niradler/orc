@@ -301,9 +301,57 @@ export interface PreviewImportSource {
   name: string;
   sites: string[];
 }
+export interface PreviewStoreCapabilities {
+  cookies: boolean;
+  bookmarks: boolean;
+  history: boolean;
+  passwords: boolean;
+}
+export interface PreviewStoreProfile {
+  id: string;
+  name: string;
+  /** Set when source cookies cannot be imported directly on this platform. */
+  blockedReason?: string;
+  capabilities: PreviewStoreCapabilities;
+}
 export interface PreviewImportResult {
   imported: number;
   skipped: number;
+}
+export interface PreviewBookmark {
+  id: string;
+  title: string;
+  url: string;
+  folder?: string;
+}
+export interface PreviewHistoryEntry {
+  id: string;
+  title: string;
+  url: string;
+  visitedAt: number;
+}
+/** Saved logins expose only metadata to the renderer; password values stay in the main process. */
+export interface PreviewSavedLogin {
+  id: string;
+  origin: string;
+  username: string;
+}
+export interface PreviewBrowserData {
+  bookmarks: PreviewBookmark[];
+  history: PreviewHistoryEntry[];
+  logins: PreviewSavedLogin[];
+}
+export interface PreviewBrowserImportKinds {
+  bookmarks: boolean;
+  history: boolean;
+  passwords: boolean;
+}
+export interface PreviewBrowserImportResult {
+  bookmarks: number;
+  history: number;
+  passwords: number;
+  skipped: number;
+  warnings?: string[];
 }
 
 /** Parse chat destinations without treating Windows drive letters as URI protocols. */

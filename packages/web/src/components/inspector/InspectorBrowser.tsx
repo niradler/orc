@@ -12,9 +12,9 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { getApiUrl } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
+import { BrowserDataDialog } from "@/components/BrowserDataDialog";
 import { CodeEditor } from "@/components/CodeEditor";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -156,7 +156,8 @@ function FilePane({ tab }: { tab: PreviewFileTab }) {
 export function InspectorBrowser(): ReactNode {
   const preview = useDesktopPreview();
   const panel = useRef<HTMLDivElement>(null);
-  const navigate = useNavigate();
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [dataOpen, setDataOpen] = useState(false);
   const state = preview?.browser.state ?? null;
   const dialog = state?.dialog ?? null;
   const dialogSession = dialog && state ? state.session_id : null;
@@ -249,7 +250,7 @@ export function InspectorBrowser(): ReactNode {
       {selected ? (
         <FilePane key={selected.id} tab={selected} />
       ) : (
-        <Popover>
+        <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
           {dialog && (
             <div
               role="alertdialog"
@@ -473,9 +474,12 @@ export function InspectorBrowser(): ReactNode {
                   type="button"
                   className={button}
                   data-testid="preview-browser-import"
-                  onClick={() => navigate("/settings?settingsSection=general")}
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    setDataOpen(true);
+                  }}
                 >
-                  Import logins…
+                  Browser data…
                 </button>
               </div>
               <span className="text-muted-foreground">Display</span>
@@ -602,6 +606,14 @@ export function InspectorBrowser(): ReactNode {
           </div>
         </Popover>
       )}
+      <BrowserDataDialog
+        open={dataOpen}
+        onOpenChange={setDataOpen}
+        profileId={browser.profileId}
+        targetLabel={profileLabel(browser.profileId, browser.profiles)}
+        sessionId={browser.sessionId}
+        onOpenUrl={(url) => browser.open(url)}
+      />
     </div>
   );
 }

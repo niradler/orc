@@ -33,7 +33,6 @@ interface BrowserPage {
   state: PreviewBrowserState;
   allowed: boolean;
   generation: number;
-  temporaryPartition: string;
   pendingMutations: number;
   pendingReads: number;
   interrupted: boolean;
@@ -181,12 +180,7 @@ export class PreviewBrowser {
         throw new Error("Close unused browser tabs before opening more (8 per chat, 24 total)");
       tabId ??= randomUUID();
       const profile = this.profile(id);
-      let temporaryPartition = this.temporaryPartitions.get(id);
-      if (!temporaryPartition) {
-        temporaryPartition = `orc-preview-${randomUUID()}`;
-        this.temporaryPartitions.set(id, temporaryPartition);
-      }
-      const isolated = session.fromPartition(profile.partition ?? temporaryPartition);
+      const isolated = session.fromPartition(profile.partition ?? this.temporaryPartition(id));
       if (!PreviewBrowser.securedSessions.has(isolated)) {
         isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
         isolated.setPermissionCheckHandler(() => false);
@@ -235,7 +229,6 @@ export class PreviewBrowser {
         state,
         allowed: this.permissions.get(id) ?? false,
         generation: 0,
-        temporaryPartition,
         pendingMutations: 0,
         pendingReads: 0,
         interrupted: false,
@@ -423,6 +416,68 @@ export class PreviewBrowser {
     else if (action === "forward" && history.canGoForward()) history.goForward();
     else if (action === "reload") page.contents.reload();
   }
+  pageOrigin(id: string, tabId?: string): string {
+    const page = this.page(id, tabId);
+    if (page.interrupted || page.contents.isDestroyed() || page.contents.isCrashed())
+      throw new Error("Browser tab is unavailable. Reload it and try again.");
+    try {
+      const url = new URL(page.state.url);
+      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error();
+      return url.origin;
+    } catch {
+      throw new Error("Open the saved login's site in this browser tab first.");
+    }
+  }
+  async fillLogin(
+    id: string,
+    expectedOrigin: string,
+    username: string,
+    password: string,
+  ): Promise<void> {
+    const page = this.page(id);
+    if (this.pageOrigin(id) !== expectedOrigin)
+      throw new Error("Open the saved login's site in this browser tab first.");
+    const generation = page.generation;
+    const assertAllowed = () => {
+      if (
+        page.interrupted ||
+        page.generation !== generation ||
+        page.contents.isDestroyed() ||
+        this.pageOrigin(id) !== expectedOrigin
+      )
+        throw new Error("Open the saved login's site in this browser tab first.");
+    };
+    assertAllowed();
+    const script = `(() => {
+  const username = ${JSON.stringify(username)};
+  const password = ${JSON.stringify(password)};
+  const visible = (input) => input.getClientRects().length > 0 && getComputedStyle(input).visibility !== "hidden" && !input.disabled && !input.readOnly;
+  const inputs = [...document.querySelectorAll("input")];
+  const passwordInput = inputs.find((input) => input.type === "password" && visible(input));
+  if (!passwordInput) return false;
+  const form = passwordInput.form;
+  const names = inputs.filter((input) => input !== passwordInput && visible(input) && ["text", "email", "tel", ""].includes(input.type) && (!form || input.form === form));
+  const usernameInput = names[names.length - 1];
+  const set = (input, value) => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    if (descriptor?.set) descriptor.set.call(input, value);
+    else input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  if (username && usernameInput) set(usernameInput, username);
+  set(passwordInput, password);
+  (username && usernameInput ? usernameInput : passwordInput).focus();
+  return true;
+})()`;
+    const result = await this.bounded(
+      page.contents.executeJavaScriptInIsolatedWorld(999, [{ code: script }], true),
+      assertAllowed,
+      3000,
+    );
+    assertAllowed();
+    if (result !== true) throw new Error("No saved login form was found on this page.");
+  }
   allow(id: string, enabled: boolean): void {
     this.permissions.set(id, enabled);
     for (const page of this.pages.values())
@@ -515,6 +570,15 @@ export class PreviewBrowser {
     const state = this.state(next);
     this.publish(state);
     return state;
+  }
+  /** The session's temporary cookie jar; login imports and pages share the same partition. */
+  temporaryPartition(id: string): string {
+    let partition = this.temporaryPartitions.get(id);
+    if (!partition) {
+      partition = `orc-preview-${randomUUID()}`;
+      this.temporaryPartitions.set(id, partition);
+    }
+    return partition;
   }
   closeSession(id: string): void {
     for (const [tabId, page] of this.pages)

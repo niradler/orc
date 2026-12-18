@@ -67,6 +67,60 @@ export async function mockPreviewBridge(page: Page, initialBrowser?: PreviewBrow
             },
             control: async () => ({}),
             upload: async () => ({}),
+            importStores: async () => [
+              {
+                id: "11111111-1111-4111-8111-111111111111",
+                name: "Chrome · Default",
+                blockedReason:
+                  "Chrome on Windows uses app-bound cookie encryption, so ORC cannot copy this profile's cookies from its files. Use the live-browser connection below for logins. Bookmarks, history and saved passwords can still be imported directly.",
+                capabilities: { cookies: true, bookmarks: true, history: true, passwords: true },
+              },
+            ],
+            discoverStore: async () => ({
+              id: "22222222-2222-4222-8222-222222222222",
+              name: "Chrome · Default",
+              sites: ["https://docs.example.com"],
+            }),
+            discoverImport: async () => ({
+              id: "22222222-2222-4222-8222-222222222222",
+              name: "Chrome",
+              sites: ["https://docs.example.com"],
+            }),
+            transferImport: async () => ({ imported: 1, skipped: 0 }),
+            importBrowserData: async (...args: unknown[]) => {
+              commands.push(["importBrowserData", ...args]);
+              return { bookmarks: 1, history: 1, passwords: 1, skipped: 0 };
+            },
+            browserData: async () => ({
+              bookmarks: [
+                {
+                  id: "33333333-3333-4333-8333-333333333333",
+                  title: "Docs",
+                  url: "https://docs.example.com/",
+                  folder: "Bookmarks bar",
+                },
+              ],
+              history: [
+                {
+                  id: "44444444-4444-4444-8444-444444444444",
+                  title: "Docs",
+                  url: "https://docs.example.com/",
+                  visitedAt: 1700000000000,
+                },
+              ],
+              logins: [
+                {
+                  id: "55555555-5555-4555-8555-555555555555",
+                  origin: "https://docs.example.com",
+                  username: "alice",
+                },
+              ],
+            }),
+            clearBrowserData: async () => {},
+            fillLogin: async (...args: unknown[]) => {
+              commands.push(["fillLogin", ...args]);
+            },
+            cancelImport: async () => {},
             pageDialog: async () => {},
             externalUrl: async (...args: unknown[]) => {
               commands.push(["externalUrl", ...args]);
