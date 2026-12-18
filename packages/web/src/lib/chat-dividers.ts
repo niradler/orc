@@ -46,10 +46,19 @@ function sectionsFor(messages: ChatMessage[], boundaries: Boundary[]) {
       offset = end;
     };
     let time = message.turn?.startedAt ?? message.timestamp;
+    const hasOffsets = message.activity?.some(
+      (item) => "contentOffset" in item && item.contentOffset !== undefined,
+    );
     for (const item of message.activity ?? []) {
       if ("startedAt" in item && item.startedAt !== undefined) time = item.startedAt;
       if ("contentOffset" in item && item.contentOffset !== undefined) append(item.contentOffset);
-      else if (messages.length === 1 && !offset && boundaries[0] && time >= boundaries[0].at)
+      else if (
+        !hasOffsets &&
+        messages.length === 1 &&
+        !offset &&
+        boundaries[0] &&
+        time >= boundaries[0].at
+      )
         append(message.content.length);
       advance(time, item.id);
       if (isMarker(item)) continue;

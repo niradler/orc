@@ -81,3 +81,33 @@ test("a retained marker in a long turn does not steal the earlier boundary", () 
   const sections = chatDividers([m], [compact(105), compact(130)]).inline.get(m.id);
   expect(sections?.map((s) => s.activity.map((a) => a.id))).toEqual([[], ["one"], ["two"]]);
 });
+
+test("a child after an offset-zero compaction stays before the final answer", () => {
+  const marker = appendChatActivity(
+    [],
+    { type: "system_status", text: "Context compacted." },
+    0,
+    120,
+  );
+  const activity = appendChatActivity(
+    marker,
+    {
+      type: "subagent",
+      data: { id: "child", status: "running", startedAt: 150, activity: [] },
+    },
+    0,
+    150,
+  );
+  const answer: ChatMessage = {
+    id: "reply",
+    role: "assistant",
+    timestamp: 200,
+    content: "AFTER",
+    activity,
+  };
+  const sections = chatDividers([answer]).inline.get(answer.id);
+  expect(sections?.map((s) => [s.divider?.type, s.activity.map((a) => a.id), s.content])).toEqual([
+    [undefined, [], ""],
+    ["compact", ["child"], "AFTER"],
+  ]);
+});
