@@ -54,6 +54,16 @@ export function usePinnedScroll({
     toBottom();
   }, [setPinned, toBottom]);
 
+  const revealMessage = useCallback(
+    (element: HTMLElement) => {
+      // ResizeObserver can fire before the scroll event from a history jump.
+      // Release the bottom lock synchronously or it can undo the jump.
+      setPinned(false);
+      element.scrollIntoView({ block: "center" });
+    },
+    [setPinned],
+  );
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: resetKey marks a thread switch
   useLayoutEffect(() => {
     pinnedRef.current = true;
@@ -127,6 +137,7 @@ export function usePinnedScroll({
     pinned,
     newCount: pinned ? 0 : Math.max(0, count - releasedAt),
     pinToBottom,
+    revealMessage,
     keepPosition,
     element,
     viewportRef,

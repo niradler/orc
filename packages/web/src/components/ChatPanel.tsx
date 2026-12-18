@@ -870,7 +870,7 @@ export function ChatPanel({
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
   });
-  useInventoryJump(scroll.element, {
+  useInventoryJump(scroll.element, scroll.revealMessage, {
     thread,
     messages,
     loadingHistory,

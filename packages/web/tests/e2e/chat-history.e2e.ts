@@ -74,6 +74,9 @@ for (const width of [1440, 390]) {
     await expect(page.getByText("Saved turn 2.", { exact: true })).toBeInViewport();
     await expect(rows).toHaveCount(140);
     await expect(page.getByTestId("chat-load-older")).toHaveCount(0);
+    await expect(viewport).toHaveAttribute("data-pinned", "false");
+    await page.setViewportSize({ width, height: 780 });
+    await expect(page.getByText("Saved turn 2.", { exact: true })).toBeInViewport();
     const input = page.getByTestId("chat-input").filter({ visible: true });
     await input.fill("Keep this draft");
     const select = async (title: string) => {
