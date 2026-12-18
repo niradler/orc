@@ -446,3 +446,69 @@ test("first-send recovery verifies the user ID even with escaped JSON or mislead
     db.close();
   }
 });
+
+test("Assistant lookups filter indexed owners before reading conversation bodies", () => {
+  const db = new Database(":memory:");
+  try {
+    installChat(db);
+    const store = new ChatStore(db);
+    const insert = db.query("INSERT INTO chat_threads VALUES (?, 'History', ?, ?)");
+    insert.run("broken", 9, "{");
+    const root = crypto.randomUUID();
+    const head = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    for (const [index, id] of [root, head, other].entries()) {
+      insert.run(
+        id,
+        index + 1,
+        JSON.stringify({
+          id,
+          title: "History",
+          updatedAt: index + 1,
+          config: { agent: "codex", model: "default" },
+          backend: "codex-cli",
+          host: null,
+          cwd: "/demo",
+          runtimeId: null,
+          sourceId: null,
+          messages: [
+            {
+              id: crypto.randomUUID(),
+              role: "user",
+              timestamp: 1,
+              content: id === root ? "Original question" : "Continuation",
+            },
+          ],
+          assistant: {
+            id: id === other ? "other" : "assistant",
+            startedOrder: index + 1,
+            ...(id === head ? { previous: root } : {}),
+          },
+        }),
+      );
+    }
+    const queries = spyOn(db, "query");
+    expect(store.latestAssistant()?.id).toBe(head);
+    expect(store.assistantConversations("assistant")).toEqual([
+      { id: head, updatedAt: 2, title: "Original question" },
+    ]);
+    expect(new Set(store.assistantIds())).toEqual(new Set([root, head]));
+    expect(() => store.activateAssistant("assistant", root)).toThrow("Conversation unavailable");
+    const reads = queries.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => sql.includes("$.assistant.id"));
+    queries.mockRestore();
+    expect(reads.length).toBeGreaterThanOrEqual(5);
+    for (const sql of reads) {
+      const params = sql.includes("$.assistant.previous') = ?")
+        ? ["assistant", root]
+        : ["assistant"];
+      const plan = db
+        .query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...params);
+      expect(plan.some((row) => row.detail.includes("INDEX chat_threads_summary_idx"))).toBe(true);
+    }
+  } finally {
+    db.close();
+  }
+});
