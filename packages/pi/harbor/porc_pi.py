@@ -11,11 +11,13 @@ from harbor.models.agent.context import AgentContext
 
 DOCKER_TOOLS = Path(__file__).resolve().parent / "docker-tools.ts"
 USAGE_GUARD = Path(__file__).resolve().parents[1] / "dev" / "extra-usage-guard.ts"
+CHECKPOINT = Path(__file__).resolve().parents[1] / "extensions" / "context-checkpoint.ts"
 PI = "pi.cmd" if os.name == "nt" else "pi"
 
 
 class HostPi(Pi):
     PORC_ENV: ClassVar[dict[str, str]] = {"PORC_DISABLED": "true"}
+    EXTENSIONS: ClassVar[tuple[Path, ...]] = (DOCKER_TOOLS, USAGE_GUARD)
 
     async def setup(self, environment: BaseEnvironment) -> None:
         return None
@@ -35,26 +37,33 @@ class HostPi(Pi):
         session_dir = self.logs_dir.resolve() / self._SESSIONS_DIRECTORY
         session_dir.mkdir(parents=True, exist_ok=True)
         cwd = os.path.realpath(tempfile.mkdtemp(prefix="harbor-pi-"))
+        try:
+            with open(self.logs_dir / self._OUTPUT_FILENAME, "wb") as out:
+                for turn, text in enumerate(instruction.split("\n<<<TURN>>>\n")):
+                    await self._turn(text, turn > 0, session_dir, cwd, env, out)
+        finally:
+            shutil.rmtree(cwd, ignore_errors=True)
+
+    async def _turn(self, text: str, resume: bool, session_dir: Path, cwd: str, env: dict, out) -> None:
         proc = await asyncio.create_subprocess_exec(
             "fnm", "exec", "--using=24", PI, "--print", "--mode", "json",
-            "--session-dir", str(session_dir), "-e", str(DOCKER_TOOLS), "-e", str(USAGE_GUARD),
+            "--session-dir", str(session_dir), *(["--continue"] if resume else []),
+            *(arg for ext in self.EXTENSIONS for arg in ("-e", str(ext))),
             cwd=cwd, env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT, limit=1 << 26,
         )
         try:
-            proc.stdin.write(instruction.encode())
+            proc.stdin.write(text.encode())
             proc.stdin.close()
-            with open(self.logs_dir / self._OUTPUT_FILENAME, "wb") as out:
-                async for line in proc.stdout:
-                    if b'"type":"message_update"' not in line:
-                        out.write(line)
-                        out.flush()
+            async for line in proc.stdout:
+                if b'"type":"message_update"' not in line:
+                    out.write(line)
+                    out.flush()
             await proc.wait()
         finally:
             if proc.returncode is None:
                 proc.kill()
-            shutil.rmtree(cwd, ignore_errors=True)
 
     async def _container(self, environment: BaseEnvironment) -> str:
         from harbor.environments.docker.docker import (
@@ -77,3 +86,8 @@ class HostPi(Pi):
 
 class HostPorcPi(HostPi):
     PORC_ENV: ClassVar[dict[str, str]] = {"PORC_PROJECT": "harbor-eval", "PORC_HEADLESS_WRITES": "true"}
+
+
+class HostPorcPiCheckpoint(HostPorcPi):
+    PORC_ENV: ClassVar[dict[str, str]] = {**HostPorcPi.PORC_ENV, "PORC_CONTEXT_MODE": "managed"}
+    EXTENSIONS: ClassVar[tuple[Path, ...]] = (DOCKER_TOOLS, USAGE_GUARD, CHECKPOINT)
