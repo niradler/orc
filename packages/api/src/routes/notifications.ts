@@ -84,6 +84,7 @@ app.openapi(
     summary: "Mark current notifications read across clients",
     request: {
       query: z.object({
+        session_id: z.string().min(1).max(256).optional(),
         // Same sentinel as the list: `unassigned` marks notifications without a project.
         project_id: z.string().min(1).max(256).optional(),
       }),
@@ -91,9 +92,10 @@ app.openapi(
     responses: { 200: json(z.object({ ok: z.literal(true) })) },
   }),
   (c) => {
-    const { project_id } = c.req.valid("query");
+    const { project_id, session_id } = c.req.valid("query");
     store().markAllRead(
       project_id === undefined ? undefined : project_id === "unassigned" ? null : project_id,
+      session_id,
     );
     return c.json({ ok: true as const }, 200);
   },

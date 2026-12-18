@@ -12,13 +12,17 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { ArchiveResumeForm, ProjectGroup, SubagentList } from "@/components/ChatControls";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
-import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
+import {
+  SessionDetailsHint,
+  SessionHistoryDetails,
+  tapsDetailsHint,
+} from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
   AutomaticSessionIcon,
@@ -509,6 +513,7 @@ function MobileHistoryRow({
   const status = AGENT_STATES[state].label;
   const host = entryHost(entry);
   const model = sessionModelName(entry);
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -521,7 +526,7 @@ function MobileHistoryRow({
   const meta = [
     model ? null : agent ? agentDisplayName(agent) : null,
     project,
-    host ? host : entry.kind === "archive" ? null : "local",
+    host && host !== "local" ? host : null,
     activityWhen(entry.updatedAt),
   ]
     .filter(Boolean)
@@ -540,79 +545,81 @@ function MobileHistoryRow({
         selected ? "bg-surface-highest" : "hover:bg-surface",
       )}
     >
-      <ActionHelp
-        label={`${entry.title} · ${status}`}
-        description={<SessionHistoryDetails entry={entry} state={state} />}
+      <button
+        type="button"
+        data-testid={testId}
+        aria-current={selected ? "true" : undefined}
+        aria-label={`${entry.title} · ${status}${entry.automatic ? " · Automatically started session" : ""}`}
+        disabled={pending}
+        onClick={(event) => {
+          if (!tapsDetailsHint(event)) onSelect();
+        }}
+        onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setRowFocused(false)}
+        className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
       >
-        <button
-          type="button"
-          data-testid={testId}
-          aria-current={selected ? "true" : undefined}
-          aria-label={`${entry.title} · ${status}${entry.automatic ? " · Automatically started session" : ""}`}
-          disabled={pending}
-          onClick={onSelect}
-          className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
-        >
-          <span className="flex w-full min-w-0 items-center gap-2">
-            <ActionHelp label={`${agentDisplayName(agent)} session`}>
-              <AgentIcon
-                agent={agent}
-                data-testid="chat-session-provider"
-                data-provider={agent || "unknown"}
-                className="size-5 shrink-0 text-muted-foreground"
-              />
-            </ActionHelp>
-            <span className="min-w-0 flex-1 truncate text-[15px] leading-snug">
-              {query.trim().length >= 2 ? (
-                <Highlight text={entry.title} query={query} />
-              ) : (
-                entry.title
-              )}
-            </span>
-            {entry.automatic && <AutomaticSessionIcon />}
-            {terminal && (
-              <ActionHelp label="Terminal open">
-                <span
-                  data-testid="chat-session-terminal"
-                  className="inline-flex shrink-0 text-muted-foreground"
-                >
-                  <SquareTerminal size={13} aria-hidden="true" />
-                </span>
-              </ActionHelp>
-            )}
-            <StateBadge
-              state={state}
-              compact
-              context={agent || undefined}
-              testId="chat-session-status"
+        <span className="flex w-full min-w-0 items-center gap-2">
+          <ActionHelp label={`${agentDisplayName(agent)} session`}>
+            <AgentIcon
+              agent={agent}
+              data-testid="chat-session-provider"
+              data-provider={agent || "unknown"}
+              className="size-5 shrink-0 text-muted-foreground"
             />
-          </span>
-          <span className="flex w-full min-w-0 items-center gap-1.5 pl-7 text-xs text-muted-foreground">
-            {entry.kind === "native" && <SessionModeIcon mode={entry.session.permission_mode} />}
-            <span className="min-w-0 truncate">
-              {model && <span data-testid="chat-session-run">{model} · </span>}
-              {meta}
-            </span>
-            {entry.kind === "native" && <SessionRunChip session={entry.session} />}
-            <SubagentChip count={entry.subagents} />
-            {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
-              <span data-testid="handoff-ready" className="shrink-0 text-primary">
-                Ready to resume
-              </span>
+          </ActionHelp>
+          <span className="min-w-0 flex-1 truncate text-[15px] leading-snug">
+            {query.trim().length >= 2 ? (
+              <Highlight text={entry.title} query={query} />
+            ) : (
+              entry.title
             )}
-            {tab?.draft && <span className="shrink-0 text-warning">Draft</span>}
-            {entry.kind === "archive" && <span className="shrink-0">Import and resume</span>}
           </span>
-          {entry.snippets?.[0] && (
-            <span
-              data-testid="chat-session-snippet"
-              className="w-full truncate pl-7 text-xs text-muted-foreground"
-            >
-              <Highlight text={entry.snippets[0]} query={query} />
+          {entry.automatic && <AutomaticSessionIcon />}
+          {terminal && (
+            <ActionHelp label="Terminal open">
+              <span
+                data-testid="chat-session-terminal"
+                className="inline-flex shrink-0 text-muted-foreground"
+              >
+                <SquareTerminal size={13} aria-hidden="true" />
+              </span>
+            </ActionHelp>
+          )}
+          <StateBadge
+            state={state}
+            compact
+            context={agent || undefined}
+            testId="chat-session-status"
+          />
+        </span>
+        <span className="flex w-full min-w-0 items-center gap-1.5 pl-7 text-xs text-muted-foreground">
+          <SessionDetailsHint rowFocused={rowFocused}>
+            <SessionHistoryDetails entry={entry} state={state} />
+          </SessionDetailsHint>
+          {entry.kind === "native" && <SessionModeIcon mode={entry.session.permission_mode} />}
+          <span className="min-w-0 truncate">
+            {model && <span data-testid="chat-session-run">{model} · </span>}
+            {meta}
+          </span>
+          {entry.kind === "native" && <SessionRunChip session={entry.session} />}
+          <SubagentChip count={entry.subagents} />
+          {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
+            <span data-testid="handoff-ready" className="shrink-0 text-primary">
+              Ready to resume
             </span>
           )}
-        </button>
-      </ActionHelp>
+          {tab?.draft && <span className="shrink-0 text-warning">Draft</span>}
+          {entry.kind === "archive" && <span className="shrink-0">Import and resume</span>}
+        </span>
+        {entry.snippets?.[0] && (
+          <span
+            data-testid="chat-session-snippet"
+            className="w-full truncate pl-7 text-xs text-muted-foreground"
+          >
+            <Highlight text={entry.snippets[0]} query={query} />
+          </span>
+        )}
+      </button>
       {!(open && tab) && <span aria-hidden className="size-11 shrink-0" />}
       {open && tab && (
         <ActionHelp

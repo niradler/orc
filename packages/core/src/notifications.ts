@@ -40,6 +40,7 @@ export const NotificationInputSchema = z
     type: NotificationTypeSchema,
     source_key: z.string().min(1).max(500),
     source_id: z.string().min(1).max(256),
+    session_id: z.string().min(1).max(256).nullable().optional(),
     title: z.string().trim().min(1).max(200),
     body: z.string().max(500).default(""),
     level: z.enum(["needs-you", "done"]),
@@ -57,6 +58,7 @@ export const NotificationSchema = z.object({
   id: z.string(),
   type: NotificationTypeSchema,
   source_id: z.string(),
+  session_id: z.string().nullable().optional(),
   title: z.string(),
   body: z.string(),
   level: z.enum(["needs-you", "done"]),
@@ -100,14 +102,16 @@ export const NOTIFICATION_TYPES = [
   "agent.failed",
   "job.finished",
   "job.failed",
+  "monitor.finished",
+  "monitor.failed",
 ] as const;
 export const NotificationFilterSchema = z
   .object({
     enabled: z.boolean().default(false),
     types: z.array(NotificationTypeSchema).max(100).default([]),
     categories: z
-      .array(z.enum(["human", "agent", "job"]))
-      .max(3)
+      .array(z.enum(["human", "agent", "job", "monitor"]))
+      .max(4)
       .default([]),
     levels: z
       .array(z.enum(["needs-you", "done"]))

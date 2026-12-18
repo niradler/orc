@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Clock,
   MoreHorizontal,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -39,7 +41,9 @@ import { NotificationFeed, notificationInView } from "@/lib/notification-feed";
 import {
   getNotificationPrefs,
   playNeedsYouSound,
+  setNotificationPrefs,
   unlockNotificationSound,
+  useNotificationPrefs,
 } from "@/lib/notification-sound";
 import { formatRelative } from "@/lib/relative-time";
 import { sessionPath } from "@/lib/session-links";
@@ -56,6 +60,8 @@ const labels: Record<string, string> = {
   "agent.approval": "Approval",
   "agent.finished": "Agent finished",
   "agent.failed": "Agent failed",
+  "monitor.finished": "Monitor update",
+  "monitor.failed": "Monitor needs attention",
   "job.finished": "Job finished",
   "job.failed": "Job failed",
 };
@@ -172,6 +178,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   const [pulse, setPulse] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const feed = useRef(new NotificationFeed());
+  const soundedGroups = useRef(new Set<string>());
   const acknowledged = useRef(new Set<string>());
   const acknowledge = useRef<(items: readonly OrcNotification[]) => void>(() => {});
   const activeThreadId = pageOpen ? (pageTab.thread?.id ?? null) : null;
@@ -269,7 +276,11 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   acknowledge.current = (settled) => {
     for (const item of settled)
       update.mutate(
-        { id: item.id, read: true, dismissed: true },
+        {
+          id: item.id,
+          read: true,
+          ...(item.level === "done" && !item.requires_action ? { dismissed: true } : {}),
+        },
         { onError: () => acknowledged.current.delete(item.id) },
       );
   };
@@ -289,11 +300,41 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   useEffect(() => {
     const latest = query.data?.pages[0]?.notifications;
     if (!latest) return;
+    const pending = new Set(
+      latest
+        .filter((item) => !item.read_at && item.requires_action)
+        .map((item) => item.session_id ?? item.source_id),
+    );
+    for (const key of soundedGroups.current)
+      if (!pending.has(key)) soundedGroups.current.delete(key);
     feed.current.update(latest, Date.now());
   }, [query.data]);
 
+  const [focused, setFocused] = useState(
+    () => document.visibilityState !== "hidden" && document.hasFocus(),
+  );
   useEffect(() => {
-    if (document.visibilityState === "hidden" || !document.hasFocus()) return;
+    const onFocus = () => setFocused(document.visibilityState !== "hidden" && document.hasFocus());
+    window.addEventListener("blur", onFocus);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("blur", onFocus);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, []);
+  const { mutate: readSession } = useMutation({
+    mutationFn: api.notifications.markSessionRead,
+    onSuccess: () => client.invalidateQueries({ queryKey: ["notifications"] }),
+  });
+  useEffect(() => {
+    if (!focused) return;
+    for (const id of new Set([activeThreadId, sideThreadId, viewedSessionId, viewedSideSessionId]))
+      if (id) readSession(id);
+  }, [activeThreadId, sideThreadId, viewedSessionId, viewedSideSessionId, focused, readSession]);
+  useEffect(() => {
+    if (!focused) return;
     const view = {
       active: true,
       pathname: location.pathname,
@@ -307,7 +348,6 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     };
     const settled = items.filter(
       (item) =>
-        item.level === "done" &&
         !item.read_at &&
         !item.dismissed_at &&
         !acknowledged.current.has(item.id) &&
@@ -317,6 +357,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     for (const item of settled) acknowledged.current.add(item.id);
     acknowledge.current(settled);
   }, [
+    focused,
     items,
     location.pathname,
     location.search,
@@ -329,9 +370,11 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
+    let lastSound = 0;
+    const sounded = soundedGroups.current;
     const timer = window.setInterval(() => {
       const state = delivery.current;
-      const incoming = feed.current.flush(Date.now(), (item) => {
+      const batch = feed.current.flush(Date.now(), (item) => {
         if (document.visibilityState === "hidden" || !document.hasFocus()) return false;
         return notificationInView(item, {
           active: true,
@@ -345,25 +388,38 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
           requests: state.requests ?? undefined,
         });
       });
-      if (!incoming.length) return;
+      if (!batch.length) return;
+      const groups = new Map<string, OrcNotification>();
+      for (const item of batch) {
+        const key = item.session_id ?? item.source_id;
+        if (!groups.has(key) || item.requires_action) groups.set(key, item);
+      }
+      const incoming = [...groups.values()];
       setPulse((current) => current + 1);
       setAnnouncement(
         incoming.length > 1 ? `${incoming.length} new notifications` : (incoming[0]?.title ?? ""),
       );
-      const prefs = getNotificationPrefs();
+      const settings = getNotificationPrefs();
       if (
-        prefs.sound &&
-        incoming.some(
+        settings.sound &&
+        Date.now() - lastSound >= 15000 &&
+        batch.some(
           (item) =>
             item.level === "needs-you" &&
-            (!item.project_id || !prefs.mutedProjects.includes(item.project_id)),
+            (!item.project_id || !settings.mutedProjects.includes(item.project_id)) &&
+            (item.type === "human.request" || !sounded.has(item.session_id ?? item.source_id)),
         )
-      )
-        playNeedsYouSound(prefs.volume);
+      ) {
+        lastSound = Date.now();
+        playNeedsYouSound(settings.volume);
+      }
+      for (const item of batch)
+        if (item.requires_action) sounded.add(item.session_id ?? item.source_id);
       for (const item of incoming)
         desktopBridge()?.notify?.({
           title: item.title,
           body: item.body || labels[item.type] || "Update",
+          group: item.session_id ?? item.source_id,
           level: item.level,
           path: item.path,
           id: item.id,
@@ -535,6 +591,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
         >
           <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-surface-high px-3 py-2">
             <h2 className="min-w-0 flex-1 text-sm font-medium">Notifications</h2>
+            <NotificationSoundToggle />
             <Button
               size="sm"
               variant="ghost"
@@ -601,9 +658,9 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
   const groups = useMemo(() => {
     const map = new Map<string, OrcNotification[]>();
     for (const item of shown) {
-      const list = map.get(item.source_id);
+      const list = map.get(item.session_id ?? item.source_id);
       if (list) list.push(item);
-      else map.set(item.source_id, [item]);
+      else map.set(item.session_id ?? item.source_id, [item]);
     }
     const next = [...map.values()];
     const index = next.findIndex((group) =>
@@ -760,7 +817,7 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
             )}
             {section.groups.map((group) => (
               <NotificationGroup
-                key={group[0].source_id}
+                key={group[0].session_id ?? group[0].source_id}
                 items={group}
                 onOpenRequest={onOpenRequest}
               />
@@ -843,6 +900,14 @@ function NotificationGroup({
   const selectedHere = items.some(
     (item) => item.type === "human.request" && item.source_id === center.selected,
   );
+  if (center.needsYou)
+    return (
+      <>
+        {items.map((item) => (
+          <NotificationRow key={item.id} item={item} onOpenRequest={onOpenRequest} />
+        ))}
+      </>
+    );
   if (items.length === 1) return <NotificationRow item={latest} onOpenRequest={onOpenRequest} />;
   const expanded = open || selectedHere;
   const unread = items.filter((item) => !item.read_at).length;
@@ -1320,6 +1385,25 @@ export function AgentNotificationBell() {
           {center.unread > 99 ? "99+" : center.unread}
         </span>
       )}
+    </Button>
+  );
+}
+
+export function NotificationSoundToggle() {
+  const prefs = useNotificationPrefs();
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      data-testid="notification-mute"
+      aria-label={prefs.sound ? "Mute notifications" : "Enable notification sound"}
+      title={prefs.sound ? "Mute notifications" : "Enable notification sound"}
+      onClick={() => {
+        if (!prefs.sound) unlockNotificationSound();
+        setNotificationPrefs({ sound: !prefs.sound });
+      }}
+    >
+      {prefs.sound ? <Volume2 /> : <VolumeX />}
     </Button>
   );
 }

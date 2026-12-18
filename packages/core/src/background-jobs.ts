@@ -603,12 +603,47 @@ export function readBackgroundJobLog(
   return { text, truncated, size_bytes: size, total_bytes: live?.output.written ?? size };
 }
 
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
+// MSYS can reparent grandchildren before cancellation. Track membership while
+// the shell runs instead of relying on a parent-PID traversal at cancellation.
+export function windowsJobGroup() {
+  if (process.platform !== "win32") return;
+  const library = dlopen("kernel32.dll", {
+    CreateJobObjectW: { args: ["ptr", "ptr"], returns: "u64" },
+    OpenProcess: { args: ["u32", "i32", "u32"], returns: "u64" },
+    AssignProcessToJobObject: { args: ["u64", "u64"], returns: "i32" },
+    TerminateJobObject: { args: ["u64", "u32"], returns: "i32" },
+    CloseHandle: { args: ["u64"], returns: "i32" },
+  });
+  const api = library.symbols;
+  const job = BigInt(api.CreateJobObjectW(null, null));
+  let assigned = false;
+  return {
+    attach(pid: number) {
+      if (!job) return;
+      const processSetQuota = 0x0100,
+        processTerminate = 0x0001;
+      const handle = BigInt(api.OpenProcess(processSetQuota | processTerminate, 0, pid));
+      if (!handle) return;
+      try {
+        assigned = !!api.AssignProcessToJobObject(job, handle);
+      } finally {
+        api.CloseHandle(handle);
+      }
+    },
+    terminate: () => assigned && !!api.TerminateJobObject(job, 1),
+    close() {
+      if (job) api.CloseHandle(job);
+      library.close();
+    },
+  };
+}
+export function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
   try {
     if (process.platform !== "win32") {
       process.kill(-pid, signal);
     } else {
       const res = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        timeout: 5000,
         stdio: "ignore",
         windowsHide: true,
       });

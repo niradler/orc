@@ -22,7 +22,11 @@ import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
-import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
+import {
+  SessionDetailsHint,
+  SessionHistoryDetails,
+  tapsDetailsHint,
+} from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
   AutomaticSessionIcon,
@@ -818,8 +822,8 @@ export function HistoryRow({
   const tab = entry.kind === "local" ? entry.tab : null;
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
-  const status = AGENT_STATES[state].label;
   const live = entry.kind === "native" ? entry.session : null;
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -844,84 +848,86 @@ export function HistoryRow({
       )}
     >
       <div className={sessionRowClass}>
-        <ActionHelp
-          label={`${agent || "Unknown provider"} · ${status}`}
-          description={<SessionHistoryDetails entry={entry} state={state} />}
+        <button
+          type="button"
+          data-testid={testId}
+          aria-current={selected ? "true" : undefined}
+          disabled={pending}
+          onClick={(event) => {
+            if (!tapsDetailsHint(event)) onSelect();
+          }}
+          onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+          onBlur={() => setRowFocused(false)}
+          className={sessionRowButtonClass}
         >
-          <button
-            type="button"
-            data-testid={testId}
-            aria-current={selected ? "true" : undefined}
-            disabled={pending}
-            onClick={onSelect}
-            className={sessionRowButtonClass}
-          >
-            <SessionRowContent
-              agent={agent}
-              title={
-                query.trim().length >= 2 ? (
-                  <Highlight text={entry.title} query={query} />
-                ) : (
-                  entry.title
-                )
-              }
-              state={state}
-              stateTestId="chat-session-status"
-              mode={entry.kind === "native" ? entry.session.permission_mode : null}
-              model={sessionModelName(entry)}
-              badge={
-                entry.subagents || live?.waiting_for || live?.background_work ? (
-                  <>
-                    <SessionRunChip session={live} />
-                    <SubagentChip count={entry.subagents} />
-                  </>
-                ) : undefined
-              }
-              marker={
+          <SessionRowContent
+            agent={agent}
+            title={
+              query.trim().length >= 2 ? (
+                <Highlight text={entry.title} query={query} />
+              ) : (
+                entry.title
+              )
+            }
+            state={state}
+            stateTestId="chat-session-status"
+            mode={entry.kind === "native" ? entry.session.permission_mode : null}
+            model={sessionModelName(entry)}
+            details={
+              <SessionDetailsHint rowFocused={rowFocused}>
+                <SessionHistoryDetails entry={entry} state={state} />
+              </SessionDetailsHint>
+            }
+            badge={
+              entry.subagents || live?.waiting_for || live?.background_work ? (
                 <>
-                  {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
-                    <span data-testid="handoff-ready" className="shrink-0 text-xs text-primary">
-                      Ready to resume
-                    </span>
-                  )}
-                  {entry.kind === "native" &&
-                    entry.session.send &&
-                    entry.session.send.status !== "error" && (
-                      <ActionHelp
-                        label={`Continue this session on ${entry.session.send.host_label}`}
-                      >
-                        <span data-testid="session-sent" className="shrink-0 text-xs text-outline">
-                          Sent to {entry.session.send.host_label}
-                        </span>
-                      </ActionHelp>
-                    )}
-                  {entry.automatic && <AutomaticSessionIcon />}
-                  {terminal && (
-                    <ActionHelp label="Terminal open">
-                      <span
-                        data-testid="chat-session-terminal"
-                        className="inline-flex shrink-0 text-muted-foreground"
-                      >
-                        <SquareTerminal size={13} aria-hidden="true" />
+                  <SessionRunChip session={live} />
+                  <SubagentChip count={entry.subagents} />
+                </>
+              ) : undefined
+            }
+            marker={
+              <>
+                {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
+                  <span data-testid="handoff-ready" className="shrink-0 text-xs text-primary">
+                    Ready to resume
+                  </span>
+                )}
+                {entry.kind === "native" &&
+                  entry.session.send &&
+                  entry.session.send.status !== "error" && (
+                    <ActionHelp label={`Continue this session on ${entry.session.send.host_label}`}>
+                      <span data-testid="session-sent" className="shrink-0 text-xs text-outline">
+                        Sent to {entry.session.send.host_label}
                       </span>
                     </ActionHelp>
                   )}
-                </>
-              }
-            />
-            <span className="sr-only">
-              {agent ? ` · ${agent}` : ""}
-              {terminal ? " · Terminal" : ""}
-              {tab?.draft ? " · Draft" : ""}
-              {entry.kind === "archive" ? " · Import and resume" : ""}
+                {entry.automatic && <AutomaticSessionIcon />}
+                {terminal && (
+                  <ActionHelp label="Terminal open">
+                    <span
+                      data-testid="chat-session-terminal"
+                      className="inline-flex shrink-0 text-muted-foreground"
+                    >
+                      <SquareTerminal size={13} aria-hidden="true" />
+                    </span>
+                  </ActionHelp>
+                )}
+              </>
+            }
+          />
+          <span className="sr-only">
+            {agent ? ` · ${agent}` : ""}
+            {terminal ? " · Terminal" : ""}
+            {tab?.draft ? " · Draft" : ""}
+            {entry.kind === "archive" ? " · Import and resume" : ""}
+          </span>
+          {entry.kind === "saved" && entry.thread.running && (
+            <span data-testid="chat-thread-running" className="sr-only">
+              Running
             </span>
-            {entry.kind === "saved" && entry.thread.running && (
-              <span data-testid="chat-thread-running" className="sr-only">
-                Running
-              </span>
-            )}
-          </button>
-        </ActionHelp>
+          )}
+        </button>
         {!(open && tab) && (
           <span aria-hidden className="size-8 shrink-0 max-sm:size-11 pointer-coarse:size-11" />
         )}

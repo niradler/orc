@@ -10,7 +10,6 @@ import {
   closeNotificationInbox,
   gotoView,
   notificationInbox,
-  repoRoot,
   tid,
 } from "./_helpers";
 
@@ -88,7 +87,7 @@ for (const theme of ["dark", "light"] as const)
         origin: { backend: "test", session_id: tid("approval"), request_id: "migration" },
         action: {
           tool: "command",
-          cwd: repoRoot(),
+          cwd: "/home/demo/acme-shop",
           host: "local",
           input: { command: "echo migration" },
         },
@@ -524,6 +523,26 @@ for (const width of [1440, 390]) {
       await preview.addInitScript((t) => localStorage.setItem("orc_theme", t), theme);
       await gotoView(preview, "settings");
       await preview.goto("/settings?settingsSection=notifications");
+      const external = preview.getByTestId("notification-external");
+      await expect(external).toBeEnabled();
+      await expect(external).not.toBeChecked();
+      await external.check();
+      await expect(external).toBeEnabled();
+      await expect(external).toBeChecked();
+      await preview.reload();
+      await expect(external).toBeChecked();
+      await external.uncheck();
+      await expect(external).toBeEnabled();
+      await expect(external).not.toBeChecked();
+      const externalHelp = preview.getByTestId("notification-external-help");
+      if (phone) await externalHelp.tap();
+      else await externalHelp.hover();
+      await expect(preview.getByTestId("notification-external-help-content").first()).toBeVisible();
+      if (process.env.ORC_SCREENSHOT_DIR)
+        await preview.screenshot({
+          path: `${process.env.ORC_SCREENSHOT_DIR}/external-${width}.png`,
+        });
+      await preview.keyboard.press("Escape");
       const section = preview.getByTestId("retention-section");
       const help = section.getByTestId("monitor-retention-help");
       const info = preview.getByTestId("monitor-retention-help-content").first();

@@ -440,7 +440,7 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 ```
 
 - Command monitors require unrestricted command permission.
-- Link a pull request with `session_associate` before monitoring it.
+- Link a pull request with `session_associate` before monitoring it. With `notify` delivery, comments are passive. New check failures, merge conflicts and changes requested need attention. Successful queue delivery stays in the session.
 - Read the result with `monitor_status({ id })` or stop with `monitor_stop({ id })`.
 
 ### Sessions

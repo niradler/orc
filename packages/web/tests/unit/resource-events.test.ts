@@ -128,6 +128,8 @@ describe("resource events", () => {
       const reportBaseline = reportReads;
       const quotaBaseline = quotaReads;
       await invalidateResources(client, ["usage"]);
+      expect(reportReads).toBe(reportBaseline);
+      await flushResourceChanges(client);
       expect(reportReads).toBe(reportBaseline + 1);
       expect(quotaReads).toBe(quotaBaseline);
     } finally {
@@ -209,7 +211,7 @@ describe("resource events", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
     });
-    const reads = { list: 0, active: 0, viewed: 0, thread: 0, other: 0, tasks: 0 };
+    const reads = { list: 0, active: 0, viewed: 0, lineage: 0, thread: 0, other: 0, tasks: 0 };
     const query = (key: unknown[], hit: keyof typeof reads) =>
       new QueryObserver(client, {
         queryKey: key,
@@ -221,7 +223,8 @@ describe("resource events", () => {
     const observers = [
       query(["sessions", "live", false, undefined, false], "list"),
       query(["sessions", "live", true], "active"),
-      query(["sessions", "lineage", "viewed"], "viewed"),
+      query(["sessions", "subagents", "viewed"], "viewed"),
+      query(["sessions", "lineage", "viewed"], "lineage"),
       query(["chat-threads", "session", "viewed-chat"], "thread"),
       query(["sessions", "children", "other"], "other"),
       query(["tasks"], "tasks"),
@@ -230,15 +233,24 @@ describe("resource events", () => {
     try {
       await Promise.all(observers.map((observer) => observer.refetch()));
       await invalidateResources(client, ["session-activity"], ["busy", "busy-native"]);
-      expect(reads).toEqual({ list: 1, active: 1, viewed: 1, thread: 1, other: 1, tasks: 1 });
+      const counts = (list: number, active: number, viewed: number, lineage: number) => ({
+        list,
+        active,
+        viewed,
+        lineage,
+        thread: viewed,
+        other: lineage,
+        tasks: 1,
+      });
+      expect(reads).toEqual(counts(1, 1, 1, 1));
       await invalidateResources(client, ["session-activity"], ["viewed", "viewed-chat"]);
-      expect(reads).toEqual({ list: 1, active: 1, viewed: 2, thread: 2, other: 1, tasks: 1 });
+      expect(reads).toEqual(counts(1, 1, 2, 1));
       await invalidateResources(client, ["session-activity"]);
-      expect(reads).toEqual({ list: 2, active: 1, viewed: 2, thread: 2, other: 1, tasks: 1 });
+      expect(reads).toEqual(counts(2, 1, 2, 1));
       await invalidateResources(client, ["sessions"]);
-      expect(reads).toEqual({ list: 3, active: 2, viewed: 3, thread: 3, other: 2, tasks: 1 });
+      expect(reads).toEqual(counts(3, 2, 3, 2));
       await invalidateResources(client, ["session-messages"]);
-      expect(reads).toEqual({ list: 3, active: 2, viewed: 3, thread: 3, other: 2, tasks: 1 });
+      expect(reads).toEqual(counts(3, 2, 3, 2));
     } finally {
       for (const stop of unsubscribe) stop();
       client.clear();
@@ -357,6 +369,7 @@ describe("resource events", () => {
       ["knowledge", ["kb", "status"]],
       ["knowledge", ["kb", "parsers"]],
       ["sessions", ["sessions", "children", "s1"]],
+      ["sessions", ["sessions", "subagents", "s1"]],
       ["session-messages", ["sessions", "messages", "s1"]],
       ["webhooks", ["webhook-deliveries", "w1"]],
       ["workspaces", ["workspaces", "path", "/repo"]],

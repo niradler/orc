@@ -112,7 +112,7 @@ export function ChannelNotificationFilters({
             </fieldset>
             <fieldset>
               <legend className="text-sm font-medium">Categories</legend>
-              {options("categories", ["human", "agent", "job"])}
+              {options("categories", ["human", "agent", "job", "monitor"])}
             </fieldset>
             <fieldset>
               <legend className="text-sm font-medium">Severity</legend>
