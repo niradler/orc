@@ -12,12 +12,13 @@ Tap **ORC** in the top left to switch between portrait and landscape, even when 
 
 ## Install the firmware
 
-Use the [firmware and adapter](https://github.com/niradler/orc/tree/master/hardware/buddy) from the same checkout as the bridge. This target is the 2.8-inch, 240×320 ILI9341 ESP32-S3 with FT6336U capacitive touch, 16 MB flash and 8 MB octal PSRAM. Other boards can use different wiring.
+Use the [ORC Buddy firmware and wireless adapter](https://github.com/niradler/orc-buddy). Update the ORC bridge before flashing Buddy. This target is the 2.8-inch, 240×320 ILI9341 ESP32-S3 with FT6336U capacitive touch, 16 MB flash and 8 MB octal PSRAM. Other boards can use different wiring.
 
-Back up the existing firmware and verify the port before flashing. With PlatformIO Core installed, run from the ORC checkout:
+Back up the existing firmware and verify the port before flashing. With PlatformIO Core installed, clone the device repository and build the firmware. Replace `COM3` with the port you verified.
 
 ```sh
-cd hardware/buddy
+git clone https://github.com/niradler/orc-buddy.git
+cd orc-buddy
 pio run
 pio run --target upload --upload-port COM3
 ```
@@ -26,7 +27,7 @@ Close other serial monitors before starting the bridge. For USB, use the npm or 
 
 ## Try a safe demo
 
-From the repository root with Bun dependencies installed, run `bun scripts/buddy-demo.ts COM3` instead of the live bridge. The demo creates a test approval and a colour choice in a temporary, in-memory ORC database. Neither choice runs a command. The terminal shows the recorded responses. Run it again to start over. For Bluetooth, use `python hardware/buddy/radio.py --ble --bridge bun scripts/buddy-demo.ts` after pairing. The adapter restarts the demo when it ends. Stop it with Ctrl+C.
+From the ORC repository root with Bun dependencies installed, run `bun scripts/buddy-demo.ts COM3` instead of the live bridge. The demo creates a test approval and a colour choice in a temporary, in-memory ORC database. Neither choice runs a command. The terminal shows the recorded responses. Run it again to start over. For Bluetooth, use `python ../orc-buddy/radio.py --ble --bridge bun scripts/buddy-demo.ts` after pairing, with the two repositories side by side. The adapter restarts the demo when it ends. Stop it with Ctrl+C.
 
 ## Answer a request
 
@@ -38,20 +39,30 @@ Long or unsupported text, complex actions, free text, multiple selections and na
 
 ## Wireless pairing
 
-Use Python 3.11 or newer in a virtual environment. From `hardware/buddy`, run the following with the serial bridge stopped:
+Stop any running bridge first. From the `orc-buddy` checkout, use Python 3.11 or newer in a virtual environment and run `python -m pip install -r requirements.txt`.
 
-```sh
-python -m pip install -r requirements.txt
-python radio.py --pair COM3
-python radio.py --ble --check
-python radio.py --ble
-```
+### Trust a computer over Bluetooth
 
-Pairing generates a new key, provisions it over USB and restarts the board. This adapter manages one Buddy per user. Pairing replaces the host key in `~/.orc/buddy.key`. Keep the key private. Re-pairing the same board invalidates the old key.
+1. Hold **ORC** for a second and release. Tap **Add PC** in **Trusted computers**. You have 90 seconds to start pairing.
+2. On the new computer, run `python radio.py --pair-ble --name "Studio laptop"`. Give each computer a distinct name.
+3. Check that the name and all six digits match on both screens. If anything differs or you didn't start pairing, tap **Deny**. If they match, hold **Allow** for one second and release within a minute.
+4. Wait for **Trusted** in the terminal. Run `python radio.py --ble --check` to check the connection, then `python radio.py --ble` to keep the feed live.
 
-For a paired Buddy, stop the bridge and run `python radio.py --ble --setup-wifi` to configure Wi-Fi over encrypted Bluetooth. To configure it during USB pairing, use `python radio.py --pair COM3 --setup-wifi` and enter a 2.4 GHz network and password at the prompts. The board shows its address when offline. Run `python radio.py --wifi <device-ip>`. The computer connects to TCP port 7718 on the board. Use a trusted network. Pair again without Wi-Fi to clear the stored network settings. The pairing key and Wi-Fi settings are stored in device flash without hardware-backed encryption.
+Buddy remembers up to four computers. Stop the previous bridge before switching computers. Hold **ORC**, tap a computer and hold **Forget** to revoke its access. If pairing ends after Buddy saves the computer but before the terminal confirms it, forget that entry and pair again.
 
-Use one bridge at a time. The wireless adapter authenticates the device, then launches `orc buddy --stdio`. Pass `--project <id>` to the adapter to limit visibility. For a source checkout use `python radio.py --ble --bridge bun ../../packages/cli/src/index.ts`. Stop with Ctrl+C. If USB disconnects, start the bridge again once the port returns.
+The adapter keeps one device key per user in `~/.orc/buddy.key`. Keep it private. To switch devices, use `--replace` with `--pair-ble`. This replaces the local key after verification. Forget the computer on the previous device separately.
+
+### Recover access over USB
+
+Run `python radio.py --pair COM3` with the serial bridge stopped. This replaces **all** trusted computers with the USB computer, clears Wi-Fi settings and restarts Buddy. Anyone with physical USB access can do this.
+
+### Connect over Wi-Fi
+
+For a paired Buddy, stop the bridge and run `python radio.py --ble --setup-wifi` to configure Wi-Fi over encrypted Bluetooth. To configure it during USB pairing, use `python radio.py --pair COM3 --setup-wifi` and enter a 2.4 GHz network and password at the prompts. The board shows its address when offline. Run `python radio.py --wifi <device-ip>`. The computer connects to TCP port 7718 on the board. Use a trusted network. USB recovery without `--setup-wifi` clears the saved network and all previous pairings. The pairing key and Wi-Fi settings are stored in device flash without hardware-backed encryption.
+
+### Run the bridge
+
+Use one bridge at a time. The wireless adapter authenticates the device, then launches `orc buddy --stdio`. Pass `--project <id>` to the adapter to limit visibility. For a source checkout use `python radio.py --ble --bridge bun ../orc/packages/cli/src/index.ts`. Stop with Ctrl+C. If USB disconnects, start the bridge again once the port returns.
 
 To change settings, stop the bridge first. For example, run `python radio.py --ble --volume 65 --no-mute --chime` to test the speaker. Use `--mute` to silence it. Volume ranges from 0 to 100 and persists across restarts. Buddy always starts muted. Use `--brightness 75` (1–100), `--orientation landscape` or `--orientation portrait`, and `--sleep` or `--no-sleep` to control the display. A tap wakes the display. Use `--check` to see device status. Battery percentage is a voltage-based estimate and may read high on USB power.
 
